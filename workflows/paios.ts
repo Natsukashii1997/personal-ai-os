@@ -434,7 +434,7 @@ const night = workflow(
         const sw = yield* autoloop.get;
         const f = Option.getOrElse(yield* fails.get, () => 0);
         if (now.getTime() > new Date(p.until).getTime()) return { go: false, why: "到点了", at: now.toISOString() };
-        if (Option.isSome(sw) && !sw.value.on) return { go: false, why: "开关已关", at: now.toISOString() };
+        if (Option.isNone(sw) || !sw.value.on) return { go: false, why: "开关已关", at: now.toISOString() };
         if (f >= 3) return { go: false, why: "连续 3 件失败，整晚停下", at: now.toISOString() };
         return { go: true, why: "", at: now.toISOString() };
       }));
