@@ -29,3 +29,27 @@
 - 证据：
 - 升级：〔提醒〕未升级。
 ```
+
+## L-01 改了软链指向的工作流文件，T3 不重新加载（2026-12-02）
+
+- 现象：`~/.t3/workflows/paios.ts` 是指向本仓库 `workflows/paios.ts` 的软链；改了仓库里的文件，T3 仍跑旧版本（新加的 `paios-review@2` 没出现）。
+- 根因：T3 只监听 `~/.t3/workflows/` 文件夹本身的变化，软链目标文件变了不会触发事件。
+- 正确做法：改完工作流文件，执行 `rm ~/.t3/workflows/paios.ts && ln -s <仓库>/workflows/paios.ts ~/.t3/workflows/paios.ts` 重建软链；再在 `~/.t3/userdata/logs/server.trace.ndjson` 里查最新一条「Workflows registered」或「not taken」，确认版本号对。
+- 证据：12-02 01:37 两次 `touch` 后 `paios-review` 仍是 @1；01:39 重建软链后变成 @2。
+- 升级：〔提醒〕未升级。
+
+## L-02 执行方做验收时拿真实 T3 开关试，夜班被意外开起来（2026-12-02）
+
+- 现象：12-02 00:35 夜班 `paios-night` 自己开了班，没人拨开关；`paios/autoloop` 键事后已不存在。
+- 根因：工作台那一单（personal-ai-os#2）的验收标准写着「开关打开后 store 里是 on: true」，Antigravity 在真实 T3 上写了开关又删掉；夜班巡视每 5 分钟看一次，正好赶上。
+- 正确做法：给执行方的简报里，凡是要写 T3 store、启动工作流的验收，一律要求用假的 `t3`（注入）测；真实环境的开关只由调度会话或常浩拨。夜班开班后若开关键不存在，按「没开」处理（待改：现在的门只在键存在且 on=false 时才停）。
+- 证据：`t3 workflow list` 里 `paios-night-tick` 16:35:53Z 那一轮 completed、`paios-night` 58b54f21 同时开始；12-02 01:20 `t3 workflow store list paios/` 没有 `paios/autoloop`。
+- 升级：〔提醒〕未升级。
+
+## L-03 Codex 用最高推理档审查，不到 1 小时用完 5 小时额度（2026-12-02）
+
+- 现象：12-02 00:41 Codex 额度刚重置，到 01:31 已经 100%（5 小时窗口），每周额度从 50% 涨到 65%。期间它跑了：1 个验证步骤、4 次 PR 审查（推理档 max）。
+- 根因：Plus 档额度小，max 档每次审查消耗大。
+- 正确做法：夜班审查不能只靠 Codex；工作流按额度自动换家（`tryAgents` + `paios/quota/<家>`），Codex 恢复后再接回。要不要把 Codex 审查档位从 max 降下来，由常浩定（12-01 他定的是「极高」）。
+- 证据：`node agent-kit/tools/probe-agents.mjs` 00:41 与 01:31 两次输出。
+- 升级：〔提醒〕未升级。

@@ -1,5 +1,5 @@
 // Personal AI OS 的工作流（施工方案第 3、5 节；数据位置见 docs/接口约定.md）
-//   paios-dev        一件事：实现 → 审查 → 合并（v2；v1 在 paios-dev.ts，跑完的运行清掉后删）
+//   paios-dev        一件事：实现 → 审查 → 合并（额度用完自动换家；执行方没开 PR 由流程补开）
 //   paios-night      夜班：按队列和「可以交给 AI」的待办取活，同时 2 件，到点或没活结束，出报告、私发飞书
 //   paios-night-tick 每 5 分钟看一次夜班开关，开着且今晚还没开班就开一班
 import { execFile, spawn } from "node:child_process";
@@ -30,7 +30,7 @@ const HARD_LIST = "删数据、停服、花钱、对外发消息（常浩之外�
 const OWNER_ONLY = "要定新的视觉方向（整体风格或主视觉，需要出三版让常浩挑）、要改常浩定过或验收过的东西（先查仓库的 docs/DECIDED.md）、要改产品方向（目标用户、定位、收费方式、核心业务流程）";
 
 // T3 服务进程的 PATH 不一定有 Homebrew 和 nvm，常用命令写绝对路径
-const BIN: Record<string, string> = { gh: "/opt/homebrew/bin/gh", caffeinate: "/usr/bin/caffeinate" };
+const BIN: Record<string, string> = { gh: "/opt/homebrew/bin/gh", git: "/usr/bin/git", caffeinate: "/usr/bin/caffeinate" };
 const DT = `${HOME}/Library/Application Support/DigitalTwin`;
 const sh = (cmd: string, args: string[], timeout = 300_000) =>
   Effect.tryPromise(() => new Promise<{ code: number; out: string }>((resolve) => {
@@ -85,6 +85,78 @@ ${task}
 只看会出错的地方：做没做到任务和验收标准、逻辑错误、会把已有功能改坏、测试缺了关键情况、碰到这些动作（${HARD_LIST}）、碰到这些要常浩本人定的事（${OWNER_ONLY}）。风格问题不算。
 交回 verdict：没有必须改的问题写 pass，有就写 fix；issues：每条一句中文，写清在哪、错在哪、怎么改（pass 时为空数组）；summary：一句中文结论。`;
 
+const fixBrief = (task: string, branch: string, prUrl: string, reviewer: string, issues: readonly string[]) => `你在一个独立的 git worktree 里。先 git fetch origin 再 git checkout ${branch}（跟踪 origin/${branch}），在这个分支上按审查意见返修 PR ${prUrl}。没有人会回答你的问题，不要提问。
+
+原任务：
+${task}
+
+审查方（${reviewer}）要求修改：
+- ${issues.join("\n- ")}
+
+改完跑项目全量测试，提交（正文最后一行写「同类：……」），推到同一个分支（同一个 PR；rebase 过就用 --force-with-lease），在 PR 正文补「审查意见处理」逐条写改了什么。
+碰到这些不要做、写进 blocked：${HARD_LIST}；${OWNER_ONLY}。
+交回 prUrl（${prUrl}）、summary（改了什么、测试结果）、blocked（没有就空字符串）。`;
+
+// 额度：某家报额度用完，记下恢复时间，到点前不再派给它（store 键 paios/quota/<家>）
+const quotaEntry = (who: Who) => store.entry(`paios/quota/${who}`, Schema.String);
+const QUOTA_RE = /quota|rate.?limit|usage limit|exhaust|额度|upgrade your/i;
+const quotaUntil = (reason: string) => {
+  const h = Number((reason.match(/(\d+)h/) ?? [0, 0])[1]);
+  const m = Number((reason.match(/(\d+)m(?!s)/) ?? [0, 0])[1]);
+  const ms = (h * 60 + m) * 60_000 || 60 * 60_000;
+  return new Date(Date.now() + ms + 5 * 60_000).toISOString();
+};
+// 按顺序试，跳过额度没恢复的；最多真跑 2 家。返回 { r, who }
+const tryAgents = (name: string, order: Who[], mk: (who: Who) => any) =>
+  Effect.gen(function* () {
+    const uniq = order.filter((w, i) => order.indexOf(w) === i);
+    // 都在等额度恢复时，睡到最早恢复的那家（最多等 3 次）
+    let avail: readonly Who[] = [];
+    for (let w = 0; w < 4; w++) {
+      const st = yield* step(`${name}-avail-${w}`, { returns: Schema.Struct({ avail: Schema.Array(WHO), waitMs: Schema.Number }) }, Effect.gen(function* () {
+        const out: Who[] = [];
+        let earliest = Infinity;
+        for (const x of uniq) {
+          const q = yield* quotaEntry(x).get;
+          const at = Option.isSome(q) ? new Date(q.value).getTime() : 0;
+          if (at > Date.now()) { earliest = Math.min(earliest, at); continue; }
+          out.push(x);
+        }
+        return { avail: out, waitMs: out.length ? 0 : Math.max(60_000, earliest - Date.now()) };
+      }));
+      avail = st.avail;
+      if (avail.length || w === 3) break;
+      yield* T3.sleep(`${name}-quota-wait-${w}`, Duration.millis(Math.min(st.waitMs, 6 * 3600_000)));
+    }
+    let last: any = { outcome: "failed", reason: `三家额度都没恢复（${uniq.join("、")}）` };
+    let who: Who = avail[0] ?? uniq[0];
+    for (let i = 0; i < Math.min(2, avail.length); i++) {
+      const r = yield* agent.try(`${name}-${i}`, { ...mk(avail[i]), model: MODELS[avail[i]] });
+      who = avail[i];
+      if (r.outcome === "done") return { r, who };
+      last = r;
+      if (QUOTA_RE.test(String(r.reason))) {
+        const until = quotaUntil(String(r.reason));
+        yield* step(`${name}-${i}-quota`, { returns: Schema.Void }, quotaEntry(avail[i]).set(until));
+      }
+    }
+    return { r: last, who };
+  });
+
+// 分支已推上去但没有 PR：查一遍，没有就开
+const openPr = (project: string, branch: string, task: string, id: string) =>
+  Effect.gen(function* () {
+    const ex = yield* sh("git", ["-C", project, "ls-remote", "--heads", "origin", branch]);
+    if (!ex.out.trim()) return "";
+    const found = yield* sh("gh", ["pr", "list", "--repo", yield* repoOf(project), "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url"]);
+    if (found.out.trim().startsWith("https://")) return found.out.trim();
+    const body = `${task}\n\n（执行方推了分支但没开出 PR，由 paios-dev 补开；编号 ${id}）\n\n🤖 Generated with Personal AI OS`;
+    const r = yield* sh("gh", ["pr", "create", "--repo", yield* repoOf(project), "--head", branch, "--base", "main", "--title", `${task.split("\n")[0].slice(0, 60)}（${id}）`, "--body", body]);
+    return (r.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+  });
+const repoOf = (project: string) =>
+  Effect.map(sh("git", ["-C", project, "remote", "get-url", "origin"]), (r) => (r.out.trim().match(/github\.com[:/](.+?)(\.git)?$/) ?? ["", ""])[1]);
+
 const DevPayload = Schema.Struct({
   project: Schema.String,
   task: Schema.String,
@@ -95,6 +167,85 @@ const DevPayload = Schema.Struct({
 const DevResult = Schema.Struct({ prUrl: Schema.String, verdict: Schema.String, merged: Schema.String, implementer: Schema.String, reviewer: Schema.String });
 
 const dev = workflow(
+  "paios-dev",
+  { version: 3, payload: DevPayload, returns: DevResult, concurrency: 4 },
+  Effect.fn(function* (p, run) {
+    const implementer: Who = p.implementer ?? "claude";
+    const branch = `paios/${p.id}`;
+    yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
+    yield* tags(["paios-dev", implementer]);
+    const ws = { type: "worktree" as const, baseRef: "origin/main" };
+
+    // 1. 实现；额度用完或失败就换下一家
+    const im = yield* tryAgents("impl", [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
+      project: p.project, brief: implBrief(p.task, p.id, branch), returns: Impl, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
+    }));
+    const impl = im.r;
+    const who: Who = im.who;
+    if (impl.outcome === "failed") return yield* stop(`放一边：实现失败（${impl.reason}）`);
+    if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? "等常浩" : "放一边"}：${impl.value.blocked}${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
+    // 执行方推了分支却没开出 PR 时，由流程自己开（12-02 实测 Codex 开 PR 会失败）
+    const prUrl = impl.value.prUrl || (yield* step("open-pr", { returns: Schema.String }, openPr(p.project, branch, p.task, p.id)));
+    if (!prUrl) return yield* stop(`放一边：没有开出 PR（${impl.value.summary}）`);
+
+    // 2. 审查；不通过返修，最多 2 次。返修开新线程，额度用完可换家
+    const reviewers = REVIEW_ORDER.filter((r) => r !== who);
+    let verdict = "未审";
+    let reviewedBy = "";
+    for (let round = 0; round <= 2; round++) {
+      const rvx = yield* tryAgents(`review-${round}`, reviewers, () => ({
+        project: p.project, brief: reviewBrief(prUrl, p.task), returns: Review, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
+      }));
+      const rv = rvx.r;
+      reviewedBy = rvx.who;
+      if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
+      if (rv.value.verdict === "pass") { verdict = `通过（${reviewedBy}）：${rv.value.summary}`; break; }
+      if (round === 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
+      const fx = yield* tryAgents(`fix-${round}`, [who, ...REVIEW_ORDER.filter((r) => r !== who && r !== reviewedBy), reviewedBy], () => ({
+        project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: Impl,
+        brief: fixBrief(p.task, branch, prUrl, reviewedBy, rv.value.issues),
+      }));
+      if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
+      if (fx.r.value.blocked) return yield* stop(`等常浩：${fx.r.value.blocked}（PR ${prUrl}）`);
+    }
+
+    const result = (merged: string) => ({ prUrl, verdict, merged, implementer: who, reviewer: reviewedBy });
+    if (p.merge === false) return result("按要求不合并");
+
+    // 3. 等检查，合并
+    const pr = { project: p.project, url: prUrl };
+    const at = yield* pullRequests.wait("checks", pr, { until: "checks", timeout: "1 hour" });
+    if (Option.isNone(at)) return yield* stop(`放一边：等检查超时，PR 保留 ${prUrl}`);
+    if (at.value.state === "merged") return result("已被合并");
+    if (at.value.state !== "open") return yield* stop(`放一边：PR 已是 ${at.value.state}`);
+    if (at.value.checks === "failing") return yield* stop(`放一边：检查没通过，PR 保留 ${prUrl}`);
+
+    const m = prUrl.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/);
+    const repo = m ? m[1] : "";
+    if (m && MERGE_EXECUTOR_REPOS.includes(repo)) {
+      // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节）
+      const res = yield* step("merge-executor", { returns: ShOut },
+        Effect.gen(function* () {
+          const head = yield* sh("gh", ["pr", "view", prUrl, "--json", "headRefOid", "-q", ".headRefOid"]);
+          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${m[2]}@${head.out.trim()}`, "--by", `paios-dev ${run.id}`]);
+          return { code: r.code, out: r.out.slice(-1500) };
+        }));
+      if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+      if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
+      if (res.code === 2) {
+        const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
+        if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试），PR ${prUrl}`);
+      }
+    } else {
+      const mg = yield* step.try("merge", { returns: Schema.Void }, pullRequests.act(pr, "merge", { mergeMethod: "squash" }));
+      if (mg.outcome === "failed") return yield* stop(`放一边：合并失败（${mg.reason}），PR 保留 ${prUrl}`);
+    }
+    return result("已合并");
+  }),
+);
+
+// 第 2 版：12-02 00:35 开的第一班还有运行在用，结束后删掉这一段
+workflow(
   "paios-dev",
   { version: 2, payload: DevPayload, returns: DevResult, concurrency: 4 },
   Effect.fn(function* (p, run) {
@@ -197,7 +348,7 @@ const NightPayload = Schema.Struct({
   repos: Schema.Array(Schema.String), implementer: WHO,
 });
 const Autoloop = Schema.Struct({
-  on: Schema.Boolean, until: Schema.String, by: Schema.optional(Schema.String),
+  on: Schema.Boolean, until: Schema.String, from: Schema.optional(Schema.String), by: Schema.optional(Schema.String),
   maxItems: Schema.optional(Schema.Number), repos: Schema.optional(Schema.Array(Schema.String)),
 });
 const QueueItem = Schema.Struct({
@@ -351,6 +502,7 @@ workflow(
       if (Option.isNone(sw) || !sw.value.on) return { act: false, why: "开关关着" };
       const now = new Date();
       if (now.getTime() >= new Date(sw.value.until).getTime()) return { act: false, why: "已过结束时间" };
+      if (sw.value.from && now.getTime() < new Date(sw.value.from).getTime()) return { act: false, why: `${bj(new Date(sw.value.from))} 才开班` };
       const date = nightDate(now);
       const existing = yield* runs({ workflow: night, keyPrefix: `night/${date}/` });
       if (existing.length > 0) return { act: false, why: `夜班 ${date} 已开过（${existing[0].status}）` };
@@ -362,5 +514,23 @@ workflow(
     }));
     if (!d.act) return yield* skip(d.why);
     return d.why;
+  }),
+);
+
+// ───────────────────────── paios-review ─────────────────────────
+// 单独请另一家做只读审查（改规则这类不走 paios-dev 的 PR 用）
+
+workflow(
+  "paios-review",
+  { version: 2, payload: Schema.Struct({ project: Schema.String, brief: Schema.String, reviewers: Schema.optional(Schema.Array(WHO)), label: Schema.String }) },
+  Effect.fn(function* (p) {
+    yield* title(`审查 ${p.label}`);
+    yield* tags(["paios-review"]);
+    const r = yield* tryAgents("review", [...(p.reviewers ?? ["codex", "antigravity"])], () => ({
+      project: p.project, brief: p.brief, returns: Review,
+      workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
+    }));
+    if (r.r.outcome === "failed") return yield* stop(`审查失败：${r.r.reason}`);
+    return { ...r.r.value, reviewer: r.who };
   }),
 );
