@@ -55,8 +55,8 @@ function createTempT3Db(dir, rows = [], steps = null) {
     );
   `);
   const ins = db.prepare(`
-    INSERT INTO workflow_runs (run_id, workflow, idempotency_key, title, status, detail, result_json, started_at, updated_at, ended_at, parent_run_id, parent_wait)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO workflow_runs (run_id, workflow, idempotency_key, title, status, detail, result_json, started_at, updated_at, ended_at, parent_run_id, parent_wait, input_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const r of rows) {
     ins.run(
@@ -72,6 +72,7 @@ function createTempT3Db(dir, rows = [], steps = null) {
       r.ended_at ?? null,
       r.parent_run_id ?? null,
       r.parent_wait ?? null,
+      r.input_json ?? null,
     );
   }
   if (steps !== null) {
@@ -86,15 +87,16 @@ function createTempT3Db(dir, rows = [], steps = null) {
         thread_id TEXT,
         started_at TEXT NOT NULL,
         ended_at TEXT,
+        result_json TEXT,
         PRIMARY KEY (run_id, name)
       );
     `);
     const insStep = db.prepare(`
-      INSERT INTO workflow_steps (run_id, name, kind, status, started_at, ended_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO workflow_steps (run_id, name, kind, status, started_at, ended_at, result_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
     for (const s of steps) {
-      insStep.run(s.run_id, s.name, s.kind, s.status, s.started_at, s.ended_at ?? null);
+      insStep.run(s.run_id, s.name, s.kind, s.status, s.started_at, s.ended_at ?? null, s.result_json ?? null);
     }
   }
   db.close();
@@ -159,7 +161,7 @@ test('输出路径保护：拒绝与报告目录、符号链接或任何输入�
     fs.symlinkSync(reportsDir, linkDir);
     assert.throws(
       () => validateOutputPath({ outDir: linkDir, dateKey: '2026-12-02', reportsDir, protectedPaths: [origReport] }),
-      /重合/,
+      /重合|符号链接/,
     );
     // 3. 目标文件是符号链接 -> 拒绝
     const symFile = path.join(verifyDir, '2026-12-02.json');
@@ -193,12 +195,67 @@ test('输出路径保护：拒绝与报告目录、符号链接或任何输入�
   }
 });
 
-test('退回 PR 判定：命中 This reverts commit <SHA> 或标题以 Revert 开头，排除「撤回」与文档提及', () => {
+test('输出边界独立确定：默认核对目录或其子目录被符号链接重定向到外部时拒绝写入，不替换外部同名文件', () => {
+  const tmp = makeTempDir();
+  try {
+    const reportsDir = path.join(tmp, 'reports');
+    const outside = path.join(tmp, 'outside');
+    fs.mkdirSync(reportsDir, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    const victim = path.join(outside, '2026-12-02.json');
+    fs.writeFileSync(victim, '{"victim":true}');
+
+    // 1. 默认核对目录本身是指向外部的符号链接 -> 不把链接目标当作允许边界
+    const allowedRoot = path.join(tmp, 'verify');
+    fs.symlinkSync(outside, allowedRoot);
+    assert.throws(
+      () => validateOutputPath({ outDir: allowedRoot, dateKey: '2026-12-02', reportsDir, allowedRoot }),
+      /符号链接|重定向/,
+    );
+    // 直接写链接目标（外部目录）也不在独立边界内
+    assert.throws(
+      () => validateOutputPath({ outDir: outside, dateKey: '2026-12-02', reportsDir, allowedRoot }),
+      /允许的核对目录|符号链接|重定向/,
+    );
+    fs.unlinkSync(allowedRoot);
+
+    // 2. 核对目录正常，但其下子目录是指向外部的符号链接 -> 拒绝
+    fs.mkdirSync(allowedRoot);
+    const sub = path.join(allowedRoot, 'sub');
+    fs.symlinkSync(outside, sub);
+    assert.throws(
+      () => validateOutputPath({ outDir: sub, dateKey: '2026-12-02', reportsDir, allowedRoot }),
+      /允许的核对目录|符号链接|重定向/,
+    );
+    assert.equal(fs.readFileSync(victim, 'utf8'), '{"victim":true}');
+
+    // 3. 正常子目录（尚不存在）允许写入，目标落在独立边界内
+    const ok = validateOutputPath({ outDir: path.join(allowedRoot, 'ok'), dateKey: '2026-12-02', reportsDir, allowedRoot });
+    assert.equal(ok.target, path.join(fs.realpathSync(allowedRoot), 'ok', '2026-12-02.json'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('退回 PR 判定：正文 This reverts commit 后跟提交号（裸 SHA、Markdown 链接、提交网址）或标题以 Revert 开头，排除只提这串字的说明与标题碰巧含「撤回」', () => {
   assert.deepEqual(isRevertPr({ title: 'Revert "修复登录"', body: '' }), { isRevert: true, matchedBy: 'title' });
   assert.deepEqual(isRevertPr({ title: 'revert: back out #12', body: '' }), { isRevert: true, matchedBy: 'title' });
   assert.deepEqual(isRevertPr({ title: '恢复旧逻辑', body: 'This reverts commit abc1234.' }), { isRevert: true, matchedBy: 'body' });
+  // 用 Markdown 链接标注提交的真实退回 PR（GitHub 网页上常见写法）
+  assert.deepEqual(
+    isRevertPr({ title: '回退登录改动', body: 'This reverts commit [`abc1234`](https://github.com/org/app/commit/abc1234def).' }),
+    { isRevert: true, matchedBy: 'body' },
+  );
+  assert.deepEqual(
+    isRevertPr({ title: '回退', body: 'This reverts commit https://github.com/org/app/commit/abc1234def' }),
+    { isRevert: true, matchedBy: 'body' },
+  );
   assert.deepEqual(isRevertPr({ title: '支持撤回草稿功能', body: '普通说明' }), { isRevert: false, matchedBy: null });
-  assert.deepEqual(isRevertPr({ title: '新增核对脚本', body: '正文含 `This reverts commit` 规则说明' }), { isRevert: false, matchedBy: null });
+  // 正文只在说明规则时提到这串字、后面没有提交号（12-01 真跑里 PR #3 的情形）-> 不算
+  assert.deepEqual(
+    isRevertPr({ title: '新增核对脚本', body: '统计正文含 `This reverts commit` 或标题以 `Revert` 开头的 PR 数' }),
+    { isRevert: false, matchedBy: null },
+  );
   assert.deepEqual(isRevertPr({ title: 'Reverting guide docs', body: '' }), { isRevert: false, matchedBy: null });
 });
 
@@ -344,12 +401,110 @@ test('GitHub 统计：覆盖非默认分支与活跃 PR 提交并按 SHA 去重�
   assert.equal(mainChecks.summary.after.passRate, 0.75);
   assert.equal(mainChecks.summary.delta, 0);
   assert.equal(mainChecks.summary.degraded, false);
+  assert.deepEqual(mainChecks.summary.pairedRepos, ['org/app-a']);
+  assert.equal(mainChecks.summary.trendStatus, '持平');
 
   // 退回观察窗已完整走完：status=ok
   assert.equal(reverts.status, 'ok');
   assert.equal(reverts.observationComplete, true);
   assert.equal(reverts.count, 1);
   assert.equal(reverts.prs[0].number, 11);
+});
+
+test('主干检查趋势只用前后都有结果的同一批仓库：前后仓库无重叠时标「无数据」，不报通过率提高', async () => {
+  const fromMs = Date.parse('2026-12-01T00:00:00+08:00');
+  const toMs = Date.parse('2026-12-02T00:00:00+08:00');
+  const repos = [
+    { repo: 'org/only-before', branch: 'main' },
+    { repo: 'org/only-after', branch: 'main' },
+  ];
+  const runGh = async (args) => {
+    if (args[0] === 'run' && args[1] === 'list') {
+      const repo = args[args.indexOf('--repo') + 1];
+      if (repo === 'org/only-before') {
+        // 只有时段前：1 成 1 败 -> 50%
+        return JSON.stringify([
+          { conclusion: 'success', status: 'completed', createdAt: '2026-11-30T10:00:00Z' },
+          { conclusion: 'failure', status: 'completed', createdAt: '2026-11-30T11:00:00Z' },
+        ]);
+      }
+      // 只有时段后：全成功 -> 100%
+      return JSON.stringify([{ conclusion: 'success', status: 'completed', createdAt: '2026-12-02T03:00:00Z' }]);
+    }
+    if (args[0] === 'api') return '[[]]';
+    return '[]';
+  };
+  const { mainChecks } = await collectGithubData({ repos, fromMs, toMs, nowMs: toMs + 25 * 3600_000, runGh });
+  // 全体原始分布仍保留
+  assert.equal(mainChecks.summary.before.passRate, 0.5);
+  assert.equal(mainChecks.summary.after.passRate, 1);
+  // 但无配对仓库，趋势必须是无数据
+  assert.deepEqual(mainChecks.summary.pairedRepos, []);
+  assert.equal(mainChecks.summary.delta, null);
+  assert.equal(mainChecks.summary.degraded, null);
+  assert.equal(mainChecks.summary.trendStatus, '无数据');
+  const summary = renderSummary({
+    date: '2026-12-01',
+    window: { from: formatBeijingIso(fromMs), to: formatBeijingIso(toMs) },
+    github: { status: 'ok', repos: [], totals: { commits: 0, openedPrs: 0, mergedPrs: 0 }, hourly: [], errors: [], warnings: [] },
+    t3: { status: 'ok', totalRuns: 0, totalActiveMinutes: 0, runs: [], hourly: [] },
+    mainChecks,
+    reverts: { status: 'ok', count: 0, prs: [], warnings: [], errors: [], windowFrom: '', windowTo: '', observedUntil: '', observationComplete: true },
+    buttonClicks: { status: 'ok', days: [] },
+    reportComparison: { exists: false, reportPath: '/none', status: '无报告', checks: [] },
+  });
+  assert.match(summary, /同批仓库前后趋势：无数据/);
+  assert.doesNotMatch(summary, /变好/);
+});
+
+test('提交覆盖：候选 PR 扩到时段后仍有更新的历史 PR，查分叉源分支完整历史；只能回退且触及 250 条上限时标部分覆盖', async () => {
+  const fromMs = Date.parse('2026-12-02T23:00:00+08:00');
+  const toMs = Date.parse('2026-12-03T07:00:00+08:00');
+  const nowMs = Date.parse('2026-12-05T12:00:00+08:00');
+  const calls = [];
+  const runGh = async (args) => {
+    calls.push(args.join(' '));
+    if (args[0] === 'pr' && args[1] === 'list') {
+      const search = args[args.indexOf('--search') + 1];
+      if (search.startsWith('updated:')) {
+        return JSON.stringify([
+          // 分叉 PR：时段内有提交，但时段后又被评论，updatedAt 晚于 toMs
+          {
+            number: 7, createdAt: '2026-11-20T00:00:00Z', updatedAt: '2026-12-04T10:00:00Z',
+            headRefName: 'feature', headRefOid: 'oid7',
+            headRepository: { name: 'app' }, headRepositoryOwner: { login: 'forker' },
+          },
+          // 源分支不可达的 PR：只能回退 pulls/8/commits，且返回刚好 250 条
+          { number: 8, createdAt: '2026-11-21T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z', headRefName: 'gone', headRefOid: 'oid8' },
+          // 时段后才创建的 PR 不纳入
+          { number: 9, createdAt: '2026-12-04T00:00:00Z', updatedAt: '2026-12-04T00:00:00Z', headRefName: 'late', headRefOid: 'oid9' },
+        ]);
+      }
+      return '[]';
+    }
+    if (args[0] === 'api') {
+      const endpoint = args[3];
+      if (endpoint.startsWith('repos/forker/app/commits?sha=oid7')) {
+        return JSON.stringify([[{ sha: 'fork-c1', commit: { committer: { date: '2026-12-02T16:00:00Z' } } }]]);
+      }
+      if (endpoint.startsWith('repos/org/app/commits?sha=oid8')) throw new Error('HTTP 404: No commit found');
+      if (endpoint === 'repos/org/app/pulls/8/commits?per_page=100') {
+        const items = Array.from({ length: 250 }, (_, i) => ({ sha: `p8-${i}`, commit: { committer: { date: '2026-11-25T00:00:00Z' } } }));
+        items[249] = { sha: 'p8-in', commit: { committer: { date: '2026-12-02T17:00:00Z' } } };
+        return JSON.stringify([items]);
+      }
+      return '[[]]';
+    }
+    return '[]';
+  };
+  const { github } = await collectGithubData({ repos: [{ repo: 'org/app', branch: 'main' }], fromMs, toMs, nowMs, runGh });
+  // updated 查询窗口延到 now，才能捕捉时段后又有更新的 PR
+  const updatedCall = calls.find(c => c.includes('updated:'));
+  assert.ok(updatedCall.includes('2026-12-02T23:00:00+08:00..2026-12-05T12:00:00+08:00'), updatedCall);
+  assert.equal(github.totals.commits, 2); // fork-c1 + p8-in
+  assert.ok(!calls.some(c => c.includes('oid9') || c.includes('pulls/9/')), '时段后才创建的 PR 不应查提交');
+  assert.equal(github.status, 'partial');
+  assert.ok(github.warnings.some(w => /#8.*250 条上限/.test(w)));
 });
 
 test('PR 查询触顶二分补齐与不可拆分截断降级 partial，且观察窗未走完时退回统计标 partial 并写入摘要', async () => {
@@ -463,22 +618,13 @@ test('T3 只读 SQLite：按实际执行步骤计时，纯排队 waiting 八小�
           ended_at: '2026-12-02T16:15:00.000Z',   // 00:15 北京
         },
         {
-          // 纯排队 waiting 整晚 8 小时（无执行 step）-> 绝对不能虚增 480 分钟！
+          // 纯排队 waiting 整晚 8 小时（只有 queue 步骤）-> 绝对不能虚增 480 分钟！
           run_id: 'r-queued-8h',
           workflow: 'paios-dev',
           title: '纯排队任务',
           status: 'waiting',
           detail: 'queued',
           started_at: '2026-12-02T15:00:00.000Z',
-          ended_at: null,
-        },
-        {
-          // 无 steps 表的纯 waiting 也不计活跃
-          run_id: 'r-waiting-no-steps',
-          workflow: 'paios-dev',
-          title: '无步骤等待',
-          status: 'waiting',
-          started_at: '2026-12-02T15:05:00.000Z',
           ended_at: null,
         },
       ],
@@ -499,26 +645,66 @@ test('T3 只读 SQLite：按实际执行步骤计时，纯排队 waiting 八小�
     const { t3 } = readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs: toMs });
 
     assert.equal(t3.status, 'ok');
-    assert.equal(t3.totalRuns, 4);
+    assert.equal(t3.activeTimeStatus, 'ok');
+    assert.equal(t3.totalRuns, 3);
     // 绝不是 480 分钟，而是严格 65 分钟（r1+r2 并集）
     assert.equal(t3.totalActiveMinutes, 65);
     assert.equal(t3.runs.find(r => r.runId === 'r-queued-8h').activeMinutesInWindow, 0);
-    assert.equal(t3.runs.find(r => r.runId === 'r-waiting-no-steps').activeMinutesInWindow, 0);
     assert.deepEqual(t3.hourly.find(h => h.hour === '2026-12-02 23:00'), {
       hour: '2026-12-02 23:00',
       activeMinutes: 50,
+      activeTimeKnown: true,
       runCount: 2,
     });
     assert.deepEqual(t3.hourly.find(h => h.hour === '2026-12-03 00:00'), {
       hour: '2026-12-03 00:00',
       activeMinutes: 15,
+      activeTimeKnown: true,
       runCount: 1,
     });
     assert.deepEqual(t3.hourly.find(h => h.hour === '2026-12-03 03:00'), {
       hour: '2026-12-03 03:00',
       activeMinutes: 0,
+      activeTimeKnown: true,
       runCount: 0,
     });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('T3 缺少步骤明细：保留运行清单，活跃时间标「未知」，绝不把起止整段算成执行（不出现 480 分钟）', () => {
+  const tmp = makeTempDir();
+  try {
+    // 没有 workflow_steps 表：一个整晚 8 小时的 completed run + 一个 waiting run
+    const dbPath = createTempT3Db(tmp, [
+      { run_id: 'whole-night', workflow: 'paios-dev', status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T23:00:00.000Z' },
+      { run_id: 'w', workflow: 'paios-dev', status: 'waiting', started_at: '2026-12-02T16:00:00.000Z' },
+    ]);
+    const fromMs = Date.parse('2026-12-02T23:00:00+08:00');
+    const toMs = Date.parse('2026-12-03T07:00:00+08:00');
+    const { t3 } = readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs: toMs });
+    assert.equal(t3.status, 'ok');
+    assert.equal(t3.totalRuns, 2, '运行清单必须保留');
+    assert.equal(t3.activeTimeStatus, '未知');
+    assert.equal(t3.totalActiveMinutes, null);
+    assert.equal(t3.knownActiveMinutes, 0);
+    assert.deepEqual([...t3.unknownActiveRuns].sort(), ['w', 'whole-night']);
+    assert.equal(t3.runs.find(r => r.runId === 'whole-night').activeMinutesInWindow, null);
+    assert.ok(t3.hourly.every(h => h.activeMinutes === null && h.activeTimeKnown === false));
+    const summary = renderSummary({
+      date: '2026-12-02',
+      window: { from: formatBeijingIso(fromMs), to: formatBeijingIso(toMs) },
+      github: { status: 'ok', repos: [], totals: { commits: 0, openedPrs: 0, mergedPrs: 0 }, hourly: [], errors: [], warnings: [] },
+      t3,
+      mainChecks: { status: 'ok', byRepo: [], summary: { before: {}, during: {}, after: {}, pairedRepos: [], reposWithActions: 0, reposWithoutActions: 0, reposErrored: 0 } },
+      reverts: { status: 'ok', count: 0, prs: [], warnings: [], errors: [], windowFrom: '', windowTo: '', observedUntil: '', observationComplete: true },
+      buttonClicks: { status: 'ok', days: [] },
+      reportComparison: { exists: false, reportPath: '/none', status: '无报告', checks: [] },
+    });
+    assert.match(summary, /累计实际执行 未知/);
+    assert.match(summary, /执行时长未知/);
+    assert.doesNotMatch(summary, /480/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -574,67 +760,98 @@ test('生产格式夜班报告对照（workflows/paios.ts）：支持顶层 runI
   try {
     const fromMs = Date.parse('2026-12-02T23:00:00+08:00');
     const toMs = Date.parse('2026-12-03T07:00:00+08:00');
+    const plan = ['trainee-hub-17', 'trainee-hub-18', 'q-3', 'trainee-hub-19'].map(id => ({ id, project: '/p', task: 't', source: 'issue', issue: '', implementer: 'antigravity' }));
+    const gate = (id, go, why = '') => ({
+      run_id: 'night-run-1', name: `gate-${id}`, kind: 'step', status: 'completed',
+      started_at: '2026-12-02T15:01:00.000Z', ended_at: '2026-12-02T15:01:00.000Z',
+      result_json: JSON.stringify({ go, why, at: '2026-12-02T15:01:00.000Z' }),
+    });
 
-    const dbPath = createTempT3Db(tmp, [
-      // 夜班父运行
-      {
-        run_id: 'night-run-1',
-        workflow: 'paios-night',
-        idempotency_key: 'night/2026-12-02/',
-        status: 'completed',
-        started_at: '2026-12-02T15:00:00.000Z',
-        ended_at: '2026-12-02T20:00:00.000Z',
-      },
-      // 子运行 1：合并成功（result_json 带 prUrl）
-      {
-        run_id: 'child-1',
-        workflow: 'paios-dev',
-        idempotency_key: 'dev/night-2026-12-02-trainee-hub-17/',
-        parent_run_id: 'night-run-1',
-        parent_wait: 'item-trainee-hub-17',
-        status: 'completed',
-        result_json: JSON.stringify({ prUrl: 'https://github.com/org/trainee-hub/pull/51', merged: '已合并', implementer: 'antigravity', reviewer: 'codex' }),
-        started_at: '2026-12-02T15:05:00.000Z',
-        ended_at: '2026-12-02T16:00:00.000Z',
-      },
-      // 子运行 2：放一边
-      {
-        run_id: 'child-2',
-        workflow: 'paios-dev',
-        idempotency_key: 'dev/night-2026-12-02-trainee-hub-18/',
-        parent_run_id: 'night-run-1',
-        parent_wait: 'item-trainee-hub-18',
-        status: 'stopped',
-        detail: '放一边：返修 2 次仍未通过审查',
-        started_at: '2026-12-02T16:05:00.000Z',
-        ended_at: '2026-12-02T17:00:00.000Z',
-      },
-      // 子运行 3：等常浩（必须 stopped + 等常浩开头）
-      {
-        run_id: 'child-3',
-        workflow: 'paios-dev',
-        idempotency_key: 'dev/night-2026-12-02-q-3/',
-        parent_run_id: 'night-run-1',
-        parent_wait: 'item-q-3',
-        status: 'stopped',
-        detail: '等常浩：需要删除旧表数据',
-        started_at: '2026-12-02T17:05:00.000Z',
-        ended_at: '2026-12-02T17:20:00.000Z',
-      },
-      // 另一场夜班的子运行（用于测试跨班归属校验）
-      {
-        run_id: 'other-night-child',
-        workflow: 'paios-dev',
-        idempotency_key: 'dev/night-2026-12-01-x/',
-        parent_run_id: 'night-run-prev',
-        parent_wait: 'item-x',
-        status: 'completed',
-        started_at: '2026-12-01T16:00:00.000Z',
-        ended_at: '2026-12-01T16:30:00.000Z',
-      },
-    ]);
+    const dbPath = createTempT3Db(
+      tmp,
+      [
+        // 本晚夜班父运行
+        {
+          run_id: 'night-run-1',
+          workflow: 'paios-night',
+          idempotency_key: 'night/2026-12-02/',
+          input_json: JSON.stringify({ date: '2026-12-02' }),
+          status: 'completed',
+          started_at: '2026-12-02T15:00:00.000Z',
+          ended_at: '2026-12-02T20:00:00.000Z',
+        },
+        // 前一晚的夜班父运行（用于错班报告）
+        {
+          run_id: 'night-run-prev',
+          workflow: 'paios-night',
+          idempotency_key: 'night/2026-12-01/',
+          input_json: JSON.stringify({ date: '2026-12-01' }),
+          status: 'completed',
+          started_at: '2026-12-01T15:00:00.000Z',
+          ended_at: '2026-12-01T20:00:00.000Z',
+        },
+        // 子运行 1：合并成功（result_json 带 prUrl）
+        {
+          run_id: 'child-1',
+          workflow: 'paios-dev',
+          idempotency_key: 'dev/night-2026-12-02-trainee-hub-17/',
+          parent_run_id: 'night-run-1',
+          parent_wait: 'item-trainee-hub-17',
+          input_json: JSON.stringify({ id: 'night-2026-12-02-trainee-hub-17' }),
+          status: 'completed',
+          result_json: JSON.stringify({ prUrl: 'https://github.com/org/trainee-hub/pull/51', merged: '已合并', implementer: 'antigravity', reviewer: 'codex' }),
+          started_at: '2026-12-02T15:05:00.000Z',
+          ended_at: '2026-12-02T16:00:00.000Z',
+        },
+        // 子运行 2：放一边
+        {
+          run_id: 'child-2',
+          workflow: 'paios-dev',
+          idempotency_key: 'dev/night-2026-12-02-trainee-hub-18/',
+          parent_run_id: 'night-run-1',
+          parent_wait: 'item-trainee-hub-18',
+          status: 'stopped',
+          detail: '放一边：返修 2 次仍未通过审查',
+          started_at: '2026-12-02T16:05:00.000Z',
+          ended_at: '2026-12-02T17:00:00.000Z',
+        },
+        // 子运行 3：等常浩（必须 stopped + 等常浩开头）
+        {
+          run_id: 'child-3',
+          workflow: 'paios-dev',
+          idempotency_key: 'dev/night-2026-12-02-q-3/',
+          parent_run_id: 'night-run-1',
+          parent_wait: 'item-q-3',
+          status: 'stopped',
+          detail: '等常浩：需要删除旧表数据',
+          started_at: '2026-12-02T17:05:00.000Z',
+          ended_at: '2026-12-02T17:20:00.000Z',
+        },
+        // 另一场夜班的子运行（用于测试跨班归属校验）
+        {
+          run_id: 'other-night-child',
+          workflow: 'paios-dev',
+          idempotency_key: 'dev/night-2026-12-01-x/',
+          parent_run_id: 'night-run-prev',
+          parent_wait: 'item-x',
+          status: 'completed',
+          result_json: JSON.stringify({ prUrl: 'https://github.com/org/trainee-hub/pull/40', merged: '已合并' }),
+          started_at: '2026-12-01T16:00:00.000Z',
+          ended_at: '2026-12-01T16:30:00.000Z',
+        },
+      ],
+      [
+        { run_id: 'night-run-1', name: 'plan', kind: 'step', status: 'completed', started_at: '2026-12-02T15:00:30.000Z', ended_at: '2026-12-02T15:00:40.000Z', result_json: JSON.stringify(plan) },
+        gate('trainee-hub-17', true),
+        gate('trainee-hub-18', true),
+        gate('q-3', true),
+        gate('trainee-hub-19', false, '到点了'),
+        { run_id: 'night-run-prev', name: 'plan', kind: 'step', status: 'completed', started_at: '2026-12-01T15:00:30.000Z', ended_at: '2026-12-01T15:00:40.000Z', result_json: JSON.stringify([{ id: 'x' }]) },
+        { run_id: 'night-run-prev', name: 'gate-x', kind: 'step', status: 'completed', started_at: '2026-12-01T15:01:00.000Z', ended_at: '2026-12-01T15:01:00.000Z', result_json: JSON.stringify({ go: true, why: '', at: '' }) },
+      ],
+    );
 
-    const { t3, runsById, allRuns } = readT3WorkflowRuns({ dbPath, fromMs, toMs });
+    const { t3, runsById, allRuns, stepsByRun, refsByRun } = readT3WorkflowRuns({ dbPath, fromMs, toMs });
     const mergedPrList = [
       {
         url: 'https://github.com/org/trainee-hub/pull/51',
@@ -642,147 +859,164 @@ test('生产格式夜班报告对照（workflows/paios.ts）：支持顶层 runI
         mergedAtBeijing: '2026-12-02 23:55:00',
       },
     ];
-
-    // 1) 生产格式正常报告（无 item.runId，含合法 skipped）-> 全一致
-    const prodReportPath = path.join(tmp, 'prod-ok.json');
-    fs.writeFileSync(
-      prodReportPath,
-      JSON.stringify({
-        date: '2026-12-02',
-        runId: 'night-run-1',
-        startedAt: '2026-12-02T15:00:00Z',
-        endedAt: '2026-12-02T20:00:00Z',
-        items: [
-          { id: 'trainee-hub-17', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/51', reason: '' },
-          { id: 'trainee-hub-18', status: 'parked', prUrl: '', reason: '放一边：返修 2 次仍未通过审查' },
-          { id: 'q-3', status: 'waiting-owner', prUrl: '', reason: '等常浩：需要删除旧表数据' },
-          { id: 'trainee-hub-19', status: 'skipped', prUrl: '', reason: '到点了' },
-        ],
-        decisions: [],
-        counts: { merged: 1, parked: 1, waitingOwner: 1, skipped: 1 },
-      }),
-    );
-    const prodOk = await compareWithReport({
-      reportPath: prodReportPath,
+    const compare = (reportPath, extra = {}) => compareWithReport({
+      reportPath,
       dateKey: '2026-12-02',
       fromMs,
       toMs,
       mergedPrList,
       runsById,
       allRuns,
+      stepsByRun,
+      refsByRun,
       t3Status: t3.status,
+      ...extra,
     });
+    const writeReport = (name, obj) => {
+      const p = path.join(tmp, name);
+      fs.writeFileSync(p, JSON.stringify(obj));
+      return p;
+    };
+    const okItems = [
+      { id: 'trainee-hub-17', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/51', reason: '' },
+      { id: 'trainee-hub-18', status: 'parked', prUrl: '', reason: '放一边：返修 2 次仍未通过审查' },
+      { id: 'q-3', status: 'waiting-owner', prUrl: '', reason: '等常浩：需要删除旧表数据' },
+      { id: 'trainee-hub-19', status: 'skipped', prUrl: '', reason: '到点了' },
+    ];
+    const okCounts = { merged: 1, parked: 1, waitingOwner: 1, skipped: 1 };
+
+    // 1) 生产格式正常报告（无 item.runId，含经 plan+gate 核实的 skipped）-> 全一致
+    const prodOk = await compare(writeReport('prod-ok.json', {
+      date: '2026-12-02', runId: 'night-run-1', startedAt: '2026-12-02T15:00:00Z', endedAt: '2026-12-02T20:00:00Z',
+      items: okItems, decisions: [], counts: okCounts,
+    }));
     assert.equal(prodOk.status, '一致', JSON.stringify(prodOk.checks, null, 2));
     assert.equal(prodOk.mismatchCount, 0);
 
-    // 2) 漏报全部子运行（items=[]，counts 全 0）-> 必须检出漏报 3 个子运行与计数不一致！
-    const omitReportPath = path.join(tmp, 'omit-all.json');
-    fs.writeFileSync(
-      omitReportPath,
-      JSON.stringify({
-        date: '2026-12-02',
-        runId: 'night-run-1',
-        items: [],
-        counts: { merged: 0, parked: 0, waitingOwner: 0, skipped: 0 },
-      }),
-    );
-    const omitRes = await compareWithReport({
-      reportPath: omitReportPath,
-      dateKey: '2026-12-02',
-      fromMs,
-      toMs,
-      mergedPrList,
-      runsById,
-      allRuns,
-      t3Status: t3.status,
-    });
+    // 2) 漏报全部子运行（items=[]，counts 全 0）-> 必须检出漏报 3 个子运行、漏报 skipped 与计数不一致！
+    const omitRes = await compare(writeReport('omit-all.json', {
+      date: '2026-12-02', runId: 'night-run-1', items: [], counts: { merged: 0, parked: 0, waitingOwner: 0, skipped: 0 },
+    }));
     assert.equal(omitRes.status, '不一致');
     assert.equal(omitRes.checks.filter(c => c.target.startsWith('漏报子运行')).length, 3);
-    assert.ok(omitRes.checks.some(c => c.target === 'counts.merged' && c.status === '不一致'));
-    assert.ok(omitRes.checks.some(c => c.target === 'counts.parked' && c.status === '不一致'));
-    assert.ok(omitRes.checks.some(c => c.target === 'counts.waitingOwner' && c.status === '不一致'));
+    assert.ok(omitRes.checks.some(c => c.target === '漏报 skipped (trainee-hub-19)'));
+    for (const t of ['counts.merged', 'counts.parked', 'counts.waitingOwner', 'counts.skipped']) {
+      assert.ok(omitRes.checks.some(c => c.target === t && c.status === '不一致'), t);
+    }
 
-    // 3) 重复列出同一 PR / 同一子运行、把已开跑标成 skipped、引用别的夜班子运行、PR 与 T3 result_json 不对应 -> 全部检出
-    const fraudReportPath = path.join(tmp, 'fraud.json');
-    fs.writeFileSync(
-      fraudReportPath,
-      JSON.stringify({
+    // 3) 重复列出同一 PR / 同一子运行、把已开跑标成 skipped、引用别的夜班子运行 -> 全部检出
+    const fraudRes = await compare(
+      writeReport('fraud.json', {
         date: '2026-12-02',
         runId: 'night-run-1',
         items: [
           { id: 'trainee-hub-17', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/51' },
-          // 重复引用同一 PR 与同一条目
           { id: 'trainee-hub-17', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/51' },
-          // 把实际已跑的 child-2 谎报为 skipped
           { id: 'trainee-hub-18', status: 'skipped', prUrl: '', reason: '到点了' },
-          // 引用跨班子运行
-          { id: 'stolen', runId: 'other-night-child', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/999' },
+          { id: 'stolen', runId: 'other-night-child', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/40' },
         ],
         counts: { merged: 3, parked: 0, waitingOwner: 0, skipped: 1 },
       }),
+      { runGh: async () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-02T16:00:00Z', url: 'https://github.com/org/trainee-hub/pull/40' }) },
     );
-    const fraudRes = await compareWithReport({
-      reportPath: fraudReportPath,
-      dateKey: '2026-12-02',
-      fromMs,
-      toMs,
-      mergedPrList,
-      runsById,
-      allRuns,
-      t3Status: t3.status,
-      runGh: async () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-02T16:00:00Z', url: 'https://github.com/org/trainee-hub/pull/999' }),
-    });
     assert.equal(fraudRes.status, '不一致');
     assert.ok(fraudRes.checks.some(c => /重复引用同一个 T3 子运行/.test(c.detail)));
     assert.ok(fraudRes.checks.some(c => /重复列出同一个已合并 PR/.test(c.detail)));
     assert.ok(fraudRes.checks.some(c => /报告标为 skipped 未开跑，但 T3 存在对应子运行/.test(c.detail)));
-    assert.ok(fraudRes.checks.some(c => /不属于本次夜班/.test(c.detail)));
+    assert.ok(fraudRes.checks.some(c => /不属于 2026-12-02 夜班/.test(c.detail)));
     assert.ok(fraudRes.checks.some(c => c.target === 'counts.merged' && c.status === '不一致'));
 
-    // 4) T3 状态为 waiting 不能算作 waiting-owner，且 PR 地址须与 T3 result_json.prUrl 一致
+    // 4) 审查意见 1：错班报告——报告把另一晚的父运行当成本晚 -> 不一致，且不认其子运行
+    const wrongNight = await compare(writeReport('wrong-night.json', {
+      date: '2026-12-02', runId: 'night-run-prev',
+      items: [{ id: 'x', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/40' }],
+      counts: { merged: 1, parked: 0, waitingOwner: 0 },
+    }), { runGh: async () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-02T16:00:00Z', url: 'https://github.com/org/trainee-hub/pull/40' }) });
+    assert.equal(wrongNight.status, '不一致');
+    assert.ok(wrongNight.checks.some(c => /疑似错班报告/.test(c.detail)));
+    assert.ok(!wrongNight.checks.some(c => c.category === 'count' && c.status === '一致'));
+
+    // 4b) 请求日期在 T3 根本没有夜班父运行：即使报告内部自洽、引用的子运行真实存在，也停止给出一致结论
+    const noParent = await compare(writeReport('no-parent.json', {
+      date: '2026-12-01', runId: 'night-run-prev',
+      items: [{ id: 'x', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/40' }],
+      counts: { merged: 1, parked: 0, waitingOwner: 0 },
+    }), { dateKey: '2026-12-05' });
+    assert.equal(noParent.status, '不一致');
+    assert.ok(noParent.checks.some(c => /找不到 2026-12-05 对应的 paios-night 父运行，停止给出一致结论/.test(c.detail)));
+    assert.ok(noParent.checks.some(c => /报告声明日期为 2026-12-01/.test(c.detail)));
+    assert.equal(noParent.checks.filter(c => c.status === '一致').length, 0);
+
+    // 5) 审查意见 2：显式 runId 与条目编号不符 -> 不一致
+    const idMismatch = await compare(writeReport('id-mismatch.json', {
+      date: '2026-12-02', runId: 'night-run-1',
+      items: [
+        { id: 'trainee-hub-18', runId: 'child-1', status: 'merged', prUrl: 'https://github.com/org/trainee-hub/pull/51' },
+        { id: 'q-3', status: 'waiting-owner', prUrl: '' },
+        { id: 'trainee-hub-19', status: 'skipped', prUrl: '' },
+      ],
+      counts: { merged: 1, parked: 0, waitingOwner: 1, skipped: 1 },
+    }));
+    assert.equal(idMismatch.status, '不一致');
+    assert.ok(idMismatch.checks.some(c => /条目 id="trainee-hub-18" 与 T3 子运行 child-1 的 parent_wait="item-trainee-hub-17" 不符/.test(c.detail)));
+    assert.ok(idMismatch.checks.some(c => c.category === 'pr' && c.status === '不一致' && /未通过身份/.test(c.detail)));
+
+    // 6) 审查意见 3：未进入 plan 的条目标 skipped、gate 放行却标 skipped -> 不一致
+    const badSkip = await compare(writeReport('bad-skip.json', {
+      date: '2026-12-02', runId: 'night-run-1',
+      items: [...okItems, { id: 'never-planned', status: 'skipped', prUrl: '' }],
+      counts: { ...okCounts, skipped: 2 },
+    }));
+    assert.equal(badSkip.status, '不一致');
+    assert.ok(badSkip.checks.some(c => /never-planned.*未进入 T3 夜班 plan 计划清单/.test(c.detail)));
+    assert.ok(badSkip.checks.some(c => c.target === 'counts.skipped' && c.status === '不一致'));
+
+    // 7) waiting 不能算 waiting-owner；PR 须与 T3 记录一致；T3 缺 PR 证据时即使 GitHub 已合并也不放行
     const wDir = path.join(tmp, 'waiting-case');
     fs.mkdirSync(wDir, { recursive: true });
     const waitingDbPath = createTempT3Db(wDir, [
       { run_id: 'n2', workflow: 'paios-night', idempotency_key: 'night/2026-12-03/', status: 'waiting', started_at: '2026-12-02T15:00:00Z' },
       { run_id: 'c-wait', workflow: 'paios-dev', parent_run_id: 'n2', parent_wait: 'item-w1', status: 'waiting', detail: 'agent impl', started_at: '2026-12-02T15:10:00Z' },
       {
-        run_id: 'c-pr-mismatch',
-        workflow: 'paios-dev',
-        parent_run_id: 'n2',
-        parent_wait: 'item-m1',
-        status: 'completed',
+        run_id: 'c-pr-mismatch', workflow: 'paios-dev', parent_run_id: 'n2', parent_wait: 'item-m1', status: 'completed',
         result_json: JSON.stringify({ prUrl: 'https://github.com/org/app/pull/100', merged: '已合并' }),
-        started_at: '2026-12-02T15:10:00Z',
-        ended_at: '2026-12-02T15:30:00Z',
+        started_at: '2026-12-02T15:10:00Z', ended_at: '2026-12-02T15:30:00Z',
+      },
+      {
+        run_id: 'c-no-pr', workflow: 'paios-dev', parent_run_id: 'n2', parent_wait: 'item-m2', status: 'completed',
+        result_json: JSON.stringify({ merged: '已合并' }),
+        started_at: '2026-12-02T15:10:00Z', ended_at: '2026-12-02T15:30:00Z',
       },
     ]);
     const wT3 = readT3WorkflowRuns({ dbPath: waitingDbPath, fromMs, toMs });
-    const wReport = path.join(tmp, 'waiting-not-owner.json');
-    fs.writeFileSync(
-      wReport,
-      JSON.stringify({
+    const wRes = await compareWithReport({
+      reportPath: writeReport('waiting-not-owner.json', {
         date: '2026-12-03',
         runId: 'n2',
         items: [
           { id: 'w1', status: 'waiting-owner', prUrl: '' },
           { id: 'm1', status: 'merged', prUrl: 'https://github.com/org/app/pull/200' },
+          { id: 'm2', status: 'merged', prUrl: 'https://github.com/org/app/pull/300' },
         ],
-        counts: { merged: 1, parked: 0, waitingOwner: 1 },
+        counts: { merged: 2, parked: 0, waitingOwner: 1 },
       }),
-    );
-    const wRes = await compareWithReport({
-      reportPath: wReport,
       dateKey: '2026-12-03',
       fromMs,
       toMs,
-      mergedPrList: [{ url: 'https://github.com/org/app/pull/200', mergedAt: '2026-12-02T15:25:00Z', mergedAtBeijing: '2026-12-02 23:25:00' }],
+      mergedPrList: [
+        { url: 'https://github.com/org/app/pull/200', mergedAt: '2026-12-02T15:25:00Z', mergedAtBeijing: '2026-12-02 23:25:00' },
+        { url: 'https://github.com/org/app/pull/300', mergedAt: '2026-12-02T15:26:00Z', mergedAtBeijing: '2026-12-02 23:26:00' },
+      ],
       runsById: wT3.runsById,
       allRuns: wT3.allRuns,
+      stepsByRun: wT3.stepsByRun,
+      refsByRun: wT3.refsByRun,
       t3Status: wT3.t3.status,
     });
     assert.equal(wRes.status, '不一致');
     assert.ok(wRes.checks.some(c => c.target.includes('c-wait') && c.status === '不一致'));
     assert.ok(wRes.checks.some(c => /记录的 PR 为 https:\/\/github\.com\/org\/app\/pull\/100/.test(c.detail)));
+    assert.ok(wRes.checks.some(c => c.target.includes('pull/300') && c.status === '不一致' && /缺少 PR 地址证据/.test(c.detail)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -843,7 +1077,7 @@ test('失败路径（G-39）与端到端 runVerify：缺库、缺项目清单、
       }),
     });
 
-    assert.equal(outputPath, path.join(outDir, '2026-12-01.json'));
+    assert.equal(outputPath, path.join(fs.realpathSync(tmp), 'verify', '2026-12-01.json'));
     assert.ok(fs.existsSync(outputPath));
     const disk = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
     assert.equal(disk.t3.totalRuns, 1);
@@ -869,6 +1103,30 @@ test('失败路径（G-39）与端到端 runVerify：缺库、缺项目清单、
       t3: missingDbRes.t3,
     });
     assert.match(summaryText, /未读到/);
+
+    // 4. 项目清单读不到：仓库范围缺失要同时降级 GitHub 产出、主干检查与退回统计，并写进终端摘要
+    const noProj = await runVerify({
+      mode: 'range',
+      date: '2026-12-01',
+      fromMs: Date.parse('2026-12-01T00:00:00+08:00'),
+      toMs: Date.parse('2026-12-02T00:00:00+08:00'),
+      nowMs: Date.parse('2026-12-03T12:00:00+08:00'),
+      projectsFile: path.join(tmp, 'missing-projects.json'),
+      t3Db: dbPath,
+      reportsDir,
+      outDir,
+      write: false,
+      runGh: async () => '[]',
+      runRetroDay: async () => ({ ok: false, reason: 'skip' }),
+    });
+    assert.equal(noProj.outputPath, null);
+    assert.equal(noProj.result.github.status, 'partial');
+    assert.equal(noProj.result.mainChecks.status, 'partial');
+    assert.equal(noProj.result.reverts.status, 'partial');
+    assert.ok(noProj.result.mainChecks.projectsLoadError);
+    assert.ok(noProj.result.reverts.projectsLoadError);
+    assert.match(noProj.summary, /主干检查仓库范围不完整/);
+    assert.match(noProj.summary, /退回统计仓库范围不完整/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
