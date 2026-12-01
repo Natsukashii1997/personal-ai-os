@@ -13,8 +13,14 @@ const BEIJING_TZ = 'Asia/Shanghai';
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 const EXTRA_REPOS = ['Natsukashii1997/personal-ai-os'];
 const PR_QUERY_LIMIT = 1000;
+const PR_SPLIT_MIN_WINDOW_MS = 60_000;
+const PR_SPLIT_MAX_DEPTH = 12;
 const ACTIONS_SAMPLE_LIMIT = 40;
-const DEFAULT_GH_CONCURRENCY = 4;
+const DEFAULT_GH_CONCURRENCY = 2;
+const INNER_GH_CONCURRENCY = 2;
+
+// workflow_steps 里不属于实际执行的等待/排队类型
+const NON_ACTIVE_STEP_KINDS = new Set(['queue', 'wait', 'ask', 'sleep', 'timer', 'signal']);
 
 const DEFAULT_PROJECTS_FILE = path.join(os.homedir(), 'Documents/ChatGPT/个人/work/digital-twin/projects.json');
 const DEFAULT_T3_DB = path.join(os.homedir(), '.t3/userdata/statev2.sqlite');
@@ -126,6 +132,68 @@ function round4(n) {
   return Math.round(n * 10000) / 10000;
 }
 
+// ------------------------------------------------------------------ 路径安全解析（防止覆盖报告或输入文件）
+
+function resolveRealPath(targetPath) {
+  const abs = path.resolve(targetPath);
+  const tail = [];
+  let cur = abs;
+  while (true) {
+    try {
+      const real = fs.realpathSync(cur);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+function isSameOrInside(childPath, dirPath) {
+  const c = resolveRealPath(childPath);
+  const d = resolveRealPath(dirPath);
+  return c === d || c.startsWith(`${d}${path.sep}`);
+}
+
+export function validateOutputPath({ outDir, dateKey, reportsDir, protectedPaths = [], allowedRoot = null }) {
+  if (!isValidDateKey(dateKey)) throw new Error(`拒绝写入非法日期文件名：${dateKey}`);
+  const resolvedDir = resolveRealPath(outDir);
+  if (allowedRoot) {
+    const resolvedAllowed = resolveRealPath(allowedRoot);
+    if (!isSameOrInside(resolvedDir, resolvedAllowed)) {
+      throw new Error(`拒绝写入：--out-dir 必须位于允许的核对目录 ${resolvedAllowed} 内（收到 ${resolvedDir}）`);
+    }
+  }
+  const rawTarget = path.resolve(resolvedDir, `${dateKey}.json`);
+  if (!rawTarget.startsWith(`${resolvedDir}${path.sep}`)) {
+    throw new Error(`输出路径越界：${rawTarget}`);
+  }
+  // 禁止通过已有符号链接写出到目标目录外或输入文件
+  if (fs.existsSync(rawTarget) && fs.lstatSync(rawTarget).isSymbolicLink()) {
+    throw new Error(`拒绝覆盖符号链接目标：${rawTarget}`);
+  }
+  const resolvedTarget = resolveRealPath(rawTarget);
+  if (!resolvedTarget.startsWith(`${resolvedDir}${path.sep}`)) {
+    throw new Error(`解析后的输出路径越界：${resolvedTarget}`);
+  }
+  if (reportsDir) {
+    const resolvedReports = resolveRealPath(reportsDir);
+    if (isSameOrInside(resolvedDir, resolvedReports) || isSameOrInside(resolvedTarget, resolvedReports)) {
+      throw new Error(`拒绝写入：输出目录/目标文件与夜班报告目录重合（${resolvedTarget} vs ${resolvedReports}）`);
+    }
+  }
+  for (const inputPath of protectedPaths) {
+    if (!inputPath) continue;
+    const resolvedInput = resolveRealPath(inputPath);
+    if (resolvedTarget === resolvedInput) {
+      throw new Error(`拒绝写入：输出目标与输入文件重合（${resolvedTarget}）`);
+    }
+  }
+  return { resolvedDir, target: resolvedTarget };
+}
+
 // ------------------------------------------------------------------ 参数解析
 
 export function parseArgs(argv) {
@@ -171,13 +239,26 @@ export function parseArgs(argv) {
     const nextDay = addBeijingDays(opts.night, 1);
     const fromIso = `${opts.night}T23:00:00+08:00`;
     const toIso = `${nextDay}T07:00:00+08:00`;
-    return {
+    const dateKey = opts.date ?? opts.night;
+    if (!isValidDateKey(dateKey)) throw new Error(`--date 须为有效日期 YYYY-MM-DD：${dateKey}`);
+    const parsed = {
       ...opts,
       mode: 'night',
-      date: opts.date ?? opts.night,
+      date: dateKey,
       fromMs: Date.parse(fromIso),
       toMs: Date.parse(toIso),
+      allowedOutRoot: DEFAULT_OUT_DIR,
     };
+    if (parsed.write) {
+      validateOutputPath({
+        outDir: parsed.outDir,
+        dateKey: parsed.date,
+        reportsDir: parsed.reportsDir,
+        protectedPaths: [path.join(parsed.reportsDir, `${parsed.date}.json`), parsed.projectsFile, parsed.t3Db, parsed.retroScript],
+        allowedRoot: parsed.allowedOutRoot,
+      });
+    }
+    return parsed;
   }
   if (!opts.from || !opts.to) {
     throw new Error('请指定 --night <YYYY-MM-DD> 或同时指定 --from <ISO> --to <ISO>');
@@ -189,13 +270,24 @@ export function parseArgs(argv) {
   if (fromMs >= toMs) throw new Error(`--from 必须早于 --to：${opts.from} >= ${opts.to}`);
   const dateKey = opts.date ?? formatBeijingDate(fromMs);
   if (!isValidDateKey(dateKey)) throw new Error(`--date 须为有效日期 YYYY-MM-DD：${dateKey}`);
-  return {
+  const parsed = {
     ...opts,
     mode: 'range',
     date: dateKey,
     fromMs,
     toMs,
+    allowedOutRoot: DEFAULT_OUT_DIR,
   };
+  if (parsed.write) {
+    validateOutputPath({
+      outDir: parsed.outDir,
+      dateKey: parsed.date,
+      reportsDir: parsed.reportsDir,
+      protectedPaths: [path.join(parsed.reportsDir, `${parsed.date}.json`), parsed.projectsFile, parsed.t3Db, parsed.retroScript],
+      allowedRoot: parsed.allowedOutRoot,
+    });
+  }
+  return parsed;
 }
 
 function expandHome(p) {
@@ -220,9 +312,25 @@ function execFileAsync(cmd, args, { timeoutMs = 45_000, maxBuffer = 16 * 1024 * 
   });
 }
 
+const TRANSIENT_GH_ERR = /EOF|ECONNRESET|ETIMEDOUT|EAI_AGAIN|TLS|socket hang up|HTTP 5\d\d|secondary rate limit/i;
+
 export async function defaultRunGh(args) {
-  const { stdout } = await execFileAsync('gh', args, { timeoutMs: 45_000 });
-  return stdout;
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { stdout } = await execFileAsync('gh', args, { timeoutMs: 45_000 });
+      return stdout;
+    } catch (err) {
+      lastErr = err;
+      const msg = `${err?.message || ''} ${err?.stderr || ''}`;
+      if (attempt < 2 && TRANSIENT_GH_ERR.test(msg)) {
+        await new Promise(r => setTimeout(r, (attempt + 1) * 800));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export async function defaultRunRetroDay({ scriptPath, date, nextDate }) {
@@ -323,7 +431,8 @@ export function loadRepoList(projectsFile, extraRepos = EXTRA_REPOS) {
 export function isRevertPr(pr) {
   const body = typeof pr?.body === 'string' ? pr.body : '';
   const title = typeof pr?.title === 'string' ? pr.title.trim() : '';
-  if (body.includes('This reverts commit')) return { isRevert: true, matchedBy: 'body' };
+  // Git / GitHub 自动生成的退回正文格式为「This reverts commit <7-40位十六进制SHA>」，避免文档/说明中提及字面短语误报
+  if (/\bThis reverts commit [0-9a-f]{7,40}\b/i.test(body)) return { isRevert: true, matchedBy: 'body' };
   // 仅认标题以 Revert 开头（含 Revert "..." / Revert: ... / revert ...），标题里碰巧出现「撤回」的不算
   if (/^Revert(?:\b|[\s:："'“（(]|$)/i.test(title)) return { isRevert: true, matchedBy: 'title' };
   return { isRevert: false, matchedBy: null };
@@ -346,9 +455,71 @@ function parseGhJson(stdout, label) {
   }
 }
 
+function flattenSlurpedArray(raw) {
+  if (!Array.isArray(raw)) return [];
+  if (raw.length > 0 && Array.isArray(raw[0])) return raw.flat();
+  return raw;
+}
+
 function isEmptyRepoError(err) {
   const msg = `${err?.message || ''} ${err?.stderr || ''}`;
   return /Git Repository is empty|409/i.test(msg);
+}
+
+// 触及 PR 查询上限时自动二分时间窗口补齐；若拆分到最小粒度仍触顶则显式标记 truncated
+async function fetchPrListWithSplit({
+  runGh,
+  repo,
+  state,
+  qualifier,
+  fromMs,
+  toMs,
+  fields,
+  limit = PR_QUERY_LIMIT,
+  label,
+  depth = 0,
+}) {
+  const search = `${qualifier}:${formatBeijingIso(fromMs)}..${formatBeijingIso(toMs)}`;
+  const out = await runGh([
+    'pr', 'list', '--repo', repo, '--state', state,
+    '--search', search,
+    '--limit', String(limit),
+    '--json', fields,
+  ]);
+  const prs = parseGhJson(out, `${repo} ${label}`);
+  if (!Array.isArray(prs)) {
+    throw new Error(`${repo} ${label} 返回非数组`);
+  }
+  if (prs.length < limit) {
+    return { prs, truncated: false, warnings: [] };
+  }
+  const span = toMs - fromMs;
+  if (span <= PR_SPLIT_MIN_WINDOW_MS || depth >= PR_SPLIT_MAX_DEPTH) {
+    return {
+      prs,
+      truncated: true,
+      warnings: [
+        `${repo} ${label} 在 ${formatBeijingIso(fromMs)}..${formatBeijingIso(toMs)} 触及上限 ${limit} 条且无法继续拆分，结果部分覆盖`,
+      ],
+    };
+  }
+  const midMs = Math.floor((fromMs + toMs) / 2);
+  const left = await fetchPrListWithSplit({
+    runGh, repo, state, qualifier, fromMs, toMs: midMs, fields, limit, label, depth: depth + 1,
+  });
+  const right = await fetchPrListWithSplit({
+    runGh, repo, state, qualifier, fromMs: midMs, toMs, fields, limit, label, depth: depth + 1,
+  });
+  const merged = new Map();
+  for (const pr of [...left.prs, ...right.prs]) {
+    const key = normalizePrUrl(pr?.url) || `${repo}#${pr?.number}`;
+    if (!merged.has(key)) merged.set(key, pr);
+  }
+  return {
+    prs: Array.from(merged.values()),
+    truncated: left.truncated || right.truncated,
+    warnings: [...left.warnings, ...right.warnings],
+  };
 }
 
 export function summarizeActionsRuns(runs) {
@@ -379,13 +550,23 @@ export function summarizeActionsRuns(runs) {
   };
 }
 
-export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRunGh, concurrency = DEFAULT_GH_CONCURRENCY }) {
+export async function collectGithubData({
+  repos,
+  fromMs,
+  toMs,
+  nowMs = Date.now(),
+  runGh = defaultRunGh,
+  concurrency = DEFAULT_GH_CONCURRENCY,
+  prQueryLimit = PR_QUERY_LIMIT,
+}) {
   const fromUtc = new Date(fromMs).toISOString();
   const toUtc = new Date(toMs).toISOString();
   const fromBjIso = formatBeijingIso(fromMs);
-  const toBjIso = formatBeijingIso(toMs);
   const revertToMs = toMs + 24 * 60 * 60 * 1000;
   const revertToBjIso = formatBeijingIso(revertToMs);
+  const observedUntilMs = Math.min(nowMs, revertToMs);
+  const observedUntilBjIso = formatBeijingIso(observedUntilMs);
+  const observationComplete = nowMs >= revertToMs;
 
   const hourDefs = listBeijingHours(fromMs, toMs);
   const hourMap = new Map(
@@ -394,107 +575,172 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
 
   const githubErrors = [];
   const githubWarnings = [];
+  let githubTruncated = false;
   const revertErrors = [];
   const revertWarnings = [];
+  let revertTruncated = false;
   const mergedPrList = [];
   const revertPrs = [];
   const byRepo = [];
   const checksByRepo = [];
 
+  if (!observationComplete) {
+    revertWarnings.push(
+      `24 小时退回观察窗尚未走完（计划观察至 ${revertToBjIso}，实际仅统计至 ${observedUntilBjIso}）`,
+    );
+  }
+
   const perRepoResults = await mapWithConcurrency(repos, concurrency, async ({ repo, branch }) => {
     const repoErrors = [];
-    let commitCount = 0;
+    const repoWarnings = [];
+    let repoTruncated = false;
+    const seenSha = new Set();
+    const repoCommitsHours = [];
     let openedCount = 0;
     let mergedCount = 0;
-    const repoCommitsHours = [];
     const repoOpenedHours = [];
     const repoMergedPrs = [];
+    const activePrNumbers = new Set();
 
-    // 1) Commits
-    try {
-      const apiPath = `repos/${repo}/commits?since=${encodeURIComponent(fromUtc)}&until=${encodeURIComponent(toUtc)}&per_page=100`;
-      const out = await runGh(['api', '--paginate', '--slurp', apiPath]);
-      const raw = parseGhJson(out, `${repo} commits`);
-      const items = Array.isArray(raw) ? (Array.isArray(raw[0]) ? raw.flat() : raw) : [];
-      const seenSha = new Set();
-      for (const c of items) {
-        if (!c || (c.sha && seenSha.has(c.sha))) continue;
-        if (c.sha) seenSha.add(c.sha);
+    const recordCommits = (rawItems) => {
+      for (const c of rawItems) {
+        if (!c || !c.sha || seenSha.has(c.sha)) continue;
         const tsMs = parseIsoMs(c.commit?.committer?.date || c.commit?.author?.date);
         if (tsMs !== null && tsMs >= fromMs && tsMs < toMs) {
-          commitCount++;
+          seenSha.add(c.sha);
           repoCommitsHours.push(formatBeijingHourBucket(tsMs));
         }
       }
-    } catch (err) {
-      if (!isEmptyRepoError(err)) {
-        repoErrors.push(`commits: ${err.message}`);
-      }
-    }
+    };
 
-    // 2) Opened PRs in [from, to)
+    // 1) Opened PRs in [from, to)
     try {
-      const out = await runGh([
-        'pr', 'list', '--repo', repo, '--state', 'all',
-        '--search', `created:${fromBjIso}..${toBjIso}`,
-        '--limit', String(PR_QUERY_LIMIT),
-        '--json', 'number,title,url,createdAt,mergedAt,state',
-      ]);
-      const prs = parseGhJson(out, `${repo} opened PRs`);
-      if (Array.isArray(prs)) {
-        if (prs.length >= PR_QUERY_LIMIT) {
-          githubWarnings.push(`${repo} created PR 查询触及上限 ${PR_QUERY_LIMIT}，可能截断`);
-        }
-        for (const pr of prs) {
-          const tsMs = parseIsoMs(pr.createdAt);
-          if (tsMs !== null && tsMs >= fromMs && tsMs < toMs) {
-            openedCount++;
-            repoOpenedHours.push(formatBeijingHourBucket(tsMs));
-          }
+      const res = await fetchPrListWithSplit({
+        runGh, repo, state: 'all', qualifier: 'created',
+        fromMs, toMs, fields: 'number,title,url,createdAt,mergedAt,state',
+        limit: prQueryLimit, label: 'openedPrs',
+      });
+      if (res.truncated) repoTruncated = true;
+      repoWarnings.push(...res.warnings);
+      for (const pr of res.prs) {
+        if (typeof pr?.number === 'number') activePrNumbers.add(pr.number);
+        const tsMs = parseIsoMs(pr.createdAt);
+        if (tsMs !== null && tsMs >= fromMs && tsMs < toMs) {
+          openedCount++;
+          repoOpenedHours.push(formatBeijingHourBucket(tsMs));
         }
       }
     } catch (err) {
       repoErrors.push(`openedPrs: ${err.message}`);
     }
 
-    // 3) Merged PRs in [from, to)
+    // 2) Merged PRs in [from, to)
     try {
-      const out = await runGh([
-        'pr', 'list', '--repo', repo, '--state', 'merged',
-        '--search', `merged:${fromBjIso}..${toBjIso}`,
-        '--limit', String(PR_QUERY_LIMIT),
-        '--json', 'number,title,url,createdAt,mergedAt,state',
-      ]);
-      const prs = parseGhJson(out, `${repo} merged PRs`);
-      if (Array.isArray(prs)) {
-        if (prs.length >= PR_QUERY_LIMIT) {
-          githubWarnings.push(`${repo} merged PR 查询触及上限 ${PR_QUERY_LIMIT}，可能截断`);
-        }
-        for (const pr of prs) {
-          const tsMs = parseIsoMs(pr.mergedAt);
-          if (tsMs !== null && tsMs >= fromMs && tsMs < toMs) {
-            mergedCount++;
-            repoMergedPrs.push({
-              repo,
-              number: pr.number,
-              title: pr.title ?? '',
-              url: normalizePrUrl(pr.url),
-              mergedAt: pr.mergedAt,
-              mergedAtBeijing: formatBeijingDateTime(tsMs),
-              hour: formatBeijingHourBucket(tsMs),
-            });
-          }
+      const res = await fetchPrListWithSplit({
+        runGh, repo, state: 'merged', qualifier: 'merged',
+        fromMs, toMs, fields: 'number,title,url,createdAt,mergedAt,state',
+        limit: prQueryLimit, label: 'mergedPrs',
+      });
+      if (res.truncated) repoTruncated = true;
+      repoWarnings.push(...res.warnings);
+      for (const pr of res.prs) {
+        if (typeof pr?.number === 'number') activePrNumbers.add(pr.number);
+        const tsMs = parseIsoMs(pr.mergedAt);
+        if (tsMs !== null && tsMs >= fromMs && tsMs < toMs) {
+          mergedCount++;
+          repoMergedPrs.push({
+            repo,
+            number: pr.number,
+            title: pr.title ?? '',
+            url: normalizePrUrl(pr.url),
+            mergedAt: pr.mergedAt,
+            mergedAtBeijing: formatBeijingDateTime(tsMs),
+            hour: formatBeijingHourBucket(tsMs),
+          });
         }
       }
     } catch (err) {
       repoErrors.push(`mergedPrs: ${err.message}`);
     }
 
-    // 4) Main branch Actions runs (last 40)
+    // 3) Updated PRs in [from, to)（捕捉跨时段已有 PR 上的新提交，如返修/放一边草稿 PR）
+    try {
+      const res = await fetchPrListWithSplit({
+        runGh, repo, state: 'all', qualifier: 'updated',
+        fromMs, toMs, fields: 'number,updatedAt',
+        limit: prQueryLimit, label: 'updatedPrs',
+      });
+      if (res.truncated) repoTruncated = true;
+      repoWarnings.push(...res.warnings);
+      for (const pr of res.prs) {
+        if (typeof pr?.number === 'number') activePrNumbers.add(pr.number);
+      }
+    } catch (err) {
+      repoErrors.push(`updatedPrs: ${err.message}`);
+    }
+
+    // 4) Commits：默认分支 + 仓库其他分支 + 活跃 PR 提交，按 SHA 去重
+    const defaultBranchName = branch || 'main';
+    const queriedTips = new Set();
+    try {
+      const apiPath = `repos/${repo}/commits?since=${encodeURIComponent(fromUtc)}&until=${encodeURIComponent(toUtc)}&per_page=100`;
+      const out = await runGh(['api', '--paginate', '--slurp', apiPath]);
+      const items = flattenSlurpedArray(parseGhJson(out, `${repo} commits`));
+      recordCommits(items);
+    } catch (err) {
+      if (!isEmptyRepoError(err)) {
+        repoErrors.push(`commits: ${err.message}`);
+      }
+    }
+
+    // 4b) 遍历仓库所有分支，捕捉未合并/已放一边任务分支上的提交
+    try {
+      const out = await runGh(['api', '--paginate', '--slurp', `repos/${repo}/branches?per_page=100`]);
+      const branches = flattenSlurpedArray(parseGhJson(out, `${repo} branches`));
+      const defaultTip = branches.find(b => b?.name === defaultBranchName)?.commit?.sha;
+      if (defaultTip) queriedTips.add(defaultTip);
+      const extraBranches = [];
+      for (const b of branches) {
+        const name = b?.name;
+        const tipSha = b?.commit?.sha;
+        if (!name || name === defaultBranchName) continue;
+        if (tipSha && queriedTips.has(tipSha)) continue;
+        if (tipSha) queriedTips.add(tipSha);
+        extraBranches.push(name);
+      }
+      await mapWithConcurrency(extraBranches, INNER_GH_CONCURRENCY, async (bName) => {
+        try {
+          const apiPath = `repos/${repo}/commits?sha=${encodeURIComponent(bName)}&since=${encodeURIComponent(fromUtc)}&until=${encodeURIComponent(toUtc)}&per_page=100`;
+          const bOut = await runGh(['api', '--paginate', '--slurp', apiPath]);
+          recordCommits(flattenSlurpedArray(parseGhJson(bOut, `${repo} branch ${bName} commits`)));
+        } catch (err) {
+          if (!isEmptyRepoError(err)) {
+            repoErrors.push(`branch-commits(${bName}): ${err.message}`);
+          }
+        }
+      });
+    } catch (err) {
+      if (!isEmptyRepoError(err)) {
+        repoErrors.push(`branches: ${err.message}`);
+      }
+    }
+
+    // 4c) 覆盖活跃 PR 的提交（即使原分支已删或来自 fork）
+    const prNums = Array.from(activePrNumbers);
+    await mapWithConcurrency(prNums, INNER_GH_CONCURRENCY, async (num) => {
+      try {
+        const out = await runGh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${num}/commits?per_page=100`]);
+        recordCommits(flattenSlurpedArray(parseGhJson(out, `${repo} PR#${num} commits`)));
+      } catch (err) {
+        repoErrors.push(`pr-commits(#${num}): ${err.message}`);
+      }
+    });
+
+    // 5) Main branch Actions runs (last 40)，严格按 <fromMs / [fromMs, toMs) / >=toMs 三段切分
     let actionsEntry;
     try {
       const out = await runGh([
-        'run', 'list', '--repo', repo, '--branch', branch || 'main',
+        'run', 'list', '--repo', repo, '--branch', defaultBranchName,
         '--limit', String(ACTIONS_SAMPLE_LIMIT),
         '--json', 'conclusion,createdAt,status',
       ]);
@@ -502,93 +748,86 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
       if (!Array.isArray(runs) || runs.length === 0) {
         actionsEntry = {
           repo,
-          branch: branch || 'main',
+          branch: defaultBranchName,
           status: '无检查',
           hasActions: false,
           sampleCount: 0,
           before: null,
-          after: null,
           during: null,
-          strictlyAfter: null,
+          after: null,
           error: null,
         };
       } else {
         const beforeRuns = [];
-        const afterRuns = [];
         const duringRuns = [];
-        const strictlyAfterRuns = [];
+        const afterRuns = [];
         for (const r of runs) {
           const tsMs = parseIsoMs(r.createdAt);
           if (tsMs === null) continue;
           if (tsMs < fromMs) beforeRuns.push(r);
-          else {
-            afterRuns.push(r);
-            if (tsMs < toMs) duringRuns.push(r);
-            else strictlyAfterRuns.push(r);
-          }
+          else if (tsMs < toMs) duringRuns.push(r);
+          else afterRuns.push(r);
         }
         actionsEntry = {
           repo,
-          branch: branch || 'main',
+          branch: defaultBranchName,
           status: 'ok',
           hasActions: true,
           sampleCount: runs.length,
           before: summarizeActionsRuns(beforeRuns),
-          after: summarizeActionsRuns(afterRuns),
           during: summarizeActionsRuns(duringRuns),
-          strictlyAfter: summarizeActionsRuns(strictlyAfterRuns),
+          after: summarizeActionsRuns(afterRuns),
           error: null,
         };
       }
     } catch (err) {
       actionsEntry = {
         repo,
-        branch: branch || 'main',
+        branch: defaultBranchName,
         status: 'error',
         hasActions: null,
         sampleCount: 0,
         before: null,
-        after: null,
         during: null,
-        strictlyAfter: null,
+        after: null,
         error: err.message,
       };
     }
 
-    // 5) Revert PRs in [from, to + 24h)
+    // 6) Revert PRs in [from, min(nowMs, to + 24h))
     const repoReverts = [];
     const repoRevertErrors = [];
+    const repoRevertWarnings = [];
+    let repoRevertTruncated = false;
     const seenRevert = new Map();
-    const collectCandidates = async (stateFlag, searchExpr, label) => {
+    const revertQueryEndMs = Math.max(fromMs, observedUntilMs);
+    const collectCandidates = async (stateFlag, qualifier, label) => {
+      if (revertQueryEndMs <= fromMs) return;
       try {
-        const out = await runGh([
-          'pr', 'list', '--repo', repo, '--state', stateFlag,
-          '--search', searchExpr,
-          '--limit', String(PR_QUERY_LIMIT),
-          '--json', 'number,title,url,createdAt,mergedAt,state,body',
-        ]);
-        const prs = parseGhJson(out, `${repo} ${label}`);
-        if (Array.isArray(prs)) {
-          if (prs.length >= PR_QUERY_LIMIT) {
-            revertWarnings.push(`${repo} ${label} 查询触及上限 ${PR_QUERY_LIMIT}，可能截断`);
-          }
-          for (const pr of prs) {
-            const key = normalizePrUrl(pr.url) || `${repo}#${pr.number}`;
-            if (!seenRevert.has(key)) seenRevert.set(key, pr);
-          }
+        const res = await fetchPrListWithSplit({
+          runGh, repo, state: stateFlag, qualifier,
+          fromMs, toMs: revertQueryEndMs,
+          fields: 'number,title,url,createdAt,mergedAt,state,body',
+          limit: prQueryLimit, label,
+        });
+        if (res.truncated) repoRevertTruncated = true;
+        repoRevertWarnings.push(...res.warnings);
+        for (const pr of res.prs) {
+          const key = normalizePrUrl(pr.url) || `${repo}#${pr.number}`;
+          if (!seenRevert.has(key)) seenRevert.set(key, pr);
         }
       } catch (err) {
         repoRevertErrors.push(`${repo} ${label}: ${err.message}`);
       }
     };
-    await collectCandidates('all', `created:${fromBjIso}..${revertToBjIso}`, 'revert-created');
-    await collectCandidates('merged', `merged:${fromBjIso}..${revertToBjIso}`, 'revert-merged');
+    await collectCandidates('all', 'created', 'revert-created');
+    await collectCandidates('merged', 'merged', 'revert-merged');
     for (const pr of seenRevert.values()) {
       const cMs = parseIsoMs(pr.createdAt);
       const mMs = parseIsoMs(pr.mergedAt);
       const inRange =
-        (cMs !== null && cMs >= fromMs && cMs < revertToMs) ||
-        (mMs !== null && mMs >= fromMs && mMs < revertToMs);
+        (cMs !== null && cMs >= fromMs && cMs < revertQueryEndMs) ||
+        (mMs !== null && mMs >= fromMs && mMs < revertQueryEndMs);
       if (!inRange) continue;
       const match = isRevertPr(pr);
       if (match.isRevert) {
@@ -610,7 +849,9 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
     return {
       repo,
       repoErrors,
-      commitCount,
+      repoWarnings,
+      repoTruncated,
+      commitCount: seenSha.size,
       openedCount,
       mergedCount,
       repoCommitsHours,
@@ -619,6 +860,8 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
       actionsEntry,
       repoReverts,
       repoRevertErrors,
+      repoRevertWarnings,
+      repoRevertTruncated,
     };
   });
 
@@ -629,6 +872,8 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
     totalCommits += r.commitCount;
     totalOpenedPrs += r.openedCount;
     totalMergedPrs += r.mergedCount;
+    if (r.repoTruncated) githubTruncated = true;
+    githubWarnings.push(...r.repoWarnings);
     for (const h of r.repoCommitsHours) {
       const bucket = hourMap.get(h);
       if (bucket) bucket.commits++;
@@ -654,12 +899,14 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
     checksByRepo.push(r.actionsEntry);
     revertPrs.push(...r.repoReverts);
     revertErrors.push(...r.repoRevertErrors);
+    revertWarnings.push(...r.repoRevertWarnings);
+    if (r.repoRevertTruncated) revertTruncated = true;
   }
 
   mergedPrList.sort((a, b) => (a.mergedAt || '').localeCompare(b.mergedAt || ''));
   revertPrs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
 
-  // 汇总主干检查通过率
+  // 汇总主干检查通过率：严格以时段结束 toMs 为班后起点，不混入班内失败
   const agg = (field) => {
     let total = 0, decisive = 0, passed = 0, failed = 0, other = 0;
     for (const entry of checksByRepo) {
@@ -681,9 +928,8 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
     };
   };
   const beforeAgg = agg('before');
-  const afterAgg = agg('after');
   const duringAgg = agg('during');
-  const strictlyAfterAgg = agg('strictlyAfter');
+  const afterAgg = agg('after');
   const delta =
     beforeAgg.passRate !== null && afterAgg.passRate !== null
       ? round4(afterAgg.passRate - beforeAgg.passRate)
@@ -693,11 +939,19 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
   const reposErrored = checksByRepo.filter(c => c.status === 'error').length;
 
   const githubStatus =
-    githubErrors.length === 0 ? 'ok' : githubErrors.length >= repos.length * 3 ? 'error' : 'partial';
+    githubErrors.length >= repos.length * 4
+      ? 'error'
+      : githubErrors.length > 0 || githubTruncated
+        ? 'partial'
+        : 'ok';
   const checksStatus =
     reposErrored === 0 ? 'ok' : reposErrored >= repos.length ? 'error' : 'partial';
   const revertsStatus =
-    revertErrors.length === 0 ? 'ok' : revertErrors.length >= repos.length * 2 ? 'error' : 'partial';
+    revertErrors.length >= repos.length * 2
+      ? 'error'
+      : revertErrors.length > 0 || revertTruncated || !observationComplete
+        ? 'partial'
+        : 'ok';
 
   return {
     github: {
@@ -722,9 +976,8 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
         reposWithoutActions,
         reposErrored,
         before: beforeAgg,
-        after: afterAgg,
         during: duringAgg,
-        strictlyAfter: strictlyAfterAgg,
+        after: afterAgg,
         delta,
         degraded: delta !== null ? delta < 0 : null,
       },
@@ -734,6 +987,8 @@ export async function collectGithubData({ repos, fromMs, toMs, runGh = defaultRu
       status: revertsStatus,
       windowFrom: fromBjIso,
       windowTo: revertToBjIso,
+      observedUntil: observedUntilBjIso,
+      observationComplete,
       count: revertPrs.length,
       prs: revertPrs,
       warnings: revertWarnings,
@@ -760,9 +1015,19 @@ export function mergeIntervals(intervals) {
   return merged;
 }
 
-export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), lookupRunIds = [] }) {
+function safeParseJson(str) {
+  if (typeof str !== 'string' || !str.trim()) return null;
+  try {
+    return JSON.parse(str);
+  } catch {
+    return null;
+  }
+}
+
+export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now() }) {
   const hourDefs = listBeijingHours(fromMs, toMs);
   const emptyHourly = hourDefs.map(h => ({ hour: h.hour, activeMinutes: 0, runCount: 0 }));
+  const emptyMeta = { runsById: new Map(), allRuns: [] };
   if (!fs.existsSync(dbPath)) {
     return {
       t3: {
@@ -774,7 +1039,7 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
         runs: [],
         hourly: emptyHourly,
       },
-      runsById: new Map(),
+      ...emptyMeta,
     };
   }
 
@@ -796,34 +1061,88 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
           runs: [],
           hourly: emptyHourly,
         },
-        runsById: new Map(),
+        ...emptyMeta,
       };
     }
 
+    // 读取表结构，兼容缺少新列（如 parent_wait / result_json）的极简测试库
+    const cols = new Set(db.prepare('PRAGMA table_info(workflow_runs)').all().map(c => c.name));
+    const sel = (name) => (cols.has(name) ? name : `NULL AS ${name}`);
     const rows = db
       .prepare(
-        `SELECT run_id, workflow, title, status, detail, started_at, updated_at, ended_at, parent_run_id, idempotency_key
+        `SELECT run_id, workflow, title, status, detail,
+                ${sel('result_json')}, started_at, updated_at, ended_at,
+                ${sel('parent_run_id')}, ${sel('parent_wait')}, ${sel('idempotency_key')}
          FROM workflow_runs
          ORDER BY started_at ASC`,
       )
       .all();
 
+    // 若存在 workflow_steps 表，读取实际执行步骤区间（排除排队 queue / 等待 wait / 人工 ask）
+    const stepsByRun = new Map();
+    const stepsTable = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workflow_steps'")
+      .get();
+    if (stepsTable) {
+      const stepRows = db
+        .prepare('SELECT run_id, name, kind, status, started_at, ended_at FROM workflow_steps ORDER BY started_at ASC')
+        .all();
+      for (const s of stepRows) {
+        if (!stepsByRun.has(s.run_id)) stepsByRun.set(s.run_id, []);
+        stepsByRun.get(s.run_id).push(s);
+      }
+    }
+
     const runsById = new Map();
-    const lookupSet = new Set(lookupRunIds.filter(Boolean));
+    const allRuns = [];
     const runsInWindow = [];
     const activeIntervals = [];
-    const perRunClipped = [];
+    const perRunActiveIntervals = [];
 
     for (const row of rows) {
       const startMs = parseIsoMs(row.started_at);
       const endMs = parseIsoMs(row.ended_at);
-      const updatedMs = parseIsoMs(row.updated_at);
-      const isActiveStatus = row.status === 'running' || row.status === 'waiting';
-      // 尚未结束的活跃 run 以 nowMs 为有效上界；异常终态但 ended_at 为空时退回 updated_at
-      let effectiveEndMs = endMs;
-      if (effectiveEndMs === null) {
-        effectiveEndMs = isActiveStatus ? Math.max(startMs ?? 0, nowMs) : (updatedMs ?? startMs);
+      const steps = stepsByRun.get(row.run_id) ?? null;
+
+      // 计算该 run 的真实执行区间（绝不把纯排队 / waiting 状态虚增成活跃时长）
+      const rawRunIntervals = [];
+      if (steps && steps.length > 0) {
+        for (const s of steps) {
+          if (NON_ACTIVE_STEP_KINDS.has(s.kind)) continue;
+          const sStart = parseIsoMs(s.started_at);
+          if (sStart === null) continue;
+          let sEnd = parseIsoMs(s.ended_at);
+          if (sEnd === null) {
+            if (s.status === 'running') sEnd = Math.max(sStart, nowMs);
+            else continue;
+          }
+          if (sEnd >= sStart) rawRunIntervals.push([sStart, sEnd]);
+        }
+      } else if (startMs !== null) {
+        // 没有 workflow_steps 明细时的回退：仅对已结束的非等待 run 或明确处于 running 的 run 计时；
+        // 纯 waiting（未结束且无执行 step）与 skipped 不计活跃时长，避免排队 8 小时虚增 480 分钟
+        if (endMs !== null && endMs >= startMs && row.status !== 'waiting' && row.status !== 'skipped') {
+          rawRunIntervals.push([startMs, endMs]);
+        } else if (row.status === 'running') {
+          rawRunIntervals.push([startMs, Math.max(startMs, nowMs)]);
+        }
       }
+
+      const clippedRunIntervals = [];
+      let hasZeroLenInWindow = false;
+      for (const [s, e] of rawRunIntervals) {
+        if (e === s) {
+          if (s >= fromMs && s < toMs) hasZeroLenInWindow = true;
+          continue;
+        }
+        const lo = Math.max(s, fromMs);
+        const hi = Math.min(e, toMs);
+        if (hi > lo) clippedRunIntervals.push([lo, hi]);
+      }
+
+      const runActiveMerged = mergeIntervals(clippedRunIntervals);
+      let runActiveMs = 0;
+      for (const [s, e] of runActiveMerged) runActiveMs += e - s;
 
       const normalized = {
         runId: row.run_id,
@@ -831,6 +1150,7 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
         title: row.title ?? '',
         status: row.status,
         detail: row.detail ?? null,
+        result: safeParseJson(row.result_json),
         startedAt: row.started_at,
         startedAtBeijing: startMs !== null ? formatBeijingDateTime(startMs) : null,
         endedAt: row.ended_at ?? null,
@@ -839,32 +1159,26 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
           startMs !== null && endMs !== null && endMs >= startMs
             ? round2((endMs - startMs) / 60_000)
             : null,
+        activeMinutesInWindow: round2(runActiveMs / 60_000),
         parentRunId: row.parent_run_id ?? null,
+        parentWait: row.parent_wait ?? null,
         idempotencyKey: row.idempotency_key ?? null,
       };
-      if (lookupSet.has(row.run_id)) {
-        runsById.set(row.run_id, normalized);
-      }
-
-      if (startMs === null || effectiveEndMs === null) continue;
-      // 判定是否与 [fromMs, toMs) 重叠（零时长瞬间完成的 run 落在 [fromMs, toMs) 也计入）
-      const overlaps =
-        effectiveEndMs === startMs
-          ? startMs >= fromMs && startMs < toMs
-          : startMs < toMs && effectiveEndMs > fromMs;
-      if (!overlaps) continue;
-
       runsById.set(row.run_id, normalized);
-      runsInWindow.push(normalized);
+      allRuns.push(normalized);
 
-      const clippedStart = Math.max(startMs, fromMs);
-      const clippedEnd = Math.min(effectiveEndMs, toMs);
-      if (clippedEnd > clippedStart) {
-        activeIntervals.push([clippedStart, clippedEnd]);
-        perRunClipped.push([clippedStart, clippedEnd]);
-      } else {
-        perRunClipped.push([clippedStart, clippedStart]);
-      }
+      // 判定该 run 是否属于本时段：
+      // 1) 有实际执行区间落入 [fromMs, toMs)，或
+      // 2) started_at / ended_at 落入 [fromMs, toMs)（即便处于排队/瞬时完成也能被列出，但活跃分钟数为真实值 0）
+      const startedInWindow = startMs !== null && startMs >= fromMs && startMs < toMs;
+      const endedInWindow = endMs !== null && endMs > fromMs && endMs <= toMs;
+      const inWindow =
+        runActiveMerged.length > 0 || hasZeroLenInWindow || startedInWindow || endedInWindow;
+      if (!inWindow) continue;
+
+      runsInWindow.push(normalized);
+      activeIntervals.push(...runActiveMerged);
+      perRunActiveIntervals.push({ intervals: runActiveMerged, startMs });
     }
 
     const merged = mergeIntervals(activeIntervals);
@@ -879,10 +1193,9 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
         if (hi > lo) activeMs += hi - lo;
       }
       let runCount = 0;
-      for (const [s, e] of perRunClipped) {
-        const overlapsHour =
-          e === s ? s >= h.startMs && s < h.endMs : s < h.endMs && e > h.startMs;
-        if (overlapsHour) runCount++;
+      for (const r of perRunActiveIntervals) {
+        const hasActiveInHour = r.intervals.some(([s, e]) => s < h.endMs && e > h.startMs);
+        if (hasActiveInHour) runCount++;
       }
       return {
         hour: h.hour,
@@ -902,6 +1215,7 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
         hourly,
       },
       runsById,
+      allRuns,
     };
   } catch (err) {
     return {
@@ -914,7 +1228,7 @@ export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now(), l
         runs: [],
         hourly: emptyHourly,
       },
-      runsById: new Map(),
+      ...emptyMeta,
     };
   } finally {
     if (db) {
@@ -959,6 +1273,28 @@ export async function collectButtonClicks({
       });
       continue;
     }
+
+    // 检查数据源目录是否缺失（session_retro.py 遇到目录不存在时仍可能退出 0 且把按钮点击报成 0）
+    const rootsMissing = Array.isArray(res.data?.coverage?.roots_missing)
+      ? res.data.coverage.roots_missing.filter(Boolean)
+      : [];
+    if (rootsMissing.length > 0) {
+      allOk = false;
+      anyFailed = true;
+      const reason = `缺少会话数据源目录：${rootsMissing.join('、')}`;
+      reasons.push(`${date}: ${reason}`);
+      results.push({
+        date,
+        status: '没算',
+        reason,
+        coverageStatus: res.data?.coverage_status ?? null,
+        shortMessagesTotal: null,
+        equalButton: null,
+        equalRecommended: null,
+      });
+      continue;
+    }
+
     const rep = res.data?.signals?.repeats;
     const eqBtn = rep?.short_equal_button_total;
     const eqRec = rep?.short_equal_recommended_total;
@@ -1005,33 +1341,44 @@ export async function collectButtonClicks({
   };
 }
 
-// ------------------------------------------------------------------ 5. 与夜班报告对照
+// ------------------------------------------------------------------ 5. 与夜班报告对照（独立提取 T3 子运行 + 唯一核对）
+
+function classifyT3ChildRun(t3Run) {
+  const detail = typeof t3Run?.detail === 'string' ? t3Run.detail : '';
+  if (t3Run?.status === 'completed') {
+    const mergedLabel = t3Run.result?.merged;
+    if (mergedLabel === '按要求不合并') return 'completed-unmerged';
+    return 'merged';
+  }
+  // 严格依据 docs/接口约定.md：只有 stopped 且 detail 以「等常浩」开头才算 waiting-owner，waiting 状态不算
+  if (t3Run?.status === 'stopped') {
+    return detail.startsWith('等常浩') ? 'waiting-owner' : 'parked';
+  }
+  return t3Run?.status ?? 'unknown';
+}
 
 function matchesT3Status(reportStatus, t3Run) {
   const detail = typeof t3Run.detail === 'string' ? t3Run.detail : '';
+  const kind = classifyT3ChildRun(t3Run);
   if (reportStatus === 'merged') {
-    if (t3Run.status === 'completed') return { ok: true, reason: `T3 状态为 completed` };
+    if (kind === 'merged') return { ok: true, reason: 'T3 状态为 completed' };
     return {
       ok: false,
-      reason: `报告标为 merged，T3 run ${t3Run.runId} 实际状态为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
+      reason: `报告标为 merged，T3 run ${t3Run.runId} 实际为 ${t3Run.status}${detail ? `（${detail}）` : ''}${t3Run.result?.merged === '按要求不合并' ? '（按要求不合并）' : ''}`,
     };
   }
   if (reportStatus === 'parked') {
-    if (t3Run.status === 'stopped' && !detail.startsWith('等常浩：')) {
-      return { ok: true, reason: `T3 状态为 stopped${detail ? `（${detail}）` : ''}` };
-    }
+    if (kind === 'parked') return { ok: true, reason: `T3 状态为 stopped${detail ? `（${detail}）` : ''}` };
     return {
       ok: false,
-      reason: `报告标为 parked，T3 run ${t3Run.runId} 实际状态为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
+      reason: `报告标为 parked，T3 run ${t3Run.runId} 实际为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
     };
   }
   if (reportStatus === 'waiting-owner') {
-    if ((t3Run.status === 'stopped' && detail.startsWith('等常浩：')) || t3Run.status === 'waiting') {
-      return { ok: true, reason: `T3 状态为 ${t3Run.status}${detail ? `（${detail}）` : ''}` };
-    }
+    if (kind === 'waiting-owner') return { ok: true, reason: `T3 状态为 stopped（${detail}）` };
     return {
       ok: false,
-      reason: `报告标为 waiting-owner，T3 run ${t3Run.runId} 实际状态为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
+      reason: `报告标为 waiting-owner，T3 run ${t3Run.runId} 实际为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
     };
   }
   return { ok: false, reason: `报告状态未知：${reportStatus}` };
@@ -1039,10 +1386,12 @@ function matchesT3Status(reportStatus, t3Run) {
 
 export async function compareWithReport({
   reportPath,
+  dateKey,
   fromMs,
   toMs,
   mergedPrList,
   runsById,
+  allRuns = [],
   t3Status,
   runGh = defaultRunGh,
 }) {
@@ -1098,19 +1447,203 @@ export async function compareWithReport({
 
   const checks = [];
   const mergedByUrl = new Map(mergedPrList.map(pr => [normalizePrUrl(pr.url), pr]));
+  const reportDate = typeof report.date === 'string' && isValidDateKey(report.date) ? report.date : dateKey;
+  const runList = allRuns.length ? allRuns : Array.from(runsById.values());
 
-  let verifiedMergedPrCount = 0;
-  let t3CompletedForItems = 0;
-  let t3ParkedForItems = 0;
-  let t3WaitingOwnerForItems = 0;
+  // 1) 独立定位本次夜班在 T3 中的父运行（paios-night）及其全部实际子运行
+  let nightParentRun = null;
+  if (t3Status === 'ok') {
+    if (report.runId) {
+      const found = runsById.get(report.runId);
+      if (!found) {
+        checks.push({
+          category: 'run',
+          target: `夜班主运行 (${report.runId})`,
+          status: '不一致',
+          detail: `T3 数据库中找不到报告声明的夜班主运行 runId=${report.runId}`,
+        });
+      } else if (found.workflow !== 'paios-night') {
+        checks.push({
+          category: 'run',
+          target: `夜班主运行 (${report.runId})`,
+          status: '不一致',
+          detail: `报告声明的 runId=${report.runId} 实际工作流为 ${found.workflow}，不是 paios-night`,
+        });
+      } else {
+        nightParentRun = found;
+        checks.push({
+          category: 'run',
+          target: `夜班主运行 (${report.runId})`,
+          status: '一致',
+          detail: `T3 存在 paios-night 主运行（状态 ${found.status}）`,
+        });
+      }
+    } else if (reportDate) {
+      nightParentRun =
+        runList.find(r => r.workflow === 'paios-night' && r.idempotencyKey === `night/${reportDate}/`) ?? null;
+    }
+  }
 
-  for (const item of report.items) {
-    const label = item?.id || item?.prUrl || item?.runId || '(无标识条目)';
+  // 从 T3 独立提取本次夜班的全部子运行
+  const nightChildRunsMap = new Map();
+  if (t3Status === 'ok') {
+    if (nightParentRun) {
+      for (const r of runList) {
+        if (r.parentRunId === nightParentRun.runId) nightChildRunsMap.set(r.runId, r);
+      }
+    }
+    if (reportDate) {
+      const keyPrefix = `dev/night-${reportDate}-`;
+      for (const r of runList) {
+        if (r.workflow === 'paios-dev' && typeof r.idempotencyKey === 'string' && r.idempotencyKey.startsWith(keyPrefix)) {
+          // 若已有明确的 nightParentRun，只纳入归属同一父运行或无父运行的条目；不同父运行的留在归属检查报错
+          if (!nightParentRun || !r.parentRunId || r.parentRunId === nightParentRun.runId) {
+            nightChildRunsMap.set(r.runId, r);
+          }
+        }
+      }
+    }
+  }
+  const nightChildRuns = Array.from(nightChildRunsMap.values());
+  const childByParentWait = new Map();
+  const childByKey = new Map();
+  for (const r of nightChildRuns) {
+    if (r.parentWait) childByParentWait.set(r.parentWait, r);
+    if (r.idempotencyKey) childByKey.set(r.idempotencyKey, r);
+  }
+
+  const findChildForItem = (item) => {
+    if (item?.runId) return runsById.get(item.runId) ?? null;
+    if (!item?.id) return null;
+    const byWait = childByParentWait.get(`item-${item.id}`);
+    if (byWait) return byWait;
+    if (reportDate) {
+      const byKey = childByKey.get(`dev/night-${reportDate}-${item.id}/`);
+      if (byKey) return byKey;
+    }
+    return null;
+  };
+
+  // 用于唯一性防重与独立计数核对
+  const seenItemIds = new Set();
+  const matchedChildRunIds = new Set();
+  const seenMergedPrUrls = new Set();
+  const verifiedMergedPrUrls = new Set();
+  const verifiedMergedRunIds = new Set();
+  const validSkippedIds = new Set();
+  const uniqueReportMergedIds = new Set();
+  const uniqueReportParkedIds = new Set();
+  const uniqueReportWaitingIds = new Set();
+
+  for (let idx = 0; idx < report.items.length; idx++) {
+    const item = report.items[idx];
+    const itemId = typeof item?.id === 'string' && item.id.trim() ? item.id.trim() : null;
+    const label = itemId || item?.prUrl || item?.runId || `(第 ${idx + 1} 条)`;
     const status = item?.status;
 
-    // A. 报告里每个 merged 的 PR：核对 GitHub 是否真的已合并且时间在时段内
+    if (itemId) {
+      if (seenItemIds.has(itemId)) {
+        checks.push({
+          category: 'report',
+          target: label,
+          status: '不一致',
+          detail: `报告中重复出现条目 id="${itemId}"`,
+        });
+      }
+      seenItemIds.add(itemId);
+    }
+
+    // 生产格式合法的 skipped（gate 拦截未开跑条目）
+    if (status === 'skipped') {
+      if (t3Status !== 'ok') {
+        checks.push({
+          category: 'run',
+          target: `${label} (skipped)`,
+          status: '不一致',
+          detail: 'T3 数据库读取失败，无法确认该 skipped 条目是否真的未开跑',
+        });
+      } else {
+        const unexpectedChild = findChildForItem(item);
+        if (unexpectedChild) {
+          matchedChildRunIds.add(unexpectedChild.runId);
+          checks.push({
+            category: 'run',
+            target: `${label} (skipped)`,
+            status: '不一致',
+            detail: `报告标为 skipped 未开跑，但 T3 存在对应子运行 ${unexpectedChild.runId}（状态 ${unexpectedChild.status}）`,
+          });
+        } else {
+          validSkippedIds.add(itemId ?? `#${idx}`);
+          checks.push({
+            category: 'run',
+            target: `${label} (skipped)`,
+            status: '一致',
+            detail: `未开跑条目（${item?.reason || '门控跳过'}），T3 中无对应子运行`,
+          });
+        }
+      }
+      continue;
+    }
+
+    // 非 skipped 条目：先解析并核对 T3 子运行归属与状态
+    let resolvedRun = null;
+    let runIsUniqueAndOwned = false;
+    let runStatusMatched = false;
+
+    if (t3Status !== 'ok') {
+      checks.push({
+        category: 'run',
+        target: `${label} (run ${item?.runId ?? '未关联'})`,
+        status: '不一致',
+        detail: 'T3 数据库读取失败，无法核对该条目的子运行状态',
+      });
+    } else {
+      resolvedRun = findChildForItem(item);
+      if (!resolvedRun) {
+        checks.push({
+          category: 'run',
+          target: `${label}${item?.runId ? ` (run ${item.runId})` : ''}`,
+          status: '不一致',
+          detail: item?.runId
+            ? `T3 数据库中找不到 runId=${item.runId}`
+            : `T3 中找不到条目 ${label} 对应的夜班子运行（parent_wait=item-${itemId ?? '?'}）`,
+        });
+      } else if (matchedChildRunIds.has(resolvedRun.runId)) {
+        checks.push({
+          category: 'run',
+          target: `${label} (run ${resolvedRun.runId})`,
+          status: '不一致',
+          detail: `报告重复引用同一个 T3 子运行 ${resolvedRun.runId}`,
+        });
+      } else if (nightParentRun && resolvedRun.parentRunId !== nightParentRun.runId) {
+        checks.push({
+          category: 'run',
+          target: `${label} (run ${resolvedRun.runId})`,
+          status: '不一致',
+          detail: `子运行 ${resolvedRun.runId} 归属父运行 ${resolvedRun.parentRunId ?? '无'}，不属于本次夜班 ${nightParentRun.runId}`,
+        });
+      } else {
+        matchedChildRunIds.add(resolvedRun.runId);
+        runIsUniqueAndOwned = true;
+        const m = matchesT3Status(status, resolvedRun);
+        runStatusMatched = m.ok;
+        checks.push({
+          category: 'run',
+          target: `${label} (run ${resolvedRun.runId})`,
+          status: m.ok ? '一致' : '不一致',
+          detail: m.reason,
+        });
+      }
+    }
+
+    const uniqueKey = itemId ?? `#${idx}`;
+    if (status === 'merged') uniqueReportMergedIds.add(uniqueKey);
+    else if (status === 'parked') uniqueReportParkedIds.add(uniqueKey);
+    else if (status === 'waiting-owner') uniqueReportWaitingIds.add(uniqueKey);
+
+    // 核对 merged 条目的 GitHub PR 真实状态、时段归属、唯一性与 T3 result.prUrl 对应关系
     if (status === 'merged') {
-      const prUrl = normalizePrUrl(item.prUrl);
+      const prUrl = normalizePrUrl(item?.prUrl);
       if (!prUrl || !isValidGithubPrUrl(prUrl)) {
         checks.push({
           category: 'pr',
@@ -1118,148 +1651,171 @@ export async function compareWithReport({
           status: '不一致',
           detail: '报告标为 merged，但缺少合法 GitHub PR 地址',
         });
-      } else if (mergedByUrl.has(prUrl)) {
-        const hit = mergedByUrl.get(prUrl);
-        verifiedMergedPrCount++;
+      } else if (seenMergedPrUrls.has(prUrl)) {
         checks.push({
           category: 'pr',
           target: `${label} (${prUrl})`,
-          status: '一致',
-          detail: `GitHub 已合并于 ${hit.mergedAtBeijing}（在核对时段内）`,
+          status: '不一致',
+          detail: `报告重复列出同一个已合并 PR：${prUrl}`,
         });
       } else {
-        // 不在时段内已合并名单中：用 gh pr view 只读核实真实状态与合并时间
-        try {
-          const out = await runGh(['pr', 'view', prUrl, '--json', 'state,mergedAt,url']);
-          const info = parseGhJson(out, `pr view ${prUrl}`);
-          const mMs = parseIsoMs(info.mergedAt);
-          if (info.state !== 'MERGED' || mMs === null) {
-            checks.push({
-              category: 'pr',
-              target: `${label} (${prUrl})`,
-              status: '不一致',
-              detail: `GitHub 上实际状态为 ${info.state ?? '未知'}，未合并`,
-            });
-          } else if (mMs < fromMs || mMs >= toMs) {
-            checks.push({
-              category: 'pr',
-              target: `${label} (${prUrl})`,
-              status: '不一致',
-              detail: `GitHub 已合并，但合并时间 ${formatBeijingDateTime(mMs)} 不在核对时段内`,
-            });
-          } else {
-            verifiedMergedPrCount++;
-            checks.push({
-              category: 'pr',
-              target: `${label} (${prUrl})`,
-              status: '一致',
-              detail: `GitHub 已合并于 ${formatBeijingDateTime(mMs)}（在核对时段内，仓库未在项目清单中）`,
-            });
-          }
-        } catch (err) {
+        seenMergedPrUrls.add(prUrl);
+        // 检查 PR 与 T3 子运行记录的 prUrl 是否对应
+        const t3PrUrl = normalizePrUrl(resolvedRun?.result?.prUrl);
+        if (resolvedRun && t3PrUrl && t3PrUrl !== prUrl) {
           checks.push({
             category: 'pr',
             target: `${label} (${prUrl})`,
             status: '不一致',
-            detail: `无法从 GitHub 核实该 PR：${err.message}`,
+            detail: `报告 PR 为 ${prUrl}，但对应 T3 子运行 ${resolvedRun.runId} 记录的 PR 为 ${t3PrUrl}`,
+          });
+          continue;
+        }
+        let ghMergedInWindow = false;
+        let ghDetail = '';
+        if (mergedByUrl.has(prUrl)) {
+          const hit = mergedByUrl.get(prUrl);
+          ghMergedInWindow = true;
+          ghDetail = `GitHub 已合并于 ${hit.mergedAtBeijing}（在核对时段内）`;
+        } else {
+          try {
+            const out = await runGh(['pr', 'view', prUrl, '--json', 'state,mergedAt,url']);
+            const info = parseGhJson(out, `pr view ${prUrl}`);
+            const mMs = parseIsoMs(info.mergedAt);
+            if (info.state !== 'MERGED' || mMs === null) {
+              ghDetail = `GitHub 上实际状态为 ${info.state ?? '未知'}，未合并`;
+            } else if (mMs < fromMs || mMs >= toMs) {
+              ghDetail = `GitHub 已合并，但合并时间 ${formatBeijingDateTime(mMs)} 不在核对时段内`;
+            } else {
+              ghMergedInWindow = true;
+              ghDetail = `GitHub 已合并于 ${formatBeijingDateTime(mMs)}（在核对时段内，仓库未在项目清单中）`;
+            }
+          } catch (err) {
+            ghDetail = `无法从 GitHub 核实该 PR：${err.message}`;
+          }
+        }
+        if (ghMergedInWindow) {
+          verifiedMergedPrUrls.add(prUrl);
+          if (runIsUniqueAndOwned && runStatusMatched) {
+            verifiedMergedRunIds.add(resolvedRun.runId);
+          }
+          checks.push({
+            category: 'pr',
+            target: `${label} (${prUrl})`,
+            status: '一致',
+            detail: ghDetail,
+          });
+        } else {
+          checks.push({
+            category: 'pr',
+            target: `${label} (${prUrl})`,
+            status: '不一致',
+            detail: ghDetail,
           });
         }
       }
     }
+  }
 
-    // B. 核对每个条目对应的 T3 run 状态
-    if (t3Status !== 'ok') {
-      checks.push({
-        category: 'run',
-        target: `${label} (run ${item?.runId ?? '缺失'})`,
-        status: '不一致',
-        detail: 'T3 数据库读取失败，无法核对该条目的 run 状态',
-      });
-    } else if (!item?.runId) {
-      checks.push({
-        category: 'run',
-        target: label,
-        status: '不一致',
-        detail: '报告条目缺少 runId，无法与 T3 数据库对照',
-      });
-    } else {
-      const t3Run = runsById.get(item.runId);
-      if (!t3Run) {
+  // 2) 检查 T3 本次夜班是否存在报告漏报的子运行
+  if (t3Status === 'ok') {
+    for (const child of nightChildRuns) {
+      if (!matchedChildRunIds.has(child.runId)) {
         checks.push({
           category: 'run',
-          target: `${label} (run ${item.runId})`,
+          target: `漏报子运行 (${child.runId})`,
           status: '不一致',
-          detail: `T3 数据库中找不到 runId=${item.runId}`,
-        });
-      } else {
-        const detail = typeof t3Run.detail === 'string' ? t3Run.detail : '';
-        if (t3Run.status === 'completed') t3CompletedForItems++;
-        else if (t3Run.status === 'stopped' && detail.startsWith('等常浩：')) t3WaitingOwnerForItems++;
-        else if (t3Run.status === 'waiting') t3WaitingOwnerForItems++;
-        else if (t3Run.status === 'stopped') t3ParkedForItems++;
-
-        const m = matchesT3Status(status, t3Run);
-        checks.push({
-          category: 'run',
-          target: `${label} (run ${item.runId})`,
-          status: m.ok ? '一致' : '不一致',
-          detail: m.reason,
+          detail: `T3 本次夜班存在子运行 ${child.runId}（${child.parentWait || child.idempotencyKey || child.workflow}，状态 ${child.status}），但夜班报告未列出`,
         });
       }
     }
   }
 
-  // C. 汇总计数对照（counts.merged / counts.parked / counts.waitingOwner）
+  // 3) 按 T3 独立提取的唯一子运行 + 唯一已验 PR 核对汇总计数
+  // 若有 nightChildRuns（生产夜班模式），以 T3 全部真实子运行为基准；否则（无父运行的兼容测试格式）以唯一匹配到的子运行集合为基准
+  const baselineRuns =
+    t3Status !== 'ok'
+      ? []
+      : nightChildRuns.length > 0 || nightParentRun
+        ? nightChildRuns
+        : Array.from(matchedChildRunIds).map(id => runsById.get(id)).filter(Boolean);
+
+  const uniqueT3Merged = baselineRuns.filter(r => classifyT3ChildRun(r) === 'merged').length;
+  const uniqueT3Parked = baselineRuns.filter(r => classifyT3ChildRun(r) === 'parked').length;
+  const uniqueT3Waiting = baselineRuns.filter(r => classifyT3ChildRun(r) === 'waiting-owner').length;
+
   const counts = report.counts && typeof report.counts === 'object' ? report.counts : {};
-  const itemMerged = report.items.filter(i => i?.status === 'merged').length;
-  const itemParked = report.items.filter(i => i?.status === 'parked').length;
-  const itemWaiting = report.items.filter(i => i?.status === 'waiting-owner').length;
+  const itemMergedRaw = report.items.filter(i => i?.status === 'merged').length;
+  const itemParkedRaw = report.items.filter(i => i?.status === 'parked').length;
+  const itemWaitingRaw = report.items.filter(i => i?.status === 'waiting-owner').length;
+  const itemSkippedRaw = report.items.filter(i => i?.status === 'skipped').length;
 
   const reportedMerged = counts.merged;
   const mergedOk =
     typeof reportedMerged === 'number' &&
-    reportedMerged === itemMerged &&
     t3Status === 'ok' &&
-    reportedMerged === t3CompletedForItems &&
-    reportedMerged === verifiedMergedPrCount;
+    reportedMerged === itemMergedRaw &&
+    reportedMerged === uniqueReportMergedIds.size &&
+    reportedMerged === uniqueT3Merged &&
+    reportedMerged === verifiedMergedPrUrls.size &&
+    reportedMerged === verifiedMergedRunIds.size;
   checks.push({
     category: 'count',
     target: 'counts.merged',
     status: mergedOk ? '一致' : '不一致',
     detail: mergedOk
-      ? `报告 counts.merged=${reportedMerged}，与 items(${itemMerged})、T3 completed(${t3CompletedForItems})、GitHub 时段内已合并(${verifiedMergedPrCount}) 一致`
-      : `报告 counts.merged=${reportedMerged ?? '缺失'}，items 中 merged=${itemMerged}，T3 completed=${t3Status === 'ok' ? t3CompletedForItems : '未读到'}，GitHub 时段内已合并=${verifiedMergedPrCount}`,
+      ? `报告 counts.merged=${reportedMerged}，与唯一条目(${uniqueReportMergedIds.size})、T3 唯一 completed 子运行(${uniqueT3Merged})、GitHub 唯一已合并 PR(${verifiedMergedPrUrls.size}) 一致`
+      : `报告 counts.merged=${reportedMerged ?? '缺失'}，items 中 merged=${itemMergedRaw}（去重 ${uniqueReportMergedIds.size}），T3 唯一 completed 子运行=${t3Status === 'ok' ? uniqueT3Merged : '未读到'}，GitHub 唯一已合并 PR=${verifiedMergedPrUrls.size}，PR 与 T3 双向核验=${verifiedMergedRunIds.size}`,
   });
 
   const reportedParked = counts.parked;
   const parkedOk =
     typeof reportedParked === 'number' &&
-    reportedParked === itemParked &&
     t3Status === 'ok' &&
-    reportedParked === t3ParkedForItems;
+    reportedParked === itemParkedRaw &&
+    reportedParked === uniqueReportParkedIds.size &&
+    reportedParked === uniqueT3Parked;
   checks.push({
     category: 'count',
     target: 'counts.parked',
     status: parkedOk ? '一致' : '不一致',
     detail: parkedOk
-      ? `报告 counts.parked=${reportedParked}，与 items(${itemParked})、T3 stopped(${t3ParkedForItems}) 一致`
-      : `报告 counts.parked=${reportedParked ?? '缺失'}，items 中 parked=${itemParked}，T3 stopped(非等常浩)=${t3Status === 'ok' ? t3ParkedForItems : '未读到'}`,
+      ? `报告 counts.parked=${reportedParked}，与唯一条目(${uniqueReportParkedIds.size})、T3 唯一 stopped(放一边) 子运行(${uniqueT3Parked}) 一致`
+      : `报告 counts.parked=${reportedParked ?? '缺失'}，items 中 parked=${itemParkedRaw}（去重 ${uniqueReportParkedIds.size}），T3 唯一 stopped(放一边)=${t3Status === 'ok' ? uniqueT3Parked : '未读到'}`,
   });
 
-  if (counts.waitingOwner !== undefined || itemWaiting > 0 || t3WaitingOwnerForItems > 0) {
+  if (counts.waitingOwner !== undefined || itemWaitingRaw > 0 || uniqueT3Waiting > 0) {
     const reportedWaiting = counts.waitingOwner;
     const waitingOk =
       typeof reportedWaiting === 'number' &&
-      reportedWaiting === itemWaiting &&
       t3Status === 'ok' &&
-      reportedWaiting === t3WaitingOwnerForItems;
+      reportedWaiting === itemWaitingRaw &&
+      reportedWaiting === uniqueReportWaitingIds.size &&
+      reportedWaiting === uniqueT3Waiting;
     checks.push({
       category: 'count',
       target: 'counts.waitingOwner',
       status: waitingOk ? '一致' : '不一致',
       detail: waitingOk
-        ? `报告 counts.waitingOwner=${reportedWaiting}，与 items(${itemWaiting})、T3 等常浩(${t3WaitingOwnerForItems}) 一致`
-        : `报告 counts.waitingOwner=${reportedWaiting ?? '缺失'}，items 中 waiting-owner=${itemWaiting}，T3 等常浩=${t3Status === 'ok' ? t3WaitingOwnerForItems : '未读到'}`,
+        ? `报告 counts.waitingOwner=${reportedWaiting}，与唯一条目(${uniqueReportWaitingIds.size})、T3 唯一 stopped(等常浩) 子运行(${uniqueT3Waiting}) 一致`
+        : `报告 counts.waitingOwner=${reportedWaiting ?? '缺失'}，items 中 waiting-owner=${itemWaitingRaw}（去重 ${uniqueReportWaitingIds.size}），T3 唯一 stopped(等常浩)=${t3Status === 'ok' ? uniqueT3Waiting : '未读到'}`,
+    });
+  }
+
+  if (counts.skipped !== undefined || itemSkippedRaw > 0) {
+    const reportedSkipped = counts.skipped;
+    const skippedOk =
+      typeof reportedSkipped === 'number' &&
+      t3Status === 'ok' &&
+      reportedSkipped === itemSkippedRaw &&
+      reportedSkipped === validSkippedIds.size;
+    checks.push({
+      category: 'count',
+      target: 'counts.skipped',
+      status: skippedOk ? '一致' : '不一致',
+      detail: skippedOk
+        ? `报告 counts.skipped=${reportedSkipped}，与未开跑唯一条目(${validSkippedIds.size}) 一致`
+        : `报告 counts.skipped=${reportedSkipped ?? '缺失'}，items 中 skipped=${itemSkippedRaw}，经 T3 确认未开跑=${t3Status === 'ok' ? validSkippedIds.size : '未读到'}`,
     });
   }
 
@@ -1302,44 +1858,46 @@ export function renderSummary(result) {
     h => h.commits > 0 || h.openedPrs > 0 || h.mergedPrs > 0,
   );
   const t3ActiveDesc = summarizeActiveHours(t3.hourly, h => h.activeMinutes > 0 || h.runCount > 0);
-  lines.push('1. 时段内真实产出');
+  const ghTag = github.status === 'partial' ? '（部分覆盖）' : github.status === 'error' ? '（读取失败）' : '';
+  lines.push(`1. 时段内真实产出${ghTag}`);
   lines.push(
-    `   - GitHub（覆盖 ${github.repos.length} 个仓库）：提交 ${github.totals.commits} 次、开 PR ${github.totals.openedPrs} 个、合并 PR ${github.totals.mergedPrs} 个`,
+    `   - GitHub（覆盖 ${github.repos.length} 个仓库，含全部分支与活跃 PR 提交）：提交 ${github.totals.commits} 次、开 PR ${github.totals.openedPrs} 个、合并 PR ${github.totals.mergedPrs} 个`,
   );
   lines.push(`   - GitHub 有产出的小时段：${ghActiveDesc}`);
   if (github.projectsLoadError) lines.push(`   - 注意：项目清单读取异常（${github.projectsLoadError}）`);
   if (github.errors.length) lines.push(`   - 注意：GitHub 查询有 ${github.errors.length} 处失败，结果可能不完整`);
-  if (github.warnings.length) lines.push(`   - 注意：${github.warnings.join('；')}`);
+  if (github.warnings.length) lines.push(`   - 截断/覆盖告警：${github.warnings.join('；')}`);
   if (t3.status !== 'ok') {
     lines.push(`   - T3 工作流：未读到（${t3.error}）`);
   } else {
     lines.push(
-      `   - T3 工作流：共 ${t3.totalRuns} 次运行，累计活跃 ${t3.totalActiveMinutes} 分钟（活跃时段：${t3ActiveDesc}）`,
+      `   - T3 工作流：共 ${t3.totalRuns} 次运行，累计实际执行 ${t3.totalActiveMinutes} 分钟（活跃时段：${t3ActiveDesc}）`,
     );
     for (const run of t3.runs) {
       const endLabel = run.endedAtBeijing ?? '进行中';
       const detailText = run.detail ? `｜${run.detail}` : '';
       lines.push(
-        `     · ${run.workflow} [${run.status}] ${run.startedAtBeijing} ～ ${endLabel}${detailText}`,
+        `     · ${run.workflow} [${run.status}] ${run.startedAtBeijing} ～ ${endLabel}（执行 ${run.activeMinutesInWindow} 分）${detailText}`,
       );
     }
   }
   lines.push('');
 
-  // 2. 主干检查通过率
+  // 2. 主干检查通过率（严格三段：前 / 中 / 后，前后对比以时段结束为班后起点）
   const mc = mainChecks.summary;
   lines.push('2. 主干自动检查通过率（main 分支近 40 次）');
   const beforeStr = `${pct(mc.before.passRate)}（${mc.before.passed}/${mc.before.decisive}）`;
+  const duringStr = `${pct(mc.during.passRate)}（${mc.during.passed}/${mc.during.decisive}）`;
   const afterStr = `${pct(mc.after.passRate)}（${mc.after.passed}/${mc.after.decisive}）`;
   const verdictStr =
     mc.degraded === null
-      ? '缺对比数据'
+      ? '缺前后对比数据'
       : mc.degraded
         ? `变差（${(mc.delta * 100).toFixed(1)} 个百分点）`
         : mc.delta > 0
           ? `变好（+${(mc.delta * 100).toFixed(1)} 个百分点）`
           : '持平';
-  lines.push(`   - 时段前：${beforeStr} → 时段开始后（含时段内及之后）：${afterStr}（${verdictStr}）`);
+  lines.push(`   - 时段前：${beforeStr} ｜ 时段内：${duringStr} ｜ 时段后：${afterStr}（前后对比：${verdictStr}）`);
   const noCheckRepos = mainChecks.byRepo.filter(r => r.status === '无检查').map(r => r.repo.split('/')[1] || r.repo);
   lines.push(
     `   - 有检查的仓库 ${mc.reposWithActions} 个，无检查的仓库 ${mc.reposWithoutActions} 个${noCheckRepos.length ? `（${noCheckRepos.join('、')}）` : ''}`,
@@ -1348,11 +1906,15 @@ export function renderSummary(result) {
   lines.push('');
 
   // 3. 退回 PR
-  lines.push('3. 合并后是否被退回（时段内及之后 24 小时）');
-  lines.push(`   - 退回类 PR：${reverts.count} 个`);
+  const revTag = reverts.status === 'partial' ? '（部分覆盖）' : reverts.status === 'error' ? '（读取失败）' : '';
+  lines.push(`3. 合并后是否被退回（时段内及之后 24 小时）${revTag}`);
+  lines.push(
+    `   - 退回类 PR：${reverts.count} 个（统计截止：${reverts.observedUntil}${reverts.observationComplete ? '，24 小时观察窗已完整' : `，观察窗计划至 ${reverts.windowTo}`}）`,
+  );
   for (const pr of reverts.prs) {
     lines.push(`     · ${pr.repo}#${pr.number} ${pr.title}（${pr.url}）`);
   }
+  if (reverts.warnings.length) lines.push(`   - 告警：${reverts.warnings.join('；')}`);
   if (reverts.errors.length) lines.push(`   - 注意：退回 PR 查询有 ${reverts.errors.length} 处失败`);
   lines.push('');
 
@@ -1388,14 +1950,9 @@ export function renderSummary(result) {
   return lines.join('\n');
 }
 
-function writeJsonAtomic(outDir, dateKey, data) {
-  if (!isValidDateKey(dateKey)) throw new Error(`拒绝写入非法日期文件名：${dateKey}`);
-  fs.mkdirSync(outDir, { recursive: true });
-  const target = path.resolve(outDir, `${dateKey}.json`);
-  const resolvedDir = path.resolve(outDir);
-  if (!target.startsWith(`${resolvedDir}${path.sep}`)) {
-    throw new Error(`输出路径越界：${target}`);
-  }
+function writeJsonAtomic({ outDir, dateKey, reportsDir, protectedPaths, allowedRoot = null, data }) {
+  const { resolvedDir, target } = validateOutputPath({ outDir, dateKey, reportsDir, protectedPaths, allowedRoot });
+  fs.mkdirSync(resolvedDir, { recursive: true });
   const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, target);
@@ -1412,33 +1969,28 @@ export async function runVerify(options) {
     t3Db = DEFAULT_T3_DB,
     reportsDir = DEFAULT_REPORTS_DIR,
     outDir = DEFAULT_OUT_DIR,
+    allowedOutRoot = null,
     retroScript = DEFAULT_RETRO_SCRIPT,
     write = true,
     nowMs = Date.now(),
     runGh = defaultRunGh,
     runRetroDay = defaultRunRetroDay,
     concurrency = DEFAULT_GH_CONCURRENCY,
+    prQueryLimit = PR_QUERY_LIMIT,
   } = options;
 
   const dateKey = date ?? formatBeijingDate(fromMs);
   const reportPath = path.join(reportsDir, `${dateKey}.json`);
+  const protectedPaths = [reportPath, projectsFile, t3Db, retroScript];
 
-  // 先预读报告里引用的 runId，以便 T3 只读查询一并取出（即使 run 时间略微跨出时段）
-  let reportRunIds = [];
-  if (fs.existsSync(reportPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
-      if (Array.isArray(parsed?.items)) {
-        reportRunIds = parsed.items.map(i => i?.runId).filter(Boolean);
-      }
-    } catch {
-      // 畸形 JSON 留给 compareWithReport 显式报「不一致」
-    }
+  // 写盘前先校验输出路径，防止与报告目录或任何输入文件重合
+  if (write) {
+    validateOutputPath({ outDir, dateKey, reportsDir, protectedPaths, allowedRoot: allowedOutRoot });
   }
 
   const { repos, error: projectsLoadError } = loadRepoList(projectsFile);
   const [ghRes, buttonClicks] = await Promise.all([
-    collectGithubData({ repos, fromMs, toMs, runGh, concurrency }),
+    collectGithubData({ repos, fromMs, toMs, nowMs, runGh, concurrency, prQueryLimit }),
     collectButtonClicks({ fromMs, toMs, retroScript, runRetroDay }),
   ]);
   if (projectsLoadError) {
@@ -1446,20 +1998,21 @@ export async function runVerify(options) {
     if (ghRes.github.status === 'ok') ghRes.github.status = 'partial';
   }
 
-  const { t3, runsById } = readT3WorkflowRuns({
+  const { t3, runsById, allRuns } = readT3WorkflowRuns({
     dbPath: t3Db,
     fromMs,
     toMs,
     nowMs,
-    lookupRunIds: reportRunIds,
   });
 
   const reportComparison = await compareWithReport({
     reportPath,
+    dateKey,
     fromMs,
     toMs,
     mergedPrList: ghRes.github.mergedPrList,
     runsById,
+    allRuns,
     t3Status: t3.status,
     runGh,
   });
@@ -1486,7 +2039,7 @@ export async function runVerify(options) {
 
   let outputPath = null;
   if (write) {
-    outputPath = writeJsonAtomic(outDir, dateKey, result);
+    outputPath = writeJsonAtomic({ outDir, dateKey, reportsDir, protectedPaths, allowedRoot: allowedOutRoot, data: result });
   }
 
   const summary = renderSummary(result);
@@ -1503,7 +2056,7 @@ const HELP_TEXT = `用法：
   --projects <路径>      项目清单 projects.json（默认 ~/Documents/ChatGPT/个人/work/digital-twin/projects.json）
   --t3-db <路径>         T3 数据库路径（默认 ~/.t3/userdata/statev2.sqlite，始终只读打开）
   --reports-dir <路径>   夜班报告目录（默认 ~/Library/Application Support/personal-ai-os/reports）
-  --out-dir <路径>       核对结果输出目录（默认 ~/Library/Application Support/personal-ai-os/verify）
+  --out-dir <路径>       核对结果输出目录（默认 ~/Library/Application Support/personal-ai-os/verify，禁止与报告目录或输入文件重合）
   --retro-script <路径>  session_retro.py 路径
   --no-write             只打印摘要，不写 JSON 文件
   --help                 显示帮助`;
