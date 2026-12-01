@@ -1,0 +1,93 @@
+# Personal AI OS（个人 AI 底座） 协作约定（Codex / Claude 必读）
+
+常浩的个人 AI 底座：用 T3 Code 自带工作流做多 AI 分工（ADE），加上他不在场时持续推进的夜班（Autoloop）、本地工作台和独立核对脚本。进入顺序：本文件 → [CURRENT.md](CURRENT.md)（当前状态与唯一下一步）。需求以 [docs/最终施工方案.md](docs/最终施工方案.md) 为准。所有面向用户的文字用简体中文。本文件只放怎么开始和做什么事之前读哪份；操作细节在 [docs/OPERATIONS.md](docs/OPERATIONS.md)，按需读对应一节。
+
+## 做什么事之前读哪份
+
+| 要做的事 | 先读 |
+|---|---|
+| 改需求、加功能 | [docs/最终施工方案.md](docs/最终施工方案.md) |
+| 排障、改脚本、装 launchd 或定时任务 | 先 `grep -n 关键词 docs/LESSONS.md`，再搜全局坑 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/LESSONS.md` |
+| 开需求、拆任务、实现、审查 | 下面「Agent skills」一节 |
+| 写交接、验收别人的交接 | [docs/templates/handoff.md](docs/templates/handoff.md) 骨架；[OPERATIONS](docs/OPERATIONS.md)「交接写法」「报告与验收」 |
+| 改界面、交互、文案、数据格式，或判断某处算不算已定 | [docs/DECIDED.md](docs/DECIDED.md) 已定内容登记表；网页基线截图对比用 `scripts/ui-baseline.mjs` |
+
+项目长出接口、样式、发布等文档后，在这张表里加一行。
+
+## 分工
+
+- 以用户每轮明确授权的范围为准；授权外的不做。
+- 一次只做一件授权的事；范围外发现的问题按全局指令「代码库归你」一节（`~/.claude/CLAUDE.md` 第 3 节）处理：相关的顺手修、交付时分「要求的」「顺手改的」两栏列出；会改变已有行为或碰已定内容的先问；不相关的记进交接。
+- 并行的会话各开独立 worktree，不在同一目录改代码；做不到时照全局坑 G-04，只提交自己的改动。
+
+## 运行
+
+```sh
+node --test tests/*.test.mjs     # 交接格式 + 通用规则（含自测）
+node scripts/check-rules.mjs     # 只跑通用规则检查
+git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）
+node scripts/ui-baseline.mjs shoot     # 网页项目：拍基线截图到 docs/design/baseline/
+node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，差异图写到证据目录
+```
+
+## 结构
+
+```
+AGENTS.md            入口（本文件）
+CURRENT.md           当前状态与唯一下一步；每轮交接写在顶部
+docs/最终施工方案.md  施工依据（需求）
+docs/
+  agents/            Matt Pocock 技能读的约定：issue 看板、分流标签、领域文档
+  DECIDED.md         已定内容登记表（用户选定、验收过的界面、交互、文案、数据格式）
+  design/            网页项目用到时再建：pages.json 页面清单、baseline/ 基线截图
+  LESSONS.md         本项目的坑（排障、改脚本前先搜）
+  OPERATIONS.md      操作手册：交接写法、报告与验收
+  templates/handoff.md  交接一节的骨架
+scripts/
+  check-rules.mjs    通用规则检查（只查机器能判定的）
+  ui-baseline.mjs    网页项目的基线截图：拍基线、对比（配 ui-baseline.spec.mjs）
+tests/               node:test 测试
+```
+
+## Agent skills
+
+开发流程用 Matt Pocock skills（`~/.agents/skills/`）：大活走 `to-spec` → `to-tickets` → `implement` / `tdd` → `code-review` → PR；小改（一张 issue、一天内做完）跳过 `to-spec`。Claude 用 `/技能名`，Codex 用 `$技能名`；这几个技能只在点名时加载，不会自动触发。
+
+### Issue tracker
+
+需求、规格与任务用本仓库 GitHub Issues。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+五个默认分流标签。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见 `docs/agents/domain.md`。
+
+改动怎么走、分支怎么起名、交接写在哪、怎么合并：见 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/工程流程.md`。
+
+## T3 工作流（本项目的编排底座）
+
+- 工作流脚本放 `workflows/*.ts`，`~/.t3/workflows/` 里用软链指向这里（见「运行」）。官方写法：`gh api repos/pingdotgg/t3code/contents/skills/t3-workflows/SKILL.md -H "Accept: application/vnd.github.raw"`。
+- 执行方标识：`claudeAgent`（Claude，默认 `claude-opus-5-5`，effort high，实现与协调）、`codex`（Codex，默认 `gpt-6.2-sol`，最高推理档，审查）、`antigravity`（Antigravity，默认 `gemini-4-neon`，并行方案、量大的活、夜班主力）。常浩 12-01 定。
+- T3 把「这一轮结束」记成 completed，不等于任务做完：完成与否只看 `returns` 和机械检查（PR 是否存在、检查是否通过、是否已合并）。
+- 夜里的线程一律 `runtimeMode: "full-access"`，且必须 `workspace: {type: "worktree"}`（Antigravity 的审批卡看不到命令）。
+- 每个步骤都可能被重复执行：对外动作（开 PR、评论、合并、发飞书）一步一件，并先查是否已做过。
+- 同一时间只让一个会话改 T3 设置。开 worktree 前 T3 会 `git fetch`，网络断续时重试即可。
+- 合并：旧体系覆盖的 7 个仓库照旧调合并执行器 `~/.hermes/scripts/merge_act.py auto`（agent-kit《工程流程》第 5 节）；其余仓库用 `pullRequests.wait` 等检查通过后 `pullRequests.act(pr, "merge")`。
+
+## 规则
+
+- 验证用的备份、日志等证据放 ``~/Library/Application Support/personal-ai-os/evidence/``，不放 `/tmp`（全局坑 G-01）；私人数据与完整日志不进仓库。
+- 本机服务只监听 127.0.0.1；新增依赖先改 `scripts/check-rules.mjs` 的 `ALLOWED_DEPS`，并在交接里说明理由（`check-rules` 会查）。
+- 页面上的时间经统一的格式化函数按北京时间显示，不直接截取 ISO 字符串（全局坑 G-02，`check-rules` 会查）。
+- 产品界面只做电脑版：不新加窄屏断点、`grid-cols-1 md:` 这类先手机后电脑的类、汉堡菜单和底部标签栏（全局规则「产品界面只做电脑版」，`check-rules` 只查 `src`、`server` 里本分支新加的行，目录按项目改 `SCAN`）。常浩点名要手机版的，在那一行注释写「手机版已点名」。
+
+## AI 接入
+
+本项目自己就是 AI 编排：执行方和默认模型见上面「T3 工作流」一节，全部经 T3 Code 调用，不直接调各家接口。工作台做出设置页后，按 agent-kit `docs/AI接入规范.md` 把这一节补全。
+
+## 交接格式
+
+每轮完成后，在 CURRENT.md 顶部新增一节（旧节保留在下面，过长时归档到 `docs/history/`），骨架照抄 [docs/templates/handoff.md](docs/templates/handoff.md)；`tests/handoff-format.test.mjs` 会检查顶部一节有没有日期、「时间：开工」「测试：」「验证环境：」「外部前提与实测：」「本轮新坑：」五行，新坑编号在 LESSONS 里要存在。每一行怎么写、报告与验收的防伪造五条见 [OPERATIONS](docs/OPERATIONS.md)「交接写法」「报告与验收」；没做就写「未做」。
