@@ -157,6 +157,47 @@ const openPr = (project: string, branch: string, task: string, id: string) =>
 const repoOf = (project: string) =>
   Effect.map(sh("git", ["-C", project, "remote", "get-url", "origin"]), (r) => (r.out.trim().match(/github\.com[:/](.+?)(\.git)?$/) ?? ["", ""])[1]);
 
+// 合并后最多等 40 分钟看主干上这次合并提交的检查；失败就退回：旧体系仓库用合并执行器的 revert，其余仓库开退回 PR 并合并
+const watchMain = (prUrl: string, repo: string, num: string, runId: string) =>
+  Effect.gen(function* () {
+    const sha = yield* step("main-sha", { returns: Schema.String }, Effect.map(sh("gh", ["pr", "view", prUrl, "--json", "mergeCommit", "-q", ".mergeCommit.oid"]), (r) => r.out.trim()));
+    if (!sha) return "绿";
+    const full = (prUrl.match(/github\.com\/([^/]+\/[^/]+)\//) ?? ["", ""])[1];
+    let state = "pending";
+    for (let i = 0; i < 8 && state === "pending"; i++) {
+      yield* T3.sleep(`main-wait-${i}`, "5 minutes");
+      state = yield* step(`main-check-${i}`, { returns: Schema.String }, Effect.map(
+        sh("gh", ["api", `repos/${full}/commits/${sha}/check-runs`, "-q", "[.check_runs[] | {s: .status, c: .conclusion}]"]),
+        (r) => {
+          try {
+            const runs = JSON.parse(r.out || "[]") as { s: string; c: string | null }[];
+            if (runs.length === 0) return i >= 2 ? "none" : "pending";
+            if (runs.some((x) => x.s !== "completed")) return "pending";
+            return runs.every((x) => ["success", "skipped", "neutral"].includes(String(x.c))) ? "green" : "red";
+          } catch { return "pending"; }
+        }));
+    }
+    if (state !== "red") return "绿";
+    const rv = yield* step("revert", { returns: ShOut }, Effect.gen(function* () {
+      if (MERGE_EXECUTOR_REPOS.includes(repo)) {
+        return yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${repo}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]);
+      }
+      const dir = `${DATA}/revert-${runId}`;
+      const br = `revert/${repo}-${num}`;
+      yield* sh("git", ["clone", "--depth", "20", `https://github.com/${full}.git`, dir]);
+      yield* sh("git", ["-C", dir, "checkout", "-B", br]);
+      const rr = yield* sh("git", ["-C", dir, "revert", "--no-edit", sha]);
+      if (rr.code !== 0) return rr;
+      yield* sh("git", ["-C", dir, "push", "-f", "origin", br]);
+      const pr = yield* sh("gh", ["pr", "create", "--repo", full, "--head", br, "--base", "main", "--title", `退回 #${num}：合并后主干检查变红`, "--body", `自动退回 ${prUrl}（合并后主干检查失败）。paios-dev ${runId}`]);
+      const url = (pr.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      if (!url) return { code: 1, out: pr.out };
+      return yield* sh("gh", ["pr", "merge", url, "--squash", "--delete-branch"]);
+    }));
+    if (rv.code !== 0) return `自动退回失败（${rv.out.slice(-200)}），需要人看`;
+    return MERGE_EXECUTOR_REPOS.includes(repo) ? `已交合并执行器撤回（${rv.out.slice(-160)}）` : "已自动开退回 PR 并合并";
+  });
+
 const DevPayload = Schema.Struct({
   project: Schema.String,
   task: Schema.String,
@@ -168,7 +209,7 @@ const DevResult = Schema.Struct({ prUrl: Schema.String, verdict: Schema.String, 
 
 const dev = workflow(
   "paios-dev",
-  { version: 3, payload: DevPayload, returns: DevResult, concurrency: 4 },
+  { version: 4, payload: DevPayload, returns: DevResult, concurrency: 4 },
   Effect.fn(function* (p, run) {
     const implementer: Who = p.implementer ?? "claude";
     const branch = `paios/${p.id}`;
@@ -240,99 +281,9 @@ const dev = workflow(
       const mg = yield* step.try("merge", { returns: Schema.Void }, pullRequests.act(pr, "merge", { mergeMethod: "squash" }));
       if (mg.outcome === "failed") return yield* stop(`放一边：合并失败（${mg.reason}），PR 保留 ${prUrl}`);
     }
-    return result("已合并");
-  }),
-);
-
-// 第 2 版：12-02 00:35 开的第一班还有运行在用，结束后删掉这一段
-workflow(
-  "paios-dev",
-  { version: 2, payload: DevPayload, returns: DevResult, concurrency: 4 },
-  Effect.fn(function* (p, run) {
-    const implementer: Who = p.implementer ?? "claude";
-    const branch = `paios/${p.id}`;
-    yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
-    yield* tags(["paios-dev", implementer]);
-    const ws = { type: "worktree" as const, baseRef: "origin/main" };
-
-    // 1. 实现；失败换另一家重做一次
-    let who: Who = implementer;
-    let impl = yield* agent.try("impl", {
-      project: p.project, brief: implBrief(p.task, p.id, branch), returns: Impl,
-      model: MODELS[who], workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
-    });
-    if (impl.outcome === "failed") {
-      who = IMPL_FALLBACK[implementer];
-      impl = yield* agent.try("impl-fallback", {
-        project: p.project, brief: implBrief(p.task, p.id, branch), returns: Impl,
-        model: MODELS[who], workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
-      });
-    }
-    if (impl.outcome === "failed") return yield* stop(`放一边：两家实现都失败（${impl.reason}）`);
-    if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? "等常浩" : "放一边"}：${impl.value.blocked}${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
-    if (!impl.value.prUrl) return yield* stop(`放一边：没有开出 PR（${impl.value.summary}）`);
-    const prUrl = impl.value.prUrl;
-
-    // 2. 审查；不通过返修，最多 2 次
-    const reviewers = REVIEW_ORDER.filter((r) => r !== who);
-    let verdict = "未审";
-    let reviewedBy = "";
-    for (let round = 0; round <= 2; round++) {
-      let rv = yield* agent.try(`review-${round}`, {
-        project: p.project, brief: reviewBrief(prUrl, p.task), returns: Review,
-        model: MODELS[reviewers[0]], workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
-      });
-      reviewedBy = reviewers[0];
-      if (rv.outcome === "failed") {
-        rv = yield* agent.try(`review-${round}-fallback`, {
-          project: p.project, brief: reviewBrief(prUrl, p.task), returns: Review,
-          model: MODELS[reviewers[1]], workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
-        });
-        reviewedBy = reviewers[1];
-      }
-      if (rv.outcome === "failed") return yield* stop(`放一边：审查两家都失败（${rv.reason}），PR 保留 ${prUrl}`);
-      if (rv.value.verdict === "pass") { verdict = `通过（${reviewedBy}）：${rv.value.summary}`; break; }
-      if (round === 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
-      const fix = yield* agent.try(`fix-${round}`, {
-        thread: impl.thread,
-        brief: `审查方（${reviewedBy}）要求修改下面几处。改完跑全量测试，提交并推到同一个分支 ${branch}（同一个 PR），再交回同样格式的结果。不要提问。\n- ${rv.value.issues.join("\n- ")}`,
-        returns: Impl, timeout: "2 hours",
-      });
-      if (fix.outcome === "failed") return yield* stop(`放一边：返修失败（${fix.reason}），PR 保留 ${prUrl}`);
-      if (fix.value.blocked) return yield* stop(`等常浩：${fix.value.blocked}（PR ${prUrl}）`);
-    }
-
-    const result = (merged: string) => ({ prUrl, verdict, merged, implementer: who, reviewer: reviewedBy });
-    if (p.merge === false) return result("按要求不合并");
-
-    // 3. 等检查，合并
-    const pr = { project: p.project, url: prUrl };
-    const at = yield* pullRequests.wait("checks", pr, { until: "checks", timeout: "1 hour" });
-    if (Option.isNone(at)) return yield* stop(`放一边：等检查超时，PR 保留 ${prUrl}`);
-    if (at.value.state === "merged") return result("已被合并");
-    if (at.value.state !== "open") return yield* stop(`放一边：PR 已是 ${at.value.state}`);
-    if (at.value.checks === "failing") return yield* stop(`放一边：检查没通过，PR 保留 ${prUrl}`);
-
-    const m = prUrl.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/);
-    const repo = m ? m[1] : "";
-    if (m && MERGE_EXECUTOR_REPOS.includes(repo)) {
-      // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节）
-      const res = yield* step("merge-executor", { returns: ShOut },
-        Effect.gen(function* () {
-          const head = yield* sh("gh", ["pr", "view", prUrl, "--json", "headRefOid", "-q", ".headRefOid"]);
-          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${m[2]}@${head.out.trim()}`, "--by", `paios-dev ${run.id}`]);
-          return { code: r.code, out: r.out.slice(-1500) };
-        }));
-      if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
-      if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
-      if (res.code === 2) {
-        const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
-        if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试），PR ${prUrl}`);
-      }
-    } else {
-      const mg = yield* step.try("merge", { returns: Schema.Void }, pullRequests.act(pr, "merge", { mergeMethod: "squash" }));
-      if (mg.outcome === "failed") return yield* stop(`放一边：合并失败（${mg.reason}），PR 保留 ${prUrl}`);
-    }
+    // 4. 合并后看主干检查：变红就自动退回这次合并（施工方案第 5 节）
+    const watch = yield* watchMain(prUrl, repo, m ? m[2] : "", run.id);
+    if (watch !== "绿") return yield* stop(`放一边：合并后主干检查变红，${watch}。PR ${prUrl}`);
     return result("已合并");
   }),
 );
