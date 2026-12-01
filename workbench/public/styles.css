@@ -278,6 +278,17 @@ textarea:focus-visible,
   white-space: nowrap;
 }
 
+.until-note {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.input-datetime:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .topbar-divider {
   width: 1px;
   height: 24px;

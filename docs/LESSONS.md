@@ -53,3 +53,11 @@
 - 正确做法：夜班审查不能只靠 Codex；工作流按额度自动换家（`tryAgents` + `paios/quota/<家>`），Codex 恢复后再接回。要不要把 Codex 审查档位从 max 降下来，由常浩定（12-01 他定的是「极高」）。
 - 证据：`node agent-kit/tools/probe-agents.mjs` 00:41 与 01:31 两次输出。
 - 升级：〔提醒〕未升级。
+
+## L-04 工作流改了步骤名，工作台按旧名推断「谁在做」，不报错只显示错人（2026-12-02）
+
+- 现象：`paios-dev` 第 3 版把步骤改成 `impl-0`、`review-0-0`、`fix-0-1`，并按额度跳过某家；工作台仍按旧名（`impl`、`impl-fallback`）和派单时选的执行方推断，issue-2 实际是 Claude 在做，页面写 Antigravity；「当前步骤」也直接露出 `review-0-quota-wait-0` 这种原始名字。
+- 根因：工作台从 `t3 workflow show` 的步骤名反推执行方，和 `workflows/paios.ts` 的 `tryAgents` 命名是隐式约定，改一边另一边不会报错。
+- 正确做法：改 `workflows/paios.ts` 的步骤名或换家逻辑时，同时搜 `workbench/server.mjs` 的 `agentForStep` / `inferCurrentActor` 和 `workbench/public/app.js` 的 `translateStepName`，在 `tests/workbench.test.mjs` 补对应步骤名的用例。执行方以 `<棒>-avail-<n>` 步骤记下的可用名单为准，不以派单时选的为准。
+- 证据：12-02 01:54 只读打开真实工作台，issue-2 一行「impl-0 | Antigravity」；修后同一行「实现中 | Claude」（证据目录 `issue-2-workbench/workbench-v3-real-readonly.png`）。
+- 升级：〔提醒〕未升级。

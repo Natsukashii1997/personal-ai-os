@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   defaultAutoloopUntil,
+  formatBeijingDateTime,
   formatBeijingIso,
   generateTaskId,
   normalizeBeijingUntil,
@@ -29,6 +30,13 @@ const REVIEW_ORDER = ['codex', 'claude', 'antigravity'];
 const WORKBENCH_WORKFLOWS = new Set(['paios-dev', 'paios-night']);
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const STOP_ALL_MAX_ROUNDS = 3;
+// 所有响应都禁止被其他页面嵌入：嵌入后的页面与工作台同源，能绕过来源校验发出写入请求
+const SECURITY_HEADERS = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+};
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -152,6 +160,39 @@ function extractStepNameFromDetail(detail) {
   return match ? match[1] : trimmed;
 }
 
+function parseStepResult(step) {
+  let result = step?.result;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { result = null; }
+  }
+  return result && typeof result === 'object' ? result : null;
+}
+
+// paios-dev 第 3 版起，每一棒按可用名单试：先记 `<棒>-avail-<n>` 步骤（结果里 avail 是这次可用的执行方，额度没恢复的已跳过），
+// 再跑 `<棒>-<i>`，第 i 个就是 avail[i]。棒名是 impl、review-<轮>、fix-<轮>（workflows/paios.ts 的 tryAgents）。
+// 旧版本运行用 impl / impl-fallback / review-<轮> / review-<轮>-fallback / fix-<轮>，不走这里。
+export function agentForStep(stepName, steps = []) {
+  const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+|fix-\d+)-(\d+)$/) : null;
+  if (!m) return null;
+  let avail = null;
+  for (const s of steps || []) {
+    if (!s || typeof s.name !== 'string' || !s.name.startsWith(`${m[1]}-avail-`) || s.status !== 'completed') continue;
+    const r = parseStepResult(s);
+    if (Array.isArray(r?.avail)) avail = r.avail;
+  }
+  const who = avail ? avail[Number(m[2])] : null;
+  return IMPLEMENTERS.has(who) ? who : null;
+}
+
+// 第 3 版：实现这一棒最后跑的那一步（impl-0 失败才会有 impl-1）
+function lastImplAgent(steps = []) {
+  let who = null;
+  for (const s of steps || []) {
+    if (s && typeof s.name === 'string' && /^impl-\d+$/.test(s.name)) who = agentForStep(s.name, steps) || who;
+  }
+  return who;
+}
+
 export function inferBaseImplementer(run) {
   if (Array.isArray(run?.tags)) {
     for (const tag of run.tags) {
@@ -169,6 +210,8 @@ export function inferActualImplementer(run, steps = []) {
   if (typeof fromResult === 'string' && IMPLEMENTERS.has(fromResult)) return fromResult;
   const base = inferBaseImplementer(run);
   if (!base || base === 'night') return base;
+  const v3Impl = lastImplAgent(steps);
+  if (v3Impl) return v3Impl;
   const usedFallback = (steps || []).some(s => s && s.name === 'impl-fallback')
     || extractStepNameFromDetail(run?.detail) === 'impl-fallback';
   return usedFallback ? (IMPL_FALLBACK[base] || base) : base;
@@ -185,6 +228,8 @@ export function inferCurrentActor(run, steps = []) {
   const stepName = runningStep?.name || (isRunActive(run) ? extractStepNameFromDetail(run?.detail) : '');
 
   if (stepName) {
+    const v3Agent = agentForStep(stepName, steps);
+    if (v3Agent) return v3Agent;
     if (stepName === 'impl') return base;
     if (stepName === 'impl-fallback') return IMPL_FALLBACK[base] || base;
     if (/^fix-\d+$/.test(stepName)) return actualImpl;
@@ -203,6 +248,16 @@ export function isRunActive(run) {
   if (run.endedAt) return false;
   const status = String(run.status || '').toLowerCase();
   return !TERMINAL_RUN_STATUSES.has(status);
+}
+
+export function isActivePaiosRun(run) {
+  return Boolean(run) && typeof run.workflow === 'string' && run.workflow.startsWith('paios') && isRunActive(run);
+}
+
+// 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
+export function parseNightUntilFromTitle(title) {
+  const m = typeof title === 'string' ? title.match(/到 (\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})/) : null;
+  return m ? `${m[1]}T${m[2]}:${m[3]}:00+08:00` : null;
 }
 
 export function isWaitingOwnerRun(run) {
@@ -311,6 +366,7 @@ async function readJsonBody(req) {
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(body),
@@ -341,6 +397,7 @@ async function serveStatic(req, res, pathname, publicDir) {
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   const buf = await fs.readFile(resolved);
   const headers = {
+    ...SECURITY_HEADERS,
     'Content-Type': contentType,
     'Content-Length': buf.length,
     'Cache-Control': ext === '.html' ? 'no-store' : 'no-cache',
@@ -443,14 +500,25 @@ export function createWorkbenchApi(options = {}) {
     return parsed.map(normalizeQuestion);
   }
 
+  async function fetchRunSteps(runId) {
+    const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
+    const parsed = parseJsonOutput(stdout, 't3 workflow show');
+    return Array.isArray(parsed?.steps) ? parsed.steps : [];
+  }
+
   async function fetchRunStepsSafe(runId) {
     try {
-      const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
-      const parsed = parseJsonOutput(stdout, 't3 workflow show');
-      return Array.isArray(parsed?.steps) ? parsed.steps : [];
+      return await fetchRunSteps(runId);
     } catch {
       return [];
     }
+  }
+
+  // 正在进行的夜班：结束时间按开班时定的为准（paios-night 运行中不再读开关里的 until）
+  function getActiveNight(allRuns) {
+    const run = allRuns.find(r => r && r.workflow === 'paios-night' && isRunActive(r));
+    if (!run) return null;
+    return { runId: run.runId, title: run.title || run.runId, until: parseNightUntilFromTitle(run.title) };
   }
 
   async function enrichRuns(rawRuns) {
@@ -640,12 +708,47 @@ export function createWorkbenchApi(options = {}) {
     return { key, item, deduplicated: false };
   }
 
+  // 夜班取活时会把队列里的条目记进计划，开工前的 gate-q-<编号> 步骤再查一次队列键还在不在（workflows/paios.ts）。
+  // 这里看正在进行的夜班里这一条是否已经过了 gate：过了就是已经开始做，移除不了，要如实告诉用户。
+  async function findStartedNight(nights, id) {
+    const gateName = `gate-q-${id}`;
+    for (const night of nights) {
+      const steps = await fetchRunSteps(night.runId);
+      const gate = steps.find(s => s && s.name === gateName);
+      if (!gate || gate.status !== 'completed') continue;
+      let result = gate.result;
+      if (typeof result === 'string') {
+        try { result = JSON.parse(result); } catch { result = null; }
+      }
+      if (result && result.go === true) return night;
+    }
+    return null;
+  }
+
   async function deleteQueueItem(id) {
     if (!/^[A-Za-z0-9-]+$/.test(id)) {
       throw new HttpError(400, 'INVALID_QUEUE_ID', '队列编号格式不正确');
     }
-    await deleteStore(`paios/queue/${id}`);
-    return { id, deleted: true };
+    const key = `paios/queue/${id}`;
+    const nights = (await fetchAllRuns()).filter(r => r && r.workflow === 'paios-night' && isRunActive(r));
+
+    const startedBefore = await findStartedNight(nights, id);
+    if (startedBefore) {
+      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '这条今晚的夜班已经开始做了，移除不了；要停下请用「全部停止」或到 T3 取消对应的运行');
+    }
+
+    await deleteStore(key);
+
+    // 回读：键确实没了；同时再看一次夜班，防止删除的同一刻这条刚好被开工
+    const remaining = await listStore(key);
+    if (remaining.some(e => e && e.key === key)) {
+      throw new HttpError(502, 'QUEUE_DELETE_UNVERIFIED', '回读发现这条仍在今晚队列里，请重试或到 T3 检查');
+    }
+    const startedAfter = await findStartedNight(nights, id);
+    if (startedAfter) {
+      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '已从队列里删掉，但删除的同一刻夜班刚好开始做这条，它会继续做完；要停下请用「全部停止」或到 T3 取消对应的运行');
+    }
+    return { id, deleted: true, verified: true };
   }
 
   async function getQueue() {
@@ -655,10 +758,17 @@ export function createWorkbenchApi(options = {}) {
 
   async function getAutoloop() {
     const entries = await listStore('paios/autoloop');
+    const nightActive = getActiveNight(await fetchAllRuns());
     return {
       autoloop: extractAutoloop(entries),
       defaultUntil: defaultAutoloopUntil(now()),
+      nightActive,
     };
+  }
+
+  function isPastUntil(until) {
+    const t = Date.parse(until);
+    return !Number.isFinite(t) || t <= now().getTime();
   }
 
   function buildAutoloopValue(existing, { on, until }) {
@@ -667,8 +777,14 @@ export function createWorkbenchApi(options = {}) {
     if (until !== undefined && until !== null && until !== '') {
       nextUntil = normalizeBeijingUntil(until);
       if (!nextUntil) throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
+      // 开启时结束时间已过，调度会直接跳过，不能当成开启成功
+      if (on && isPastUntil(nextUntil)) {
+        throw new HttpError(400, 'UNTIL_PAST', '结束时间已经过了，请重新选一个以后的时间');
+      }
     } else if (typeof base.until === 'string' && base.until.trim()) {
       nextUntil = base.until;
+      // 隔天重开时，上一晚留下的结束时间已过期：改用下一个北京时间 07:00
+      if (on && isPastUntil(nextUntil)) nextUntil = defaultAutoloopUntil(now());
     } else {
       nextUntil = defaultAutoloopUntil(now());
     }
@@ -698,12 +814,23 @@ export function createWorkbenchApi(options = {}) {
       }
       const existingEntries = await listStore('paios/autoloop');
       const existing = extractRawAutoloop(existingEntries);
-      const value = buildAutoloopValue(existing, { on: body.on, until: body.until });
+      const nightActive = getActiveNight(await fetchAllRuns());
+      let until = body.until;
+      if (nightActive) {
+        // 这一班按开班时定的结束时间跑，中途改开关里的 until 不会生效，不能让页面显示「已生效」
+        const lockedUntil = nightActive.until ?? (typeof existing?.until === 'string' ? existing.until : null);
+        const hasUntil = until !== undefined && until !== null && until !== '';
+        if (hasUntil && (!lockedUntil || Date.parse(normalizeBeijingUntil(until)) !== Date.parse(lockedUntil))) {
+          throw new HttpError(409, 'NIGHT_UNTIL_LOCKED', `夜班正在进行，这一班按开班时定的结束时间${lockedUntil ? `（北京时间 ${formatBeijingDateTime(lockedUntil)}）` : ''}收工，中途改不了；要提前收工请关掉开关`);
+        }
+        until = undefined;
+      }
+      const value = buildAutoloopValue(existing, { on: body.on, until });
       await setStore('paios/autoloop', value);
       if (body.on && stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开启夜班已取消');
       }
-      return { autoloop: value };
+      return { autoloop: value, nightActive };
     });
   }
 
@@ -720,38 +847,41 @@ export function createWorkbenchApi(options = {}) {
       const nextAutoloop = buildAutoloopValue(existing, { on: false, until: undefined });
       await setStore('paios/autoloop', nextAutoloop);
 
-      const allRuns = await fetchAllRuns();
-      const targets = allRuns.filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isRunActive(r));
-
+      // 每轮重新列出全部在跑的 paios 运行再取消：两次查询之间新起的运行（例如夜班刚派出的子任务）也要停
       const cancelled = [];
       const errors = [];
-      for (const run of targets) {
-        try {
-          await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
-          cancelled.push({ runId: run.runId, workflow: run.workflow, title: run.title || run.runId });
-        } catch (err) {
-          errors.push({ runId: run.runId, message: err.message });
+      const cancelledIds = new Set();
+      for (let round = 0; round < STOP_ALL_MAX_ROUNDS; round += 1) {
+        const active = (await fetchAllRuns()).filter(isActivePaiosRun);
+        if (active.length === 0) break;
+        for (const run of active) {
+          try {
+            await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
+            if (!cancelledIds.has(run.runId)) {
+              cancelledIds.add(run.runId);
+              cancelled.push({ runId: run.runId, workflow: run.workflow, title: run.title || run.runId });
+            }
+          } catch (err) {
+            errors.push({ runId: run.runId, message: err.message });
+          }
         }
       }
 
-      // 回读确认：开关已关闭且目标运行均已停止
+      // 回读确认：开关已关闭，且全部 paios 运行（不只是第一次列出的那些）都已停止
       const verifiedStore = await listStore('paios/autoloop');
       const verifiedAutoloop = extractAutoloop(verifiedStore);
       if (verifiedAutoloop.on !== false) {
         throw new HttpError(502, 'STOP_ALL_INCOMPLETE', '回读发现夜班开关仍未关闭，请重试或到 T3 检查');
       }
 
-      const verifiedRuns = await fetchAllRuns();
-      const targetIds = new Set(targets.map(t => t.runId));
-      const stillActive = verifiedRuns.filter(r => r && targetIds.has(r.runId) && isRunActive(r));
-      if (errors.length > 0 || stillActive.length > 0) {
-        const detailParts = [];
-        if (errors.length > 0) detailParts.push(`${errors.length} 条取消命令失败`);
-        if (stillActive.length > 0) detailParts.push(`${stillActive.length} 条运行回读仍在进行中`);
-        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `全部停止未完全生效（${detailParts.join('，')}），请到 T3 检查`);
+      const stillActive = (await fetchAllRuns()).filter(isActivePaiosRun);
+      if (stillActive.length > 0) {
+        const detailParts = [`${stillActive.length} 条运行回读仍在进行中（${stillActive.slice(0, 3).map(r => r.title || r.runId).join('、')}）`];
+        if (errors.length > 0) detailParts.push(`${errors.length} 次取消命令失败`);
+        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `全部停止未完全生效：${detailParts.join('，')}，请到 T3 检查`);
       }
 
-      return { autoloop: verifiedAutoloop, cancelled, errors: [], verified: true };
+      return { autoloop: verifiedAutoloop, cancelled, errors, verified: true };
     });
   }
 
@@ -849,6 +979,7 @@ export function createWorkbenchApi(options = {}) {
       projectsWarning: projectsRes.warning,
       autoloop: extractAutoloop(storeRes),
       nightCurrent: extractNightCurrent(storeRes),
+      nightActive: getActiveNight(runsRes),
       queue: extractQueueItems(storeRes),
       runs,
       waitingRuns,

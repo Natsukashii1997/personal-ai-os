@@ -63,6 +63,25 @@ export function translateStepName(rawName) {
   if (!rawName) return '处理中';
   const name = String(rawName).trim();
   if (name.startsWith('@pool:')) return '排队等待名额';
+  const bare = name.replace(/^(agent|step|pullRequest|wait)\s+/, '');
+
+  // 第 3 版（workflows/paios.ts 的 tryAgents）：<棒>-avail-<n>、<棒>-quota-wait-<n>、<棒>-<i>、<棒>-<i>-quota
+  if (/-avail-\d+$/.test(bare)) return '查哪家有额度';
+  if (/-quota-wait-\d+$/.test(bare)) return '等额度恢复';
+  if (/-\d+-quota$/.test(bare)) return '记下额度用完';
+  const v3Impl = bare.match(/^impl-(\d+)$/);
+  if (v3Impl) return v3Impl[1] === '0' ? '实现中' : '换家实现';
+  const v3Review = bare.match(/^review-(\d+)-(\d+)$/);
+  if (v3Review) return `第 ${Number(v3Review[1]) + 1} 轮${v3Review[2] === '0' ? '' : '换家'}审查`;
+  const v3Fix = bare.match(/^fix-(\d+)-(\d+)$/);
+  if (v3Fix) return `第 ${Number(v3Fix[1]) + 1} 轮${v3Fix[2] === '0' ? '' : '换家'}返修`;
+  if (bare === 'open-pr') return '补开 PR';
+  // 夜班（paios-night）的步骤
+  if (bare === 'plan') return '取活';
+  if (bare === 'report') return '写报告';
+  const nightItem = bare.match(/^(item|gate|after)-(.+?)(\/start)?$/);
+  if (nightItem) return `${{ item: '正在做', gate: '看能否开工', after: '收尾' }[nightItem[1]]} ${nightItem[2]}`;
+
   if (name === 'impl' || name === 'agent impl') return '实现中';
   if (name === 'impl-fallback' || name === 'agent impl-fallback') return '换家实现';
   const reviewMatch = name.match(/review-(\d+)(-fallback)?$/);
@@ -112,11 +131,23 @@ function getSourceStatus(block) {
     ? (typeof block.errors[0] === 'string' ? block.errors[0] : (block.errors[0]?.message || block.errors[0]?.error || ''))
     : '';
   const firstWarn = Array.isArray(block.warnings) && block.warnings.length ? String(block.warnings[0]) : '';
-  if (raw === 'partial' && !block.error && !firstErr) {
-    return { state: 'partial', reason: firstWarn || '部分结果（观察窗口未满）' };
+  const reason = String(block.error || block.reason || firstErr || firstWarn || '');
+  // 核对脚本（verify/check.mjs）的部分覆盖：GitHub / 主干检查 / 退回写 partial，点击统计写「部分覆盖」。
+  // 部分覆盖时已有的数据照样展示，并写明缺口，不能当成读取失败藏起来，也不能当成完整结果
+  if (raw === 'partial' || raw === '部分覆盖') {
+    return { state: 'partial', reason: reason || '部分结果（观察窗口未满）' };
   }
-  const reason = String(block.error || block.reason || firstErr || firstWarn || raw);
-  return { state: 'error', reason };
+  return { state: 'error', reason: reason || String(raw) };
+}
+
+// 主干检查部分覆盖的缺口：哪些仓库的检查记录没读到
+function mainChecksGap(mc) {
+  const failed = Array.isArray(mc?.byRepo) ? mc.byRepo.filter(r => r && r.status === 'error') : [];
+  const count = mc?.summary?.reposErrored ?? failed.length;
+  if (!count) return '';
+  const names = failed.slice(0, 3).map(r => String(r.repo || '').split('/').pop()).filter(Boolean);
+  const more = failed.length > 3 ? ` 等` : '';
+  return `${count} 个仓库的检查记录没读到${names.length ? `（${names.join('、')}${more}）` : ''}，通过率只算了读到的仓库`;
 }
 
 export function buildMorningReportHtml(report, projectNameFor) {
@@ -285,29 +316,41 @@ export function buildVerifyHtml(v) {
   if (checksState.state === 'error') {
     extraLines.push({ label: '主干自动检查通过率', value: `读取失败（${checksState.reason}）`, bad: true });
     sourceErrors.push({ name: '主干检查', reason: checksState.reason });
-  } else if (checksState.state === 'ok') {
+  } else if (checksState.state === 'ok' || checksState.state === 'partial') {
     const beforeRate = v.mainChecks?.summary?.before?.passRate;
     const afterRate = v.mainChecks?.summary?.after?.passRate;
+    const isPartial = checksState.state === 'partial';
     if (typeof beforeRate === 'number' || typeof afterRate === 'number') {
       const fmtRate = r => (typeof r === 'number' ? `${(r * 100).toFixed(1)}%` : '—');
       const degraded = Boolean(v.mainChecks?.summary?.degraded);
       extraLines.push({
         label: '主干自动检查通过率',
-        value: `${fmtRate(beforeRate)} → ${fmtRate(afterRate)}`,
+        value: `${fmtRate(beforeRate)} → ${fmtRate(afterRate)}${isPartial ? '（部分覆盖）' : ''}`,
         bad: degraded,
       });
+    } else if (isPartial) {
+      extraLines.push({ label: '主干自动检查通过率', value: '部分覆盖，暂无可比数据', bad: false });
+    }
+    if (isPartial) {
+      partialNotes.push({ name: '主干检查', reason: mainChecksGap(v.mainChecks) || checksState.reason });
     }
   }
 
   if (clicksState.state === 'error') {
     extraLines.push({ label: '推荐按钮点击次数', value: `未计算（${clicksState.reason}）`, bad: true });
     sourceErrors.push({ name: '会话记录点击统计', reason: clicksState.reason });
-  } else if (clicksState.state === 'ok' && typeof v.buttonClicks?.totalEqualButton === 'number') {
-    extraLines.push({
-      label: '推荐按钮点击次数',
-      value: `${v.buttonClicks.totalEqualButton} 次`,
-      bad: false,
-    });
+  } else if (clicksState.state === 'ok' || clicksState.state === 'partial') {
+    const isPartial = clicksState.state === 'partial';
+    if (typeof v.buttonClicks?.totalEqualButton === 'number') {
+      extraLines.push({
+        label: '推荐按钮点击次数',
+        value: `${v.buttonClicks.totalEqualButton} 次${isPartial ? '（部分覆盖）' : ''}`,
+        bad: false,
+      });
+    } else if (isPartial) {
+      extraLines.push({ label: '推荐按钮点击次数', value: '部分覆盖，未汇总', bad: false });
+    }
+    if (isPartial) partialNotes.push({ name: '会话记录点击统计', reason: clicksState.reason });
   }
 
   const extraHtml = extraLines.length
@@ -321,7 +364,8 @@ export function buildVerifyHtml(v) {
     : '';
 
   const partialHtml = partialNotes.length
-    ? `<ul class="plain-list">${partialNotes.map(n => `
+    ? `<h4 class="report-subhead">没覆盖全的部分</h4>
+       <ul class="plain-list">${partialNotes.map(n => `
          <li>
            <p class="list-item-sub">${escapeHtml(n.name)}：${escapeHtml(n.reason)}</p>
          </li>`).join('')}</ul>`
@@ -361,11 +405,15 @@ export function buildVerifyHtml(v) {
 
   const summaryText = typeof v.summary === 'string' ? v.summary : '';
   const compStatus = v.reportComparison?.status;
+  const baseLabel = compStatus && compStatus !== 'ok' ? compStatus : '已核对';
+  // 有数据源只覆盖了一部分时，不能只写「一致」「已核对」，要写明不完整
   const statusLabel = sourceErrors.length > 0 || compError
     ? '部分数据源失败'
     : hasMismatch
       ? '存在不一致'
-      : (compStatus && compStatus !== 'ok' ? compStatus : '已核对');
+      : partialNotes.length > 0
+        ? `${baseLabel}（部分覆盖）`
+        : baseLabel;
 
   const html = `
     ${summaryText ? `<p class="verify-summary-text">${escapeHtml(summaryText)}</p>` : ''}
@@ -386,6 +434,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     autoloop: { on: false, until: null, by: null },
     defaultUntil: null,
     nightCurrent: null,
+    nightActive: null,
     untilDirty: false,
     draftUntil: null,
     pendingTaskId: null,
@@ -412,6 +461,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     autoloopSwitch: doc.getElementById('autoloop-switch'),
     autoloopStateText: doc.getElementById('autoloop-state-text'),
     autoloopUntil: doc.getElementById('autoloop-until'),
+    autoloopUntilNote: doc.getElementById('autoloop-until-note'),
     btnStopAll: doc.getElementById('btn-stop-all'),
 
     globalBanner: doc.getElementById('global-banner'),
@@ -505,14 +555,39 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     els.autoloopStateText.textContent = isOn ? '已开启' : '未开启';
     els.autoloopStateText.classList.toggle('is-on', isOn);
 
+    // 夜班进行中：这一班按开班时定的结束时间收工，中途改不了，锁住输入框并写明实际生效的时间
+    const night = state.nightActive;
+    const lockedIso = night ? (night.until || state.autoloop.until) : null;
+    els.autoloopUntil.disabled = Boolean(night);
+    if (night) {
+      const val = lockedIso ? isoToBeijingDatetimeLocal(lockedIso) : '';
+      if (val) els.autoloopUntil.value = val;
+      state.untilDirty = false;
+      state.draftUntil = null;
+      els.autoloopUntilNote.hidden = false;
+      els.autoloopUntilNote.textContent = lockedIso
+        ? `夜班进行中，这一班到 ${formatBeijingMonthDayTime(lockedIso)} 收工，中途改不了`
+        : '夜班进行中，这一班按开班时定的时间收工，中途改不了';
+      return;
+    }
+    els.autoloopUntilNote.hidden = true;
+    els.autoloopUntilNote.textContent = '';
+
     // 保留用户未保存的时间选择，不在读取前或轮询时覆盖输入框
     if (!state.untilDirty && doc.activeElement !== els.autoloopUntil) {
-      const desiredIso = state.autoloop.until || state.defaultUntil;
+      const desiredIso = usableSavedUntil() || state.defaultUntil;
       if (desiredIso) {
         const val = isoToBeijingDatetimeLocal(desiredIso);
         if (val) els.autoloopUntil.value = val;
       }
     }
+  }
+
+  // 开关里存的结束时间已经过了（例如上一晚的 07:00），就不再拿来当默认值
+  function usableSavedUntil() {
+    const saved = state.autoloop.until;
+    const t = saved ? Date.parse(saved) : NaN;
+    return Number.isFinite(t) && t > nowFn().getTime() ? saved : null;
   }
 
   function renderProjects() {
@@ -833,6 +908,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       state.autoloop = data.autoloop || { on: false, until: null, by: null };
       state.defaultUntil = data.defaultUntil || null;
       state.nightCurrent = data.nightCurrent || null;
+      state.nightActive = data.nightActive || null;
       state.queue = data.queue || [];
       state.runs = data.runs || [];
       state.waitingRuns = data.waitingRuns || [];
@@ -869,9 +945,12 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   async function saveAutoloop(nextOn) {
     if (state.busy.autoloop) return;
     // 先读取用户当前选中的时间，再重绘顶栏，避免未保存的选择被默认值覆盖
-    const chosenUntil = (state.untilDirty ? (els.autoloopUntil.value || state.draftUntil) : els.autoloopUntil.value)
-      || state.autoloop.until
-      || state.defaultUntil;
+    // 夜班进行中不发结束时间：这一班的结束时间开班时已定
+    const chosenUntil = state.nightActive
+      ? null
+      : (state.untilDirty ? (els.autoloopUntil.value || state.draftUntil) : els.autoloopUntil.value)
+        || usableSavedUntil()
+        || state.defaultUntil;
 
     state.busy.autoloop = true;
     renderTopbar();
@@ -883,11 +962,16 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
         body: JSON.stringify(payload),
       });
       state.autoloop = data.autoloop;
+      if (data.nightActive !== undefined) state.nightActive = data.nightActive;
       state.untilDirty = false;
       state.draftUntil = null;
       renderTopbar();
-      const untilStr = state.autoloop.until ? formatBeijingMonthDayTime(state.autoloop.until) : '';
-      showBanner(nextOn ? `夜班已开启，预计运行至北京时间 ${untilStr}。` : '夜班开关已关闭。', 'success');
+      const effectiveUntil = state.nightActive ? (state.nightActive.until || state.autoloop.until) : state.autoloop.until;
+      const untilStr = effectiveUntil ? formatBeijingMonthDayTime(effectiveUntil) : '';
+      const onText = state.nightActive
+        ? `夜班已开启，正在进行的这一班按开班时定的北京时间 ${untilStr} 收工。`
+        : `夜班已开启，预计运行至北京时间 ${untilStr}。`;
+      showBanner(nextOn ? onText : '夜班开关已关闭。', 'success');
     } catch (err) {
       showBanner(`保存夜班开关失败：${err.message}`, 'error');
     } finally {
@@ -1025,7 +1109,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   els.autoloopUntil.addEventListener('change', () => {
     state.untilDirty = true;
     state.draftUntil = els.autoloopUntil.value;
-    if (state.autoloop.on && els.autoloopUntil.value) {
+    if (state.autoloop.on && !state.nightActive && els.autoloopUntil.value) {
       saveAutoloop(true);
     }
   });
@@ -1074,6 +1158,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       showBanner(`移除队列任务失败：${err.message}`, 'error');
       btn.disabled = false;
       btn.textContent = '移除';
+      // 失败时队列可能已变（例如删掉的同一刻夜班开工），按最新状态重画
+      await refreshAll({ silent: true });
     }
   });
 

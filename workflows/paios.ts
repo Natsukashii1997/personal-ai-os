@@ -436,6 +436,10 @@ const night = workflow(
         if (now.getTime() > new Date(p.until).getTime()) return { go: false, why: "到点了", at: now.toISOString() };
         if (Option.isNone(sw) || !sw.value.on) return { go: false, why: "开关已关", at: now.toISOString() };
         if (f >= 3) return { go: false, why: "连续 3 件失败，整晚停下", at: now.toISOString() };
+        // 取活后常浩在工作台把这条从今晚队列移除了：计划里还有它，但不再开工（工作台靠 gate-q-<编号> 判断移除是否生效）
+        if (it.source === "queue" && Option.isNone(yield* store.entry(`paios/queue/${it.id.slice(2)}`, QueueItem).get)) {
+          return { go: false, why: "已从今晚队列移除", at: now.toISOString() };
+        }
         return { go: true, why: "", at: now.toISOString() };
       }));
       const base = { id: it.id, project: it.project, source: it.source, issue: it.issue, implementer: it.implementer, reviewer: "", prUrl: "", startedAt: gate.at };
