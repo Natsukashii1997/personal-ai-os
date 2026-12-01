@@ -1038,6 +1038,8 @@ textarea:focus-visible,
 
 .kpi-value.is-success { color: var(--success-text); }
 .kpi-value.is-warning { color: var(--warning-text); }
+.kpi-value.is-error { color: var(--danger-text); font-size: var(--text-md); line-height: 1.5; }
+.kpi-value.is-muted { color: var(--text-muted); font-size: var(--text-md); line-height: 1.5; }
 
 .report-subhead {
   margin: var(--space-4) 0 var(--space-2);

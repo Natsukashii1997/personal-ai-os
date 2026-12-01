@@ -21,8 +21,11 @@ export const DEFAULT_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 const T3_TIMEOUT_MS = 15_000;
 const T3_MAX_BUFFER = 8 * 1024 * 1024;
+const MAX_ENRICH_RUNS = 20;
 
 const IMPLEMENTERS = new Set(['claude', 'codex', 'antigravity']);
+const IMPL_FALLBACK = { claude: 'antigravity', antigravity: 'claude', codex: 'claude' };
+const REVIEW_ORDER = ['codex', 'claude', 'antigravity'];
 const WORKBENCH_WORKFLOWS = new Set(['paios-dev', 'paios-night']);
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -46,9 +49,10 @@ class HttpError extends Error {
   }
 }
 
-export function defaultRunT3(args, { timeout = T3_TIMEOUT_MS } = {}) {
+export function defaultRunT3(args, { timeout = T3_TIMEOUT_MS, t3Bin = process.env.WORKBENCH_T3_BIN || 't3', baseDir = process.env.WORKBENCH_T3_BASE_DIR || '' } = {}) {
+  const fullArgs = baseDir ? [...args, '--base-dir', baseDir] : args;
   return new Promise((resolve, reject) => {
-    execFile('t3', args, { timeout, maxBuffer: T3_MAX_BUFFER, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(t3Bin, fullArgs, { timeout, maxBuffer: T3_MAX_BUFFER, encoding: 'utf8' }, (err, stdout, stderr) => {
       if (err) {
         const isTimeout = err.killed || err.code === 'ETIMEDOUT';
         const detail = (stderr || stdout || err.message || '').trim().slice(0, 600);
@@ -66,11 +70,12 @@ export function defaultRunT3(args, { timeout = T3_TIMEOUT_MS } = {}) {
 
 function parseJsonOutput(raw, label) {
   const text = String(raw ?? '').trim();
-  if (!text) return null;
+  if (!text) {
+    throw new HttpError(502, 'T3_BAD_JSON', `${label} 返回为空`);
+  }
   try {
     return JSON.parse(text);
   } catch {
-    // 某些 t3 子命令可能在 JSON 前后带日志行；只接受单行或尾部完整 JSON 数组/对象
     const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const candidate = lines.slice(i).join('\n');
@@ -84,6 +89,14 @@ function parseJsonOutput(raw, label) {
     }
     throw new HttpError(502, 'T3_BAD_JSON', `${label} 返回的结果不是合法 JSON`);
   }
+}
+
+function parseJsonArrayOutput(raw, label) {
+  const parsed = parseJsonOutput(raw, label);
+  if (!Array.isArray(parsed)) {
+    throw new HttpError(502, 'T3_BAD_JSON', `${label} 返回的结果不是数组`);
+  }
+  return parsed;
 }
 
 function expandHome(p, homeDir) {
@@ -113,26 +126,76 @@ export function extractPrUrl(run, steps = []) {
     const hit = run.detail.match(pattern);
     if (hit) return hit[0];
   }
-  for (const step of steps || []) {
+  // 从已完成或进行中的步骤里找 PR（倒序优先拿最新的 fix/impl 输出）
+  for (let i = (steps || []).length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
     if (step?.result && typeof step.result === 'object') {
       if (typeof step.result.prUrl === 'string' && pattern.test(step.result.prUrl)) {
         return step.result.prUrl.match(pattern)[0];
       }
+      const serialized = JSON.stringify(step.result);
+      const hit = serialized.match(pattern);
+      if (hit) return hit[0];
+    }
+    if (typeof step?.said === 'string') {
+      const hit = step.said.match(pattern);
+      if (hit) return hit[0];
     }
   }
   return null;
 }
 
-export function inferImplementer(run) {
-  const fromResult = run?.result?.implementer;
-  if (typeof fromResult === 'string' && IMPLEMENTERS.has(fromResult)) return fromResult;
+function extractStepNameFromDetail(detail) {
+  if (typeof detail !== 'string') return '';
+  const trimmed = detail.trim();
+  const match = trimmed.match(/^(?:agent|step|pullRequest|wait)\s+([^\s]+)$/);
+  return match ? match[1] : trimmed;
+}
+
+export function inferBaseImplementer(run) {
   if (Array.isArray(run?.tags)) {
     for (const tag of run.tags) {
       if (IMPLEMENTERS.has(tag)) return tag;
     }
   }
+  const fromResult = run?.result?.implementer;
+  if (typeof fromResult === 'string' && IMPLEMENTERS.has(fromResult)) return fromResult;
   if (run?.workflow === 'paios-night') return 'night';
   return null;
+}
+
+export function inferActualImplementer(run, steps = []) {
+  const fromResult = run?.result?.implementer;
+  if (typeof fromResult === 'string' && IMPLEMENTERS.has(fromResult)) return fromResult;
+  const base = inferBaseImplementer(run);
+  if (!base || base === 'night') return base;
+  const usedFallback = (steps || []).some(s => s && s.name === 'impl-fallback')
+    || extractStepNameFromDetail(run?.detail) === 'impl-fallback';
+  return usedFallback ? (IMPL_FALLBACK[base] || base) : base;
+}
+
+export function inferCurrentActor(run, steps = []) {
+  if (run?.workflow === 'paios-night') return 'night';
+  const base = inferBaseImplementer(run);
+  if (!base) return null;
+  const actualImpl = inferActualImplementer(run, steps) || base;
+  const reviewers = REVIEW_ORDER.filter(r => r !== actualImpl);
+
+  const runningStep = (steps || []).find(s => s && (s.status === 'running' || s.status === 'waiting'));
+  const stepName = runningStep?.name || (isRunActive(run) ? extractStepNameFromDetail(run?.detail) : '');
+
+  if (stepName) {
+    if (stepName === 'impl') return base;
+    if (stepName === 'impl-fallback') return IMPL_FALLBACK[base] || base;
+    if (/^fix-\d+$/.test(stepName)) return actualImpl;
+    if (/^review-\d+-fallback$/.test(stepName)) return reviewers[1] || reviewers[0] || actualImpl;
+    if (/^review-\d+$/.test(stepName)) return reviewers[0] || actualImpl;
+    if (stepName === 'checks' || stepName === 'merge' || stepName === 'merge-executor' || stepName === 'merged') {
+      return 'system';
+    }
+  }
+
+  return actualImpl;
 }
 
 export function isRunActive(run) {
@@ -170,9 +233,11 @@ export function normalizeQuestion(q) {
   };
 }
 
-function summarizeRun(run) {
-  const prUrl = extractPrUrl(run);
-  const implementer = inferImplementer(run);
+function summarizeRun(run, steps = []) {
+  const prUrl = extractPrUrl(run, steps);
+  const implementer = inferActualImplementer(run, steps);
+  const currentActor = inferCurrentActor(run, steps);
+  const runningStep = (steps || []).find(s => s && (s.status === 'running' || s.status === 'waiting'));
   return {
     runId: run.runId,
     workflow: run.workflow,
@@ -187,6 +252,8 @@ function summarizeRun(run) {
     pauses: Number(run.pauses ?? 0),
     prUrl,
     implementer,
+    currentActor,
+    activeStep: runningStep?.name ?? null,
     isActive: isRunActive(run),
     isWaitingOwner: isWaitingOwnerRun(run),
   };
@@ -284,12 +351,22 @@ async function serveStatic(req, res, pathname, publicDir) {
 
 export function createWorkbenchApi(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
-  const runT3 = options.runT3 ?? defaultRunT3;
+  const runT3 = options.runT3 ?? ((args) => defaultRunT3(args, { t3Bin: options.t3Bin, baseDir: options.t3BaseDir }));
   const projectsPath = options.projectsPath ?? path.join(homeDir, 'Documents/ChatGPT/个人/work/digital-twin/projects.json');
   const personalAiOsPath = options.personalAiOsPath ?? path.join(homeDir, 'Documents/ChatGPT/个人/work/personal-ai-os');
   const dataDir = options.dataDir ?? path.join(homeDir, 'Library/Application Support/personal-ai-os');
   const now = options.now ?? (() => new Date());
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
+
+  // 串行协调夜班开关与全部停止的写入，防止先发出的开启请求在停止之后覆盖开关
+  let controlChain = Promise.resolve();
+  let stopGeneration = 0;
+
+  function withControlLock(fn) {
+    const run = controlChain.then(fn, fn);
+    controlChain = run.then(() => {}, () => {});
+    return run;
+  }
 
   async function loadProjects() {
     const list = [];
@@ -300,10 +377,11 @@ export function createWorkbenchApi(options = {}) {
       const items = Array.isArray(parsed?.projects) ? parsed.projects : [];
       for (const p of items) {
         if (!p || typeof p !== 'object' || !p.path) continue;
+        const expanded = path.resolve(expandHome(String(p.path), homeDir));
         list.push({
-          id: String(p.id || p.name || p.path),
-          name: String(p.name || p.id || p.path),
-          path: expandHome(String(p.path), homeDir),
+          id: String(p.id || p.name || expanded),
+          name: String(p.name || p.id || expanded),
+          path: expanded,
           category: String(p.category || '活跃'),
           github: p.github ? String(p.github) : null,
           writeAllowed: p.write_allowed !== false,
@@ -313,7 +391,7 @@ export function createWorkbenchApi(options = {}) {
       warning = `读取项目名册失败（已保底保留 personal-ai-os）：${err.message}`;
     }
 
-    const resolvedSelfPath = expandHome(personalAiOsPath, homeDir);
+    const resolvedSelfPath = path.resolve(expandHome(personalAiOsPath, homeDir));
     const hasSelf = list.some(p => p.id === 'personal-ai-os' || p.path === resolvedSelfPath);
     if (!hasSelf) {
       list.unshift({
@@ -343,8 +421,7 @@ export function createWorkbenchApi(options = {}) {
     if (prefix) args.push(prefix);
     args.push('--json');
     const { stdout } = await runT3(args);
-    const parsed = parseJsonOutput(stdout, 't3 workflow store list');
-    return Array.isArray(parsed) ? parsed : [];
+    return parseJsonArrayOutput(stdout, 't3 workflow store list');
   }
 
   async function setStore(key, value) {
@@ -357,24 +434,49 @@ export function createWorkbenchApi(options = {}) {
 
   async function fetchAllRuns() {
     const { stdout } = await runT3(['workflow', 'list', '--json']);
-    const parsed = parseJsonOutput(stdout, 't3 workflow list');
-    return Array.isArray(parsed) ? parsed : [];
+    return parseJsonArrayOutput(stdout, 't3 workflow list');
   }
 
   async function fetchQuestions() {
     const { stdout } = await runT3(['workflow', 'questions', '--json']);
-    const parsed = parseJsonOutput(stdout, 't3 workflow questions');
-    return Array.isArray(parsed) ? parsed.map(normalizeQuestion) : [];
+    const parsed = parseJsonArrayOutput(stdout, 't3 workflow questions');
+    return parsed.map(normalizeQuestion);
+  }
+
+  async function fetchRunStepsSafe(runId) {
+    try {
+      const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
+      const parsed = parseJsonOutput(stdout, 't3 workflow show');
+      return Array.isArray(parsed?.steps) ? parsed.steps : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function enrichRuns(rawRuns) {
+    const targetRuns = rawRuns.filter(r => r && WORKBENCH_WORKFLOWS.has(r.workflow));
+    const stepMap = new Map();
+    const toEnrich = targetRuns
+      .filter(r => r.workflow === 'paios-dev' && (isRunActive(r) || !extractPrUrl(r)))
+      .slice(0, MAX_ENRICH_RUNS);
+
+    await Promise.all(toEnrich.map(async r => {
+      const steps = await fetchRunStepsSafe(r.runId);
+      stepMap.set(r.runId, steps);
+    }));
+
+    return targetRuns.map(r => summarizeRun(r, stepMap.get(r.runId) || []));
   }
 
   async function getRunsData() {
     const [allRuns, questions] = await Promise.all([fetchAllRuns(), fetchQuestions()]);
-    const runs = allRuns
-      .filter(r => r && WORKBENCH_WORKFLOWS.has(r.workflow))
-      .map(summarizeRun);
+    const runs = await enrichRuns(allRuns);
     const waitingRuns = allRuns
       .filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isWaitingOwnerRun(r))
-      .map(summarizeRun);
+      .map(r => {
+        const enriched = runs.find(x => x.runId === r.runId);
+        return enriched || summarizeRun(r);
+      });
     return { runs, waitingRuns, questions };
   }
 
@@ -388,10 +490,7 @@ export function createWorkbenchApi(options = {}) {
       throw new HttpError(404, 'RUN_NOT_FOUND', '未找到对应的工作流运行');
     }
     const steps = Array.isArray(parsed.steps) ? parsed.steps : [];
-    const run = {
-      ...summarizeRun(parsed.run),
-      prUrl: extractPrUrl(parsed.run, steps),
-    };
+    const run = summarizeRun(parsed.run, steps);
     return { run, steps };
   }
 
@@ -413,13 +512,21 @@ export function createWorkbenchApi(options = {}) {
       .sort((a, b) => String(a.addedAt || a.id).localeCompare(String(b.addedAt || b.id)));
   }
 
-  function extractAutoloop(entries) {
+  function extractRawAutoloop(entries) {
     const hit = entries.find(e => e && e.key === 'paios/autoloop');
-    const val = hit?.value && typeof hit.value === 'object' ? hit.value : null;
+    return hit?.value && typeof hit.value === 'object' && !Array.isArray(hit.value) ? hit.value : null;
+  }
+
+  function extractAutoloop(entries) {
+    const val = extractRawAutoloop(entries);
+    if (!val) {
+      return { on: false, until: null, by: null };
+    }
     return {
-      on: Boolean(val?.on),
-      until: typeof val?.until === 'string' ? val.until : null,
-      by: typeof val?.by === 'string' ? val.by : null,
+      ...val,
+      on: Boolean(val.on),
+      until: typeof val.until === 'string' ? val.until : null,
+      by: typeof val.by === 'string' ? val.by : null,
     };
   }
 
@@ -432,14 +539,24 @@ export function createWorkbenchApi(options = {}) {
     };
   }
 
-  function validateTaskInput(body) {
+  async function validateTaskInput(body) {
     const task = typeof body?.task === 'string' ? body.task.trim() : '';
     if (!task) throw new HttpError(400, 'EMPTY_TASK', '请填写任务说明');
     if (task.length > 20_000) throw new HttpError(400, 'TASK_TOO_LONG', '任务说明不能超过 20000 字');
 
-    const project = typeof body?.project === 'string' ? body.project.trim() : '';
-    if (!isSafeAbsolutePath(project)) {
+    const rawProject = typeof body?.project === 'string' ? body.project.trim() : '';
+    if (!isSafeAbsolutePath(rawProject)) {
       throw new HttpError(400, 'INVALID_PROJECT', '请选择有效的项目路径');
+    }
+
+    const { projects } = await loadProjects();
+    const resolvedTarget = path.resolve(rawProject);
+    const matched = projects.find(p => path.resolve(p.path) === resolvedTarget);
+    if (!matched) {
+      throw new HttpError(400, 'PROJECT_NOT_ALLOWED', '只能向项目名册中登记的项目派单或加入今晚队列');
+    }
+    if (!matched.writeAllowed) {
+      throw new HttpError(403, 'PROJECT_WRITE_FORBIDDEN', `项目「${matched.name}」在名册中禁止写入，不能派单或加入今晚队列`);
     }
 
     const implementer = body?.implementer === undefined || body?.implementer === ''
@@ -449,14 +566,38 @@ export function createWorkbenchApi(options = {}) {
       throw new HttpError(400, 'INVALID_IMPLEMENTER', '执行方只能选 Claude、Codex 或 Antigravity');
     }
 
-    return { task, project, implementer };
+    let id = null;
+    let clientSuppliedId = false;
+    if (body?.id !== undefined && body?.id !== null && body?.id !== '') {
+      const candidate = String(body.id).trim();
+      if (!/^[A-Za-z0-9-]{4,64}$/.test(candidate)) {
+        throw new HttpError(400, 'INVALID_TASK_ID', '任务编号只能包含字母、数字和连字符（4–64 位）');
+      }
+      id = candidate;
+      clientSuppliedId = true;
+    } else {
+      id = generateTaskId(now(), randomHex(3));
+    }
+
+    return { task, project: matched.path, implementer, id, clientSuppliedId };
   }
 
   async function dispatchNow(body) {
-    const { task, project, implementer } = validateTaskInput(body);
-    const id = generateTaskId(now(), randomHex(3));
+    const { task, project, implementer, id, clientSuppliedId } = await validateTaskInput(body);
     const key = `dev/${id}/`;
     const payload = { project, task, id, implementer, merge: true };
+
+    if (clientSuppliedId) {
+      const existingRuns = await fetchAllRuns();
+      const dup = existingRuns.find(r => r && r.workflow === 'paios-dev' && (
+        r.idempotencyKey === key
+        || (typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `)))
+      ));
+      if (dup) {
+        return { id, key, payload, run: dup, deduplicated: true };
+      }
+    }
+
     const { stdout } = await runT3([
       'workflow', 'start', 'paios-dev',
       '--input', JSON.stringify(payload),
@@ -469,13 +610,25 @@ export function createWorkbenchApi(options = {}) {
     } catch {
       run = null;
     }
-    return { id, key, payload, run };
+    return { id, key, payload, run, deduplicated: false };
   }
 
   async function enqueueTask(body) {
-    const { task, project, implementer } = validateTaskInput(body);
-    const id = generateTaskId(now(), randomHex(3));
+    const { task, project, implementer, id } = await validateTaskInput(body);
     const key = `paios/queue/${id}`;
+
+    // 写入前回读，重试同一编号时避免重复写入
+    const existingEntries = await listStore(key);
+    const hit = existingEntries.find(e => e && e.key === key);
+    if (hit && hit.value && typeof hit.value === 'object') {
+      const ex = hit.value;
+      const same = ex.project === project && ex.task === task && (ex.implementer || 'claude') === implementer;
+      if (same) {
+        return { key, item: ex, deduplicated: true };
+      }
+      throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
+    }
+
     const item = {
       id,
       project,
@@ -484,7 +637,7 @@ export function createWorkbenchApi(options = {}) {
       addedAt: now().toISOString(),
     };
     await setStore(key, item);
-    return { key, item };
+    return { key, item, deduplicated: false };
   }
 
   async function deleteQueueItem(id) {
@@ -508,64 +661,98 @@ export function createWorkbenchApi(options = {}) {
     };
   }
 
+  function buildAutoloopValue(existing, { on, until }) {
+    const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+    let nextUntil = null;
+    if (until !== undefined && until !== null && until !== '') {
+      nextUntil = normalizeBeijingUntil(until);
+      if (!nextUntil) throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
+    } else if (typeof base.until === 'string' && base.until.trim()) {
+      nextUntil = base.until;
+    } else {
+      nextUntil = defaultAutoloopUntil(now());
+    }
+    // 遵循 workflows/paios.ts 的 Autoloop schema：until 必须为字符串，且保留 maxItems / repos 等已有配置
+    return {
+      ...base,
+      on,
+      until: nextUntil,
+      by: 'workbench',
+    };
+  }
+
   async function setAutoloop(body) {
     if (typeof body?.on !== 'boolean') {
       throw new HttpError(400, 'INVALID_ON', '夜班开关状态必须是布尔值');
     }
-    let until = null;
-    if (body.on) {
-      if (body.until === undefined || body.until === null || body.until === '') {
-        until = defaultAutoloopUntil(now());
-      } else {
-        until = normalizeBeijingUntil(body.until);
-        if (!until) throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
+    if (body.until !== undefined && body.until !== null && body.until !== '') {
+      if (!normalizeBeijingUntil(body.until)) {
+        throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
       }
-    } else if (body.until) {
-      until = normalizeBeijingUntil(body.until);
     }
-    const value = { on: body.on, until, by: 'workbench' };
-    await setStore('paios/autoloop', value);
-    return { autoloop: value };
+
+    const requestStopGen = stopGeneration;
+    return withControlLock(async () => {
+      if (body.on && stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开启夜班已取消');
+      }
+      const existingEntries = await listStore('paios/autoloop');
+      const existing = extractRawAutoloop(existingEntries);
+      const value = buildAutoloopValue(existing, { on: body.on, until: body.until });
+      await setStore('paios/autoloop', value);
+      if (body.on && stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开启夜班已取消');
+      }
+      return { autoloop: value };
+    });
   }
 
   async function stopAll(body) {
     if (body?.confirm !== true) {
       throw new HttpError(400, 'CONFIRM_REQUIRED', '全部停止需要二次确认');
     }
-    const autoloop = { on: false, until: null, by: 'workbench' };
-    await setStore('paios/autoloop', autoloop);
+    // 立即抬升代次，拦截在途或排队中的开启夜班请求
+    stopGeneration += 1;
 
-    const allRuns = await fetchAllRuns();
-    const targets = allRuns.filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isRunActive(r));
+    return withControlLock(async () => {
+      const existingEntries = await listStore('paios/autoloop');
+      const existing = extractRawAutoloop(existingEntries);
+      const nextAutoloop = buildAutoloopValue(existing, { on: false, until: undefined });
+      await setStore('paios/autoloop', nextAutoloop);
 
-    const cancelled = [];
-    const errors = [];
-    for (const run of targets) {
-      try {
-        await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
-        cancelled.push({ runId: run.runId, workflow: run.workflow, title: run.title || run.runId });
-      } catch (err) {
-        errors.push({ runId: run.runId, message: err.message });
+      const allRuns = await fetchAllRuns();
+      const targets = allRuns.filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isRunActive(r));
+
+      const cancelled = [];
+      const errors = [];
+      for (const run of targets) {
+        try {
+          await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
+          cancelled.push({ runId: run.runId, workflow: run.workflow, title: run.title || run.runId });
+        } catch (err) {
+          errors.push({ runId: run.runId, message: err.message });
+        }
       }
-    }
-    return { autoloop, cancelled, errors };
-  }
 
-  async function answerQuestion(body) {
-    const runId = typeof body?.runId === 'string' ? body.runId.trim() : '';
-    const wait = typeof body?.wait === 'string' ? body.wait.trim() : '';
-    const choice = typeof body?.choice === 'string' ? body.choice.trim() : '';
-    if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId)) {
-      throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
-    }
-    if (!wait || wait.length > 128) {
-      throw new HttpError(400, 'INVALID_WAIT', '问题标识不正确');
-    }
-    if (!choice || choice.length > 1000) {
-      throw new HttpError(400, 'INVALID_CHOICE', '请提供有效回答');
-    }
-    await runT3(['workflow', 'signal', '--run', runId, '--wait', wait, JSON.stringify({ choice })]);
-    return { runId, wait, choice };
+      // 回读确认：开关已关闭且目标运行均已停止
+      const verifiedStore = await listStore('paios/autoloop');
+      const verifiedAutoloop = extractAutoloop(verifiedStore);
+      if (verifiedAutoloop.on !== false) {
+        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', '回读发现夜班开关仍未关闭，请重试或到 T3 检查');
+      }
+
+      const verifiedRuns = await fetchAllRuns();
+      const targetIds = new Set(targets.map(t => t.runId));
+      const stillActive = verifiedRuns.filter(r => r && targetIds.has(r.runId) && isRunActive(r));
+      if (errors.length > 0 || stillActive.length > 0) {
+        const detailParts = [];
+        if (errors.length > 0) detailParts.push(`${errors.length} 条取消命令失败`);
+        if (stillActive.length > 0) detailParts.push(`${stillActive.length} 条运行回读仍在进行中`);
+        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `全部停止未完全生效（${detailParts.join('，')}），请到 T3 检查`);
+      }
+
+      return { autoloop: verifiedAutoloop, cancelled, errors: [], verified: true };
+    });
   }
 
   async function listDateFiles(dir) {
@@ -650,12 +837,10 @@ export function createWorkbenchApi(options = {}) {
       }),
     ]);
 
-    const runs = runsRes
-      .filter(r => r && WORKBENCH_WORKFLOWS.has(r.workflow))
-      .map(summarizeRun);
+    const runs = await enrichRuns(runsRes);
     const waitingRuns = runsRes
       .filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isWaitingOwnerRun(r))
-      .map(summarizeRun);
+      .map(r => runs.find(x => x.runId === r.runId) || summarizeRun(r));
 
     return {
       serverTime: formatBeijingIso(currentNow),
@@ -685,7 +870,6 @@ export function createWorkbenchApi(options = {}) {
     getAutoloop,
     setAutoloop,
     stopAll,
-    answerQuestion,
     getReportData,
   };
 }
@@ -725,7 +909,7 @@ export function createWorkbenchServer(options = {}) {
         if (req.method === 'POST' && pathname === '/api/dispatch') {
           const body = await readJsonBody(req);
           const data = await api.dispatchNow(body);
-          return sendJson(res, 201, { ok: true, ...data });
+          return sendJson(res, data.deduplicated ? 200 : 201, { ok: true, ...data });
         }
         if (req.method === 'GET' && pathname === '/api/queue') {
           const data = await api.getQueue();
@@ -734,7 +918,7 @@ export function createWorkbenchServer(options = {}) {
         if (req.method === 'POST' && pathname === '/api/queue') {
           const body = await readJsonBody(req);
           const data = await api.enqueueTask(body);
-          return sendJson(res, 201, { ok: true, ...data });
+          return sendJson(res, data.deduplicated ? 200 : 201, { ok: true, ...data });
         }
         const queueMatch = pathname.match(/^\/api\/queue\/([^/]+)$/);
         if (req.method === 'DELETE' && queueMatch) {
@@ -753,11 +937,6 @@ export function createWorkbenchServer(options = {}) {
         if (req.method === 'POST' && pathname === '/api/stop-all') {
           const body = await readJsonBody(req);
           const data = await api.stopAll(body);
-          return sendJson(res, 200, { ok: true, ...data });
-        }
-        if (req.method === 'POST' && pathname === '/api/questions/answer') {
-          const body = await readJsonBody(req);
-          const data = await api.answerQuestion(body);
           return sendJson(res, 200, { ok: true, ...data });
         }
         if (req.method === 'GET' && pathname === '/api/reports') {
