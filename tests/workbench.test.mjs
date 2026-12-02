@@ -1699,7 +1699,8 @@ test('预检读结果：先读运行状态再读预检键，并带上每件任�
 test('指派班开着时不让放进今晚队列；测试模式（没有 mode）照旧；页面按钮灰掉并写明原因', async () => {
   const q1 = { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' };
   const store = new Map([['paios/queue/q-aaaa', q1], ['paios/autoloop', { on: true, mode: 'assigned', until: '2026-12-02T07:00:00+08:00', by: 'workbench' }]]);
-  await withServer({ runT3: makeStoreT3({ store, runs: [] }) }, async ({ port }) => {
+  const nightRuns = [];
+  await withServer({ runT3: makeStoreT3({ store, runs: nightRuns }) }, async ({ port }) => {
     const origin = { origin: `http://127.0.0.1:${port}` };
     const body = { id: 'q-after-open', project: PAIOS, task: '开班后才加的任务' };
     const res = await request(port, 'POST', '/api/queue', { headers: origin, body });
@@ -1710,14 +1711,20 @@ test('指派班开着时不让放进今晚队列；测试模式（没有 mode）
     // Codex 复现顺序：夜班还在做当前任务（paios/night/current 在），按提示关了开关再入队，仍然拒绝
     store.set('paios/autoloop', { on: false, mode: 'assigned', until: '2026-12-02T07:00:00+08:00' });
     store.set('paios/night/current', { runId: 'n-1', startedAt: '2026-12-01T15:30:00Z' });
+    nightRuns.push({ runId: 'n-1', workflow: 'paios-night', status: 'running', title: '夜班 2026-12-01（到 2026-12-02 07:00）', startedAt: '2026-12-01T15:30:00Z' });
     const afterOff = await request(port, 'POST', '/api/queue', { headers: origin, body });
     assert.equal(afterOff.status, 409);
     assert.equal(afterOff.json.error.code, 'ASSIGNED_OPEN');
+    // Codex 第四轮复现：「全部停止」取消了夜班、关了开关，但 paios/night/current 残留（取消跳过末尾清理）；运行已结束就能加
+    nightRuns[0] = { ...nightRuns[0], status: 'cancelled', endedAt: '2026-12-01T16:00:00Z' };
+    assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-after-cancel', project: PAIOS, task: '停止后次日加的' } })).status, 201);
+    nightRuns[0] = { ...nightRuns[0], status: 'running', endedAt: undefined };
     // 测试模式（没有 mode）夜班在做时照旧能加
     store.set('paios/autoloop', { on: false, until: '2026-12-02T07:00:00+08:00' });
     assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-test-night', project: PAIOS, task: '测试模式夜里加的' } })).status, 201);
-    // 指派班收工（night/current 没了）、开关关着：能加
+    // 指派班收工（运行结束、night/current 没了）、开关关着：能加
     store.delete('paios/night/current');
+    nightRuns[0] = { ...nightRuns[0], status: 'completed', endedAt: '2026-12-01T23:00:00Z' };
     store.set('paios/autoloop', { on: false, mode: 'assigned', until: '2026-12-02T07:00:00+08:00' });
     assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body })).status, 201);
     // 测试模式开着（没有 mode）：照旧能加

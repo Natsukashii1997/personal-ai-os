@@ -785,11 +785,12 @@ export function createWorkbenchApi(options = {}) {
     const key = `paios/queue/${id}`;
 
     return withQueueLock(async () => {
-      // 指派模式下，开关开着、或夜班还没收工（paios/night/current 还在）时，夜班每轮都会重读队列，
-      // 新加的任务没有经过预检就可能被领走：一律拒绝。测试模式（mode 缺省或 backlog）照旧
+      // 指派模式下，开关开着、或夜班运行还没结束时，夜班每轮都会重读队列，
+      // 新加的任务没有经过预检就可能被领走：一律拒绝。测试模式（mode 缺省或 backlog）照旧。
+      // 「还没结束」看 T3 里 paios-night 运行的真实状态，不看 paios/night/current：夜班被取消时跳过末尾清理，那个标记会一直留着
       const gate = await listStore('paios/');
       const loop = extractRawAutoloop(gate);
-      if (loop && loop.mode === 'assigned' && (loop.on === true || extractNightCurrent(gate))) {
+      if (loop && loop.mode === 'assigned' && (loop.on === true || getActiveNight(await fetchAllRuns()))) {
         throw new HttpError(409, 'ASSIGNED_OPEN', '今晚的指派班还没结束，明天白天再加，或用「现在做」');
       }
       // 写入前回读，重试同一编号时避免重复写入
@@ -1380,7 +1381,7 @@ export function createWorkbenchApi(options = {}) {
       projectsWarning: projectsRes.warning,
       autoloop: extractAutoloop(storeRes),
       precheck: extractPrecheck(storeRes),
-      nightCurrent: extractNightCurrent(storeRes),
+      nightCurrent: getActiveNight(runsRes) ? extractNightCurrent(storeRes) : null, // 运行已结束（含被取消）时标记可能残留，不算夜班在做
       nightActive: getActiveNight(runsRes),
       queue: extractQueueItems(storeRes),
       runs,
