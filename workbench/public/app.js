@@ -679,10 +679,10 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   }
 
   // 指派班开着时夜班每轮重读队列，新任务没经过预检会被领走：不让放进今晚队列
-  const ENQUEUE_BLOCKED_TEXT = '今晚已开班，要加任务先关 Autoloop，加完重新预检再开班。';
+  const ENQUEUE_BLOCKED_TEXT = '今晚的指派班还没结束，明天白天再加，或用「现在做」。';
   let enqueueBlockShown = false;
   function updateEnqueueAvailability() {
-    const blocked = Boolean(state.autoloop.on) && state.autoloop.mode === 'assigned';
+    const blocked = state.autoloop.mode === 'assigned' && (Boolean(state.autoloop.on) || Boolean(state.nightCurrent));
     els.btnEnqueue.disabled = blocked || Boolean(state.busy.dispatch);
     els.btnEnqueue.title = blocked ? ENQUEUE_BLOCKED_TEXT : '';
     if (blocked && !enqueueBlockShown) {
@@ -1355,7 +1355,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     updateAssignStartButton();
     try {
       // 开班绑定页面上展示的这一批预检：运行号和各任务结果的版本；服务端核对运行成功结束、版本没变
-      const payload = { answers, precheck: { runId: a.phase === 'done' ? a.runId : null, fallback: a.phase === 'unavailable', versions: a.versions || {} } };
+      const payload = { answers, precheck: { runId: a.phase === 'done' ? a.runId : null, versions: a.versions || {} } };
       if (els.assignUntil.value) payload.until = els.assignUntil.value;
       const data = await apiFetch('/api/autoloop/start', { method: 'POST', body: JSON.stringify(payload) });
       state.autoloop = data.autoloop;
@@ -1527,7 +1527,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   els.autoloopSwitch.addEventListener('click', () => {
     // 打开：先弹出开班面板（选到几点、预检、答复），开班时才写开关；
     // 关掉，或夜班正在进行时重新打开（这一班的结束时间已定），照旧直接写开关
-    if (state.autoloop.on || state.nightActive) {
+    // 指派模式下打开一律走预检开班（夜班还在做时也不直接恢复开关，新加的任务没预检过）；测试模式照旧
+    if (state.autoloop.on || (state.nightActive && state.autoloop.mode !== 'assigned')) {
       saveAutoloop(!state.autoloop.on);
       return;
     }

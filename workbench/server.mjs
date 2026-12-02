@@ -785,10 +785,12 @@ export function createWorkbenchApi(options = {}) {
     const key = `paios/queue/${id}`;
 
     return withQueueLock(async () => {
-      // 指派班开着时，夜班每轮都会重读队列，新加的任务没有经过预检就可能被领走：先拒绝
-      const loop = extractRawAutoloop(await listStore('paios/autoloop'));
-      if (loop && loop.on === true && loop.mode === 'assigned') {
-        throw new HttpError(409, 'ASSIGNED_OPEN', '今晚已开班，要加任务先关 Autoloop，加完重新预检再开班');
+      // 指派模式下，开关开着、或夜班还没收工（paios/night/current 还在）时，夜班每轮都会重读队列，
+      // 新加的任务没有经过预检就可能被领走：一律拒绝。测试模式（mode 缺省或 backlog）照旧
+      const gate = await listStore('paios/');
+      const loop = extractRawAutoloop(gate);
+      if (loop && loop.mode === 'assigned' && (loop.on === true || extractNightCurrent(gate))) {
+        throw new HttpError(409, 'ASSIGNED_OPEN', '今晚的指派班还没结束，明天白天再加，或用「现在做」');
       }
       // 写入前回读，重试同一编号时避免重复写入
       const entries = await listStore('paios/queue/');
@@ -879,6 +881,10 @@ export function createWorkbenchApi(options = {}) {
     return Boolean(m) && m[1] === name;
   }
 
+  const UNREGISTERED_TTL_MS = 12 * 60 * 60 * 1000;
+  let unregisteredSeen = null;
+  const idsKey = ids => [...ids].sort().join('+');
+
   async function startPrecheck() {
     const entries = await listStore('paios/');
     const items = extractQueueItems(entries);
@@ -900,6 +906,8 @@ export function createWorkbenchApi(options = {}) {
     } catch (err) {
       if (isWorkflowMissingError(err, PRECHECK_WORKFLOW)) {
         // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」
+        // 服务端自己看到「没注册」才记下：开班的回退只认这条记录（按队列编号集合），不信页面传来的声明
+        unregisteredSeen = { key: idsKey(ids), at: now().getTime() };
         return { available: false, message: '预检还没上线', ids, results: pickPrecheck(entries, ids), versions: pickVersions(entries, ids) };
       }
       throw err;
@@ -989,8 +997,17 @@ export function createWorkbenchApi(options = {}) {
         if (String(shown.status).toLowerCase() !== 'completed') {
           throw new HttpError(409, 'PRECHECK_NOT_DONE', '这次预检没有成功跑完（还在跑、失败或被取消），不能开班：请点「重新预检」');
         }
-      } else if (pre.fallback !== true) {
-        throw new HttpError(409, 'PRECHECK_REQUIRED', '开班要先预检：请点「预检」，跑完再开班');
+        // 预检运行的结果 { checked: [{ id, questions }] } 要覆盖当前队列每一件，否则没被这次预检看过的任务可能只是留着旧记录
+        const checked = new Set((Array.isArray(shown.result?.checked) ? shown.result.checked : []).map(c => String(c?.id)));
+        if (items.some(it => !checked.has(it.id))) {
+          throw new HttpError(409, 'PRECHECK_QUEUE_CHANGED', '队列和预检时不一样，请重新预检');
+        }
+      } else {
+        // 没有运行号：只有服务端自己启动预检时确认过「预检工作流没装」、且队列没变，才能按已有结果回退
+        const seen = unregisteredSeen;
+        if (!seen || seen.key !== idsKey(items.map(it => it.id)) || now().getTime() - seen.at > UNREGISTERED_TTL_MS) {
+          throw new HttpError(409, 'PRECHECK_REQUIRED', '开班要先预检：请点「预检」，跑完再开班');
+        }
       }
       const pageVersions = pre.versions && typeof pre.versions === 'object' && !Array.isArray(pre.versions) ? pre.versions : {};
       const stale = items.filter(it => pageVersions[it.id] !== precheckVersion(precheckRaw.get(`paios/precheck/${it.id}`)));

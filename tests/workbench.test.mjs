@@ -1235,7 +1235,7 @@ test('放进今晚队列：带 workflow（默认一次做完）和 order（排�
 });
 
 // 开班请求里「绑定本次预检」的部分：运行号 pc-ok（要在 runs 里是已完成的预检运行）+ 当前预检键的版本
-const PC_RUN = { runId: 'pc-ok', workflow: 'paios-precheck-assigned', title: '预检', status: 'completed', endedAt: '2026-12-01T16:00:00Z' };
+const PC_RUN = { runId: 'pc-ok', workflow: 'paios-precheck-assigned', title: '预检', status: 'completed', endedAt: '2026-12-01T16:00:00Z', result: { checked: ['q-aaaa', 'q-bbbb', 'q-cccc'].map(id => ({ id, questions: [] })) } };
 function boundPrecheck(store, extra = {}) {
   const versions = {};
   for (const k of store.keys()) {
@@ -1611,7 +1611,13 @@ test('开班绑定本次预检：没带预检、运行没成功、运行不是�
     { ...PC_RUN, runId: 'pc-running', status: 'running', endedAt: null },
     { ...PC_RUN, runId: 'pc-other', workflow: 'paios-dev' },
   ];
-  await withServer({ runT3: makeStoreT3({ store, runs }) }, async ({ port }) => {
+  let unregistered = false;
+  const base = makeStoreT3({ store, runs });
+  const runT3 = async args => {
+    if (unregistered && args[1] === 'start') { const e = new Error('No workflow named paios-precheck-assigned is registered.'); e.code = 'T3_EXEC_FAILED'; e.stderr = 'No workflow named paios-precheck-assigned is registered.\n'; throw e; }
+    return base(args);
+  };
+  await withServer({ runT3 }, async ({ port }) => {
     const origin = { origin: `http://127.0.0.1:${port}` };
     const untouched = () => store.get('paios/autoloop').on === false && store.get('paios/queue/q-aaaa').answers === '' && store.get('paios/precheck/q-aaaa').answeredAt === undefined;
     const go = body => request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { until: '2026-12-02T06:30', answers, ...body } });
@@ -1641,13 +1647,37 @@ test('开班绑定本次预检：没带预检、运行没成功、运行不是�
     assert.equal(ok.status, 200);
     assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：按推荐：乙');
 
-    // 「预检还没上线」的回退：声明回退且版本一致才行
+    // 「预检还没上线」的回退：页面声明不算数，要服务端自己启动预检时看到「没注册」
     store.set('paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
-    const fb = await go({ precheck: { runId: null, fallback: true, versions: boundPrecheck(store).versions } });
+    const fbBody = { precheck: { runId: null, fallback: true, versions: boundPrecheck(store).versions } };
+    assert.equal((await go(fbBody)).json.error.code, 'PRECHECK_REQUIRED');
+    assert.ok(store.get('paios/autoloop').on === false);
+    unregistered = true;
+    const pc = await request(port, 'POST', '/api/precheck', { headers: origin, body: {} });
+    assert.equal(pc.json.available, false);
+    const fb = await go(fbBody);
     assert.equal(fb.status, 200);
+    // 队列变了（多了一件）：回退记录作废
     store.set('paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
-    const fbStale = await go({ precheck: { runId: null, fallback: true, versions: { 'q-aaaa': 'old' } } });
+    store.set('paios/queue/q-bbbb', { id: 'q-bbbb', project: PAIOS, task: '任务乙', implementer: 'claude', workflow: 'dev', order: 2, answers: '', addedAt: '2026-12-01T15:01:00Z' });
+    store.set('paios/precheck/q-bbbb', { questions: [] });
+    const fbChanged = await go({ precheck: { runId: null, versions: boundPrecheck(store).versions } });
+    assert.equal(fbChanged.json.error.code, 'PRECHECK_REQUIRED');
+    // 版本不一致
+    store.delete('paios/queue/q-bbbb'); store.delete('paios/precheck/q-bbbb');
+    const fbStale = await go({ precheck: { runId: null, versions: { 'q-aaaa': 'old' } } });
     assert.equal(fbStale.json.error.code, 'PRECHECK_STALE');
+
+    // Codex 复现顺序：本次完成的预检 checked 只有甲，队列里的乙留着旧预检记录 → 不能开班
+    store.set('paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
+    store.set('paios/queue/q-bbbb', { id: 'q-bbbb', project: PAIOS, task: '任务乙', implementer: 'claude', workflow: 'dev', order: 2, answers: '', addedAt: '2026-12-01T15:01:00Z' });
+    store.set('paios/precheck/q-bbbb', { questions: [] });
+    runs.push({ ...PC_RUN, runId: 'pc-partial', result: { checked: [{ id: 'q-aaaa', questions: [] }] } });
+    const partial = await go({ precheck: boundPrecheck(store, { runId: 'pc-partial' }) });
+    assert.equal(partial.status, 409);
+    assert.equal(partial.json.error.code, 'PRECHECK_QUEUE_CHANGED');
+    assert.match(partial.json.error.message, /队列和预检时不一样/);
+    assert.equal(store.get('paios/autoloop').on, false);
   });
 });
 
@@ -1675,9 +1705,19 @@ test('指派班开着时不让放进今晚队列；测试模式（没有 mode）
     const res = await request(port, 'POST', '/api/queue', { headers: origin, body });
     assert.equal(res.status, 409);
     assert.equal(res.json.error.code, 'ASSIGNED_OPEN');
-    assert.match(res.json.error.message, /先关 Autoloop，加完重新预检再开班/);
+    assert.match(res.json.error.message, /指派班还没结束，明天白天再加，或用「现在做」/);
     assert.equal([...store.keys()].filter(k => k.startsWith('paios/queue/')).length, 1);
-    // 开关关了：能加
+    // Codex 复现顺序：夜班还在做当前任务（paios/night/current 在），按提示关了开关再入队，仍然拒绝
+    store.set('paios/autoloop', { on: false, mode: 'assigned', until: '2026-12-02T07:00:00+08:00' });
+    store.set('paios/night/current', { runId: 'n-1', startedAt: '2026-12-01T15:30:00Z' });
+    const afterOff = await request(port, 'POST', '/api/queue', { headers: origin, body });
+    assert.equal(afterOff.status, 409);
+    assert.equal(afterOff.json.error.code, 'ASSIGNED_OPEN');
+    // 测试模式（没有 mode）夜班在做时照旧能加
+    store.set('paios/autoloop', { on: false, until: '2026-12-02T07:00:00+08:00' });
+    assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-test-night', project: PAIOS, task: '测试模式夜里加的' } })).status, 201);
+    // 指派班收工（night/current 没了）、开关关着：能加
+    store.delete('paios/night/current');
     store.set('paios/autoloop', { on: false, mode: 'assigned', until: '2026-12-02T07:00:00+08:00' });
     assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body })).status, 201);
     // 测试模式开着（没有 mode）：照旧能加
@@ -1687,19 +1727,51 @@ test('指派班开着时不让放进今晚队列；测试模式（没有 mode）
 
   const doc = makeFakeDoc();
   let loop = { on: true, until: '2026-12-03T07:00:00+08:00', by: 'workbench', mode: 'assigned' };
+  let nightCurrent = null;
   const fetchFn = async url => {
-    if (url.startsWith('/api/overview')) return jsonRes(makeAssignOverview({ autoloop: loop }));
+    if (url.startsWith('/api/overview')) return jsonRes({ ...makeAssignOverview({ autoloop: loop }), nightCurrent });
     throw new Error(`unexpected ${url}`);
   };
   const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-02T13:30:00.000Z') });
   await app.refreshAll();
   assert.equal(app.els.btnEnqueue.disabled, true);
-  assert.match(app.els.btnEnqueue.title, /先关 Autoloop，加完重新预检再开班/);
-  assert.match(app.els.dispatchFeedback.textContent, /今晚已开班/);
+  assert.match(app.els.btnEnqueue.title, /指派班还没结束，明天白天再加/);
+  assert.match(app.els.dispatchFeedback.textContent, /指派班还没结束/);
+  // 开关关了但夜班还没收工：仍然灰着
   loop = { ...loop, on: false };
+  nightCurrent = { runId: 'n-1', startedAt: '2026-12-02T13:00:00Z' };
+  await app.refreshAll();
+  assert.equal(app.els.btnEnqueue.disabled, true);
+  nightCurrent = null;
   await app.refreshAll();
   assert.equal(app.els.btnEnqueue.disabled, false);
   assert.equal(app.els.dispatchFeedback.hidden, true);
+});
+
+test('页面顶栏开关：指派模式下夜班还在做时重新打开也走预检开班面板，不直接写开关；测试模式照旧直接打开', async () => {
+  const run = async (mode) => {
+    const doc = makeFakeDoc();
+    const calls = [];
+    const fetchFn = async (url, opts = {}) => {
+      calls.push(`${opts.method || 'GET'} ${url}`);
+      if (url.startsWith('/api/overview')) {
+        return jsonRes({ ...(await (await jsonRes(makeAssignOverview({ autoloop: { on: false, until: '2026-12-03T07:00:00+08:00', by: 'workbench', ...(mode ? { mode } : {}) } }))).json()), nightActive: { runId: 'n-1', until: '2026-12-03T07:00:00+08:00' }, nightCurrent: { runId: 'n-1', startedAt: '2026-12-02T13:00:00Z' } });
+      }
+      if (url === '/api/autoloop' && opts.method === 'POST') return jsonRes({ ok: true, autoloop: { on: true, until: '2026-12-03T07:00:00+08:00', by: 'workbench' }, nightActive: { runId: 'n-1' } });
+      throw new Error(`unexpected ${url}`);
+    };
+    const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-02T13:30:00.000Z') });
+    await app.refreshAll();
+    await app.els.autoloopSwitch.dispatch('click');
+    await new Promise(r => setTimeout(r, 0));
+    return { app, calls };
+  };
+  const assigned = await run('assigned');
+  assert.equal(assigned.app.els.assignModal.hidden, false);
+  assert.equal(assigned.calls.filter(c => c !== 'GET /api/overview').length, 0);
+  assert.equal(assigned.calls.includes('POST /api/autoloop'), false);
+  const legacy = await run(null);
+  assert.equal(legacy.calls.includes('POST /api/autoloop'), true);
 });
 
 test('白天派单回包里没有运行编号：报错，不当成已启动；同编号重试能回读去重', async () => {
@@ -1865,7 +1937,7 @@ test('页面：打开开关 → 预检 → 逐条按推荐或自己填 → 全�
   assert.deepEqual(posts, [{
     answers: { 'q-aaaa': [{ q: '要不要顺手改文案？', choice: 'recommend', text: '' }, { q: '用哪个库？', choice: 'custom', text: '用 node:test' }] },
     // 开班绑定页面展示的那一批预检：运行号和各任务结果的版本
-    precheck: { runId: 'pc-1', fallback: false, versions: { 'q-aaaa': 'v-a', 'q-bbbb': 'v-b' } },
+    precheck: { runId: 'pc-1', versions: { 'q-aaaa': 'v-a', 'q-bbbb': 'v-b' } },
     until: '2026-12-03T06:30',
   }]);
   assert.equal(app.els.assignModal.hidden, true);
