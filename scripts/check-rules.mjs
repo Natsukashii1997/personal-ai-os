@@ -17,7 +17,7 @@ const RULES = {
   bigchange: '一次改动 100 个文件及以上（当前分支相对 origin/main，含未提交和未跟踪的），CURRENT.md 的交接里要新增一节「### 改前改后功能对照」：逐项写原有功能、改后还在不在、怎么核对的（docs/templates/handoff.md）',
 };
 // 要扫的源码目录，按项目结构改；不存在的目录跳过
-const SCAN = ['src', 'server'];
+const SCAN = ['src', 'server', 'workbench'];
 // 要扫的 shell 脚本目录（G-08）
 const SCAN_SH = ['scripts', 'bin'];
 const EXTS = ['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx'];

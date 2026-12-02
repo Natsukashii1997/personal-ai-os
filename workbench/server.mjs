@@ -1,0 +1,1105 @@
+// Personal AI OS 本地工作台服务端（仅监听 127.0.0.1:4317，零外部依赖，通过 execFile 调用 t3 命令行）
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  defaultAutoloopUntil,
+  formatBeijingDateTime,
+  formatBeijingIso,
+  generateTaskId,
+  normalizeBeijingUntil,
+} from './time.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+export const DEFAULT_PORT = 4317;
+export const DEFAULT_HOST = '127.0.0.1';
+const MAX_BODY_BYTES = 64 * 1024;
+const T3_TIMEOUT_MS = 15_000;
+const T3_MAX_BUFFER = 8 * 1024 * 1024;
+const MAX_ENRICH_RUNS = 20;
+
+const IMPLEMENTERS = new Set(['claude', 'codex', 'antigravity']);
+const IMPL_FALLBACK = { claude: 'antigravity', antigravity: 'claude', codex: 'claude' };
+const REVIEW_ORDER = ['codex', 'claude', 'antigravity'];
+const WORKBENCH_WORKFLOWS = new Set(['paios-dev', 'paios-night']);
+const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const STOP_ALL_MAX_ROUNDS = 3;
+// 所有响应都禁止被其他页面嵌入：嵌入后的页面与工作台同源，能绕过来源校验发出写入请求
+const SECURITY_HEADERS = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+};
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function defaultRunT3(args, { timeout = T3_TIMEOUT_MS, t3Bin = process.env.WORKBENCH_T3_BIN || 't3', baseDir = process.env.WORKBENCH_T3_BASE_DIR || '' } = {}) {
+  const fullArgs = baseDir ? [...args, '--base-dir', baseDir] : args;
+  return new Promise((resolve, reject) => {
+    execFile(t3Bin, fullArgs, { timeout, maxBuffer: T3_MAX_BUFFER, encoding: 'utf8' }, (err, stdout, stderr) => {
+      if (err) {
+        const isTimeout = err.killed || err.code === 'ETIMEDOUT';
+        const detail = (stderr || stdout || err.message || '').trim().slice(0, 600);
+        const error = new Error(isTimeout ? `调用 t3 超时（${timeout}ms）` : `t3 命令执行失败：${detail || err.message}`);
+        error.code = isTimeout ? 'T3_TIMEOUT' : 'T3_EXEC_FAILED';
+        error.exitCode = typeof err.code === 'number' ? err.code : 1;
+        error.stderr = stderr || '';
+        error.stdout = stdout || '';
+        return reject(error);
+      }
+      resolve({ stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
+function parseJsonOutput(raw, label) {
+  const text = String(raw ?? '').trim();
+  if (!text) {
+    throw new HttpError(502, 'T3_BAD_JSON', `${label} 返回为空`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const candidate = lines.slice(i).join('\n');
+      if (candidate.startsWith('{') || candidate.startsWith('[')) {
+        try {
+          return JSON.parse(candidate);
+        } catch {
+          // continue
+        }
+      }
+    }
+    throw new HttpError(502, 'T3_BAD_JSON', `${label} 返回的结果不是合法 JSON`);
+  }
+}
+
+function parseJsonArrayOutput(raw, label) {
+  const parsed = parseJsonOutput(raw, label);
+  if (!Array.isArray(parsed)) {
+    throw new HttpError(502, 'T3_BAD_JSON', `${label} 返回的结果不是数组`);
+  }
+  return parsed;
+}
+
+function expandHome(p, homeDir) {
+  if (typeof p !== 'string') return '';
+  if (p === '~') return homeDir;
+  if (p.startsWith('~/')) return path.join(homeDir, p.slice(2));
+  return p;
+}
+
+function isSafeAbsolutePath(p) {
+  if (typeof p !== 'string' || !p.startsWith('/') || p.includes('\0')) return false;
+  const parts = p.split('/');
+  return !parts.includes('..');
+}
+
+export function extractPrUrl(run, steps = []) {
+  const pattern = /https:\/\/github\.com\/[^\s"'<>()]+\/pull\/\d+/;
+  if (run?.result && typeof run.result === 'object') {
+    if (typeof run.result.prUrl === 'string' && pattern.test(run.result.prUrl)) {
+      return run.result.prUrl.match(pattern)[0];
+    }
+    const serialized = JSON.stringify(run.result);
+    const hit = serialized.match(pattern);
+    if (hit) return hit[0];
+  }
+  if (typeof run?.detail === 'string') {
+    const hit = run.detail.match(pattern);
+    if (hit) return hit[0];
+  }
+  // 从已完成或进行中的步骤里找 PR（倒序优先拿最新的 fix/impl 输出）
+  for (let i = (steps || []).length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step?.result && typeof step.result === 'object') {
+      if (typeof step.result.prUrl === 'string' && pattern.test(step.result.prUrl)) {
+        return step.result.prUrl.match(pattern)[0];
+      }
+      const serialized = JSON.stringify(step.result);
+      const hit = serialized.match(pattern);
+      if (hit) return hit[0];
+    }
+    if (typeof step?.said === 'string') {
+      const hit = step.said.match(pattern);
+      if (hit) return hit[0];
+    }
+  }
+  return null;
+}
+
+function extractStepNameFromDetail(detail) {
+  if (typeof detail !== 'string') return '';
+  const trimmed = detail.trim();
+  const match = trimmed.match(/^(?:agent|step|pullRequest|wait)\s+([^\s]+)$/);
+  return match ? match[1] : trimmed;
+}
+
+function parseStepResult(step) {
+  let result = step?.result;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { result = null; }
+  }
+  return result && typeof result === 'object' ? result : null;
+}
+
+// paios-dev 第 3 版起，每一棒按可用名单试：先记 `<棒>-avail-<n>` 步骤（结果里 avail 是这次可用的执行方，额度没恢复的已跳过），
+// 再跑 `<棒>-<i>`，第 i 个就是 avail[i]。棒名是 impl、review-<轮>、fix-<轮>（workflows/paios.ts 的 tryAgents）。
+// 旧版本运行用 impl / impl-fallback / review-<轮> / review-<轮>-fallback / fix-<轮>，不走这里。
+export function agentForStep(stepName, steps = []) {
+  const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+|fix-\d+)-(\d+)$/) : null;
+  if (!m) return null;
+  let avail = null;
+  for (const s of steps || []) {
+    if (!s || typeof s.name !== 'string' || !s.name.startsWith(`${m[1]}-avail-`) || s.status !== 'completed') continue;
+    const r = parseStepResult(s);
+    if (Array.isArray(r?.avail)) avail = r.avail;
+  }
+  const who = avail ? avail[Number(m[2])] : null;
+  return IMPLEMENTERS.has(who) ? who : null;
+}
+
+// 第 3 版：实现这一棒最后跑的那一步（impl-0 失败才会有 impl-1）
+function lastImplAgent(steps = []) {
+  let who = null;
+  for (const s of steps || []) {
+    if (s && typeof s.name === 'string' && /^impl-\d+$/.test(s.name)) who = agentForStep(s.name, steps) || who;
+  }
+  return who;
+}
+
+export function inferBaseImplementer(run) {
+  if (Array.isArray(run?.tags)) {
+    for (const tag of run.tags) {
+      if (IMPLEMENTERS.has(tag)) return tag;
+    }
+  }
+  const fromResult = run?.result?.implementer;
+  if (typeof fromResult === 'string' && IMPLEMENTERS.has(fromResult)) return fromResult;
+  if (run?.workflow === 'paios-night') return 'night';
+  return null;
+}
+
+export function inferActualImplementer(run, steps = []) {
+  const fromResult = run?.result?.implementer;
+  if (typeof fromResult === 'string' && IMPLEMENTERS.has(fromResult)) return fromResult;
+  const base = inferBaseImplementer(run);
+  if (!base || base === 'night') return base;
+  const v3Impl = lastImplAgent(steps);
+  if (v3Impl) return v3Impl;
+  const usedFallback = (steps || []).some(s => s && s.name === 'impl-fallback')
+    || extractStepNameFromDetail(run?.detail) === 'impl-fallback';
+  return usedFallback ? (IMPL_FALLBACK[base] || base) : base;
+}
+
+export function inferCurrentActor(run, steps = []) {
+  if (run?.workflow === 'paios-night') return 'night';
+  const base = inferBaseImplementer(run);
+  if (!base) return null;
+  const actualImpl = inferActualImplementer(run, steps) || base;
+  const reviewers = REVIEW_ORDER.filter(r => r !== actualImpl);
+
+  const runningStep = (steps || []).find(s => s && (s.status === 'running' || s.status === 'waiting'));
+  const stepName = runningStep?.name || (isRunActive(run) ? extractStepNameFromDetail(run?.detail) : '');
+
+  if (stepName) {
+    const v3Agent = agentForStep(stepName, steps);
+    if (v3Agent) return v3Agent;
+    if (stepName === 'impl') return base;
+    if (stepName === 'impl-fallback') return IMPL_FALLBACK[base] || base;
+    if (/^fix-\d+$/.test(stepName)) return actualImpl;
+    if (/^review-\d+-fallback$/.test(stepName)) return reviewers[1] || reviewers[0] || actualImpl;
+    if (/^review-\d+$/.test(stepName)) return reviewers[0] || actualImpl;
+    if (stepName === 'checks' || stepName === 'merge' || stepName === 'merge-executor' || stepName === 'merged') {
+      return 'system';
+    }
+  }
+
+  return actualImpl;
+}
+
+export function isRunActive(run) {
+  if (!run || typeof run !== 'object') return false;
+  if (run.endedAt) return false;
+  const status = String(run.status || '').toLowerCase();
+  return !TERMINAL_RUN_STATUSES.has(status);
+}
+
+export function isActivePaiosRun(run) {
+  return Boolean(run) && typeof run.workflow === 'string' && run.workflow.startsWith('paios') && isRunActive(run);
+}
+
+// 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
+export function parseNightUntilFromTitle(title) {
+  const m = typeof title === 'string' ? title.match(/到 (\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})/) : null;
+  return m ? `${m[1]}T${m[2]}:${m[3]}:00+08:00` : null;
+}
+
+export function isWaitingOwnerRun(run) {
+  return typeof run?.detail === 'string' && run.detail.startsWith('等常浩：');
+}
+
+export function normalizeQuestion(q) {
+  const runId = String(q?.runId ?? q?.run ?? '');
+  const wait = String(q?.wait ?? q?.name ?? q?.step ?? '');
+  const title = String(q?.title ?? q?.prompt ?? q?.question ?? '等待确认的问题');
+  const rawChoices = Array.isArray(q?.choices) ? q.choices : [];
+  const choices = rawChoices.map(c => {
+    if (typeof c === 'string') return { label: c, value: c };
+    if (c && typeof c === 'object') {
+      return { label: String(c.label ?? c.value ?? ''), value: String(c.value ?? c.label ?? '') };
+    }
+    return null;
+  }).filter(c => c && c.value);
+  return {
+    runId,
+    wait,
+    workflow: String(q?.workflow ?? ''),
+    kind: q?.kind ? String(q.kind) : null,
+    title,
+    choices,
+    askedAt: q?.askedAt ?? q?.createdAt ?? q?.startedAt ?? null,
+    data: q?.data ?? null,
+  };
+}
+
+function summarizeRun(run, steps = []) {
+  const prUrl = extractPrUrl(run, steps);
+  const implementer = inferActualImplementer(run, steps);
+  const currentActor = inferCurrentActor(run, steps);
+  const runningStep = (steps || []).find(s => s && (s.status === 'running' || s.status === 'waiting'));
+  return {
+    runId: run.runId,
+    workflow: run.workflow,
+    title: run.title || run.runId,
+    status: run.status || 'unknown',
+    detail: run.detail ?? null,
+    result: run.result ?? null,
+    tags: Array.isArray(run.tags) ? run.tags : [],
+    startedAt: run.startedAt ?? null,
+    updatedAt: run.updatedAt ?? null,
+    endedAt: run.endedAt ?? null,
+    pauses: Number(run.pauses ?? 0),
+    prUrl,
+    implementer,
+    currentActor,
+    activeStep: runningStep?.name ?? null,
+    isActive: isRunActive(run),
+    isWaitingOwner: isWaitingOwnerRun(run),
+  };
+}
+
+export function checkRequestOrigin(req) {
+  const host = req.headers.host;
+  if (typeof host !== 'string' || !/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host)) {
+    throw new HttpError(403, 'HOST_REJECTED', '只允许通过本机地址访问工作台');
+  }
+  if (!WRITE_METHODS.has(req.method)) return;
+
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    if (origin === 'null' || origin.toLowerCase() !== `http://${host.toLowerCase()}`) {
+      throw new HttpError(403, 'ORIGIN_REJECTED', '拒绝跨来源的写入请求');
+    }
+  }
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (typeof fetchSite === 'string' && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    throw new HttpError(403, 'ORIGIN_REJECTED', '拒绝跨站点写入请求');
+  }
+  if (req.method !== 'DELETE') {
+    const contentType = String(req.headers['content-type'] || '');
+    if (!contentType.toLowerCase().startsWith('application/json')) {
+      throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', '写入请求必须使用 application/json');
+    }
+  }
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new HttpError(413, 'PAYLOAD_TOO_LARGE', '请求内容超出 64KB 限制');
+    }
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new HttpError(400, 'INVALID_BODY', '请求正文必须是 JSON 对象');
+    }
+    return parsed;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, 'INVALID_JSON', '请求正文不是合法 JSON');
+  }
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+async function serveStatic(req, res, pathname, publicDir) {
+  const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  if (relPath.includes('\0') || relPath.includes('..')) {
+    throw new HttpError(400, 'INVALID_PATH', '非法路径');
+  }
+  const resolved = path.resolve(publicDir, relPath);
+  const rootPrefix = publicDir.endsWith(path.sep) ? publicDir : `${publicDir}${path.sep}`;
+  if (resolved !== publicDir && !resolved.startsWith(rootPrefix)) {
+    throw new HttpError(403, 'FORBIDDEN_PATH', '禁止访问该路径');
+  }
+  let stat;
+  try {
+    stat = await fs.stat(resolved);
+  } catch {
+    throw new HttpError(404, 'NOT_FOUND', '页面或静态资源不存在');
+  }
+  if (!stat.isFile()) {
+    throw new HttpError(404, 'NOT_FOUND', '页面或静态资源不存在');
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+  const buf = await fs.readFile(resolved);
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Content-Type': contentType,
+    'Content-Length': buf.length,
+    'Cache-Control': ext === '.html' ? 'no-store' : 'no-cache',
+  };
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+
+export function createWorkbenchApi(options = {}) {
+  const homeDir = options.homeDir ?? os.homedir();
+  const runT3 = options.runT3 ?? ((args) => defaultRunT3(args, { t3Bin: options.t3Bin, baseDir: options.t3BaseDir }));
+  const projectsPath = options.projectsPath ?? path.join(homeDir, 'Documents/ChatGPT/个人/work/digital-twin/projects.json');
+  const personalAiOsPath = options.personalAiOsPath ?? path.join(homeDir, 'Documents/ChatGPT/个人/work/personal-ai-os');
+  const dataDir = options.dataDir ?? path.join(homeDir, 'Library/Application Support/personal-ai-os');
+  const now = options.now ?? (() => new Date());
+  const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
+
+  // 串行协调夜班开关与全部停止的写入，防止先发出的开启请求在停止之后覆盖开关
+  let controlChain = Promise.resolve();
+  let stopGeneration = 0;
+
+  function withControlLock(fn) {
+    const run = controlChain.then(fn, fn);
+    controlChain = run.then(() => {}, () => {});
+    return run;
+  }
+
+  async function loadProjects() {
+    const list = [];
+    let warning = null;
+    try {
+      const raw = await fs.readFile(projectsPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      const items = Array.isArray(parsed?.projects) ? parsed.projects : [];
+      for (const p of items) {
+        if (!p || typeof p !== 'object' || !p.path) continue;
+        const expanded = path.resolve(expandHome(String(p.path), homeDir));
+        list.push({
+          id: String(p.id || p.name || expanded),
+          name: String(p.name || p.id || expanded),
+          path: expanded,
+          category: String(p.category || '活跃'),
+          github: p.github ? String(p.github) : null,
+          writeAllowed: p.write_allowed !== false,
+        });
+      }
+    } catch (err) {
+      warning = `读取项目名册失败（已保底保留 personal-ai-os）：${err.message}`;
+    }
+
+    const resolvedSelfPath = path.resolve(expandHome(personalAiOsPath, homeDir));
+    const hasSelf = list.some(p => p.id === 'personal-ai-os' || p.path === resolvedSelfPath);
+    if (!hasSelf) {
+      list.unshift({
+        id: 'personal-ai-os',
+        name: 'Personal AI OS 个人 AI 底座',
+        path: resolvedSelfPath,
+        category: '活跃',
+        github: 'Natsukashii1997/personal-ai-os',
+        writeAllowed: true,
+      });
+    }
+
+    list.sort((a, b) => {
+      if (a.id === 'personal-ai-os') return -1;
+      if (b.id === 'personal-ai-os') return 1;
+      const aActive = a.category === '活跃' ? 0 : 1;
+      const bActive = b.category === '活跃' ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return a.name.localeCompare(b.name, 'zh-CN');
+    });
+
+    return { projects: list, warning };
+  }
+
+  async function listStore(prefix) {
+    const args = ['workflow', 'store', 'list'];
+    if (prefix) args.push(prefix);
+    args.push('--json');
+    const { stdout } = await runT3(args);
+    return parseJsonArrayOutput(stdout, 't3 workflow store list');
+  }
+
+  async function setStore(key, value) {
+    await runT3(['workflow', 'store', 'set', key, JSON.stringify(value)]);
+  }
+
+  async function deleteStore(key) {
+    await runT3(['workflow', 'store', 'delete', key]);
+  }
+
+  async function fetchAllRuns() {
+    const { stdout } = await runT3(['workflow', 'list', '--json']);
+    return parseJsonArrayOutput(stdout, 't3 workflow list');
+  }
+
+  async function fetchQuestions() {
+    const { stdout } = await runT3(['workflow', 'questions', '--json']);
+    const parsed = parseJsonArrayOutput(stdout, 't3 workflow questions');
+    return parsed.map(normalizeQuestion);
+  }
+
+  async function fetchRunSteps(runId) {
+    const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
+    const parsed = parseJsonOutput(stdout, 't3 workflow show');
+    return Array.isArray(parsed?.steps) ? parsed.steps : [];
+  }
+
+  async function fetchRunStepsSafe(runId) {
+    try {
+      return await fetchRunSteps(runId);
+    } catch {
+      return [];
+    }
+  }
+
+  // 正在进行的夜班：结束时间按开班时定的为准（paios-night 运行中不再读开关里的 until）
+  function getActiveNight(allRuns) {
+    const run = allRuns.find(r => r && r.workflow === 'paios-night' && isRunActive(r));
+    if (!run) return null;
+    return { runId: run.runId, title: run.title || run.runId, until: parseNightUntilFromTitle(run.title) };
+  }
+
+  async function enrichRuns(rawRuns) {
+    const targetRuns = rawRuns.filter(r => r && WORKBENCH_WORKFLOWS.has(r.workflow));
+    const stepMap = new Map();
+    const toEnrich = targetRuns
+      .filter(r => r.workflow === 'paios-dev' && (isRunActive(r) || !extractPrUrl(r)))
+      .slice(0, MAX_ENRICH_RUNS);
+
+    await Promise.all(toEnrich.map(async r => {
+      const steps = await fetchRunStepsSafe(r.runId);
+      stepMap.set(r.runId, steps);
+    }));
+
+    return targetRuns.map(r => summarizeRun(r, stepMap.get(r.runId) || []));
+  }
+
+  async function getRunsData() {
+    const [allRuns, questions] = await Promise.all([fetchAllRuns(), fetchQuestions()]);
+    const runs = await enrichRuns(allRuns);
+    const waitingRuns = allRuns
+      .filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isWaitingOwnerRun(r))
+      .map(r => {
+        const enriched = runs.find(x => x.runId === r.runId);
+        return enriched || summarizeRun(r);
+      });
+    return { runs, waitingRuns, questions };
+  }
+
+  async function getRunDetail(runId) {
+    if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId)) {
+      throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
+    }
+    const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
+    const parsed = parseJsonOutput(stdout, 't3 workflow show');
+    if (!parsed || typeof parsed !== 'object' || !parsed.run) {
+      throw new HttpError(404, 'RUN_NOT_FOUND', '未找到对应的工作流运行');
+    }
+    const steps = Array.isArray(parsed.steps) ? parsed.steps : [];
+    const run = summarizeRun(parsed.run, steps);
+    return { run, steps };
+  }
+
+  function extractQueueItems(entries) {
+    return entries
+      .filter(e => e && typeof e.key === 'string' && e.key.startsWith('paios/queue/'))
+      .map(e => {
+        const val = e.value && typeof e.value === 'object' ? e.value : {};
+        const keyId = e.key.slice('paios/queue/'.length);
+        return {
+          key: e.key,
+          id: String(val.id || keyId),
+          project: String(val.project || ''),
+          task: String(val.task || ''),
+          implementer: IMPLEMENTERS.has(val.implementer) ? val.implementer : 'claude',
+          addedAt: val.addedAt ?? null,
+        };
+      })
+      .sort((a, b) => String(a.addedAt || a.id).localeCompare(String(b.addedAt || b.id)));
+  }
+
+  function extractRawAutoloop(entries) {
+    const hit = entries.find(e => e && e.key === 'paios/autoloop');
+    return hit?.value && typeof hit.value === 'object' && !Array.isArray(hit.value) ? hit.value : null;
+  }
+
+  function extractAutoloop(entries) {
+    const val = extractRawAutoloop(entries);
+    if (!val) {
+      return { on: false, until: null, by: null };
+    }
+    return {
+      ...val,
+      on: Boolean(val.on),
+      until: typeof val.until === 'string' ? val.until : null,
+      by: typeof val.by === 'string' ? val.by : null,
+    };
+  }
+
+  function extractNightCurrent(entries) {
+    const hit = entries.find(e => e && e.key === 'paios/night/current');
+    if (!hit?.value || typeof hit.value !== 'object') return null;
+    return {
+      runId: hit.value.runId ? String(hit.value.runId) : null,
+      startedAt: hit.value.startedAt ? String(hit.value.startedAt) : null,
+    };
+  }
+
+  async function validateTaskInput(body) {
+    const task = typeof body?.task === 'string' ? body.task.trim() : '';
+    if (!task) throw new HttpError(400, 'EMPTY_TASK', '请填写任务说明');
+    if (task.length > 20_000) throw new HttpError(400, 'TASK_TOO_LONG', '任务说明不能超过 20000 字');
+
+    const rawProject = typeof body?.project === 'string' ? body.project.trim() : '';
+    if (!isSafeAbsolutePath(rawProject)) {
+      throw new HttpError(400, 'INVALID_PROJECT', '请选择有效的项目路径');
+    }
+
+    const { projects } = await loadProjects();
+    const resolvedTarget = path.resolve(rawProject);
+    const matched = projects.find(p => path.resolve(p.path) === resolvedTarget);
+    if (!matched) {
+      throw new HttpError(400, 'PROJECT_NOT_ALLOWED', '只能向项目名册中登记的项目派单或加入今晚队列');
+    }
+    if (!matched.writeAllowed) {
+      throw new HttpError(403, 'PROJECT_WRITE_FORBIDDEN', `项目「${matched.name}」在名册中禁止写入，不能派单或加入今晚队列`);
+    }
+
+    const implementer = body?.implementer === undefined || body?.implementer === ''
+      ? 'claude'
+      : String(body.implementer);
+    if (!IMPLEMENTERS.has(implementer)) {
+      throw new HttpError(400, 'INVALID_IMPLEMENTER', '执行方只能选 Claude、Codex 或 Antigravity');
+    }
+
+    let id = null;
+    let clientSuppliedId = false;
+    if (body?.id !== undefined && body?.id !== null && body?.id !== '') {
+      const candidate = String(body.id).trim();
+      if (!/^[A-Za-z0-9-]{4,64}$/.test(candidate)) {
+        throw new HttpError(400, 'INVALID_TASK_ID', '任务编号只能包含字母、数字和连字符（4–64 位）');
+      }
+      id = candidate;
+      clientSuppliedId = true;
+    } else {
+      id = generateTaskId(now(), randomHex(3));
+    }
+
+    return { task, project: matched.path, implementer, id, clientSuppliedId };
+  }
+
+  async function dispatchNow(body) {
+    const { task, project, implementer, id, clientSuppliedId } = await validateTaskInput(body);
+    const key = `dev/${id}/`;
+    const payload = { project, task, id, implementer, merge: true };
+
+    if (clientSuppliedId) {
+      const existingRuns = await fetchAllRuns();
+      const dup = existingRuns.find(r => r && r.workflow === 'paios-dev' && (
+        r.idempotencyKey === key
+        || (typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `)))
+      ));
+      if (dup) {
+        return { id, key, payload, run: dup, deduplicated: true };
+      }
+    }
+
+    const { stdout } = await runT3([
+      'workflow', 'start', 'paios-dev',
+      '--input', JSON.stringify(payload),
+      '--key', key,
+      '--json',
+    ]);
+    let run = null;
+    try {
+      run = parseJsonOutput(stdout, 't3 workflow start');
+    } catch {
+      run = null;
+    }
+    return { id, key, payload, run, deduplicated: false };
+  }
+
+  async function enqueueTask(body) {
+    const { task, project, implementer, id } = await validateTaskInput(body);
+    const key = `paios/queue/${id}`;
+
+    // 写入前回读，重试同一编号时避免重复写入
+    const existingEntries = await listStore(key);
+    const hit = existingEntries.find(e => e && e.key === key);
+    if (hit && hit.value && typeof hit.value === 'object') {
+      const ex = hit.value;
+      const same = ex.project === project && ex.task === task && (ex.implementer || 'claude') === implementer;
+      if (same) {
+        return { key, item: ex, deduplicated: true };
+      }
+      throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
+    }
+
+    const item = {
+      id,
+      project,
+      task,
+      implementer,
+      addedAt: now().toISOString(),
+    };
+    await setStore(key, item);
+    return { key, item, deduplicated: false };
+  }
+
+  // 夜班取活时会把队列里的条目记进计划，开工前的 gate-q-<编号> 步骤再查一次队列键还在不在（workflows/paios.ts）。
+  // 这里看正在进行的夜班里这一条是否已经过了 gate：过了就是已经开始做，移除不了，要如实告诉用户。
+  async function findStartedNight(nights, id) {
+    const gateName = `gate-q-${id}`;
+    for (const night of nights) {
+      const steps = await fetchRunSteps(night.runId);
+      const gate = steps.find(s => s && s.name === gateName);
+      if (!gate || gate.status !== 'completed') continue;
+      let result = gate.result;
+      if (typeof result === 'string') {
+        try { result = JSON.parse(result); } catch { result = null; }
+      }
+      if (result && result.go === true) return night;
+    }
+    return null;
+  }
+
+  async function deleteQueueItem(id) {
+    if (!/^[A-Za-z0-9-]+$/.test(id)) {
+      throw new HttpError(400, 'INVALID_QUEUE_ID', '队列编号格式不正确');
+    }
+    const key = `paios/queue/${id}`;
+    const nights = (await fetchAllRuns()).filter(r => r && r.workflow === 'paios-night' && isRunActive(r));
+
+    const startedBefore = await findStartedNight(nights, id);
+    if (startedBefore) {
+      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '这条今晚的夜班已经开始做了，移除不了；要停下请用「全部停止」或到 T3 取消对应的运行');
+    }
+
+    await deleteStore(key);
+
+    // 回读：键确实没了；同时再看一次夜班，防止删除的同一刻这条刚好被开工
+    const remaining = await listStore(key);
+    if (remaining.some(e => e && e.key === key)) {
+      throw new HttpError(502, 'QUEUE_DELETE_UNVERIFIED', '回读发现这条仍在今晚队列里，请重试或到 T3 检查');
+    }
+    const startedAfter = await findStartedNight(nights, id);
+    if (startedAfter) {
+      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '已从队列里删掉，但删除的同一刻夜班刚好开始做这条，它会继续做完；要停下请用「全部停止」或到 T3 取消对应的运行');
+    }
+    return { id, deleted: true, verified: true };
+  }
+
+  async function getQueue() {
+    const entries = await listStore('paios/queue/');
+    return { items: extractQueueItems(entries) };
+  }
+
+  async function getAutoloop() {
+    const entries = await listStore('paios/autoloop');
+    const nightActive = getActiveNight(await fetchAllRuns());
+    return {
+      autoloop: extractAutoloop(entries),
+      defaultUntil: defaultAutoloopUntil(now()),
+      nightActive,
+    };
+  }
+
+  function isPastUntil(until) {
+    const t = Date.parse(until);
+    return !Number.isFinite(t) || t <= now().getTime();
+  }
+
+  function buildAutoloopValue(existing, { on, until }) {
+    const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+    let nextUntil = null;
+    if (until !== undefined && until !== null && until !== '') {
+      nextUntil = normalizeBeijingUntil(until);
+      if (!nextUntil) throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
+      // 开启时结束时间已过，调度会直接跳过，不能当成开启成功
+      if (on && isPastUntil(nextUntil)) {
+        throw new HttpError(400, 'UNTIL_PAST', '结束时间已经过了，请重新选一个以后的时间');
+      }
+    } else if (typeof base.until === 'string' && base.until.trim()) {
+      nextUntil = base.until;
+      // 隔天重开时，上一晚留下的结束时间已过期：改用下一个北京时间 07:00
+      if (on && isPastUntil(nextUntil)) nextUntil = defaultAutoloopUntil(now());
+    } else {
+      nextUntil = defaultAutoloopUntil(now());
+    }
+    // 遵循 workflows/paios.ts 的 Autoloop schema：until 必须为字符串，且保留 maxItems / repos 等已有配置
+    return {
+      ...base,
+      on,
+      until: nextUntil,
+      by: 'workbench',
+    };
+  }
+
+  async function setAutoloop(body) {
+    if (typeof body?.on !== 'boolean') {
+      throw new HttpError(400, 'INVALID_ON', '夜班开关状态必须是布尔值');
+    }
+    if (body.until !== undefined && body.until !== null && body.until !== '') {
+      if (!normalizeBeijingUntil(body.until)) {
+        throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
+      }
+    }
+
+    const requestStopGen = stopGeneration;
+    return withControlLock(async () => {
+      if (body.on && stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开启夜班已取消');
+      }
+      const existingEntries = await listStore('paios/autoloop');
+      const existing = extractRawAutoloop(existingEntries);
+      const nightActive = getActiveNight(await fetchAllRuns());
+      let until = body.until;
+      if (nightActive) {
+        // 这一班按开班时定的结束时间跑，中途改开关里的 until 不会生效，不能让页面显示「已生效」
+        const lockedUntil = nightActive.until ?? (typeof existing?.until === 'string' ? existing.until : null);
+        const hasUntil = until !== undefined && until !== null && until !== '';
+        if (hasUntil && (!lockedUntil || Date.parse(normalizeBeijingUntil(until)) !== Date.parse(lockedUntil))) {
+          throw new HttpError(409, 'NIGHT_UNTIL_LOCKED', `夜班正在进行，这一班按开班时定的结束时间${lockedUntil ? `（北京时间 ${formatBeijingDateTime(lockedUntil)}）` : ''}收工，中途改不了；要提前收工请关掉开关`);
+        }
+        until = undefined;
+      }
+      const value = buildAutoloopValue(existing, { on: body.on, until });
+      await setStore('paios/autoloop', value);
+      if (body.on && stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开启夜班已取消');
+      }
+      return { autoloop: value, nightActive };
+    });
+  }
+
+  async function stopAll(body) {
+    if (body?.confirm !== true) {
+      throw new HttpError(400, 'CONFIRM_REQUIRED', '全部停止需要二次确认');
+    }
+    // 立即抬升代次，拦截在途或排队中的开启夜班请求
+    stopGeneration += 1;
+
+    return withControlLock(async () => {
+      const existingEntries = await listStore('paios/autoloop');
+      const existing = extractRawAutoloop(existingEntries);
+      const nextAutoloop = buildAutoloopValue(existing, { on: false, until: undefined });
+      await setStore('paios/autoloop', nextAutoloop);
+
+      // 每轮重新列出全部在跑的 paios 运行再取消：两次查询之间新起的运行（例如夜班刚派出的子任务）也要停
+      const cancelled = [];
+      const errors = [];
+      const cancelledIds = new Set();
+      for (let round = 0; round < STOP_ALL_MAX_ROUNDS; round += 1) {
+        const active = (await fetchAllRuns()).filter(isActivePaiosRun);
+        if (active.length === 0) break;
+        for (const run of active) {
+          try {
+            await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
+            if (!cancelledIds.has(run.runId)) {
+              cancelledIds.add(run.runId);
+              cancelled.push({ runId: run.runId, workflow: run.workflow, title: run.title || run.runId });
+            }
+          } catch (err) {
+            errors.push({ runId: run.runId, message: err.message });
+          }
+        }
+      }
+
+      // 回读确认：开关已关闭，且全部 paios 运行（不只是第一次列出的那些）都已停止
+      const verifiedStore = await listStore('paios/autoloop');
+      const verifiedAutoloop = extractAutoloop(verifiedStore);
+      if (verifiedAutoloop.on !== false) {
+        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', '回读发现夜班开关仍未关闭，请重试或到 T3 检查');
+      }
+
+      const stillActive = (await fetchAllRuns()).filter(isActivePaiosRun);
+      if (stillActive.length > 0) {
+        const detailParts = [`${stillActive.length} 条运行回读仍在进行中（${stillActive.slice(0, 3).map(r => r.title || r.runId).join('、')}）`];
+        if (errors.length > 0) detailParts.push(`${errors.length} 次取消命令失败`);
+        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `全部停止未完全生效：${detailParts.join('，')}，请到 T3 检查`);
+      }
+
+      return { autoloop: verifiedAutoloop, cancelled, errors, verified: true };
+    });
+  }
+
+  async function listDateFiles(dir) {
+    try {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      return entries
+        .filter(e => e.isFile() && /^\d{4}-\d{2}-\d{2}\.json$/.test(e.name))
+        .map(e => e.name.slice(0, 10))
+        .sort((a, b) => b.localeCompare(a));
+    } catch {
+      return [];
+    }
+  }
+
+  async function readJsonFileSafe(filePath) {
+    try {
+      const text = await fs.readFile(filePath, 'utf8');
+      return { status: 'ready', data: JSON.parse(text), error: null };
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        return { status: 'missing', data: null, error: null };
+      }
+      return { status: 'error', data: null, error: `文件读取失败：${err.message}` };
+    }
+  }
+
+  async function getReportData(requestedDate = null) {
+    const reportsDir = path.join(dataDir, 'reports');
+    const verifyDir = path.join(dataDir, 'verify');
+
+    if (requestedDate !== null && requestedDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+      throw new HttpError(400, 'INVALID_DATE', '日期格式必须为 YYYY-MM-DD');
+    }
+
+    const reportDates = await listDateFiles(reportsDir);
+    const verifyDates = await listDateFiles(verifyDir);
+    const allDates = Array.from(new Set([...reportDates, ...verifyDates])).sort((a, b) => b.localeCompare(a));
+    const date = requestedDate || reportDates[0] || verifyDates[0] || null;
+
+    if (!date) {
+      return {
+        date: null,
+        dates: [],
+        report: null,
+        reportStatus: 'missing',
+        reportError: null,
+        verify: null,
+        verifyStatus: 'missing',
+        verifyError: null,
+      };
+    }
+
+    const [rep, ver] = await Promise.all([
+      readJsonFileSafe(path.join(reportsDir, `${date}.json`)),
+      readJsonFileSafe(path.join(verifyDir, `${date}.json`)),
+    ]);
+
+    return {
+      date,
+      dates: allDates,
+      report: rep.data,
+      reportStatus: rep.status,
+      reportError: rep.error,
+      verify: ver.data,
+      verifyStatus: ver.status,
+      verifyError: ver.error,
+    };
+  }
+
+  async function getOverview(requestedDate = null) {
+    const errors = {};
+    const currentNow = now();
+
+    const [projectsRes, runsRes, storeRes, questionsRes, reportRes] = await Promise.all([
+      loadProjects().catch(err => { errors.projects = err.message; return { projects: [], warning: err.message }; }),
+      fetchAllRuns().catch(err => { errors.runs = err.message; return []; }),
+      listStore('paios/').catch(err => { errors.store = err.message; return []; }),
+      fetchQuestions().catch(err => { errors.questions = err.message; return []; }),
+      getReportData(requestedDate).catch(err => {
+        errors.reports = err.message;
+        return { date: null, dates: [], report: null, reportStatus: 'error', reportError: err.message, verify: null, verifyStatus: 'missing', verifyError: null };
+      }),
+    ]);
+
+    const runs = await enrichRuns(runsRes);
+    const waitingRuns = runsRes
+      .filter(r => r && typeof r.workflow === 'string' && r.workflow.startsWith('paios') && isWaitingOwnerRun(r))
+      .map(r => runs.find(x => x.runId === r.runId) || summarizeRun(r));
+
+    return {
+      serverTime: formatBeijingIso(currentNow),
+      defaultUntil: defaultAutoloopUntil(currentNow),
+      projects: projectsRes.projects,
+      projectsWarning: projectsRes.warning,
+      autoloop: extractAutoloop(storeRes),
+      nightCurrent: extractNightCurrent(storeRes),
+      nightActive: getActiveNight(runsRes),
+      queue: extractQueueItems(storeRes),
+      runs,
+      waitingRuns,
+      questions: questionsRes,
+      reportData: reportRes,
+      errors,
+    };
+  }
+
+  return {
+    loadProjects,
+    getOverview,
+    getRunsData,
+    getRunDetail,
+    dispatchNow,
+    getQueue,
+    enqueueTask,
+    deleteQueueItem,
+    getAutoloop,
+    setAutoloop,
+    stopAll,
+    getReportData,
+  };
+}
+
+export function createWorkbenchServer(options = {}) {
+  const api = createWorkbenchApi(options);
+  const publicDir = options.publicDir ?? PUBLIC_DIR;
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      checkRequestOrigin(req);
+      const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+      const { pathname, searchParams } = url;
+
+      if (pathname.startsWith('/api/')) {
+        if (req.method === 'GET' && pathname === '/api/health') {
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method === 'GET' && pathname === '/api/projects') {
+          const data = await api.loadProjects();
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'GET' && pathname === '/api/overview') {
+          const date = searchParams.get('date');
+          const data = await api.getOverview(date);
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'GET' && pathname === '/api/runs') {
+          const data = await api.getRunsData();
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
+        if (req.method === 'GET' && runMatch) {
+          const data = await api.getRunDetail(decodeURIComponent(runMatch[1]));
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/dispatch') {
+          const body = await readJsonBody(req);
+          const data = await api.dispatchNow(body);
+          return sendJson(res, data.deduplicated ? 200 : 201, { ok: true, ...data });
+        }
+        if (req.method === 'GET' && pathname === '/api/queue') {
+          const data = await api.getQueue();
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/queue') {
+          const body = await readJsonBody(req);
+          const data = await api.enqueueTask(body);
+          return sendJson(res, data.deduplicated ? 200 : 201, { ok: true, ...data });
+        }
+        const queueMatch = pathname.match(/^\/api\/queue\/([^/]+)$/);
+        if (req.method === 'DELETE' && queueMatch) {
+          const data = await api.deleteQueueItem(decodeURIComponent(queueMatch[1]));
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'GET' && pathname === '/api/autoloop') {
+          const data = await api.getAutoloop();
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/autoloop') {
+          const body = await readJsonBody(req);
+          const data = await api.setAutoloop(body);
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/stop-all') {
+          const body = await readJsonBody(req);
+          const data = await api.stopAll(body);
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'GET' && pathname === '/api/reports') {
+          const date = searchParams.get('date');
+          const data = await api.getReportData(date);
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        throw new HttpError(404, 'API_NOT_FOUND', '接口不存在');
+      }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        throw new HttpError(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法');
+      }
+      await serveStatic(req, res, pathname, publicDir);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return sendJson(res, err.status, { ok: false, error: { code: err.code, message: err.message } });
+      }
+      const status = err?.code === 'T3_TIMEOUT' ? 504 : err?.code === 'T3_EXEC_FAILED' ? 502 : 500;
+      const code = err?.code || 'INTERNAL_ERROR';
+      const message = err?.message || '服务内部错误';
+      sendJson(res, status, { ok: false, error: { code, message } });
+    }
+  });
+
+  return server;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.WORKBENCH_PORT || DEFAULT_PORT);
+  const server = createWorkbenchServer();
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`Personal AI OS 工作台已启动：http://127.0.0.1:${port}`);
+  });
+}

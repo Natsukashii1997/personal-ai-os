@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Personal AI OS 工作台</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- 块 1：顶栏（夜班开关 + 结束时间 + 全部停止） -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <h1 class="brand-title">Personal AI OS 工作台</h1>
+        <span class="sync-meta">
+          <span id="sync-time" class="num">正在同步…</span>
+          <button id="btn-refresh" type="button" class="btn btn-ghost" title="立即从 T3 刷新数据">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.62"></path>
+              <path d="M13.5 2.75v2.75h-2.75"></path>
+            </svg>
+            刷新
+          </button>
+        </span>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="autoloop-bar">
+          <span class="autoloop-label" id="autoloop-switch-label">夜班开关</span>
+          <button
+            id="autoloop-switch"
+            type="button"
+            class="switch-btn"
+            role="switch"
+            aria-checked="false"
+            aria-labelledby="autoloop-switch-label"
+          >
+            <span class="switch-thumb"></span>
+          </button>
+          <span id="autoloop-state-text" class="autoloop-state-text">未开启</span>
+
+          <div class="until-group">
+            <label class="until-label" for="autoloop-until">结束时间</label>
+            <input
+              id="autoloop-until"
+              type="datetime-local"
+              class="input input-datetime"
+              aria-label="夜班结束时间（北京时间）"
+            >
+            <span id="autoloop-until-note" class="until-note" hidden></span>
+          </div>
+        </div>
+
+        <span class="topbar-divider" aria-hidden="true"></span>
+
+        <button id="btn-stop-all" type="button" class="btn btn-danger-outline">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="9" height="9" rx="1.5"></rect>
+          </svg>
+          全部停止
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <div id="global-banner" class="global-banner" role="status" aria-live="polite" hidden>
+      <span id="global-banner-text"></span>
+      <button id="global-banner-close" type="button" class="btn btn-ghost">关闭</button>
+    </div>
+
+    <div class="workspace-grid">
+      <!-- 块 2：派单与今晚队列 -->
+      <section aria-labelledby="heading-dispatch">
+        <div class="section-header">
+          <h2 id="heading-dispatch" class="section-title">派单</h2>
+          <span class="section-meta">直接启动或排入夜班</span>
+        </div>
+
+        <form id="dispatch-form" class="panel dispatch-panel" novalidate>
+          <div class="field">
+            <label class="field-label" for="task-input">任务说明</label>
+            <textarea
+              id="task-input"
+              class="textarea"
+              placeholder="写清要做什么、改哪里或验收标准，支持多行…"
+              required
+            ></textarea>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="project-select">项目</label>
+              <select id="project-select" class="select">
+                <option value="">正在加载项目…</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="implementer-select">执行方</label>
+              <select id="implementer-select" class="select">
+                <option value="claude" selected>Claude（默认）</option>
+                <option value="antigravity">Antigravity</option>
+                <option value="codex">Codex</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dispatch-actions">
+            <button id="btn-dispatch-now" type="submit" class="btn btn-primary">现在做</button>
+            <button id="btn-enqueue" type="button" class="btn btn-secondary">放进今晚队列</button>
+          </div>
+
+          <div id="dispatch-feedback" class="inline-feedback" role="status" aria-live="polite" hidden></div>
+        </form>
+
+        <div class="queue-block" aria-labelledby="heading-queue">
+          <div class="section-header">
+            <h3 id="heading-queue" class="section-title">今晚队列</h3>
+            <span id="queue-count" class="section-meta num">0 件</span>
+          </div>
+          <div id="queue-container">
+            <p class="empty-note">正在读取队列…</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 块 3：进行中与等你 -->
+      <section class="right-column" aria-labelledby="heading-runs">
+        <!-- 等你：单独一栏 -->
+        <div class="waiting-block" aria-labelledby="heading-waiting">
+          <div class="section-header">
+            <h2 id="heading-waiting" class="section-title">等你</h2>
+            <span id="waiting-count" class="section-meta num">0 件需要你处理</span>
+          </div>
+          <div id="waiting-panel" class="waiting-panel">
+            <p class="waiting-empty">正在读取待办问题…</p>
+          </div>
+        </div>
+
+        <!-- 进行中与最近运行 -->
+        <div aria-labelledby="heading-runs">
+          <div class="section-header">
+            <h2 id="heading-runs" class="section-title">进行中与最近运行</h2>
+            <span id="runs-count" class="section-meta num">0 条记录</span>
+          </div>
+
+          <div class="panel runs-panel">
+            <table class="runs-table">
+              <thead>
+                <tr>
+                  <th class="col-title" scope="col">任务</th>
+                  <th class="col-status" scope="col">状态</th>
+                  <th class="col-step" scope="col">当前步骤</th>
+                  <th class="col-who" scope="col">谁在做</th>
+                  <th class="col-duration" scope="col">已用多久</th>
+                  <th class="col-pr" scope="col">PR</th>
+                </tr>
+              </thead>
+              <tbody id="runs-tbody">
+                <tr>
+                  <td colspan="6" class="table-empty-cell">正在从 T3 读取运行记录…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 块 4：早上的报告与核对结果并排 -->
+    <section class="report-section" aria-labelledby="heading-report">
+      <div class="section-header">
+        <h2 id="heading-report" class="section-title">早上的报告</h2>
+        <div class="report-header-right">
+          <span id="report-window" class="section-meta num"></span>
+          <select id="report-date-select" class="select date-select" aria-label="选择报告日期" hidden></select>
+        </div>
+      </div>
+
+      <div class="report-grid">
+        <article class="panel report-card" aria-labelledby="heading-morning-report">
+          <h3 id="heading-morning-report" class="report-card-title">
+            <span>夜班产出汇报</span>
+            <span id="report-date-badge" class="section-meta num"></span>
+          </h3>
+          <div id="report-body">
+            <p class="empty-note">正在读取最新报告…</p>
+          </div>
+        </article>
+
+        <article class="panel report-card" aria-labelledby="heading-verify-report">
+          <h3 id="heading-verify-report" class="report-card-title">
+            <span>独立核对结果</span>
+            <span id="verify-status-label" class="section-meta"></span>
+          </h3>
+          <div id="verify-body">
+            <p class="empty-note">正在读取核对结果…</p>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- 全部停止二次确认弹窗 -->
+  <div id="stop-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-modal-title" hidden>
+    <div class="modal-dialog">
+      <h2 id="stop-modal-title" class="modal-title">确认全部停止？</h2>
+      <p id="stop-modal-desc" class="modal-body">
+        这会立刻关闭夜班开关，并取消当前所有正在运行的 Personal AI OS 任务。已经提交的分支和 PR 会保留。
+      </p>
+      <ul id="stop-modal-runs" class="modal-run-list" hidden></ul>
+      <div class="modal-actions">
+        <button id="btn-stop-cancel" type="button" class="btn btn-secondary">先不停</button>
+        <button id="btn-stop-confirm" type="button" class="btn btn-danger-solid">确认全部停止</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
