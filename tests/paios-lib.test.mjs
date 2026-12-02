@@ -336,6 +336,7 @@ test("指派模式修复点：分步的每一步和指派的一次做完都不�
   assert.match(task, /invoke\(`step-\$\{s\.n\}`, dev, \{[^}]*\}/);
   assert.doesNotMatch(task.match(/invoke\(`step-\$\{s\.n\}`, dev, \{[^}]*\}/)[0], /until/);
   assert.match(task, /lastGate\(haltDate, p\.night !== undefined, p\.until\)/); // 截止只管开不开下一步
+  assert.match(task, /returns: ProgressOut[^\n]*\n\s*\}\), \{ halt: p\.night \}\)/); // 进度复核也不受截止限制
   assert.doesNotMatch(task, /按推荐（已问过）/);
   assert.match(task, /applyPlanQuestions\(raw, qs\)/);
   const night = t.slice(t.indexOf("const runAssigned"), t.indexOf("const assignedLane"));

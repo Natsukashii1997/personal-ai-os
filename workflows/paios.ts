@@ -2065,7 +2065,7 @@ const taskWf = workflow(
         const live = steps.filter((x) => x.status !== "replaced").length;
         const pg = yield* tryAgents(`prog-${k}`, order, () => ({
           project: p.project, brief: progressBrief(task, steps, s.n, MAX_ADJUST - adjusts, MAX_STEPS - live + steps.filter((x) => x.status === "pending").length), returns: ProgressOut, workspace: ws, runtimeMode: "full-access", timeout: "30 minutes",
-        }), opts);
+        }), { halt: p.night }); // 已开工那一步的进度复核不受当班截止限制（截止由下一步开工门管），停班键和开关照旧
         if (pg.r.outcome === "done") {
           for (const d of pg.r.value.decisions) decisions.push(d);
           if (pg.r.value.finished) {
