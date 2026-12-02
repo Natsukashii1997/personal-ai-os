@@ -61,3 +61,12 @@
 - 正确做法：改 `workflows/paios.ts` 的步骤名或换家逻辑时，同时搜 `workbench/server.mjs` 的 `agentForStep` / `inferCurrentActor` 和 `workbench/public/app.js` 的 `translateStepName`，在 `tests/workbench.test.mjs` 补对应步骤名的用例。执行方以 `<棒>-avail-<n>` 步骤记下的可用名单为准，不以派单时选的为准。
 - 证据：12-02 01:54 只读打开真实工作台，issue-2 一行「impl-0 | Antigravity」；修后同一行「实现中 | Claude」（证据目录 `issue-2-workbench/workbench-v3-real-readonly.png`）。
 - 升级：〔提醒〕未升级。
+
+## L-05 T3 里的执行方中途读不了「文稿」下的主仓库 git 数据，提交和推送全失败（2026-12-02）
+
+- 现象：12-02 约 11:58 起，paios-dev 运行 07bee198 里 Claude 执行方在 T3 worktree（`~/.t3/worktrees/...`）跑 `git status`、`commit`、`push` 都报 `.../personal-ai-os/.git/packed-refs: Operation not permitted`；开头还能用，等了约 10 分钟仍不可读，工作流以「放一边」结束，做好的改动留在 worktree 里没提交。12:45 起新的审查运行又能正常建 worktree、读写 git。
+- 根因：未查实。worktree 的 `.git` 指向 `~/Documents/.../.git`，受 macOS「文稿」隐私权限保护；执行方当时没开沙盒（`sandbox_enabled:false`），所以是系统隐私权限拦的，可能是某个子程序的文稿权限弹窗在等人点，或权限一度被收回。同类见全局 G 条目里 launchd 读 `~/Documents` 被拦那条。
+- 正确做法：执行方报 `Operation not permitted` 且路径在 `~/Documents` 下时，不重试、不改代码；调度会话（有文稿权限）去那个 worktree 代为提交、变基、跑测试、推送开 PR，在 PR 正文写明代提交。夜班前看一眼最近的工作流日志有没有这个报错（`grep -l "Operation not permitted" ~/.t3/userdata/logs/provider/*.log`）。
+- 证据：`~/.t3/userdata/logs/provider/events.workflow-ac0876798db17b47a3f2d71c7a0a4aa9a20b36612be2837670e2d7c57789304f.log`；代提交后的 PR #14。
+- 升级：〔提醒〕未升级。再出现一次就把仓库或 worktree 的 git 数据挪出「文稿」，或给夜班开班前加一次读 `.git` 的自检。
+
