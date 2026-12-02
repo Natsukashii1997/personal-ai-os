@@ -35,6 +35,11 @@ test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助�
   assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 3,/);
   assert.match(t, /"paios-review",\s*\{ version: 3,/);
   assert.match(t, /"paios-precheck",\s*\{ version: 2,/);
+  assert.match(t, /"paios-review",\s*\{ version: 2,/);
+  assert.match(t, /const ReviewV4 = Schema\.Struct\(\{ verdict: Schema\.Literals\(\["pass", "fix"\]\), issues: Schema\.Array\(Schema\.String\), summary: Schema\.String \}\);/);
+  assert.match(t, /brief: reviewBriefV4\(prUrl, p\.task\), returns: ReviewV4,/);
+  // 合并请求前同一个 step 里过最后一道门
+  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 2);
   for (const n of ["tryAgentsV4", "watchMainV4", "openPrV4", "quotaUntilV4", "reviewBriefV4"]) assert.match(t, new RegExp(`const ${n} =`));
 });
 

@@ -51,6 +51,8 @@ const nightDate = (d: Date) => new Date(d.getTime() + 8 * 3600_000 - 12 * 3600_0
 // ───────────────────────── paios-dev ─────────────────────────
 
 const Impl = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String });
+// 第 4 版（及 paios-review 第 2 版）固定用旧结构，不含 hardList，不和新结构共享
+const ReviewV4 = Schema.Struct({ verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String });
 const Review = Schema.Struct({ verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String, hardList: Schema.optional(Schema.Boolean) });
 
 const implBrief = (task: string, id: string, branch: string) => `你在一个独立的 git worktree 里，基于 origin/main。完成下面的任务，开一个 PR，交回结果。没有人会回答你的问题：不要提问、不要等确认，按下面的规则自己判断。
@@ -372,7 +374,7 @@ const devV4 = workflow(
     let reviewedBy = "";
     for (let round = 0; round <= 2; round++) {
       const rvx = yield* tryAgentsV4(`review-${round}`, reviewers, () => ({
-        project: p.project, brief: reviewBriefV4(prUrl, p.task), returns: Review, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
+        project: p.project, brief: reviewBriefV4(prUrl, p.task), returns: ReviewV4, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
       }));
       const rv = rvx.r;
       reviewedBy = rvx.who;
@@ -438,6 +440,18 @@ const haltNow = (date: string, reason: string) =>
     }));
   });
 const haltStep = (name: string, date: string, reason: string) => step(name, { returns: Schema.Void }, haltNow(date, reason));
+// 发合并请求的最后一道门：在同一个 step 里、合并命令之前立刻读停班键、夜班开关（夜班里）和当班截止时间；命中返回原因，空字符串表示可以合
+const lastGate = (haltDate: string, night: boolean, until: string | undefined) =>
+  Effect.gen(function* () {
+    const h = yield* haltEntry(haltDate).get;
+    if (Option.isSome(h)) return `夜班已停班（${h.value}）`;
+    if (night) {
+      const sw = yield* autoloop.get;
+      if (Option.isNone(sw) || !sw.value.on) return "夜班开关已关";
+    }
+    if (until && Date.now() >= new Date(until).getTime()) return "已过当班截止时间";
+    return "";
+  });
 
 // 按顺序试，每次派遣前重读额度；候选都在冷却就有界等待（单次 ≤30 分钟，累计 ≤6 小时，不超过 opts.deadline；opts.halt 给夜班日期时停班即停）。
 // 同一家非额度失败只试一次；最多真跑 3 次。返回 { r, who }
@@ -454,6 +468,10 @@ const tryAgents = (name: string, order: Who[], mk: (who: Who) => any, opts: { de
       const sel = yield* step(`${name}-avail-${n}`, { returns: Sel }, Effect.gen(function* () {
         const now = Date.now();
         if (opts.halt && Option.isSome(yield* haltEntry(opts.halt).get)) return { avail: [], who: "", waitMs: 0, stop: "夜班已停班" };
+        if (opts.halt) {
+          const sw = yield* autoloop.get;
+          if (Option.isNone(sw) || !sw.value.on) return { avail: [], who: "", waitMs: 0, stop: "夜班开关已关" };
+        }
         if (opts.deadline && now >= new Date(opts.deadline).getTime()) return { avail: [], who: "", waitMs: 0, stop: "已到当班截止时间" };
         const free: Who[] = [];
         let earliest = Infinity;
@@ -700,6 +718,19 @@ const watchMain = (prUrl: string, full: string, repo: string, num: string, runId
       yield* haltStep("main-halt-unknown", haltDate, `${repo}#${num} 合并后主干检查结果不明（最后读到：${poll.last}）`);
       return { kind: "unknown", text: `主干检查结果不明（最后读到：${poll.last}）` };
     }
+    // 退回前再确认：合并提交是 main 的祖先，且 main 最新提交的检查还是红的；已转绿就不退回，读不清就不退回并写停班
+    const cf = yield* step("revert-confirm", { returns: Schema.Struct({ ok: Schema.Boolean, ancestor: Schema.Boolean, head: Schema.String, state: Schema.String }) }, Effect.gen(function* () {
+      const cmp = yield* sh("gh", ["api", `repos/${full}/compare/${sha}...main`, "-q", ".status"]);
+      const hd = yield* sh("gh", ["api", `repos/${full}/commits/main`, "-q", ".sha"]);
+      if (cmp.code !== 0 || hd.code !== 0 || !hd.out.trim()) return { ok: false, ancestor: false, head: "", state: "unknown" };
+      const c = yield* checkCommit(full, hd.out.trim());
+      return { ok: true, ancestor: ["ahead", "identical"].includes(cmp.out.trim()), head: hd.out.trim(), state: c.state };
+    }));
+    if (!cf.ok || cf.state === "unknown" || !cf.ancestor) {
+      yield* haltStep("main-halt-confirm", haltDate, `${repo}#${num} 主干检查变红，但退回前读不清主干状态（${cf.ok ? (cf.ancestor ? cf.state : "合并提交不在 main 上") : "读取失败"}），没有退回`);
+      return { kind: "unknown", text: "主干检查变红，但退回前读不清主干状态，没有退回，夜班已停班" };
+    }
+    if (cf.state === "passing" && cf.head !== sha) return { kind: "green", text: "主干已转绿，不退回" };
     const rv = yield* revertMain(prUrl, full, repo, num, sha, runId, haltDate);
     return { kind: rv.ok ? "reverted" : "revert-failed", text: rv.text };
   });
@@ -783,11 +814,16 @@ const dev = workflow(
       }
       verdict = `通过（${reviewedBy}）：${rv.value.summary}`;
 
+      // 只审不合：审查通过后立即回读一次就返回，不进检查等待、合并、主干监控、退回；PR 已被外部合并也只如实报告
+      if (p.merge === false) {
+        const h1 = yield* step(`head-${r}-b`, { returns: PrInfo }, readPr(prUrl, full, branch));
+        if (h1.ok && h1.state === "OPEN" && h1.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; continue; }
+        return result(`按要求不合并（PR 状态 ${h1.state || "读不到"}，head ${h1.sha || "读不到"}）`, reviewedBy);
+      }
       // 审查通过后：等检查（检查为「没有」可能是还没登记，多等几轮），再回读 head 和夜班停班状态
       let gate = "wait";
       let merged = false;
       for (let k = 0; k < 4 && gate === "wait" && !merged; k++) {
-        if (p.merge === false) { gate = "merge"; break; }
         const at = yield* pullRequests.wait(`checks-${r}-${k}`, pr, { until: "checks", timeout: "1 hour" });
         if (Option.isNone(at)) return yield* stop(`放一边：等检查超时，PR 保留 ${prUrl}`);
         if (at.value.state === "merged") { merged = true; break; }
@@ -806,25 +842,35 @@ const dev = workflow(
       if (pre.info.state === "MERGED") { alreadyMerged = true; break; }
       if (pre.info.state !== "OPEN") return yield* stop(`放一边：PR 已是 ${pre.info.state}`);
       if (pre.info.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; continue; }
-      if (p.merge === false) return result("按要求不合并", reviewedBy);
       if (pre.halt) return yield* stop(`放一边：夜班已停班（${pre.halt}），不再合并，PR 保留 ${prUrl}`);
       approved = h0.sha;
     }
     if (!approved && !alreadyMerged) return yield* stop(`放一边：审查和返修用完 4 轮仍没有稳定通过的版本，PR 保留 ${prUrl}`);
 
-    // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功
+    // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
     if (!alreadyMerged) {
+      const night = p.night !== undefined;
       if (MERGE_EXECUTOR_REPOS.includes(repo)) {
-        // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节），把受审的提交号传给它
-        const res = yield* step("merge-executor", { returns: ShRes }, Effect.map(
-          sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]),
-          (r) => ({ code: r.code, out: r.out.slice(-1500) })));
-        if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
-        if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
-        const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
-        if (st.state !== "MERGED") {
-          const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
-          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
+        // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节），把受审的提交号传给它；调用前后都回读，已合并就直接接续
+        const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
+          const before = yield* readPr(prUrl, full, branch);
+          if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
+          if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
+          const g = yield* lastGate(haltDate, night, p.until);
+          if (g) return { code: 9, out: g, merged: false };
+          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
+          const after = yield* readPr(prUrl, full, branch);
+          return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
+        }));
+        if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
+        if (!res.merged) {
+          if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+          if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
+          const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
+          if (st.state !== "MERGED") {
+            const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
+            if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
+          }
         }
       } else {
         const mg = yield* step("merge", { returns: ShRes }, Effect.gen(function* () {
@@ -833,11 +879,14 @@ const dev = workflow(
           if (before.state === "MERGED") return { code: 0, out: "已合并" };
           if (before.state !== "OPEN") return { code: 1, out: `PR 状态是 ${before.state}` };
           if (before.sha !== approved) return { code: 1, out: "PR 的 head 已不是审查通过的提交" };
+          const g = yield* lastGate(haltDate, night, p.until);
+          if (g) return { code: 9, out: g };
           const r = yield* sh("gh", ["pr", "merge", prUrl, "--squash", "--match-head-commit", approved]);
           const after = yield* readPr(prUrl, full, branch);
           if (after.ok && after.state === "MERGED") return { code: 0, out: "已合并" };
           return { code: 1, out: r.out.slice(-300) };
         }));
+        if (mg.code === 9) return yield* stop(`放一边：停班未合（${mg.out}），PR 保留 ${prUrl}`);
         if (mg.code !== 0) return yield* stop(`放一边：合并失败（${mg.out}），PR 保留 ${prUrl}`);
       }
     }
@@ -1109,6 +1158,22 @@ workflow(
 
 // ───────────────────────── paios-review ─────────────────────────
 // 单独请另一家做只读审查（改规则这类不走 paios-dev 的 PR 用）
+
+// 第 2 版原样保留（旧结构，不含 hardList，用 V4 的 tryAgents）
+workflow(
+  "paios-review",
+  { version: 2, payload: Schema.Struct({ project: Schema.String, brief: Schema.String, reviewers: Schema.optional(Schema.Array(WHO)), label: Schema.String }) },
+  Effect.fn(function* (p) {
+    yield* title(`审查 ${p.label}`);
+    yield* tags(["paios-review"]);
+    const r = yield* tryAgentsV4("review", [...(p.reviewers ?? ["codex", "antigravity"])], () => ({
+      project: p.project, brief: p.brief, returns: ReviewV4,
+      workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
+    }));
+    if (r.r.outcome === "failed") return yield* stop(`审查失败：${r.r.reason}`);
+    return { ...r.r.value, reviewer: r.who };
+  }),
+);
 
 workflow(
   "paios-review",
