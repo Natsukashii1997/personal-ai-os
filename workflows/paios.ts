@@ -15,7 +15,7 @@ const DATA = `${HOME}/Library/Application Support/personal-ai-os`;
 // 各家默认（常浩 2026-12-01 定）
 const MODELS = {
   claude: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] },
-  codex: { instanceId: "codex", model: "gpt-6.2-sol", options: [{ id: "reasoningEffort", value: "max" }] },
+  codex: { instanceId: "codex", model: "gpt-6.2-sol", options: [{ id: "reasoningEffort", value: "high" }] },
   antigravity: { instanceId: "antigravity", model: "gemini-4-neon" },
 };
 type Who = "claude" | "codex" | "antigravity";

@@ -78,6 +78,12 @@ export function translateStepName(rawName) {
   if (bare === 'open-pr') return '补开 PR';
   // 夜班（paios-night）的步骤
   if (bare === 'plan') return '取活';
+  const lanePick = bare.match(/^pick-(\d+)-\d+$/);
+  if (lanePick) return `第 ${Number(lanePick[1]) + 1} 条流水线取活`;
+  const laneWait = bare.match(/^wait-(\d+)-\d+$/);
+  if (laneWait) return `第 ${Number(laneWait[1]) + 1} 条流水线等额度恢复`;
+  if (/^main-(wait|check)-\d+$/.test(bare) || bare === 'main-sha') return '看合并后主干检查';
+  if (bare === 'revert') return '主干变红，自动退回';
   if (bare === 'report') return '写报告';
   const nightItem = bare.match(/^(item|gate|after)-(.+?)(\/start)?$/);
   if (nightItem) return `${{ item: '正在做', gate: '看能否开工', after: '收尾' }[nightItem[1]]} ${nightItem[2]}`;

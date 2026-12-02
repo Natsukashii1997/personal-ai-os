@@ -70,7 +70,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 ## T3 工作流（本项目的编排底座）
 
 - 工作流脚本放 `workflows/*.ts`，`~/.t3/workflows/` 里用软链指向这里（见「运行」）。官方写法：`gh api repos/pingdotgg/t3code/contents/skills/t3-workflows/SKILL.md -H "Accept: application/vnd.github.raw"`。
-- 执行方标识：`claudeAgent`（Claude，默认 `claude-opus-5-5`，effort high，实现与协调）、`codex`（Codex，默认 `gpt-6.2-sol`，最高推理档，审查）、`antigravity`（Antigravity，默认 `gemini-4-neon`，并行方案、量大的活、夜班主力）。常浩 12-01 定。
+- 执行方标识：`claudeAgent`（Claude，默认 `claude-opus-5-5`，effort high，实现与协调）、`codex`（Codex，默认 `gpt-6.2-sol`，推理档 high（12-02 常浩回「都按推荐」从 max 降下来，见 docs/DECIDED.md），审查）、`antigravity`（Antigravity，默认 `gemini-4-neon`，并行方案、量大的活、夜班主力）。常浩 12-01 定，Codex 档位 12-02 改。
 - T3 把「这一轮结束」记成 completed，不等于任务做完：完成与否只看 `returns` 和机械检查（PR 是否存在、检查是否通过、是否已合并）。
 - 夜里的线程一律 `runtimeMode: "full-access"`，且必须 `workspace: {type: "worktree"}`（Antigravity 的审批卡看不到命令）。
 - 每个步骤都可能被重复执行：对外动作（开 PR、评论、合并、发飞书）一步一件，并先查是否已做过。

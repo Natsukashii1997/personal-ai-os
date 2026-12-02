@@ -5,7 +5,7 @@
 const { workflow, agent, step, stop, title, pullRequests } = T3;
 
 const CLAUDE = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] };
-const CODEX = { instanceId: "codex", model: "gpt-6.2-sol", options: [{ id: "reasoningEffort", value: "max" }] };
+const CODEX = { instanceId: "codex", model: "gpt-6.2-sol", options: [{ id: "reasoningEffort", value: "high" }] };
 const AGY = { instanceId: "antigravity", model: "gemini-4-neon" };
 
 const Pr = Schema.Struct({ prUrl: Schema.String, summary: Schema.String });
