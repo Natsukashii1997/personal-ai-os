@@ -607,7 +607,10 @@ export function createWorkbenchApi(options = {}) {
       cands.push({ date: nightDateOf(new Date(b)), from: b });
     }
     if (cands.some(c => !ran.has(c.date) && untilMs - c.from >= MIN_ASSIGNED_WINDOW_MS)) return null;
-    return new HttpError(409, 'NIGHT_DONE', `这一班（${cands.map(c => c.date).join('、')}）已经开过夜班了，同一班期只开一次：中午 12 点后再开就算下一班`);
+    const done = cands.filter(c => ran.has(c.date)).map(c => c.date);
+    const short = cands.filter(c => !ran.has(c.date)).map(c => c.date);
+    return new HttpError(409, 'NIGHT_DONE', `${done.join('、')} 这一班已经开过夜班了，同一班期只开一次`
+      + (short.length ? `；${short.join('、')} 这一班到结束时间不足 6 分钟，夜班来不及开始，请把结束时间往后选` : '：中午 12 点后再开就算下一班'));
   }
 
   function getActiveNight(allRuns) {
@@ -1102,17 +1105,14 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
+      // 开关一写上定时检查就可能开班：写之前按这一刻再核一次时间窗口（前面写答复可能花掉了时间），不够就不写
+      const late = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
+      if (late) throw late;
       await setStore('paios/autoloop', value);
 
       const sw = extractRawAutoloop(await listStore('paios/'));
       if (!sw || sw.on !== true || sw.mode !== 'assigned' || sw.until !== value.until) {
         throw new HttpError(502, 'START_UNVERIFIED', '回读发现开班没写成功，请刷新后重试或到 T3 检查');
-      }
-      // 开关从这一刻起才生效：按生效时刻再核一次时间窗口，前面写答复花掉的时间可能让它不够了；不够就关回去
-      const late = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
-      if (late) {
-        await setStore('paios/autoloop', { ...value, on: false });
-        throw new HttpError(late.status, late.code, `${late.message}（开关已关回）`);
       }
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');

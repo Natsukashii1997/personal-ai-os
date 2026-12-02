@@ -1458,19 +1458,22 @@ test('开班：时间窗口按开关生效时刻核对；中午前开班，新�
     const res = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(noonStore), until: '2026-12-02T12:00:30', answers: {} } });
     assert.equal(res.status, 409);
     assert.equal(res.json.error.code, 'NIGHT_DONE');
+    assert.match(res.json.error.message, /2026-12-01 这一班已经开过.*2026-12-02 这一班到结束时间不足 6 分钟/);
     assert.equal(noonStore.get('paios/autoloop').on, false);
     // 截止 12:10：12-02 班留得出一个检查间隔，放行
     const ok = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(noonStore), until: '2026-12-02T12:10', answers: {} } });
     assert.equal(ok.status, 200);
   });
 
-  // 申请时够 6 分钟，写开关花了 2 分钟，生效时不够了：关回去并报错
+  // 申请时够 6 分钟，核对预检花了 2 分钟，到写开关时不够了：开关一次都不打开（定时检查不会看到 on:true）
   const slowStore = fresh();
   let clock = new Date('2026-12-01T16:16:08.000Z').getTime();
   const inner = makeStoreT3({ store: slowStore, runs: [PC_RUN] });
+  const autoloopWrites = [];
   const slowT3 = async args => {
+    if (args[1] === 'store' && args[2] === 'set' && args[3] === 'paios/autoloop') autoloopWrites.push(JSON.parse(args[4]));
     const out = await inner(args);
-    if (args[1] === 'store' && args[2] === 'set' && args[3] === 'paios/autoloop') clock += 2 * 60_000;
+    if (args[1] === 'show') clock += 2 * 60_000; // 核对预检运行这一步慢了 2 分钟
     return out;
   };
   await withServer({ runT3: slowT3, now: () => new Date(clock) }, async ({ port }) => {
@@ -1478,7 +1481,7 @@ test('开班：时间窗口按开关生效时刻核对；中午前开班，新�
     assert.equal(res.status, 400);
     assert.equal(res.json.error.code, 'UNTIL_TOO_SOON');
     assert.equal(slowStore.get('paios/autoloop').on, false);
-    assert.equal(slowStore.get('paios/autoloop').mode, 'assigned');
+    assert.deepEqual(autoloopWrites, []);
   });
 });
 
