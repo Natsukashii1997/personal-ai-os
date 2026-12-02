@@ -9,5 +9,6 @@
 - 启动本地工作台：运行 `node workbench/server.mjs`（默认端口 `4317`，可通过 `WORKBENCH_PORT` 修改）。
 - 打开工作台页面：浏览器访问 `http://127.0.0.1:4317`（仅监听本机回环地址）。
 - 夜班有两种模式：测试模式从待办取活，指派模式只做睡前在工作台指派的任务，详见 [docs/接口约定.md](docs/接口约定.md) 第 5 节。
+- 不认识的词见 [GLOSSARY.md](GLOSSARY.md)。
 
 协作入口见 [AGENTS.md](AGENTS.md)，需求与设计以 [docs/最终施工方案.md](docs/最终施工方案.md) 为准。
