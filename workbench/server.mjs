@@ -975,7 +975,9 @@ export function createWorkbenchApi(options = {}) {
       const precheckRaw = new Map(entries.filter(e => e?.key?.startsWith('paios/precheck/')).map(e => [e.key, e.value]));
 
       // 先把开关要写的值算好：结束时间不对在这里就报错，此时还什么都没写
-      const value = { ...buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until }), mode: 'assigned' };
+      // 指派模式开班就是现在开始：丢掉测试模式留下的开班时间（from），否则 from 在以后时夜班要等到那时才开，甚至晚于结束时间永远不开
+      const { from: _staleFrom, ...opened } = buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until });
+      const value = { ...opened, mode: 'assigned' };
 
       // 本批队列每一件都要有预检结果（没问题也要有一条空记录）；没有就是没预检过或预检没跑完，不能开班
       const noResult = items.filter(it => !prechecks[it.id]);

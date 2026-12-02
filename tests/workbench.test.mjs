@@ -1398,8 +1398,8 @@ test('开班：没答完的预检问题拒绝且什么都不写；答完写各�
     assert.equal(store.get('paios/precheck/q-cccc').answeredAt, undefined);
     assert.equal(store.get('paios/precheck/q-aaaa').questions.length, 2);
 
-    // 已答过（answeredAt 在）的不再要求重答；不带 until 用下一个 07:00
-    store.set('paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
+    // 已答过（answeredAt 在）的不再要求重答；不带 until 用下一个 07:00；测试模式留下的开班时间（from）丢掉，开班即开始
+    store.set('paios/autoloop', { on: false, from: '2026-12-02T15:00:00.000Z', until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
     const again = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), answers: {} } });
     assert.equal(again.status, 200);
     assert.deepEqual(store.get('paios/autoloop'), { on: true, until: '2026-12-02T07:00:00+08:00', by: 'workbench', mode: 'assigned' });
