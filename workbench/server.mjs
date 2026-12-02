@@ -580,6 +580,39 @@ export function createWorkbenchApi(options = {}) {
   }
 
   // 正在进行的夜班：结束时间按开班时定的为准（paios-night 运行中不再读开关里的 until）
+  // 和 workflows/paios.ts 的 nightDate 同一算法：北京时间减 12 小时取日期（中午 12 点前算前一班）
+  function nightDateOf(d) {
+    return new Date(d.getTime() + 8 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10);
+  }
+
+  // 夜班运行属于哪一班：开始时标题是「paios-night night/<日期>/」，跑起来后改成「夜班 <日期>（到 …）」
+  function nightDateOfRun(run) {
+    const t = String(run?.title || '');
+    return t.match(/^夜班 (\S+?)（/)?.[1] ?? t.match(/night\/([^/\s]+)\//)?.[1] ?? null;
+  }
+
+  // 指派开班后定时检查（paios-night-tick，5 分钟一次）能不能真的开出夜班：每个班期只开一次，班期按检查那一刻算，
+  // 结束时间一到就不再开。从开关生效（startMs）起，候选班期是当前班期和结束前途经的每个北京中午 12 点起的新班期；
+  // 某个班期没开过夜班、且它在结束前留得出一个完整检查间隔，就一定有一次检查落进去开班。一个都没有就不能显示「已开班」。
+  // 夜班的运行键 night/<日期>/ 在运行列表里看不到，按标题里的日期认（定时检查起的夜班标题和键用同一个日期）
+  function assignedWindowProblem(untilMs, startMs, nightRuns) {
+    if (untilMs - startMs < MIN_ASSIGNED_WINDOW_MS) {
+      return new HttpError(400, 'UNTIL_TOO_SOON', '结束时间离现在太近，夜班来不及开始：请选 6 分钟以后的时间');
+    }
+    const ran = new Set(nightRuns.map(nightDateOfRun).filter(Boolean));
+    const DAY = 86400_000;
+    const NOON_UTC = 4 * 3600_000; // 北京中午 12 点 = UTC 04:00
+    const cands = [{ date: nightDateOf(new Date(startMs)), from: startMs }];
+    for (let b = Math.floor((startMs - NOON_UTC) / DAY) * DAY + NOON_UTC + DAY; b < untilMs; b += DAY) {
+      cands.push({ date: nightDateOf(new Date(b)), from: b });
+    }
+    if (cands.some(c => !ran.has(c.date) && untilMs - c.from >= MIN_ASSIGNED_WINDOW_MS)) return null;
+    const done = cands.filter(c => ran.has(c.date)).map(c => c.date);
+    const short = cands.filter(c => !ran.has(c.date)).map(c => c.date);
+    return new HttpError(409, 'NIGHT_DONE', `${done.join('、')} 这一班已经开过夜班了，同一班期只开一次`
+      + (short.length ? `；${short.join('、')} 这一班到结束时间不足 6 分钟，夜班来不及开始，请把结束时间往后选` : '：中午 12 点后再开就算下一班'));
+  }
+
   function getActiveNight(allRuns) {
     const run = allRuns.find(r => r && r.workflow === 'paios-night' && isRunActive(r));
     if (!run) return null;
@@ -883,6 +916,8 @@ export function createWorkbenchApi(options = {}) {
   }
 
   const UNREGISTERED_TTL_MS = 12 * 60 * 60 * 1000;
+  // 指派开班的结束时间至少留这么久：定时检查 5 分钟一次，再留 1 分钟给检查本身和开夜班
+  const MIN_ASSIGNED_WINDOW_MS = 6 * 60 * 1000;
   let unregisteredSeen = null;
   const idsKey = ids => [...ids].sort().join('+');
 
@@ -962,7 +997,8 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
-      if (getActiveNight(await fetchAllRuns())) {
+      const allRuns = await fetchAllRuns();
+      if (getActiveNight(allRuns)) {
         throw new HttpError(409, 'NIGHT_ACTIVE', '夜班正在进行，这一班结束后才能重新开班');
       }
       const entries = await listStore('paios/');
@@ -975,7 +1011,13 @@ export function createWorkbenchApi(options = {}) {
       const precheckRaw = new Map(entries.filter(e => e?.key?.startsWith('paios/precheck/')).map(e => [e.key, e.value]));
 
       // 先把开关要写的值算好：结束时间不对在这里就报错，此时还什么都没写
-      const value = { ...buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until }), mode: 'assigned' };
+      // 指派模式开班就是现在开始：丢掉测试模式留下的开班时间（from），否则 from 在以后时夜班要等到那时才开，甚至晚于结束时间永远不开
+      const { from: _staleFrom, ...opened } = buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until });
+      const value = { ...opened, mode: 'assigned' };
+      const untilMs = new Date(value.until).getTime();
+      const nightRuns = allRuns.filter(r => r && r.workflow === 'paios-night');
+      const early = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
+      if (early) throw early;
 
       // 本批队列每一件都要有预检结果（没问题也要有一条空记录）；没有就是没预检过或预检没跑完，不能开班
       const noResult = items.filter(it => !prechecks[it.id]);
@@ -1063,6 +1105,9 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
+      // 开关一写上定时检查就可能开班：写之前按这一刻再核一次时间窗口（前面写答复可能花掉了时间），不够就不写
+      const late = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
+      if (late) throw late;
       await setStore('paios/autoloop', value);
 
       const sw = extractRawAutoloop(await listStore('paios/'));
