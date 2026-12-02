@@ -1128,6 +1128,41 @@ function safeParseJson(str) {
   }
 }
 
+// 夜班第 4 版（指派模式）不按固定 23:00～07:00：可以 23:00 前开班，已开工的一步也可以在截止后做完。
+// 这种班的核对窗口取 T3 父运行实际开班到实际收工（还在跑就到 nowMs）；测试模式（第 3 版及以前）仍按固定窗口，结果不变。
+// 只读：读不到库、表或没有指派班时返回 null。合并归属仍由子运行、孙运行和 PR 地址确认，窗口只决定统计范围。
+export function resolveAssignedNightWindow({ dbPath, dateKey, nowMs = Date.now() }) {
+  if (!dateKey || !fs.existsSync(dbPath)) return null;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const has = (name) => Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name));
+    if (!has('workflow_runs') || !has('workflow_steps')) return null;
+    const cols = new Set(db.prepare('PRAGMA table_info(workflow_runs)').all().map(c => c.name));
+    if (!cols.has('idempotency_key')) return null;
+    const parents = db
+      .prepare("SELECT run_id, started_at, ended_at, status FROM workflow_runs WHERE workflow = 'paios-night' AND idempotency_key LIKE ?")
+      .all(`night/${dateKey.replace(/[%_]/g, '')}/%`);
+    let lo = null;
+    let hi = null;
+    for (const r of parents) {
+      const mode = db.prepare("SELECT result_json FROM workflow_steps WHERE run_id = ? AND name = 'mode' AND status = 'completed'").get(r.run_id);
+      if (safeParseJson(mode?.result_json) !== 'assigned') continue;
+      const start = parseIsoMs(r.started_at);
+      if (start === null) continue;
+      const end = parseIsoMs(r.ended_at) ?? nowMs;
+      lo = lo === null ? start : Math.min(lo, start);
+      hi = hi === null ? end : Math.max(hi, end);
+    }
+    // 右端开区间，收工那一刻的合并也算在内
+    return lo === null ? null : { fromMs: lo, toMs: hi + 1 };
+  } catch {
+    return null;
+  } finally {
+    try { db?.close(); } catch { /* 只读库，关不掉也无妨 */ }
+  }
+}
+
 export function readT3WorkflowRuns({ dbPath, fromMs, toMs, nowMs = Date.now() }) {
   const hourDefs = listBeijingHours(fromMs, toMs);
   const emptyHourly = hourDefs.map(h => ({ hour: h.hour, activeMinutes: 0, activeTimeKnown: true, runCount: 0 }));
@@ -2362,16 +2397,25 @@ export function extractNightEvidence({
   // 本班已完成的报告步骤里的停班告警：同日多班时只有它是本班自己的记录，优先于取活线结束原因
   // （取活线先判到点、开关，再判停班，所以「到点了」的结束原因看不出有没有停班）
   const reportHaltReason = parentRun ? extractHaltFromReportText(reportStep?.text) : null;
-  if (canUseDateStoreForHalt && storeHaltReason) {
-    haltStatus = 'halted';
-    halted = true;
-    haltReason = storeHaltReason;
-    haltSource = 'store:halt';
+  // 第 3、4 版本班已完成的报告步骤带完整报告文字：以它为准（报告在写入时读过停班键；
+  // 日期级停班键同日也会被别的运行写入，正常收工后的写入不是本班停班）
+  const reportTextAuthoritative = Boolean(
+    parentRun && !isExplicitV1 && typeof reportStep?.text === 'string' && reportStep.text.trim() &&
+    ((typeof parentRun.version === 'number' && parentRun.version >= 3) || isAssigned),
+  );
+  if (reportTextAuthoritative && !reportHaltReason) {
+    haltStatus = 'not-halted';
+    halted = false;
   } else if (reportHaltReason) {
     haltStatus = 'halted';
     halted = true;
     haltReason = reportHaltReason;
     haltSource = 'step:report';
+  } else if (canUseDateStoreForHalt && storeHaltReason) {
+    haltStatus = 'halted';
+    halted = true;
+    haltReason = storeHaltReason;
+    haltSource = 'store:halt';
   } else {
     for (const le of laneEndReasons) {
       const r = extractHaltReasonFromText(le.why);
@@ -2414,7 +2458,7 @@ export function extractNightEvidence({
     }
   }
 
-  if (haltStatus !== 'halted') {
+  if (haltStatus === 'unknown') {
     const parentFinished = !parentRun?.status || parentRun.status === 'completed';
     const dateStoreHasHalt = Boolean(storeHaltReason || (storeFails !== null && storeFails >= 3));
     // 本班报告步骤已完成且没有停班告警：报告在写入时读过停班键，说明那时没有停班（停班键只写不删）
@@ -2880,10 +2924,18 @@ export async function compareWithReport({
       if (!r) diffs.push(`T3 有第 ${n} 步（${t.status}）但报告没写`);
       else if (r.status !== t.status) diffs.push(`第 ${n} 步报告 ${r.status}，T3 ${t.status}`);
       else if ((r.prUrl ?? '') !== (t.prUrl ?? '')) diffs.push(`第 ${n} 步报告 PR「${r.prUrl ?? ''}」，T3「${t.prUrl ?? ''}」`);
+      else {
+        for (const f of ['merged', 'title', 'reason']) {
+          if ((r[f] ?? '') !== (t[f] ?? '')) diffs.push(`第 ${n} 步 ${f} 报告「${r[f] ?? ''}」，T3「${t[f] ?? ''}」`);
+        }
+      }
     }
     for (const n of reportByN.keys()) if (!t3ByN.has(n)) diffs.push(`报告有第 ${n} 步但 T3 没有`);
-    if (item.decisions !== undefined && !sameList(item.decisions, tr.decisions)) diffs.push('decisions 与 T3 任务返回值不同');
-    if (item.blockers !== undefined && !sameList(item.blockers, tr.blockers)) diffs.push('blockers 与 T3 任务返回值不同');
+    // 分步任务的报告条目必带 decisions 和 blockers（可为空数组）；缺字段、不是数组或内容不同都算不一致
+    for (const f of ['decisions', 'blockers']) {
+      if (!Array.isArray(item[f])) diffs.push(`报告条目缺少 ${f} 数组`);
+      else if (!sameList(item[f], tr[f])) diffs.push(`${f} 与 T3 任务返回值不同`);
+    }
     push(diffs.length ? '不一致' : '一致', 'steps', diffs.length
       ? `报告与 T3 任务返回值不符：${diffs.join('；')}`
       : `报告 ${reportSteps.length} 步的状态、PR、decisions、blockers 与 T3 任务返回值一致`);
@@ -3814,8 +3866,8 @@ export async function runVerify(options) {
   const {
     mode = 'range',
     date,
-    fromMs,
-    toMs,
+    fromMs: nominalFromMs,
+    toMs: nominalToMs,
     projectsFile = DEFAULT_PROJECTS_FILE,
     t3Db = DEFAULT_T3_DB,
     reportsDir = DEFAULT_REPORTS_DIR,
@@ -3831,7 +3883,11 @@ export async function runVerify(options) {
     prCommitsCap = PR_COMMITS_REST_CAP,
   } = options;
 
-  const dateKey = date ?? formatBeijingDate(fromMs);
+  const dateKey = date ?? formatBeijingDate(nominalFromMs);
+  // 指派班按父运行实际开班、收工时间核对，GitHub 产出、分时统计、按钮点击和报告对照共用这同一个窗口
+  const assignedWindow = mode === 'night' ? resolveAssignedNightWindow({ dbPath: t3Db, dateKey, nowMs }) : null;
+  const fromMs = assignedWindow?.fromMs ?? nominalFromMs;
+  const toMs = assignedWindow?.toMs ?? nominalToMs;
   const reportPath = path.join(reportsDir, `${dateKey}.json`);
   const protectedPaths = [reportPath, projectsFile, t3Db, retroScript];
 
@@ -3891,6 +3947,7 @@ export async function runVerify(options) {
       fromUtc: new Date(fromMs).toISOString(),
       toUtc: new Date(toMs).toISOString(),
       timezone: BEIJING_TZ,
+      ...(assignedWindow ? { source: 'assigned-parent-run' } : {}),
     },
     github: ghRes.github,
     t3,
