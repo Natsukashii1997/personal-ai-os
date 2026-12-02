@@ -2,9 +2,11 @@
 //   paios-dev        一件事：实现 → 审查 → 合并（额度用完自动换家；执行方没开 PR 由流程补开）
 //   paios-night      夜班：按队列和「可以交给 AI」的待办取活，同时 2 件，到点或没活结束，出报告、私发飞书
 //   paios-night-tick 每 5 分钟看一次夜班开关，开着且今晚还没开班就开一班
+// 版本：paios-dev 5（4 是原样副本，带 V4 后缀的辅助函数同理，还有第 4 版运行没结束时不能删）、paios-night 3、paios-review 3、paios-precheck 2。
+// 纯函数（额度解析、检查归类、PR 归属核对）在 @paios-lib 段，scripts/paios-lib.mjs 有同样一份供测试，改一边必须改另一边。
 import { execFile, spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const { workflow, agent, step, stop, skip, title, tags, invoke, start, runs, store, every, daily, Tick, pullRequests } = T3;
 
@@ -49,7 +51,9 @@ const nightDate = (d: Date) => new Date(d.getTime() + 8 * 3600_000 - 12 * 3600_0
 // ───────────────────────── paios-dev ─────────────────────────
 
 const Impl = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String });
-const Review = Schema.Struct({ verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String });
+// 第 4 版（及 paios-review 第 2 版）固定用旧结构，不含 hardList，不和新结构共享
+const ReviewV4 = Schema.Struct({ verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String });
+const Review = Schema.Struct({ verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String, hardList: Schema.optional(Schema.Boolean) });
 
 const implBrief = (task: string, id: string, branch: string) => `你在一个独立的 git worktree 里，基于 origin/main。完成下面的任务，开一个 PR，交回结果。没有人会回答你的问题：不要提问、不要等确认，按下面的规则自己判断。
 
@@ -74,7 +78,7 @@ ${task}
 prUrl：PR 地址（没开就空字符串）；summary：一两句中文，说做了什么、测试结果；blocked：停下的原因，没有就空字符串。
 编号：${id}`;
 
-const reviewBrief = (prUrl: string, task: string) => `你是独立审查方，只读：不要改文件、不要提交、不要推送、不要评论、不要合并。没有人会回答你的问题，不要提问。
+const reviewBriefV4 = (prUrl: string, task: string) => `你是独立审查方，只读：不要改文件、不要提交、不要推送、不要评论、不要合并。没有人会回答你的问题，不要提问。
 
 审查这个 PR：${prUrl}
 用 gh pr view ${prUrl} 和 gh pr diff ${prUrl} 读改动，需要时读仓库里的相关文件和 AGENTS.md。
@@ -84,6 +88,17 @@ ${task}
 
 只看会出错的地方：做没做到任务和验收标准、逻辑错误、会把已有功能改坏、测试缺了关键情况、碰到这些动作（${HARD_LIST}）、碰到这些要常浩本人定的事（${OWNER_ONLY}）。风格问题不算。
 交回 verdict：没有必须改的问题写 pass，有就写 fix；issues：每条一句中文，写清在哪、错在哪、怎么改（pass 时为空数组）；summary：一句中文结论。`;
+
+const reviewBrief = (prUrl: string, task: string, sha: string) => `你是独立审查方，只读：不要改文件、不要提交、不要推送、不要评论、不要合并。没有人会回答你的问题，不要提问。
+
+审查这个 PR：${prUrl}
+受审的版本是 PR 当前 head 提交 ${sha}（完整提交号）。用 gh pr view ${prUrl} --json headRefOid 先确认 head 就是这个提交号，再用 gh pr diff ${prUrl} 读改动，需要时读仓库里的相关文件和 AGENTS.md；head 已经变了就在 summary 里写明，不要审新版本。
+
+原任务：
+${task}
+
+只看会出错的地方：做没做到任务和验收标准、逻辑错误、会把已有功能改坏、测试缺了关键情况、碰到这些动作（${HARD_LIST}）、碰到这些要常浩本人定的事（${OWNER_ONLY}）。风格问题不算。
+交回 verdict：没有必须改的问题写 pass，有就写 fix；issues：每条一句中文，写清在哪、错在哪、怎么改（pass 时为空数组）；summary：一句中文结论；hardList：这个 PR 碰到了上面的硬清单动作或要常浩本人定的事就写 true（此时不会返修，直接等常浩），否则写 false。`;
 
 const fixBrief = (task: string, branch: string, prUrl: string, reviewer: string, issues: readonly string[]) => `你在一个独立的 git worktree 里。先 git fetch origin 再 git checkout ${branch}（跟踪 origin/${branch}），在这个分支上按审查意见返修 PR ${prUrl}。没有人会回答你的问题，不要提问。
 
@@ -97,17 +112,141 @@ ${task}
 碰到这些不要做、写进 blocked：${HARD_LIST}；${OWNER_ONLY}。
 交回 prUrl（${prUrl}）、summary（改了什么、测试结果）、blocked（没有就空字符串）。`;
 
+
+// @paios-lib-begin
+// 纯函数：额度解析、检查结论归类、PR 归属核对等。scripts/paios-lib.mjs 里有同样的一份供测试用，两份文本必须一致（tests/paios-lib.test.mjs 会比对）。
+// 没有仓库自带检查的仓库（完整仓库名，小写）。目前只有 postpane；其余仓库检查为「没有」时一律不合并。
+const NO_CI_REPOS = ["natsukashii1997/postpane"];
+const lowerRepo = (r) => String(r || "").toLowerCase();
+
+// 额度失败原文里的恢复时间：绝对时刻（ISO、带 reset 的 10 位秒级时间戳），读不出返回 NaN
+function parseResetAt(text) {
+  const t = String(text || "");
+  const iso = t.match(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/);
+  if (iso) {
+    let s = iso[0].replace(" ", "T");
+    if (!/(?:Z|[+-]\d{2}:?\d{2})$/.test(s)) s += "Z";
+    const v = Date.parse(s);
+    if (Number.isFinite(v)) return v;
+  }
+  const ep = t.match(/reset\w*[^0-9]{0,24}(\d{10})(?!\d)/i);
+  return ep ? Number(ep[1]) * 1000 : NaN;
+}
+// 额度失败原文里的相对时长（retry in 30s、1h14m、2 days），没有返回 0
+function parseDurationMs(text) {
+  const t = String(text || "");
+  const num = (re) => Number((t.match(re) || [0, 0])[1]);
+  const d = num(/(\d+)\s*(?:d|days?|天)(?![a-z])/i);
+  const h = num(/(\d+)\s*(?:h|hrs?|hours?|小时)(?![a-z])/i);
+  const m = num(/(\d+)\s*(?:m|mins?|minutes?|分钟?)(?![a-z])/i);
+  const s = num(/(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?|秒)(?![a-z])/i);
+  return ((d * 24 + h) * 60 + m) * 60_000 + s * 1000;
+}
+// 失败原文 → { kind: none | short | exhausted, untilMs }。short 是短限流（只冷却对应秒数），exhausted 是额度耗尽
+function parseQuota(reason, nowMs) {
+  const t = String(reason || "");
+  const exhaustedWord = /quota|usage limit|exhaust|额度|upgrade your/i.test(t);
+  const limitWord = /rate.?limit|too many requests|\b429\b|限流/i.test(t);
+  if (!exhaustedWord && !limitWord) return { kind: "none", untilMs: 0 };
+  const abs = parseResetAt(t);
+  const dur = parseDurationMs(t);
+  let kind = exhaustedWord ? "exhausted" : "short";
+  let untilMs;
+  if (Number.isFinite(abs) && abs > nowMs) {
+    untilMs = abs + 60_000;
+    if (abs - nowMs > 600_000) kind = "exhausted";
+  } else if (dur > 0) {
+    if (dur > 600_000) kind = "exhausted";
+    untilMs = nowMs + dur + (kind === "short" ? 5_000 : 300_000);
+  } else {
+    untilMs = nowMs + (kind === "short" ? 300_000 : 3_900_000);
+  }
+  return { kind, untilMs: Math.min(untilMs, nowMs + 7 * 86_400_000) };
+}
+// 两个恢复时间取更晚的（并发失败时只会往后推，不会被较旧的失败覆盖）
+const laterIso = (a, b) => {
+  const x = Date.parse(a || "");
+  const y = Date.parse(b || "");
+  if (!Number.isFinite(x)) return b;
+  if (!Number.isFinite(y)) return a;
+  return x >= y ? a : b;
+};
+// 等额度恢复的睡眠时长：单次最多 30 分钟（醒来重新看开关和额度），累计不超过 6 小时，也不超过截止时间
+function boundWait(waitMs, nowMs, deadlineMs, waitedMs) {
+  const left = 6 * 3_600_000 - waitedMs;
+  const toDeadline = Number.isFinite(deadlineMs) ? deadlineMs - nowMs : Infinity;
+  if (left <= 1000 || toDeadline <= 1000) return { ms: 0, giveUp: true };
+  return { ms: Math.max(15_000, Math.min(waitMs, left, toDeadline, 30 * 60_000)), giveUp: false };
+}
+
+// 一个提交上的检查 → passing 通过 | failing 失败 | cancelled 取消 | pending 待定 | unknown 读取失败 | none 没有检查
+// input: { ok: 两个接口都读成功且解析成功, runs: [{ s: status, c: conclusion }], status: { state, total } }
+function classifyChecks(input) {
+  const i = input || {};
+  if (!i.ok) return "unknown";
+  const runs = Array.isArray(i.runs) ? i.runs : [];
+  const st = i.status || {};
+  const total = Number(st.total || 0);
+  const FAIL = ["failure", "timed_out", "action_required", "startup_failure", "stale"];
+  if (runs.some((x) => x.s === "completed" && FAIL.includes(x.c)) || (total > 0 && (st.state === "failure" || st.state === "error"))) return "failing";
+  if (runs.some((x) => x.s !== "completed") || (total > 0 && st.state === "pending")) return "pending";
+  if (runs.some((x) => x.c === "cancelled")) return "cancelled";
+  if (runs.length === 0 && total === 0) return "none";
+  return runs.every((x) => ["success", "skipped", "neutral"].includes(x.c)) ? "passing" : "unknown";
+}
+// 合并后主干检查的第 i 次（从 0 起）读到的结论 → green | red | unknown（定了）| continue（接着等）
+function mainDecision(state, i, repoFull) {
+  if (state === "passing") return "green";
+  if (state === "failing") return "red";
+  if (state === "none") {
+    if (i < 2) return "continue";
+    return NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "green" : "unknown";
+  }
+  return "continue";
+}
+// 合并前看 PR 检查：merge 可合并 | wait 还没有结论（检查可能还没登记）| stop 失败
+function mergeGate(checks, repoFull) {
+  if (checks === "passing") return "merge";
+  if (checks === "none") return NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "merge" : "wait";
+  if (checks === "failing") return "stop";
+  return "wait";
+}
+
+// PR 地址 → { full, short, num }
+function parsePrUrl(url) {
+  const m = String(url || "").match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
+  return m ? { full: `${m[1]}/${m[2]}`, short: m[2], num: m[3] } : null;
+}
+// PR 归属核对：属于当前项目仓库、目标是 main、来源是预定分支、不是跨仓库来源。返回空字符串表示没问题
+function prIdentity(info, repoFull, branch) {
+  const i = info || {};
+  const m = parsePrUrl(i.url);
+  if (!m) return "PR 地址看不懂";
+  if (lowerRepo(m.full) !== lowerRepo(repoFull)) return `PR 属于 ${m.full}，不是当前项目仓库 ${repoFull}`;
+  if (i.baseRefName !== "main") return `PR 的目标分支是 ${i.baseRefName}，不是 main`;
+  if (i.headRefName !== branch) return `PR 的来源分支是 ${i.headRefName}，不是预定的 ${branch}`;
+  if (i.isCrossRepository) return "PR 来自别的仓库（跨仓库来源）";
+  return "";
+}
+// git rev-list --parents -n 1 的输出 → 父提交数
+const parentCount = (line) => Math.max(0, String(line || "").trim().split(/\s+/).filter(Boolean).length - 1);
+// 退回一个合并提交的 git revert 参数：合并提交（多父）要指定主线父提交
+const revertArgs = (sha, parents) => ["revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), sha];
+// 审查方名单：排除所有改过这个 PR 的执行方
+const independentReviewers = (order, touched) => order.filter((x) => !touched.includes(x));
+// @paios-lib-end
+
 // 额度：某家报额度用完，记下恢复时间，到点前不再派给它（store 键 paios/quota/<家>）
 const quotaEntry = (who: Who) => store.entry(`paios/quota/${who}`, Schema.String);
 const QUOTA_RE = /quota|rate.?limit|usage limit|exhaust|额度|upgrade your/i;
-const quotaUntil = (reason: string) => {
+const quotaUntilV4 = (reason: string) => {
   const h = Number((reason.match(/(\d+)h/) ?? [0, 0])[1]);
   const m = Number((reason.match(/(\d+)m(?!s)/) ?? [0, 0])[1]);
   const ms = (h * 60 + m) * 60_000 || 60 * 60_000;
   return new Date(Date.now() + ms + 5 * 60_000).toISOString();
 };
 // 按顺序试，跳过额度没恢复的；最多真跑 2 家。返回 { r, who }
-const tryAgents = (name: string, order: Who[], mk: (who: Who) => any) =>
+const tryAgentsV4 = (name: string, order: Who[], mk: (who: Who) => any) =>
   Effect.gen(function* () {
     const uniq = order.filter((w, i) => order.indexOf(w) === i);
     // 都在等额度恢复时，睡到最早恢复的那家（最多等 3 次）
@@ -136,7 +275,7 @@ const tryAgents = (name: string, order: Who[], mk: (who: Who) => any) =>
       if (r.outcome === "done") return { r, who };
       last = r;
       if (QUOTA_RE.test(String(r.reason))) {
-        const until = quotaUntil(String(r.reason));
+        const until = quotaUntilV4(String(r.reason));
         yield* step(`${name}-${i}-quota`, { returns: Schema.Void }, quotaEntry(avail[i]).set(until));
       }
     }
@@ -144,7 +283,7 @@ const tryAgents = (name: string, order: Who[], mk: (who: Who) => any) =>
   });
 
 // 分支已推上去但没有 PR：查一遍，没有就开
-const openPr = (project: string, branch: string, task: string, id: string) =>
+const openPrV4 = (project: string, branch: string, task: string, id: string) =>
   Effect.gen(function* () {
     const ex = yield* sh("git", ["-C", project, "ls-remote", "--heads", "origin", branch]);
     if (!ex.out.trim()) return "";
@@ -158,7 +297,7 @@ const repoOf = (project: string) =>
   Effect.map(sh("git", ["-C", project, "remote", "get-url", "origin"]), (r) => (r.out.trim().match(/github\.com[:/](.+?)(\.git)?$/) ?? ["", ""])[1]);
 
 // 合并后最多等 40 分钟看主干上这次合并提交的检查；失败就退回：旧体系仓库用合并执行器的 revert，其余仓库开退回 PR 并合并
-const watchMain = (prUrl: string, repo: string, num: string, runId: string) =>
+const watchMainV4 = (prUrl: string, repo: string, num: string, runId: string) =>
   Effect.gen(function* () {
     const sha = yield* step("main-sha", { returns: Schema.String }, Effect.map(sh("gh", ["pr", "view", prUrl, "--json", "mergeCommit", "-q", ".mergeCommit.oid"]), (r) => r.out.trim()));
     if (!sha) return "绿";
@@ -207,7 +346,7 @@ const DevPayload = Schema.Struct({
 });
 const DevResult = Schema.Struct({ prUrl: Schema.String, verdict: Schema.String, merged: Schema.String, implementer: Schema.String, reviewer: Schema.String });
 
-const dev = workflow(
+const devV4 = workflow(
   "paios-dev",
   { version: 4, payload: DevPayload, returns: DevResult, concurrency: 4 },
   Effect.fn(function* (p, run) {
@@ -218,7 +357,7 @@ const dev = workflow(
     const ws = { type: "worktree" as const, baseRef: "origin/main" };
 
     // 1. 实现；额度用完或失败就换下一家
-    const im = yield* tryAgents("impl", [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
+    const im = yield* tryAgentsV4("impl", [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
       project: p.project, brief: implBrief(p.task, p.id, branch), returns: Impl, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
     }));
     const impl = im.r;
@@ -226,7 +365,7 @@ const dev = workflow(
     if (impl.outcome === "failed") return yield* stop(`放一边：实现失败（${impl.reason}）`);
     if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? "等常浩" : "放一边"}：${impl.value.blocked}${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
     // 执行方推了分支却没开出 PR 时，由流程自己开（12-02 实测 Codex 开 PR 会失败）
-    const prUrl = impl.value.prUrl || (yield* step("open-pr", { returns: Schema.String }, openPr(p.project, branch, p.task, p.id)));
+    const prUrl = impl.value.prUrl || (yield* step("open-pr", { returns: Schema.String }, openPrV4(p.project, branch, p.task, p.id)));
     if (!prUrl) return yield* stop(`放一边：没有开出 PR（${impl.value.summary}）`);
 
     // 2. 审查；不通过返修，最多 2 次。返修开新线程，额度用完可换家
@@ -234,15 +373,15 @@ const dev = workflow(
     let verdict = "未审";
     let reviewedBy = "";
     for (let round = 0; round <= 2; round++) {
-      const rvx = yield* tryAgents(`review-${round}`, reviewers, () => ({
-        project: p.project, brief: reviewBrief(prUrl, p.task), returns: Review, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
+      const rvx = yield* tryAgentsV4(`review-${round}`, reviewers, () => ({
+        project: p.project, brief: reviewBriefV4(prUrl, p.task), returns: ReviewV4, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
       }));
       const rv = rvx.r;
       reviewedBy = rvx.who;
       if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
       if (rv.value.verdict === "pass") { verdict = `通过（${reviewedBy}）：${rv.value.summary}`; break; }
       if (round === 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
-      const fx = yield* tryAgents(`fix-${round}`, [who, ...REVIEW_ORDER.filter((r) => r !== who && r !== reviewedBy), reviewedBy], () => ({
+      const fx = yield* tryAgentsV4(`fix-${round}`, [who, ...REVIEW_ORDER.filter((r) => r !== who && r !== reviewedBy), reviewedBy], () => ({
         project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: Impl,
         brief: fixBrief(p.task, branch, prUrl, reviewedBy, rv.value.issues),
       }));
@@ -282,9 +421,487 @@ const dev = workflow(
       if (mg.outcome === "failed") return yield* stop(`放一边：合并失败（${mg.reason}），PR 保留 ${prUrl}`);
     }
     // 4. 合并后看主干检查：变红就自动退回这次合并（施工方案第 5 节）
-    const watch = yield* watchMain(prUrl, repo, m ? m[2] : "", run.id);
+    const watch = yield* watchMainV4(prUrl, repo, m ? m[2] : "", run.id);
     if (watch !== "绿") return yield* stop(`放一边：合并后主干检查变红，${watch}。PR ${prUrl}`);
     return result("已合并");
+  }),
+);
+
+// ───────────────────────── 第 5 版起的共用部分（paios-dev 5、paios-night 3、paios-review 3、paios-precheck 2）─────────────────────────
+// 上面带 V4 后缀的是 paios-dev 第 4 版的原样副本：还有未结束的第 4 版运行时必须保留，步骤名和结果结构一个字都不能动。
+
+// 停班状态：整班共享，一旦写入只保留第一条原因，不会被后面的成功项清掉
+const haltEntry = (date: string) => store.entry(`paios/night/${date}/halt`, Schema.String);
+const haltNow = (date: string, reason: string) =>
+  Effect.gen(function* () {
+    const e = haltEntry(date);
+    yield* store.transaction(Effect.gen(function* () {
+      if (Option.isNone(yield* e.get)) yield* e.set(reason);
+    }));
+  });
+const haltStep = (name: string, date: string, reason: string) => step(name, { returns: Schema.Void }, haltNow(date, reason));
+// 发合并请求的最后一道门：在同一个 step 里、合并命令之前立刻读停班键、夜班开关（夜班里）和当班截止时间；命中返回原因，空字符串表示可以合
+const lastGate = (haltDate: string, night: boolean, until: string | undefined) =>
+  Effect.gen(function* () {
+    const h = yield* haltEntry(haltDate).get;
+    if (Option.isSome(h)) return `夜班已停班（${h.value}）`;
+    if (night) {
+      const sw = yield* autoloop.get;
+      if (Option.isNone(sw) || !sw.value.on) return "夜班开关已关";
+    }
+    if (until && Date.now() >= new Date(until).getTime()) return "已过当班截止时间";
+    return "";
+  });
+
+// 按顺序试，每次派遣前重读额度；候选都在冷却就有界等待（单次 ≤30 分钟，累计 ≤6 小时，不超过 opts.deadline；opts.halt 给夜班日期时停班即停）。
+// 同一家非额度失败只试一次；最多真跑 3 次。返回 { r, who }
+const tryAgents = (name: string, order: Who[], mk: (who: Who) => any, opts: { deadline?: string; halt?: string } = {}) =>
+  Effect.gen(function* () {
+    const uniq = order.filter((w, i) => order.indexOf(w) === i);
+    const Sel = Schema.Struct({ avail: Schema.Array(WHO), who: Schema.String, waitMs: Schema.Number, stop: Schema.String });
+    const tried: Who[] = [];
+    let waited = 0;
+    let ran = 0;
+    let last: any = { outcome: "failed", reason: `没有可用的执行方（${uniq.join("、")}）` };
+    let lastWho: Who = uniq[0];
+    for (let n = 0; n < 24; n++) {
+      const sel = yield* step(`${name}-avail-${n}`, { returns: Sel }, Effect.gen(function* () {
+        const now = Date.now();
+        if (opts.halt && Option.isSome(yield* haltEntry(opts.halt).get)) return { avail: [], who: "", waitMs: 0, stop: "夜班已停班" };
+        if (opts.halt) {
+          const sw = yield* autoloop.get;
+          if (Option.isNone(sw) || !sw.value.on) return { avail: [], who: "", waitMs: 0, stop: "夜班开关已关" };
+        }
+        if (opts.deadline && now >= new Date(opts.deadline).getTime()) return { avail: [], who: "", waitMs: 0, stop: "已到当班截止时间" };
+        const free: Who[] = [];
+        let earliest = Infinity;
+        for (const x of uniq) {
+          if (tried.includes(x)) continue;
+          const q = yield* quotaEntry(x).get;
+          const at = Option.isSome(q) ? new Date(q.value).getTime() : 0;
+          if (at > now) earliest = Math.min(earliest, at); else free.push(x);
+        }
+        if (free.length || earliest === Infinity) return { avail: free, who: free[0] ?? "", waitMs: 0, stop: "" };
+        const bw = boundWait(earliest - now, now, opts.deadline ? new Date(opts.deadline).getTime() : NaN, waited);
+        return { avail: [], who: "", waitMs: bw.ms, stop: bw.giveUp ? "等额度恢复已超过上限（6 小时或当班截止时间）" : "" };
+      }));
+      if (sel.stop) { last = { outcome: "failed", reason: `${sel.stop}（${uniq.join("、")}）` }; break; }
+      if (!sel.who) {
+        if (sel.waitMs <= 0) break;
+        yield* T3.sleep(`${name}-quota-wait-${n}`, Duration.millis(sel.waitMs));
+        waited += sel.waitMs;
+        continue;
+      }
+      if (ran >= 3) break;
+      const who = sel.who as Who;
+      const r = yield* agent.try(`${name}-${n}`, { ...mk(who), model: MODELS[who] });
+      ran++;
+      lastWho = who;
+      if (r.outcome === "done") return { r, who };
+      last = r;
+      const reason = String(r.reason);
+      const limited = yield* step(`${name}-${n}-quota`, { returns: Schema.Boolean }, Effect.gen(function* () {
+        const q = parseQuota(reason, Date.now());
+        if (q.kind === "none") return false;
+        const until = new Date(q.untilMs).toISOString();
+        // 同一家并发失败只推后不提前
+        yield* quotaEntry(who).update((c: any) => laterIso(Option.isSome(c) ? c.value : "", until));
+        return true;
+      }));
+      if (!limited) tried.push(who);
+    }
+    return { r: last, who: lastWho };
+  });
+
+// 分支已推上去但没有 PR：先可靠地查，查询失败不创建；已有终态 PR 也不重复开。返回 { url, err }
+const OpenPr = Schema.Struct({ url: Schema.String, err: Schema.String });
+const findBranchPr = (full: string, branch: string) =>
+  Effect.gen(function* () {
+    const r = yield* sh("gh", ["pr", "list", "--repo", full, "--head", branch, "--state", "all", "--limit", "10", "--json", "url,state,baseRefName"]);
+    if (r.code !== 0) return { open: "", other: "", err: `查已有 PR 失败：${r.out.slice(-150)}` };
+    try {
+      const rows = JSON.parse(r.out || "[]") as { url: string; state: string; baseRefName: string }[];
+      const open = rows.find((x) => x.state === "OPEN" && x.baseRefName === "main");
+      return { open: open?.url ?? "", other: rows.find((x) => x.state !== "OPEN")?.url ?? "", err: "" };
+    } catch { return { open: "", other: "", err: "查已有 PR 的结果读不懂" }; }
+  });
+const openPr = (project: string, full: string, branch: string, task: string, id: string) =>
+  Effect.gen(function* () {
+    const ex = yield* sh("git", ["-C", project, "ls-remote", "--heads", "origin", branch]);
+    if (ex.code !== 0) return { url: "", err: `查远端分支失败：${ex.out.slice(-150)}` };
+    if (!ex.out.trim()) return { url: "", err: "" };
+    const f1 = yield* findBranchPr(full, branch);
+    if (f1.err) return { url: "", err: f1.err };
+    if (f1.open) return { url: f1.open, err: "" };
+    if (f1.other) return { url: "", err: `分支 ${branch} 已有已结束的 PR ${f1.other}，不重复开` };
+    const closes = (task.match(/Closes #(\d+)/) ?? [])[1];
+    const body = `${closes ? `Closes #${closes}\n\n` : ""}${task}\n\n（执行方推了分支但没开出 PR，由 paios-dev 补开；编号 ${id}）\n\n🤖 Generated with Personal AI OS`;
+    const r = yield* sh("gh", ["pr", "create", "--repo", full, "--head", branch, "--base", "main", "--title", `${task.split("\n")[0].slice(0, 60)}（${id}）`, "--body", body]);
+    const url = (r.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+    if (url) return { url, err: "" };
+    // 创建结果不明：回读一遍再下结论
+    const f2 = yield* findBranchPr(full, branch);
+    return f2.open ? { url: f2.open, err: "" } : { url: "", err: `补开 PR 没成功：${(f2.err || r.out).slice(-150)}` };
+  });
+// 回读 PR：归属核对 + 状态 + 当前 head 完整提交号 + 合并提交号
+const PrInfo = Schema.Struct({ ok: Schema.Boolean, why: Schema.String, state: Schema.String, sha: Schema.String, mergeSha: Schema.String });
+const readPr = (prUrl: string, full: string, branch: string) =>
+  Effect.gen(function* () {
+    const bad = (why: string) => ({ ok: false, why, state: "", sha: "", mergeSha: "" });
+    const r = yield* sh("gh", ["pr", "view", prUrl, "--json", "url,state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit"]);
+    if (r.code !== 0) return bad(`读 PR 失败：${r.out.slice(-150)}`);
+    let j: any;
+    try { j = JSON.parse(r.out); } catch { return bad("读 PR 的结果读不懂"); }
+    const why = prIdentity(j, full, branch);
+    return { ok: !why, why, state: String(j.state ?? ""), sha: String(j.headRefOid ?? ""), mergeSha: String(j.mergeCommit?.oid ?? "") };
+  });
+
+// 主干（或退回后的主干）某个提交的检查：分页读 check-runs，再读 commit status，归类
+const CheckState = Schema.Struct({ state: Schema.String });
+const checkCommit = (full: string, sha: string) =>
+  Effect.gen(function* () {
+    const a = yield* sh("gh", ["api", "--paginate", `repos/${full}/commits/${sha}/check-runs`, "-q", ".check_runs[] | {s: .status, c: .conclusion}"]);
+    const b = yield* sh("gh", ["api", `repos/${full}/commits/${sha}/status`, "-q", "{state: .state, total: .total_count}"]);
+    let ok = a.code === 0 && b.code === 0;
+    let runs: any[] = [];
+    let status: any = {};
+    if (ok) {
+      try {
+        runs = a.out.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l));
+        status = JSON.parse(b.out || "{}");
+      } catch { ok = false; }
+    }
+    return { state: classifyChecks({ ok, runs, status }) };
+  });
+// 每 5 分钟读一次，最多 8 次（40 分钟）。返回 green | red | unknown 和最后一次读到的状态
+const pollChecks = (prefix: string, full: string, sha: string) =>
+  Effect.gen(function* () {
+    let last = "unknown";
+    for (let i = 0; i < 8; i++) {
+      yield* T3.sleep(`${prefix}-wait-${i}`, "5 minutes");
+      const c = yield* step(`${prefix}-check-${i}`, { returns: CheckState }, checkCommit(full, sha));
+      last = c.state;
+      const d = mainDecision(c.state, i, full);
+      if (d !== "continue") return { verdict: d, last };
+    }
+    return { verdict: "unknown", last };
+  });
+
+// 主干变红后退回：旧体系仓库用合并执行器的 revert（回读它开的退回 PR 是否合入），其余仓库自己分步退回。
+// 每一步都先看已做过没有，不强推覆盖已有退回分支。返回 { ok, text }
+const ShRes = Schema.Struct({ code: Schema.Number, out: Schema.String });
+const revertMain = (prUrl: string, full: string, repo: string, num: string, sha: string, runId: string, haltDate: string) =>
+  Effect.gen(function* () {
+    const failed = (text: string) => Effect.map(haltStep("revert-halt", haltDate, text), () => ({ ok: false, text }));
+    const prState = (url: string) => Effect.map(sh("gh", ["pr", "view", url, "--json", "state,headRefOid"]), (r) => {
+      try { const j = JSON.parse(r.out); return { code: r.code, out: JSON.stringify({ s: j.state, h: j.headRefOid }) }; } catch { return { code: 1, out: r.out.slice(-150) }; }
+    });
+    let revertUrl = "";
+    if (MERGE_EXECUTOR_REPOS.includes(repo)) {
+      const rv = yield* step("revert", { returns: ShRes }, Effect.map(
+        sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${repo}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
+        (r) => ({ code: r.code, out: r.out.slice(-1500) })));
+      if (rv.code !== 0) return yield* failed(`自动退回失败（合并执行器返回 ${rv.code}：${rv.out.slice(-160)}），需要人看`);
+      revertUrl = (rv.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      if (!revertUrl) return yield* failed("自动退回失败（合并执行器没有给出退回 PR 地址），需要人看");
+    } else {
+      const br = `revert/${repo}-${num}`;
+      const dir = `${DATA}/revert-${repo}-${num}`;
+      const ex = yield* step("revert-find", { returns: Schema.Struct({ err: Schema.String, url: Schema.String, state: Schema.String }) }, Effect.gen(function* () {
+        const r = yield* sh("gh", ["pr", "list", "--repo", full, "--head", br, "--state", "all", "--limit", "5", "--json", "url,state"]);
+        if (r.code !== 0) return { err: r.out.slice(-150), url: "", state: "" };
+        try { const row = (JSON.parse(r.out || "[]") as any[])[0]; return { err: "", url: row?.url ?? "", state: row?.state ?? "" }; } catch { return { err: "读不懂已有退回 PR 的查询结果", url: "", state: "" }; }
+      }));
+      if (ex.err) return yield* failed(`自动退回失败（查已有退回 PR：${ex.err}），需要人看`);
+      if (ex.state === "CLOSED") return yield* failed(`自动退回失败（已有被关闭的退回 PR ${ex.url}），需要人看`);
+      revertUrl = ex.url;
+      if (!revertUrl) {
+        const stepsList: [string, any][] = [
+          ["revert-prep", Effect.gen(function* () {
+            if (!existsSync(`${dir}/.git`)) {
+              const c = yield* sh("git", ["clone", "--depth", "50", `https://github.com/${full}.git`, dir]);
+              if (c.code !== 0) return c;
+            }
+            yield* sh("git", ["-C", dir, "revert", "--abort"]);
+            let r = yield* sh("git", ["-C", dir, "fetch", "--depth", "50", "origin", "main"]);
+            if (r.code !== 0) return r;
+            r = yield* sh("git", ["-C", dir, "cat-file", "-e", `${sha}^{commit}`]);
+            if (r.code !== 0) return { code: 1, out: `本地没有合并提交 ${sha}（主干已前进太多）` };
+            return yield* sh("git", ["-C", dir, "checkout", "-f", "-B", br, "origin/main"]);
+          })],
+          ["revert-commit", Effect.gen(function* () {
+            const p = yield* sh("git", ["-C", dir, "rev-list", "--parents", "-n", "1", sha]);
+            if (p.code !== 0) return p;
+            const rr = yield* sh("git", ["-C", dir, ...revertArgs(sha, parentCount(p.out))]);
+            if (rr.code !== 0) yield* sh("git", ["-C", dir, "revert", "--abort"]);
+            return rr;
+          })],
+          ["revert-push", Effect.gen(function* () {
+            // 远端已有同名退回分支：内容相同就沿用，不同就不覆盖
+            const ls = yield* sh("git", ["-C", dir, "ls-remote", "--heads", "origin", br]);
+            if (ls.code !== 0) return ls;
+            if (ls.out.trim()) {
+              const f = yield* sh("git", ["-C", dir, "fetch", "origin", br]);
+              if (f.code !== 0) return f;
+              const d = yield* sh("git", ["-C", dir, "diff", "--quiet", "HEAD", "FETCH_HEAD"]);
+              return d.code === 0 ? { code: 0, out: "远端已有内容相同的退回分支，沿用" } : { code: 1, out: `远端已有同名退回分支 ${br}，内容和这次的不同，不覆盖` };
+            }
+            return yield* sh("git", ["-C", dir, "push", "origin", br]);
+          })],
+          ["revert-pr", Effect.gen(function* () {
+            const f1 = yield* findBranchPr(full, br);
+            if (f1.err) return { code: 1, out: f1.err };
+            if (f1.open) return { code: 0, out: f1.open };
+            const r = yield* sh("gh", ["pr", "create", "--repo", full, "--head", br, "--base", "main", "--title", `退回 #${num}：合并后主干检查变红`, "--body", `自动退回 ${prUrl}（合并后主干检查失败）。paios-dev ${runId}`]);
+            const url = (r.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+            if (url) return { code: 0, out: url };
+            const f2 = yield* findBranchPr(full, br);
+            return f2.open ? { code: 0, out: f2.open } : { code: 1, out: r.out.slice(-150) };
+          })],
+        ];
+        let lastOut = "";
+        for (const [nm, eff] of stepsList) {
+          const r = yield* step(nm, { returns: ShRes }, Effect.map(eff, (x: any) => ({ code: x.code, out: String(x.out).slice(-600) })));
+          if (r.code !== 0) return yield* failed(`自动退回失败（${nm}：${r.out.slice(-160)}），需要人看`);
+          lastOut = r.out;
+        }
+        revertUrl = (lastOut.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+        if (!revertUrl) return yield* failed("自动退回失败（没拿到退回 PR 地址），需要人看");
+      }
+      if (ex.state !== "MERGED") {
+        const mg = yield* step("revert-merge", { returns: ShRes }, Effect.gen(function* () {
+          const v = yield* prState(revertUrl);
+          if (v.code !== 0) return v;
+          const st = JSON.parse(v.out) as { s: string; h: string };
+          if (st.s === "MERGED") return { code: 0, out: "已合并" };
+          if (st.s !== "OPEN") return { code: 1, out: `退回 PR 状态是 ${st.s}` };
+          const r = yield* sh("gh", ["pr", "merge", revertUrl, "--squash", "--delete-branch", "--match-head-commit", st.h]);
+          const after = yield* prState(revertUrl);
+          if (after.code === 0 && (JSON.parse(after.out) as any).s === "MERGED") return { code: 0, out: "已合并" };
+          return { code: 1, out: r.out.slice(-200) };
+        }));
+        if (mg.code !== 0) return yield* failed(`自动退回失败（合并退回 PR：${mg.out.slice(-160)}），需要人看`);
+      }
+    }
+    // 回读：退回 PR 是否真的合入（合并执行器的 revert 可能只开 PR 不合并，最多等 30 分钟）
+    let merged = false;
+    for (let k = 0; k < 6 && !merged; k++) {
+      const st = yield* step(`revert-state-${k}`, { returns: ShRes }, prState(revertUrl));
+      merged = st.code === 0 && (JSON.parse(st.out) as any).s === "MERGED";
+      if (!merged && k < 5) yield* T3.sleep(`revert-state-wait-${k}`, "5 minutes");
+    }
+    if (!merged) return yield* failed(`自动退回失败（退回 PR ${revertUrl} 没有合入），需要人看`);
+    // 退回后看主干检查是否转绿
+    const head = yield* step("revert-main-sha", { returns: Schema.String }, Effect.map(sh("gh", ["api", `repos/${full}/commits/main`, "-q", ".sha"]), (r) => (r.code === 0 ? r.out.trim() : "")));
+    if (!head) return yield* failed(`已退回（${revertUrl}），但读不到退回后的主干提交，主干状态不明，需要人看`);
+    const after = yield* pollChecks("revert-main", full, head);
+    if (after.verdict === "green") return { ok: true, text: `已自动退回（${revertUrl}），退回后主干检查转绿` };
+    return yield* failed(after.verdict === "red" ? `已退回（${revertUrl}），但退回后主干检查仍然是红的，需要人看` : `已退回（${revertUrl}），但退回后主干检查结果不明（${after.last}），需要人看`);
+  });
+
+// 合并后看主干上这次合并提交的检查：通过 / 失败 / 取消 / 待定 / 读取失败分开处理。
+// 失败就退回；结果不明（读不到、超时仍待定、取消）不退回，但写停班状态。返回 { kind: green | unknown | reverted | revert-failed, text }
+const watchMain = (prUrl: string, full: string, repo: string, num: string, runId: string, haltDate: string) =>
+  Effect.gen(function* () {
+    let sha = "";
+    for (let k = 0; k < 3 && !sha; k++) {
+      sha = yield* step(`main-sha-${k}`, { returns: Schema.String }, Effect.map(sh("gh", ["pr", "view", prUrl, "--json", "mergeCommit", "-q", ".mergeCommit.oid"]), (r) => (r.code === 0 ? r.out.trim().replace(/^null$/, "") : "")));
+      if (!sha && k < 2) yield* T3.sleep(`main-sha-wait-${k}`, "1 minute");
+    }
+    if (!sha) {
+      yield* haltStep("main-halt-sha", haltDate, `读不到 ${repo}#${num} 的合并提交，主干检查结果不明`);
+      return { kind: "unknown", text: "读不到合并提交，主干检查结果不明" };
+    }
+    const poll = yield* pollChecks("main", full, sha);
+    if (poll.verdict === "green") return { kind: "green", text: "" };
+    if (poll.verdict === "unknown") {
+      yield* haltStep("main-halt-unknown", haltDate, `${repo}#${num} 合并后主干检查结果不明（最后读到：${poll.last}）`);
+      return { kind: "unknown", text: `主干检查结果不明（最后读到：${poll.last}）` };
+    }
+    // 退回前再确认：合并提交是 main 的祖先，且 main 最新提交的检查还是红的；已转绿就不退回，读不清就不退回并写停班
+    const cf = yield* step("revert-confirm", { returns: Schema.Struct({ ok: Schema.Boolean, ancestor: Schema.Boolean, head: Schema.String, state: Schema.String }) }, Effect.gen(function* () {
+      // 先固定 main 当前的提交号，祖先关系和检查结果都按这同一个提交核对
+      const hd = yield* sh("gh", ["api", `repos/${full}/commits/main`, "-q", ".sha"]);
+      const mainSha = hd.out.trim();
+      if (hd.code !== 0 || !/^[0-9a-f]{40}$/.test(mainSha)) return { ok: false, ancestor: false, head: "", state: "unknown" };
+      const cmp = yield* sh("gh", ["api", `repos/${full}/compare/${sha}...${mainSha}`, "-q", ".status"]);
+      if (cmp.code !== 0) return { ok: false, ancestor: false, head: mainSha, state: "unknown" };
+      const c = yield* checkCommit(full, mainSha);
+      return { ok: true, ancestor: ["ahead", "identical"].includes(cmp.out.trim()), head: mainSha, state: c.state };
+    }));
+    if (cf.ok && cf.ancestor && cf.state === "passing") return { kind: "green", text: "主干已转绿，不退回" };
+    if (!cf.ok || !cf.ancestor || cf.state !== "failing") {
+      yield* haltStep("main-halt-confirm", haltDate, `${repo}#${num} 主干检查变红，但退回前主干状态不是明确失败（${cf.ok ? (cf.ancestor ? cf.state : "合并提交不在 main 上") : "读取失败"}），没有退回`);
+      return { kind: "unknown", text: `主干检查变红，但退回前主干状态不是明确失败（${cf.state}），没有退回，夜班已停班` };
+    }
+    const rv = yield* revertMain(prUrl, full, repo, num, sha, runId, haltDate);
+    return { kind: rv.ok ? "reverted" : "revert-failed", text: rv.text };
+  });
+
+const DevPayloadV5 = Schema.Struct({
+  project: Schema.String,
+  task: Schema.String,
+  id: Schema.String,
+  implementer: Schema.optional(WHO),
+  merge: Schema.optional(Schema.Boolean),
+  until: Schema.optional(Schema.String), // 夜班截止时间（ISO），等额度、等审查不超过它
+  night: Schema.optional(Schema.String), // 夜班日期；有它就按这一班的停班状态办
+});
+
+const dev = workflow(
+  "paios-dev",
+  { version: 5, payload: DevPayloadV5, returns: DevResult, concurrency: 4 },
+  Effect.fn(function* (p, run) {
+    const implementer: Who = p.implementer ?? "claude";
+    const branch = `paios/${p.id}`;
+    yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
+    yield* tags(["paios-dev", implementer]);
+    const ws = { type: "worktree" as const, baseRef: "origin/main" };
+    const full = yield* step("repo-full", { returns: Schema.String }, repoOf(p.project));
+    if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
+    const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
+    const opts = { deadline: p.until, halt: p.night };
+
+    // 1. 实现；额度用完或失败就换下一家
+    const im = yield* tryAgents("impl", [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
+      project: p.project, brief: implBrief(p.task, p.id, branch), returns: Impl, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
+    }), opts);
+    const impl = im.r;
+    const who: Who = im.who;
+    if (impl.outcome === "failed") return yield* stop(`放一边：实现失败（${impl.reason}）`);
+    if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? "等常浩" : "放一边"}：${impl.value.blocked}${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
+    let prUrl = impl.value.prUrl;
+    if (!prUrl) {
+      const op = yield* step("open-pr", { returns: OpenPr }, openPr(p.project, full, branch, p.task, p.id));
+      if (op.err) return yield* stop(`放一边：${op.err}`);
+      prUrl = op.url;
+    }
+    if (!prUrl) return yield* stop(`放一边：没有开出 PR（${impl.value.summary}）`);
+    const pr = { project: p.project, url: prUrl };
+    const pu = parsePrUrl(prUrl);
+    const repo = pu ? pu.short : "";
+    const num = pu ? pu.num : "";
+
+    // 2. 审查（绑定受审的完整提交）→ 等检查 → 合并前回读 head。不通过返修（最多 2 次）；审查或检查期间 PR 又被推了新提交，重新审查，算一轮
+    const touched: Who[] = [who]; // 改过这个 PR 的执行方；审查方要排除他们全部
+    const result = (merged: string, rev: string) => ({ prUrl, verdict, merged, implementer: who, reviewer: rev });
+    let verdict = "未审";
+    let reviewedBy = "";
+    let fixes = 0;
+    let approved = "";
+    let alreadyMerged = false;
+    for (let r = 0; r < 4 && !approved && !alreadyMerged; r++) {
+      const h0 = yield* step(`head-${r}`, { returns: PrInfo }, readPr(prUrl, full, branch));
+      if (!h0.ok) return yield* stop(`放一边：${h0.why}。PR ${prUrl}`);
+      if (h0.state !== "OPEN") return yield* stop(`放一边：审查前 PR 已是 ${h0.state}。PR ${prUrl}`);
+      const reviewers = independentReviewers(REVIEW_ORDER, touched);
+      if (reviewers.length === 0) return yield* stop(`放一边：没有独立的审查方（改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${prUrl}`);
+      const rvx = yield* tryAgents(`review-${r}`, reviewers, () => ({
+        project: p.project, brief: reviewBrief(prUrl, p.task, h0.sha), returns: Review, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
+      }), opts);
+      const rv = rvx.r;
+      reviewedBy = rvx.who;
+      if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
+      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事：${rv.value.issues.join("；")}（PR ${prUrl}）`);
+      if (rv.value.verdict === "fix") {
+        if (fixes >= 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
+        const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
+          project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: Impl,
+          brief: fixBrief(p.task, branch, prUrl, reviewedBy, rv.value.issues),
+        }), opts);
+        if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
+        fixes++;
+        if (!touched.includes(fx.who)) touched.push(fx.who);
+        if (fx.r.value.blocked) return yield* stop(`等常浩：${fx.r.value.blocked}（PR ${prUrl}）`);
+        continue;
+      }
+      verdict = `通过（${reviewedBy}）：${rv.value.summary}`;
+
+      // 只审不合：审查通过后立即回读一次就返回，不进检查等待、合并、主干监控、退回；PR 已被外部合并也只如实报告
+      if (p.merge === false) {
+        const h1 = yield* step(`head-${r}-b`, { returns: PrInfo }, readPr(prUrl, full, branch));
+        if (h1.ok && h1.state === "OPEN" && h1.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; continue; }
+        return result(`按要求不合并（PR 状态 ${h1.state || "读不到"}，head ${h1.sha || "读不到"}）`, reviewedBy);
+      }
+      // 审查通过后：等检查（检查为「没有」可能是还没登记，多等几轮），再回读 head 和夜班停班状态
+      let gate = "wait";
+      let merged = false;
+      for (let k = 0; k < 4 && gate === "wait" && !merged; k++) {
+        const at = yield* pullRequests.wait(`checks-${r}-${k}`, pr, { until: "checks", timeout: "1 hour" });
+        if (Option.isNone(at)) return yield* stop(`放一边：等检查超时，PR 保留 ${prUrl}`);
+        if (at.value.state === "merged") { merged = true; break; }
+        if (at.value.state !== "open") return yield* stop(`放一边：PR 已是 ${at.value.state}`);
+        gate = mergeGate(at.value.checks, full);
+        if (gate === "stop") return yield* stop(`放一边：检查没通过，PR 保留 ${prUrl}`);
+        if (gate === "wait" && k < 3) yield* T3.sleep(`checks-${r}-${k}-pause`, "3 minutes");
+      }
+      if (gate === "wait" && !merged) return yield* stop(`放一边：检查一直没有出现或没有结论（仓库不在没有检查的名单里，不合并），PR 保留 ${prUrl}`);
+      const pre = yield* step(`pre-merge-${r}`, { returns: Schema.Struct({ info: PrInfo, halt: Schema.String }) }, Effect.gen(function* () {
+        const info = yield* readPr(prUrl, full, branch);
+        const h = yield* haltEntry(haltDate).get;
+        return { info, halt: Option.isSome(h) ? h.value : "" };
+      }));
+      if (!pre.info.ok) return yield* stop(`放一边：${pre.info.why}。PR ${prUrl}`);
+      if (pre.info.state === "MERGED") { alreadyMerged = true; break; }
+      if (pre.info.state !== "OPEN") return yield* stop(`放一边：PR 已是 ${pre.info.state}`);
+      if (pre.info.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; continue; }
+      if (pre.halt) return yield* stop(`放一边：夜班已停班（${pre.halt}），不再合并，PR 保留 ${prUrl}`);
+      approved = h0.sha;
+    }
+    if (!approved && !alreadyMerged) return yield* stop(`放一边：审查和返修用完 4 轮仍没有稳定通过的版本，PR 保留 ${prUrl}`);
+
+    // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
+    if (!alreadyMerged) {
+      const night = p.night !== undefined;
+      if (MERGE_EXECUTOR_REPOS.includes(repo)) {
+        // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节），把受审的提交号传给它；调用前后都回读，已合并就直接接续
+        const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
+          const before = yield* readPr(prUrl, full, branch);
+          if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
+          if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
+          const g = yield* lastGate(haltDate, night, p.until);
+          if (g) return { code: 9, out: g, merged: false };
+          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
+          const after = yield* readPr(prUrl, full, branch);
+          return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
+        }));
+        if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
+        if (!res.merged) {
+          if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+          if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
+          const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
+          if (st.state !== "MERGED") {
+            const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
+            if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
+          }
+        }
+      } else {
+        const mg = yield* step("merge", { returns: ShRes }, Effect.gen(function* () {
+          const before = yield* readPr(prUrl, full, branch);
+          if (!before.ok) return { code: 1, out: before.why };
+          if (before.state === "MERGED") return { code: 0, out: "已合并" };
+          if (before.state !== "OPEN") return { code: 1, out: `PR 状态是 ${before.state}` };
+          if (before.sha !== approved) return { code: 1, out: "PR 的 head 已不是审查通过的提交" };
+          const g = yield* lastGate(haltDate, night, p.until);
+          if (g) return { code: 9, out: g };
+          const r = yield* sh("gh", ["pr", "merge", prUrl, "--squash", "--match-head-commit", approved]);
+          const after = yield* readPr(prUrl, full, branch);
+          if (after.ok && after.state === "MERGED") return { code: 0, out: "已合并" };
+          return { code: 1, out: r.out.slice(-300) };
+        }));
+        if (mg.code === 9) return yield* stop(`放一边：停班未合（${mg.out}），PR 保留 ${prUrl}`);
+        if (mg.code !== 0) return yield* stop(`放一边：合并失败（${mg.out}），PR 保留 ${prUrl}`);
+      }
+    }
+    // 所有接着往下走的路径（执行器回执丢失、等合并、外部已合并）都要先确认：已合并，且合的就是审过的那个提交
+    const fin = yield* step("merged-verify-final", { returns: PrInfo }, readPr(prUrl, full, branch));
+    if (!fin.ok || fin.state !== "MERGED") return yield* stop(`放一边：合并结果核对不上（${fin.ok ? fin.state : fin.why}），PR ${prUrl}`);
+    if (approved && fin.sha !== approved) return yield* stop(`等常浩：PR 已被合并，但合并时的版本 ${fin.sha.slice(0, 7)} 不是审查通过的 ${approved.slice(0, 7)}，需要人看。PR ${prUrl}`);
+    // 4. 合并后看主干检查：变红就自动退回；结果不明写停班状态（施工方案第 5 节）
+    const watch = yield* watchMain(prUrl, full, repo, num, run.id, haltDate);
+    if (watch.kind === "green") return result(alreadyMerged ? "已被合并" : "已合并", reviewedBy);
+    if (watch.kind === "unknown") return result(`已合并，但${watch.text}，夜班已停班`, reviewedBy);
+    return yield* stop(`放一边：合并后主干检查变红，${watch.text}。PR ${prUrl}`);
   }),
 );
 
@@ -319,7 +936,7 @@ const repoPaths = (): Record<string, string> => {
 };
 
 // 从「可以交给 AI」的待办里挑：前置 issue 都关了、没有开着的 PR 提到它、没有 needs-info
-const pickIssues = (repo: string, path: string, want: number, implementer: Who) =>
+const pickIssues = (repo: string, path: string, want: number, implementer: Who, skipIds: ReadonlySet<string> = new Set()) =>
   Effect.gen(function* () {
     const items: any[] = [];
     const list = yield* sh("gh", ["issue", "list", "-R", repo, "--label", "ready-for-agent", "--state", "open", "--limit", "100", "--json", "number,title,body,labels,url"]);
@@ -336,8 +953,10 @@ const pickIssues = (repo: string, path: string, want: number, implementer: Who) 
         if (st.out.trim() !== "CLOSED") { blocked = true; break; }
       }
       if (blocked) continue;
+      if (skipIds.has(`${repo.split("/")[1]}-${is.number}`)) continue;
       const prs = yield* sh("gh", ["pr", "list", "-R", repo, "--state", "open", "--search", `${is.number} in:body`, "--json", "number,body"]);
-      const mentioned = prs.code === 0 && (JSON.parse(prs.out) as any[]).some((x) => new RegExp(`#${is.number}(?!\\d)`).test(x.body ?? ""));
+      if (prs.code !== 0) continue; // 查不到有没有 PR 提到它：宁可不取，也不当成没有
+      const mentioned = (JSON.parse(prs.out) as any[]).some((x) => new RegExp(`#${is.number}(?!\\d)`).test(x.body ?? ""));
       if (mentioned) continue;
       const short = repo.split("/")[1];
       items.push({
@@ -351,29 +970,33 @@ const pickIssues = (repo: string, path: string, want: number, implementer: Who) 
 
 const night = workflow(
   "paios-night",
-  { version: 2, payload: NightPayload, concurrency: 1 },
+  { version: 3, payload: NightPayload, concurrency: 1 },
   Effect.fn(function* (p, run) {
     yield* title(`夜班 ${p.date}（到 ${bj(new Date(p.until))}）`);
     yield* tags(["paios-night"]);
+    const untilMs = new Date(p.until).getTime();
 
     // 防睡眠：caffeinate 到结束时间
     yield* step("caffeinate", { returns: Schema.Number }, Effect.sync(() => {
-      const secs = Math.max(60, Math.round((new Date(p.until).getTime() - Date.now()) / 1000) + 1800);
+      const secs = Math.max(60, Math.round((untilMs - Date.now()) / 1000) + 1800);
       const c = spawn(BIN.caffeinate, ["-dims", "-t", String(secs)], { detached: true, stdio: "ignore" });
       c.unref();
       return secs;
     }));
-    yield* step("mark-current", { returns: Schema.Void }, store.entry("paios/night/current", Schema.Struct({ runId: Schema.String, startedAt: Schema.String })).set({ runId: run.id, startedAt: new Date().toISOString() }));
+    // 开班时间在步骤执行时才读（重放时不能变）
+    yield* step("mark-current", { returns: Schema.Void }, Effect.suspend(() =>
+      store.entry("paios/night/current", Schema.Struct({ runId: Schema.String, startedAt: Schema.String })).set({ runId: run.id, startedAt: new Date().toISOString() })));
 
     const fails = store.entry(`paios/night/${p.date}/fails`, Schema.Number);
+    const halt = haltEntry(p.date);
     const runItem = (it: any) => Effect.gen(function* () {
       const gate = yield* step(`gate-${it.id}`, { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, at: Schema.String }) }, Effect.gen(function* () {
         const now = new Date();
         const sw = yield* autoloop.get;
-        const f = Option.getOrElse(yield* fails.get, () => 0);
-        if (now.getTime() > new Date(p.until).getTime()) return { go: false, why: "到点了", at: now.toISOString() };
+        const h = yield* halt.get;
+        if (now.getTime() > untilMs) return { go: false, why: "到点了", at: now.toISOString() };
         if (Option.isNone(sw) || !sw.value.on) return { go: false, why: "开关已关", at: now.toISOString() };
-        if (f >= 3) return { go: false, why: "连续 3 件失败，整晚停下", at: now.toISOString() };
+        if (Option.isSome(h)) return { go: false, why: `已停班：${h.value}`, at: now.toISOString() };
         // 取活后常浩在工作台把这条从今晚队列移除了：计划里还有它，但不再开工（工作台靠 gate-q-<编号> 判断移除是否生效）
         if (it.source === "queue" && Option.isNone(yield* store.entry(`paios/queue/${it.id.slice(2)}`, QueueItem).get)) {
           return { go: false, why: "已从今晚队列移除", at: now.toISOString() };
@@ -382,13 +1005,20 @@ const night = workflow(
       }));
       const base = { id: it.id, project: it.project, source: it.source, issue: it.issue, implementer: it.implementer, reviewer: "", prUrl: "", startedAt: gate.at };
       if (!gate.go) return { ...base, status: "skipped" as const, reason: gate.why, endedAt: gate.at };
-      const ended = yield* invoke(`item-${it.id}`, dev, { project: it.project, task: it.task, id: `night-${p.date}-${it.id}`, implementer: it.implementer, merge: true }, { key: `dev/night-${p.date}-${it.id}/` });
+      const ended = yield* invoke(`item-${it.id}`, dev, { project: it.project, task: it.task, id: `night-${p.date}-${it.id}`, implementer: it.implementer, merge: true, until: p.until, night: p.date }, { key: `dev/night-${p.date}-${it.id}/` });
+      // 结算一次：同一件只算一次（重放不会重复），失败计数在同一个事务里更新，达到 3 件就在同一事务写停班状态，成功不能清掉已经到阈值的计数
       const fin = yield* step(`after-${it.id}`, { returns: Schema.String }, Effect.gen(function* () {
         const ok = ended.outcome === "completed" || (ended.outcome === "stopped" && String(ended.reason).startsWith("等常浩"));
-        // 主干变红后自动退回也失败了：主干可能还是红的，整晚停下（施工方案第 5 节）
-        const brokeMain = ended.outcome === "stopped" && String(ended.reason).includes("自动退回失败");
-        yield* fails.update((c) => (brokeMain ? 99 : ok ? 0 : Option.getOrElse(c, () => 0) + 1));
-        if (it.source === "queue") yield* store.entry(`paios/queue/${it.id.slice(2)}`, QueueItem).delete;
+        yield* store.transaction(Effect.gen(function* () {
+          const settled = store.entry(`paios/night/${p.date}/settled/${it.id}`, Schema.String);
+          if (Option.isSome(yield* settled.get)) return;
+          yield* settled.set(ok ? "ok" : "fail");
+          const cur = Option.getOrElse(yield* fails.get, () => 0);
+          const next = ok ? (cur >= 3 ? cur : 0) : cur + 1;
+          yield* fails.set(next);
+          if (next >= 3 && Option.isNone(yield* halt.get)) yield* halt.set("连续 3 件失败，整晚停下");
+          if (it.source === "queue") yield* store.entry(`paios/queue/${it.id.slice(2)}`, QueueItem).delete;
+        }));
         return new Date().toISOString();
       }));
       if (ended.outcome === "completed") {
@@ -399,17 +1029,20 @@ const night = workflow(
       const pr = (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
       return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, endedAt: fin };
     });
-    // 两条流水线：每条做完一件就取下一件，一直做到结束时间；三家额度都用完时睡到最早恢复的那家（12-02 常浩：额度一恢复就要接着干）
+    // 两条流水线：每条做完一件就取下一件，一直做到结束时间；可用执行方不到两家时睡到最早恢复的那家（12-02 常浩：额度一恢复就要接着干）
+    // 取活是一个步骤：上限、停班、认领、计数在同一个事务里提交；认领结果按 run.id + 流水线 + 轮次记一份，步骤重跑先返回原结果
     const Pick = Schema.Struct({ kind: Schema.Literals(["item", "wait", "done"]), item: Schema.NullOr(Item), waitMs: Schema.Number, why: Schema.String });
     const pickNext = (lane: number, k: number) => step(`pick-${lane}-${k}`, { returns: Pick }, Effect.gen(function* () {
       const now = Date.now();
       const none = (kind: "wait" | "done", why: string, waitMs = 0) => ({ kind, item: null, waitMs, why });
-      if (now >= new Date(p.until).getTime()) return none("done", "到点了");
+      const memo = store.entry(`paios/night/${p.date}/pick/${run.id}/${lane}-${k}`, Schema.String);
+      const prev = yield* memo.get;
+      if (Option.isSome(prev)) return JSON.parse(prev.value);
+      if (now >= untilMs) return none("done", "到点了");
       const sw = yield* autoloop.get;
       if (Option.isNone(sw) || !sw.value.on) return none("done", "开关已关");
-      const f = Option.getOrElse(yield* fails.get, () => 0);
-      if (f >= 99) return none("done", "合并后主干变红且自动退回失败，整晚停下");
-      if (f >= 3) return none("done", "连续 3 件失败，整晚停下");
+      const h = yield* halt.get;
+      if (Option.isSome(h)) return none("done", `已停班：${h.value}`);
       let earliest = Infinity;
       let free = 0;
       for (const w of ["claude", "codex", "antigravity"] as Who[]) {
@@ -417,44 +1050,56 @@ const night = workflow(
         const at = Option.isSome(q) ? new Date(q.value).getTime() : 0;
         if (at > now) earliest = Math.min(earliest, at); else free++;
       }
-      if (free < 2) return none("wait", "可用的执行方不到两家（实现和审查要不同家）", Math.min(Math.max(60_000, earliest - now), new Date(p.until).getTime() - now));
+      if (free < 2) return none("wait", "可用的执行方不到两家（实现和审查要不同家）", Math.min(Math.max(60_000, earliest - now), untilMs - now));
+      const claimedPrefix = `paios/night/${p.date}/claimed/`;
+      const claimedIds = new Set((yield* store.entries(claimedPrefix, Schema.String)).map((x) => x.key.slice(claimedPrefix.length)));
       const count = store.entry(`paios/night/${p.date}/count`, Schema.Number);
-      if (Option.getOrElse(yield* count.get, () => 0) >= p.maxItems) return none("done", `今晚上限 ${p.maxItems} 件已取满`);
-      const claim = (id: string) => store.transaction(Effect.gen(function* () {
-        const c = store.entry(`paios/night/${p.date}/claimed/${id}`, Schema.String);
-        if (Option.isSome(yield* c.get)) return false;
-        yield* c.set(`lane ${lane}`);
-        yield* count.update((n) => Option.getOrElse(n, () => 0) + 1);
-        return true;
-      }));
-      const q = yield* store.entries("paios/queue/", QueueItem);
-      for (const { value } of q) {
-        const it = { id: `q-${value.id}`, project: value.project, task: value.task, source: "queue" as const, issue: "", implementer: value.implementer ?? p.implementer };
-        if (yield* claim(it.id)) return { kind: "item" as const, item: it, waitMs: 0, why: "" };
+      // 候选先列出来（读外部状态），再在一个事务里认领第一个还没被领走的
+      const cands: any[] = [];
+      for (const { value } of yield* store.entries("paios/queue/", QueueItem)) {
+        cands.push({ id: `q-${value.id}`, project: value.project, task: value.task, source: "queue" as const, issue: "", implementer: value.implementer ?? p.implementer });
       }
       const paths = repoPaths();
       for (const repo of p.repos) {
         if (!paths[repo]) continue;
-        for (const it of yield* pickIssues(repo, paths[repo], 12, p.implementer)) {
-          if (yield* claim(it.id)) return { kind: "item" as const, item: it, waitMs: 0, why: "" };
-        }
+        cands.push(...(yield* pickIssues(repo, paths[repo], 12, p.implementer, claimedIds)));
+      }
+      for (const it of cands) {
+        if (claimedIds.has(it.id)) continue;
+        const res = yield* store.transaction(Effect.gen(function* () {
+          const hh = yield* halt.get;
+          if (Option.isSome(hh)) return `halt:${hh.value}`;
+          if (Option.getOrElse(yield* count.get, () => 0) >= p.maxItems) return "full";
+          const c = store.entry(`${claimedPrefix}${it.id}`, Schema.String);
+          if (Option.isSome(yield* c.get)) return "taken";
+          yield* c.set(`lane ${lane}`);
+          yield* count.update((n: any) => Option.getOrElse(n, () => 0) + 1);
+          yield* memo.set(JSON.stringify({ kind: "item", item: it, waitMs: 0, why: "" }));
+          return "ok";
+        }));
+        if (res === "ok") return { kind: "item" as const, item: it, waitMs: 0, why: "" };
+        if (res === "full") return none("done", `今晚上限 ${p.maxItems} 件已取满`);
+        if (res.startsWith("halt:")) return none("done", `已停班：${res.slice(5)}`);
       }
       return none("done", "队列空了，待办里也没有满足条件的");
     }));
     const lane = (n: number) => Effect.gen(function* () {
       const out: any[] = [];
+      let end = "取活次数用完";
       for (let k = 0; k < 300; k++) {
         const pk = yield* pickNext(n, k);
-        if (pk.kind === "done") break;
+        if (pk.kind === "done") { end = pk.why; break; }
         if (pk.kind === "wait") { yield* T3.sleep(`wait-${n}-${k}`, Duration.millis(Math.max(60_000, pk.waitMs))); continue; }
         out.push(yield* runItem(pk.item));
       }
-      return out;
+      return { out, end };
     });
-    const results = (yield* Effect.all([lane(0), lane(1)], { concurrency: 2 })).flat();
+    const lanes = yield* Effect.all([lane(0), lane(1)], { concurrency: 2 });
+    const results = lanes.flatMap((l) => l.out);
 
     // 报告：写文件 + 私发飞书纯文字
-    const report = yield* step("report", { returns: Schema.String }, Effect.sync(() => {
+    const report = yield* step("report", { returns: Schema.String }, Effect.gen(function* () {
+      const h = yield* halt.get;
       const counts = {
         merged: results.filter((r) => r.status === "merged").length,
         parked: results.filter((r) => r.status === "parked").length,
@@ -467,20 +1112,25 @@ const night = workflow(
       const lines = [
         `夜班报告 ${p.date}（${bj(new Date(rep.startedAt))} 到 ${bj(new Date(rep.endedAt))}）`,
         `取了 ${results.length} 件：合并 ${counts.merged}，放一边 ${counts.parked}，等你 ${counts.waitingOwner}，没开始 ${counts.skipped}。`,
+        ...(Option.isSome(h) ? [`⚠ 这一班中途停班：${h.value}。停班后没有再合并，请先看主干状态。`] : []),
+        `两条线结束原因：${lanes.map((l, i) => `线${i + 1}：${l.end}`).join("；")}。`,
         "这一班只合并，没有装到正在运行的环境里。",
       ];
       for (const r of results) {
         const tag = { merged: "已合并", parked: "放一边", "waiting-owner": "等你", skipped: "没开始" }[r.status];
         lines.push(`· ${tag}｜${r.issue || r.id}${r.prUrl ? ` ${r.prUrl}` : ""}${r.reason ? `｜${r.reason.slice(0, 160)}` : ""}`);
       }
-      if (results.length === 0) lines.push("今晚没有可取的活：队列空，待办里也没有满足条件的。");
+      if (results.length === 0) lines.push(`今晚没有取到活：${lanes.map((l) => l.end).join("；")}。`);
       lines.push("核对：node verify/check.mjs --night " + p.date + "（核对脚本上线后自动并排）");
       return lines.join("\n");
     }));
-    yield* step("feishu", { returns: ShOut }, Effect.gen(function* () {
+    // 发飞书：发送命令失败要明确上报（步骤失败会暂停并自动重试，同一个幂等键，不会重复发）；发不出去就不清「当前班次」标记
+    yield* step("feishu", { returns: ShOut, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, Effect.gen(function* () {
       const chat = readFileSync(`${DT}/owner_chat_id`, "utf8").trim();
       const lark = readFileSync(`${DT}/lark_cli`, "utf8").trim();
-      return yield* sh(lark, ["--profile", "cli_a96f5f9ac63adcd4", "im", "+messages-send", "--chat-id", chat, "--text", report, "--idempotency-key", `paios-night-${p.date}`.slice(0, 50), "--as", "bot", "--format", "json"], 60_000);
+      const r = yield* sh(lark, ["--profile", "cli_a96f5f9ac63adcd4", "im", "+messages-send", "--chat-id", chat, "--text", report, "--idempotency-key", `paios-night-${p.date}`.slice(0, 50), "--as", "bot", "--format", "json"], 60_000);
+      if (r.code !== 0) return yield* Effect.fail(new Error(`飞书发送失败（退出码 ${r.code}）：${r.out.slice(-200)}`));
+      return r;
     }));
     yield* step("clear-current", { returns: Schema.Void }, store.entry("paios/night/current", Schema.Struct({ runId: Schema.String, startedAt: Schema.String })).delete);
     return { date: p.date, items: results.length };
@@ -516,9 +1166,25 @@ workflow(
 // ───────────────────────── paios-review ─────────────────────────
 // 单独请另一家做只读审查（改规则这类不走 paios-dev 的 PR 用）
 
+// 第 2 版原样保留（旧结构，不含 hardList，用 V4 的 tryAgents）
 workflow(
   "paios-review",
   { version: 2, payload: Schema.Struct({ project: Schema.String, brief: Schema.String, reviewers: Schema.optional(Schema.Array(WHO)), label: Schema.String }) },
+  Effect.fn(function* (p) {
+    yield* title(`审查 ${p.label}`);
+    yield* tags(["paios-review"]);
+    const r = yield* tryAgentsV4("review", [...(p.reviewers ?? ["codex", "antigravity"])], () => ({
+      project: p.project, brief: p.brief, returns: ReviewV4,
+      workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
+    }));
+    if (r.r.outcome === "failed") return yield* stop(`审查失败：${r.r.reason}`);
+    return { ...r.r.value, reviewer: r.who };
+  }),
+);
+
+workflow(
+  "paios-review",
+  { version: 3, payload: Schema.Struct({ project: Schema.String, brief: Schema.String, reviewers: Schema.optional(Schema.Array(WHO)), label: Schema.String }) },
   Effect.fn(function* (p) {
     yield* title(`审查 ${p.label}`);
     yield* tags(["paios-review"]);
@@ -553,7 +1219,7 @@ ${items.map((it) => `- id=${it.id}｜${it.issue || "今晚队列"}｜${it.task.s
 
 workflow(
   "paios-precheck",
-  { version: 1, payload: Tick, triggers: [daily("21:30")] },
+  { version: 2, payload: Tick, triggers: [daily("21:30")] },
   Effect.fn(function* (tick) {
     const plan = yield* step("candidates", { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, date: Schema.String, items: Schema.Array(Item) }) }, Effect.gen(function* () {
       const sw = yield* autoloop.get;
@@ -588,10 +1254,12 @@ workflow(
       ...asks.map((a, i) => `${i + 1}. ${plan.items.find((it) => it.id === a.id)?.issue || a.id}：${a.question}（推荐：${a.recommendation}）`),
       asks.length ? "这些明天白天处理；不用现在回。" : "没有要你定的，今晚放心睡。",
     ].join("\n");
-    yield* step("feishu", { returns: ShOut }, Effect.gen(function* () {
+    yield* step("feishu", { returns: ShOut, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, Effect.gen(function* () {
       const chat = readFileSync(`${DT}/owner_chat_id`, "utf8").trim();
       const lark = readFileSync(`${DT}/lark_cli`, "utf8").trim();
-      return yield* sh(lark, ["--profile", "cli_a96f5f9ac63adcd4", "im", "+messages-send", "--chat-id", chat, "--text", text, "--idempotency-key", `paios-precheck-${plan.date}`.slice(0, 50), "--as", "bot", "--format", "json"], 60_000);
+      const r = yield* sh(lark, ["--profile", "cli_a96f5f9ac63adcd4", "im", "+messages-send", "--chat-id", chat, "--text", text, "--idempotency-key", `paios-precheck-${plan.date}`.slice(0, 50), "--as", "bot", "--format", "json"], 60_000);
+      if (r.code !== 0) return yield* Effect.fail(new Error(`飞书发送失败（退出码 ${r.code}）：${r.out.slice(-200)}`));
+      return r;
     }));
     return { date: plan.date, candidates: plan.items.length, needsOwner: asks.map((a) => a.id) };
   }),
