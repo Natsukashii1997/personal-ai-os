@@ -80,6 +80,12 @@ export function defaultRunT3(args, { timeout = T3_TIMEOUT_MS, t3Bin = process.en
   });
 }
 
+// 本机 T3 的 `workflow start --json` 回包是 { run: {...}, steps: [...] }（T3 打包代码 binCli 的 RunResult；`workflow show --json` 同一形状，已实际读过），运行在 .run 里
+function unwrapStartedRun(parsed) {
+  const run = parsed && typeof parsed === 'object' ? parsed.run : null;
+  return run && typeof run === 'object' && !Array.isArray(run) ? run : null;
+}
+
 function parseJsonOutput(raw, label) {
   const text = String(raw ?? '').trim();
   if (!text) {
@@ -271,11 +277,14 @@ export function isWaitingOwnerRun(run) {
   return typeof run?.detail === 'string' && run.detail.startsWith('等常浩：');
 }
 
+// 本机 T3 的 `workflow questions --json` 每条是 { runId, name, request: { title, choices: [字符串], kind?, data?, links? }, kind?, askedAt, thread }
+// 标题、选项、推荐都在 request 里（从 T3 打包代码 WorkflowEngine 的 questions 与 workflowAgent 的 ask 确认）
 export function normalizeQuestion(q) {
-  const runId = String(q?.runId ?? q?.run ?? '');
-  const wait = String(q?.wait ?? q?.name ?? q?.step ?? '');
-  const title = String(q?.title ?? q?.prompt ?? q?.question ?? '等待确认的问题');
-  const rawChoices = Array.isArray(q?.choices) ? q.choices : [];
+  const runId = String(q?.runId ?? '');
+  const wait = String(q?.name ?? '');
+  const req = q?.request && typeof q.request === 'object' && !Array.isArray(q.request) ? q.request : {};
+  const title = String(req.title || '等待确认的问题');
+  const rawChoices = Array.isArray(req.choices) ? req.choices : [];
   const choices = rawChoices.map(c => {
     if (typeof c === 'string') return { label: c, value: c };
     if (c && typeof c === 'object') {
@@ -283,15 +292,16 @@ export function normalizeQuestion(q) {
     }
     return null;
   }).filter(c => c && c.value);
+  const kind = req.kind ?? q?.kind;
   return {
     runId,
     wait,
-    workflow: String(q?.workflow ?? ''),
-    kind: q?.kind ? String(q.kind) : null,
+    workflow: '',
+    kind: kind ? String(kind) : null,
     title,
     choices,
-    askedAt: q?.askedAt ?? q?.createdAt ?? q?.startedAt ?? null,
-    data: q?.data ?? null,
+    askedAt: q?.askedAt ?? null,
+    data: req.data ?? null,
   };
 }
 
@@ -332,6 +342,17 @@ export function sortQueueItems(items) {
 // 睡前预检的答复写进队列项 answers 的样子：一问一答，夜班把它附在任务说明末尾
 export function composePrecheckAnswers(rows) {
   return rows.map(r => `问：${r.q}\n答：${r.answer}`).join('\n\n');
+}
+
+// 把队列项里已有的答复文本拆回一问一答，和这次的答复合并：同一个问题以这次为准，别的旧答复保留
+export function mergePrecheckAnswers(existingText, rows) {
+  const merged = new Map();
+  for (const block of String(existingText || '').split(/\n\n(?=问：)/)) {
+    const m = block.match(/^问：([\s\S]*?)\n答：([\s\S]*)$/);
+    if (m) merged.set(m[1], m[2]);
+  }
+  for (const r of rows) merged.set(r.q, r.answer);
+  return [...merged].map(([q, answer]) => ({ q, answer }));
 }
 
 export function checkRequestOrigin(req) {
@@ -732,7 +753,7 @@ export function createWorkbenchApi(options = {}) {
     ]);
     let run = null;
     try {
-      run = parseJsonOutput(stdout, 't3 workflow start');
+      run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start'));
     } catch {
       run = null;
     }
@@ -758,9 +779,16 @@ export function createWorkbenchApi(options = {}) {
         throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
       }
 
-      // 排在队尾：比现有最大的 order 大 1
-      const orders = extractQueueItems(entries).map(x => x.order).filter(x => x !== null);
-      const order = orders.length ? Math.max(...orders) + 1 : 1;
+      // 排在队尾。升级前留下的队列项没有 order（排序时它们排在有 order 的后面）：先按当前顺序给它们依次补上，再让新任务排在最后
+      const current = extractQueueItems(entries);
+      const rawBy = new Map(queueEntries(entries).map(e => [e.key, e.value && typeof e.value === 'object' ? e.value : {}]));
+      let order = Math.max(0, ...current.map(x => x.order).filter(x => x !== null));
+      for (const it of current) {
+        if (it.order !== null) continue;
+        order += 1;
+        await setStore(it.key, { ...rawBy.get(it.key), order });
+      }
+      order += 1;
       const item = {
         id,
         project,
@@ -817,9 +845,11 @@ export function createWorkbenchApi(options = {}) {
   }
 
   // 睡前预检：启动 paios-precheck-assigned（docs/接口约定.md 第 5.5 节），结果写在 paios/precheck/<队列编号>
-  function isWorkflowMissingError(err) {
-    const text = `${err?.message || ''} ${err?.stderr || ''}`;
-    return /(unknown|no such|not found|not registered|does not exist|未找到|不存在|没有.*工作流)/i.test(text);
+  // 本机 T3 对没注册的工作流回 `No workflow named <名字> is registered.`（实测 `t3 workflow start` 对不存在的名字）；只认这一句且名字对得上
+  function isWorkflowMissingError(err, name) {
+    const text = `${err?.message || ''}\n${err?.stderr || ''}\n${err?.stdout || ''}`;
+    const m = text.match(/No workflow named (\S+) is registered/);
+    return Boolean(m) && m[1] === name;
   }
 
   async function startPrecheck() {
@@ -839,15 +869,15 @@ export function createWorkbenchApi(options = {}) {
         '--key', key,
         '--json',
       ]);
-      run = parseJsonOutput(stdout, 't3 workflow start');
+      run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start'));
     } catch (err) {
-      if (isWorkflowMissingError(err)) {
+      if (isWorkflowMissingError(err, PRECHECK_WORKFLOW)) {
         // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」
         return { available: false, message: '预检还没上线', ids, results: pickPrecheck(entries, ids) };
       }
       throw err;
     }
-    const runId = run && typeof run === 'object' ? String(run.runId || run.id || '') : '';
+    const runId = run ? String(run.runId || '') : '';
     if (!runId) throw new HttpError(502, 'PRECHECK_NO_RUN', '启动预检后没有拿到运行编号，请到 T3 检查');
     return { available: true, runId, ids, run: summarizeRun({ ...run, runId }) };
   }
@@ -900,12 +930,22 @@ export function createWorkbenchApi(options = {}) {
       const rawByKey = new Map(queueEntries(entries).map(e => [e.key, e.value && typeof e.value === 'object' ? e.value : {}]));
       const precheckRaw = new Map(entries.filter(e => e?.key?.startsWith('paios/precheck/')).map(e => [e.key, e.value]));
 
+      // 先把开关要写的值算好：结束时间不对在这里就报错，此时还什么都没写
+      const value = { ...buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until }), mode: 'assigned' };
+
+      // 本批队列每一件都要有预检结果（没问题也要有一条空记录）；没有就是没预检过或预检没跑完，不能开班
+      const noResult = items.filter(it => !prechecks[it.id]);
+      if (noResult.length) {
+        throw new HttpError(409, 'PRECHECK_MISSING', `还有 ${noResult.length} 件任务没有预检结果（${noResult.slice(0, 2).map(it => String(it.task).split('\n')[0].slice(0, 20)).join('、')}）：预检没跑完或没跑过，请先点「重新预检」`);
+      }
+
       // 每件任务：预检列出、还没答过的问题都要有答复；推荐以预检写的为准，不信页面传来的
-      const writes = [];
+      const answerWrites = [];
+      const markWrites = [];
       const unanswered = [];
       for (const it of items) {
         const pc = prechecks[it.id];
-        if (!pc || pc.questions.length === 0 || pc.answeredAt) continue;
+        if (pc.questions.length === 0 || pc.answeredAt) continue;
         const given = Array.isArray(rawAnswers[it.id]) ? rawAnswers[it.id] : [];
         const rows = [];
         for (const q of pc.questions) {
@@ -917,34 +957,42 @@ export function createWorkbenchApi(options = {}) {
           rows.push({ q: q.q, answer });
         }
         if (rows.every(r => r.answer)) {
-          const text = composePrecheckAnswers(rows);
-          writes.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text }, check: v => v?.answers === text });
+          // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
+          const text = composePrecheckAnswers(mergePrecheckAnswers(it.answers, rows));
+          answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text }, check: v => v?.answers === text });
           const pk = `paios/precheck/${it.id}`;
           const answeredAt = now().toISOString();
-          writes.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
+          markWrites.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
         }
       }
       if (unanswered.length) {
         throw new HttpError(409, 'PRECHECK_UNANSWERED', `还有 ${unanswered.length} 个预检问题没答：${unanswered.slice(0, 2).join('；')}`);
       }
-      for (const w of writes) await setStore(w.key, w.value);
 
-      const existing = extractRawAutoloop(entries);
-      const value = { ...buildAutoloopValue(existing, { on: true, until: body?.until }), mode: 'assigned' };
+      // 分三步写，每步回读确认再往下：答复 → 标「已答」→ 打开开关。任何一步没写成，后面的都不写
+      const writeVerified = async (list) => {
+        for (const w of list) await setStore(w.key, w.value);
+        if (!list.length) return;
+        const byKey = new Map((await listStore('paios/')).map(e => [e.key, e.value]));
+        if (list.some(w => !w.check(byKey.get(w.key)))) {
+          throw new HttpError(502, 'START_UNVERIFIED', '回读发现预检答复没写成功，夜班开关没有打开，请刷新后重试或到 T3 检查');
+        }
+      };
+      await writeVerified(answerWrites);
+      await writeVerified(markWrites);
+      if (stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
+      }
       await setStore('paios/autoloop', value);
 
-      // 回读：答复和开关都写进去了
-      const after = await listStore('paios/');
-      const byKey = new Map(after.map(e => [e.key, e.value]));
-      const missing = writes.filter(w => !w.check(byKey.get(w.key)));
-      const sw = extractRawAutoloop(after);
-      if (missing.length || !sw || sw.on !== true || sw.mode !== 'assigned' || sw.until !== value.until) {
+      const sw = extractRawAutoloop(await listStore('paios/'));
+      if (!sw || sw.on !== true || sw.mode !== 'assigned' || sw.until !== value.until) {
         throw new HttpError(502, 'START_UNVERIFIED', '回读发现开班没写成功，请刷新后重试或到 T3 检查');
       }
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
-      return { autoloop: sw, answered: writes.filter(w => w.key.startsWith('paios/queue/')).map(w => w.key.slice('paios/queue/'.length)), verified: true };
+      return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), verified: true };
     }));
   }
 

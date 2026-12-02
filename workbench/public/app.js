@@ -1165,14 +1165,35 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   function assignSummaryText() {
     const pending = pendingPrecheckQuestions();
     const left = pending.filter(x => !isReplyComplete(state.assign.replies[x.key])).length;
+    const block = assignBlockReason();
+    if (block) return block;
     if (pending.length === 0) return '没有要你定的事，可以直接开班。';
     return `共 ${pending.length} 个要你定的事${left ? `，还剩 ${left} 个没答` : '，都答完了，可以开班'}。`;
+  }
+
+  // 本批队列里没有预检结果的任务：预检没跑完、失败，或是预检后才加进来的；这样的批次不能开班
+  function itemsWithoutPrecheck() {
+    return state.assign.items.filter(it => !state.assign.results[it.id]);
+  }
+
+  // 不能开班时的原因（能开班返回空串）；服务端开班时同样会核对
+  function assignBlockReason() {
+    const a = state.assign;
+    if (!a.items.length) return '';
+    if (a.phase === 'failed') return `预检没跑完${a.message ? `（${a.message}）` : ''}，不能开班：请点「重新预检」，跑完再开班。`;
+    if (!['done', 'unavailable'].includes(a.phase)) return '';
+    const missing = itemsWithoutPrecheck();
+    if (!missing.length) return '';
+    return a.phase === 'unavailable'
+      ? `预检还没上线，有 ${missing.length} 件任务也没有以前的预检结果，不能开班：等预检上线后点「重新预检」。`
+      : `有 ${missing.length} 件任务没有预检结果，不能开班：请点「重新预检」。`;
   }
 
   function canStartAssigned() {
     const a = state.assign;
     if (a.busy || !a.items.length) return false;
-    if (!['done', 'unavailable', 'failed'].includes(a.phase)) return false;
+    if (!['done', 'unavailable'].includes(a.phase)) return false;
+    if (itemsWithoutPrecheck().length) return false;
     return pendingPrecheckQuestions().every(x => isReplyComplete(a.replies[x.key]));
   }
 
@@ -1198,8 +1219,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       idle: '还没预检',
       running: '预检中：正在看每件任务有没有要你定的事…',
       done: '预检完成',
-      unavailable: '预检还没上线：先按已有的预检结果来，没有就可以直接开班',
-      failed: `预检没跑完${a.message ? `（${a.message}）` : ''}：可以重新预检，或直接开班`,
+      unavailable: '预检还没上线：只能按已有的预检结果来',
+      failed: `预检没跑完${a.message ? `（${a.message}）` : ''}：请重新预检，跑完才能开班`,
     }[a.phase] || '';
     els.assignPrecheckStatus.textContent = statusText;
     els.btnPrecheck.disabled = a.busy || a.phase === 'running' || !a.items.length;
@@ -1213,7 +1234,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
         const head = `<p class="assign-q-task"><span class="num">${idx + 1}.</span> ${escapeHtml(String(it.task).split('\n')[0])}</p>`;
         if (r && r.answeredAt) return `<div class="assign-q-group">${head}<p class="assign-q-none">已答过，答复写在任务里。</p></div>`;
         if (!r || !Array.isArray(r.questions) || r.questions.length === 0) {
-          return `<div class="assign-q-group">${head}<p class="assign-q-none">${r ? '没有要你定的事。' : '没有预检结果，按任务原样做。'}</p></div>`;
+          return `<div class="assign-q-group">${head}<p class="assign-q-none">${r ? '没有要你定的事。' : '没有预检结果，不能开班。'}</p></div>`;
         }
         const qs = r.questions.map((q, i) => {
           const key = `${it.id}#${i}`;
