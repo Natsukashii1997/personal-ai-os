@@ -385,7 +385,9 @@ const night = workflow(
       const ended = yield* invoke(`item-${it.id}`, dev, { project: it.project, task: it.task, id: `night-${p.date}-${it.id}`, implementer: it.implementer, merge: true }, { key: `dev/night-${p.date}-${it.id}/` });
       const fin = yield* step(`after-${it.id}`, { returns: Schema.String }, Effect.gen(function* () {
         const ok = ended.outcome === "completed" || (ended.outcome === "stopped" && String(ended.reason).startsWith("等常浩"));
-        yield* fails.update((c) => (ok ? 0 : Option.getOrElse(c, () => 0) + 1));
+        // 主干变红后自动退回也失败了：主干可能还是红的，整晚停下（施工方案第 5 节）
+        const brokeMain = ended.outcome === "stopped" && String(ended.reason).includes("自动退回失败");
+        yield* fails.update((c) => (brokeMain ? 99 : ok ? 0 : Option.getOrElse(c, () => 0) + 1));
         if (it.source === "queue") yield* store.entry(`paios/queue/${it.id.slice(2)}`, QueueItem).delete;
         return new Date().toISOString();
       }));
@@ -405,7 +407,9 @@ const night = workflow(
       if (now >= new Date(p.until).getTime()) return none("done", "到点了");
       const sw = yield* autoloop.get;
       if (Option.isNone(sw) || !sw.value.on) return none("done", "开关已关");
-      if (Option.getOrElse(yield* fails.get, () => 0) >= 3) return none("done", "连续 3 件失败，整晚停下");
+      const f = Option.getOrElse(yield* fails.get, () => 0);
+      if (f >= 99) return none("done", "合并后主干变红且自动退回失败，整晚停下");
+      if (f >= 3) return none("done", "连续 3 件失败，整晚停下");
       let earliest = Infinity;
       let free = 0;
       for (const w of ["claude", "codex", "antigravity"] as Who[]) {
