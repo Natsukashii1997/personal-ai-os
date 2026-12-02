@@ -591,6 +591,25 @@ export function createWorkbenchApi(options = {}) {
     return t.match(/^夜班 (\S+?)（/)?.[1] ?? t.match(/night\/([^/\s]+)\//)?.[1] ?? null;
   }
 
+  // 指派开班后定时检查（paios-night-tick，5 分钟一次）能不能真的开出夜班：每个班期只开一次，班期按检查那一刻算，
+  // 结束时间一到就不再开。从开关生效（startMs）起，候选班期是当前班期和结束前途经的每个北京中午 12 点起的新班期；
+  // 某个班期没开过夜班、且它在结束前留得出一个完整检查间隔，就一定有一次检查落进去开班。一个都没有就不能显示「已开班」。
+  // 夜班的运行键 night/<日期>/ 在运行列表里看不到，按标题里的日期认（定时检查起的夜班标题和键用同一个日期）
+  function assignedWindowProblem(untilMs, startMs, nightRuns) {
+    if (untilMs - startMs < MIN_ASSIGNED_WINDOW_MS) {
+      return new HttpError(400, 'UNTIL_TOO_SOON', '结束时间离现在太近，夜班来不及开始：请选 6 分钟以后的时间');
+    }
+    const ran = new Set(nightRuns.map(nightDateOfRun).filter(Boolean));
+    const DAY = 86400_000;
+    const NOON_UTC = 4 * 3600_000; // 北京中午 12 点 = UTC 04:00
+    const cands = [{ date: nightDateOf(new Date(startMs)), from: startMs }];
+    for (let b = Math.floor((startMs - NOON_UTC) / DAY) * DAY + NOON_UTC + DAY; b < untilMs; b += DAY) {
+      cands.push({ date: nightDateOf(new Date(b)), from: b });
+    }
+    if (cands.some(c => !ran.has(c.date) && untilMs - c.from >= MIN_ASSIGNED_WINDOW_MS)) return null;
+    return new HttpError(409, 'NIGHT_DONE', `这一班（${cands.map(c => c.date).join('、')}）已经开过夜班了，同一班期只开一次：中午 12 点后再开就算下一班`);
+  }
+
   function getActiveNight(allRuns) {
     const run = allRuns.find(r => r && r.workflow === 'paios-night' && isRunActive(r));
     if (!run) return null;
@@ -894,8 +913,8 @@ export function createWorkbenchApi(options = {}) {
   }
 
   const UNREGISTERED_TTL_MS = 12 * 60 * 60 * 1000;
-  // 指派开班的结束时间至少留这么久：定时检查 5 分钟一次，留够 5 分钟才保证结束前有一次检查
-  const MIN_ASSIGNED_WINDOW_MS = 5 * 60 * 1000;
+  // 指派开班的结束时间至少留这么久：定时检查 5 分钟一次，再留 1 分钟给检查本身和开夜班
+  const MIN_ASSIGNED_WINDOW_MS = 6 * 60 * 1000;
   let unregisteredSeen = null;
   const idsKey = ids => [...ids].sort().join('+');
 
@@ -992,21 +1011,10 @@ export function createWorkbenchApi(options = {}) {
       // 指派模式开班就是现在开始：丢掉测试模式留下的开班时间（from），否则 from 在以后时夜班要等到那时才开，甚至晚于结束时间永远不开
       const { from: _staleFrom, ...opened } = buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until });
       const value = { ...opened, mode: 'assigned' };
-      // 定时检查每 5 分钟一次：结束时间要留出至少一次检查，否则开不了班
       const untilMs = new Date(value.until).getTime();
-      if (untilMs - now().getTime() < MIN_ASSIGNED_WINDOW_MS) {
-        throw new HttpError(400, 'UNTIL_TOO_SOON', '结束时间离现在太近，夜班来不及开始：请选 5 分钟以后的时间');
-      }
-      // 定时检查（paios-night-tick）每个班期只开一次夜班，班期按检查那一刻算。从现在到结束前最后一次检查，
-      // 途经的每个班期都已开过夜班，这次就不会开，不能显示「已开班」；有一个没开过就会在那一班开。
-      // 夜班的运行键 night/<日期>/ 在列表里看不到，按标题里的日期认（定时检查起的夜班标题和键用同一个日期）
-      const ran = new Set(allRuns.filter(r => r && r.workflow === 'paios-night').map(nightDateOfRun).filter(Boolean));
-      const dates = new Set();
-      for (let t = now().getTime(); t < untilMs; t += 3600_000) dates.add(nightDateOf(new Date(t)));
-      dates.add(nightDateOf(new Date(untilMs - 1)));
-      if ([...dates].every(d => ran.has(d))) {
-        throw new HttpError(409, 'NIGHT_DONE', `这一班（${[...dates].join('、')}）已经开过夜班了，同一班期只开一次：中午 12 点后再开就算下一班`);
-      }
+      const nightRuns = allRuns.filter(r => r && r.workflow === 'paios-night');
+      const early = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
+      if (early) throw early;
 
       // 本批队列每一件都要有预检结果（没问题也要有一条空记录）；没有就是没预检过或预检没跑完，不能开班
       const noResult = items.filter(it => !prechecks[it.id]);
@@ -1099,6 +1107,12 @@ export function createWorkbenchApi(options = {}) {
       const sw = extractRawAutoloop(await listStore('paios/'));
       if (!sw || sw.on !== true || sw.mode !== 'assigned' || sw.until !== value.until) {
         throw new HttpError(502, 'START_UNVERIFIED', '回读发现开班没写成功，请刷新后重试或到 T3 检查');
+      }
+      // 开关从这一刻起才生效：按生效时刻再核一次时间窗口，前面写答复花掉的时间可能让它不够了；不够就关回去
+      const late = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
+      if (late) {
+        await setStore('paios/autoloop', { ...value, on: false });
+        throw new HttpError(late.status, late.code, `${late.message}（开关已关回）`);
       }
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');

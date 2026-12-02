@@ -1429,7 +1429,7 @@ test('开班：没答完的预检问题拒绝且什么都不写；答完写各�
     assert.equal(soon.status, 400);
     assert.equal(soon.json.error.code, 'UNTIL_TOO_SOON');
     assert.equal(store.get('paios/autoloop').on, false);
-    const later = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T00:22', answers: {} } });
+    const later = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T00:23', answers: {} } });
     assert.equal(later.status, 200);
     assert.equal(store.get('paios/autoloop').on, true);
   });
@@ -1441,6 +1441,44 @@ test('开班：没答完的预检问题拒绝且什么都不写；答完写各�
     assert.equal(res.status, 400);
     assert.equal(res.json.error.code, 'QUEUE_EMPTY');
     assert.equal(empty.get('paios/autoloop').on, false);
+  });
+});
+
+test('开班：时间窗口按开关生效时刻核对；中午前开班，新班期只剩不到一个检查间隔也拦住', async () => {
+  const q1 = { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' };
+  const fresh = () => new Map([
+    ['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' }],
+    ['paios/queue/q-aaaa', q1], ['paios/precheck/q-aaaa', { questions: [] }],
+  ]);
+  // 北京时间 11:54 开班、12:00:30 截止：12-01 班已开过，12-02 班只剩 30 秒，赶不上一次检查
+  const noonStore = fresh();
+  const noonRuns = [PC_RUN, { runId: 'n-1', workflow: 'paios-night', title: '夜班 2026-12-01（到 2026-12-02 07:00）', status: 'completed', endedAt: '2026-12-01T23:00:00Z' }];
+  await withServer({ runT3: makeStoreT3({ store: noonStore, runs: noonRuns }), now: () => new Date('2026-12-02T03:54:00Z') }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const res = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(noonStore), until: '2026-12-02T12:00:30', answers: {} } });
+    assert.equal(res.status, 409);
+    assert.equal(res.json.error.code, 'NIGHT_DONE');
+    assert.equal(noonStore.get('paios/autoloop').on, false);
+    // 截止 12:10：12-02 班留得出一个检查间隔，放行
+    const ok = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(noonStore), until: '2026-12-02T12:10', answers: {} } });
+    assert.equal(ok.status, 200);
+  });
+
+  // 申请时够 6 分钟，写开关花了 2 分钟，生效时不够了：关回去并报错
+  const slowStore = fresh();
+  let clock = new Date('2026-12-01T16:16:08.000Z').getTime();
+  const inner = makeStoreT3({ store: slowStore, runs: [PC_RUN] });
+  const slowT3 = async args => {
+    const out = await inner(args);
+    if (args[1] === 'store' && args[2] === 'set' && args[3] === 'paios/autoloop') clock += 2 * 60_000;
+    return out;
+  };
+  await withServer({ runT3: slowT3, now: () => new Date(clock) }, async ({ port }) => {
+    const res = await request(port, 'POST', '/api/autoloop/start', { headers: { origin: `http://127.0.0.1:${port}` }, body: { precheck: boundPrecheck(slowStore), until: '2026-12-02T00:23', answers: {} } });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.code, 'UNTIL_TOO_SOON');
+    assert.equal(slowStore.get('paios/autoloop').on, false);
+    assert.equal(slowStore.get('paios/autoloop').mode, 'assigned');
   });
 });
 
