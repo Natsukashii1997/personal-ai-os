@@ -6,7 +6,7 @@ import { execFile, spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const { workflow, agent, step, stop, skip, title, tags, invoke, start, runs, store, every, Tick, pullRequests } = T3;
+const { workflow, agent, step, stop, skip, title, tags, invoke, start, runs, store, every, daily, Tick, pullRequests } = T3;
 
 const HOME = homedir();
 const WORK = `${HOME}/Documents/ChatGPT/个人/work`;
@@ -524,5 +524,71 @@ workflow(
     }));
     if (r.r.outcome === "failed") return yield* stop(`审查失败：${r.r.reason}`);
     return { ...r.r.value, reviewer: r.who };
+  }),
+);
+
+// ───────────────────────── paios-precheck ─────────────────────────
+// 睡前预检（施工方案第 5 节）：每晚 21:30 开关开着时，把今晚可能取的活过一遍；要常浩本人定的先剔出今晚（记成已认领），
+// 问题和推荐合成一条飞书私发常浩。手动跑：t3 workflow start paios-precheck --input '{"scheduledAt":"<ISO>"}' --key precheck/<日期>/
+
+const PrecheckOut = Schema.Struct({
+  items: Schema.Array(Schema.Struct({ id: Schema.String, needsOwner: Schema.Boolean, question: Schema.String, recommendation: Schema.String })),
+});
+const precheckBrief = (items: readonly any[]) => `你是夜班的睡前预检员，只读：不要改文件、不要提交、不要评论。没有人会回答问题，不要提问。
+下面是今晚夜班可能会做的活。逐件读原文（issue 用 gh issue view <号> -R <仓库> --comments；需要时读该仓库的 AGENTS.md、docs/DECIDED.md、PRD），判断要把它做完到能合并，中途是否必须由常浩本人决定或操作：
+- 要定新的视觉方向（整体风格、主视觉、新区块的版式，需要出三版让常浩挑）；
+- 要改常浩定过或验收过的东西（DECIDED.md 里登记的、issue 或 PR 里他说过「定了」的）；
+- 要改产品方向（目标用户、定位、收费方式、核心业务流程）；
+- 要做这些动作：${HARD_LIST}；
+- 验收要常浩本人做（登录、用演示数据亲自走一遍、本人确认）。
+只是要做技术选择、有合理默认的，不算。
+每件交回：id（照抄）、needsOwner、question（needsOwner 为 true 时，用一句不懂技术的人能看懂的话问常浩要定什么；否则空字符串）、recommendation（你推荐怎么定，一句话；否则空字符串）。
+
+今晚的活：
+${items.map((it) => `- id=${it.id}｜${it.issue || "今晚队列"}｜${it.task.slice(0, 300)}`).join("\n")}`;
+
+workflow(
+  "paios-precheck",
+  { version: 1, payload: Tick, triggers: [daily("21:30")] },
+  Effect.fn(function* (tick) {
+    const plan = yield* step("candidates", { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, date: Schema.String, items: Schema.Array(Item) }) }, Effect.gen(function* () {
+      const sw = yield* autoloop.get;
+      if (Option.isNone(sw) || !sw.value.on) return { go: false, why: "开关关着", date: "", items: [] };
+      const start = sw.value.from ? new Date(sw.value.from) : new Date();
+      if (new Date(sw.value.until).getTime() <= Date.now()) return { go: false, why: "已过结束时间", date: "", items: [] };
+      const date = nightDate(start.getTime() > Date.now() ? start : new Date());
+      const out: any[] = [];
+      for (const { value } of yield* store.entries("paios/queue/", QueueItem)) out.push({ id: `q-${value.id}`, project: value.project, task: value.task, source: "queue", issue: "", implementer: value.implementer ?? "antigravity" });
+      const paths = repoPaths();
+      const want = (sw.value.maxItems ?? 10) * 2;
+      for (const repo of sw.value.repos ?? []) {
+        if (out.length >= want || !paths[repo]) continue;
+        out.push(...(yield* pickIssues(repo, paths[repo], want - out.length, "antigravity")));
+      }
+      return { go: out.length > 0, why: out.length ? "" : "今晚没有可取的活", date, items: out };
+    }));
+    if (!plan.go) return yield* skip(plan.why);
+    yield* title(`睡前预检 ${plan.date}（${plan.items.length} 件）`);
+    yield* tags(["paios-precheck"]);
+    const r = yield* tryAgents("precheck", ["antigravity", "claude", "codex"], () => ({
+      project: `${WORK}/personal-ai-os`, brief: precheckBrief(plan.items), returns: PrecheckOut,
+      workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
+    }));
+    if (r.r.outcome === "failed") return yield* stop(`预检没做成：${r.r.reason}`);
+    const asks = r.r.value.items.filter((x) => x.needsOwner && plan.items.some((it) => it.id === x.id));
+    yield* step("mark", { returns: Schema.Void }, Effect.gen(function* () {
+      for (const a of asks) yield* store.entry(`paios/night/${plan.date}/claimed/${a.id}`, Schema.String).set(`预检剔出：${a.question}`);
+    }));
+    const text = [
+      `睡前预检 ${plan.date}：今晚可取 ${plan.items.length} 件，其中 ${asks.length} 件要你定，已先剔出今晚，其余照常做。`,
+      ...asks.map((a, i) => `${i + 1}. ${plan.items.find((it) => it.id === a.id)?.issue || a.id}：${a.question}（推荐：${a.recommendation}）`),
+      asks.length ? "这些明天白天处理；不用现在回。" : "没有要你定的，今晚放心睡。",
+    ].join("\n");
+    yield* step("feishu", { returns: ShOut }, Effect.gen(function* () {
+      const chat = readFileSync(`${DT}/owner_chat_id`, "utf8").trim();
+      const lark = readFileSync(`${DT}/lark_cli`, "utf8").trim();
+      return yield* sh(lark, ["--profile", "cli_a96f5f9ac63adcd4", "im", "+messages-send", "--chat-id", chat, "--text", text, "--idempotency-key", `paios-precheck-${plan.date}`.slice(0, 50), "--as", "bot", "--format", "json"], 60_000);
+    }));
+    return { date: plan.date, candidates: plan.items.length, needsOwner: asks.map((a) => a.id) };
   }),
 );
