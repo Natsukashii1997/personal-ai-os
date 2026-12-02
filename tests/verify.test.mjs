@@ -1131,3 +1131,155 @@ test('失败路径（G-39）与端到端 runVerify：缺库、缺项目清单、
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('终端摘要折叠 skipped 的 paios-night-tick 巡视运行为末尾一行汇总，JSON 输出保留完整数据', async () => {
+  const tmp = makeTempDir();
+  try {
+    const projectsFile = path.join(tmp, 'projects.json');
+    fs.writeFileSync(projectsFile, JSON.stringify({ projects: [] }));
+    const fromMs = Date.parse('2026-12-01T23:00:00+08:00');
+    const toMs = Date.parse('2026-12-02T07:00:00+08:00');
+
+    const dbPath = createTempT3Db(
+      tmp,
+      [
+        {
+          run_id: 'tick-skip-1',
+          workflow: 'paios-night-tick',
+          status: 'skipped',
+          detail: '开关关着',
+          started_at: '2026-12-01T16:25:52.905Z', // 2026-12-02 00:25:52 北京
+          ended_at: '2026-12-01T16:25:52.932Z',
+        },
+        {
+          run_id: 'tick-ok',
+          workflow: 'paios-night-tick',
+          status: 'completed',
+          detail: '夜班 2026-12-01 运行 night-1',
+          started_at: '2026-12-01T16:35:53.276Z', // 2026-12-02 00:35:53 北京
+          ended_at: '2026-12-01T16:35:53.303Z',
+        },
+        {
+          run_id: 'night-1',
+          workflow: 'paios-night',
+          status: 'completed',
+          started_at: '2026-12-01T16:35:54.000Z', // 2026-12-02 00:35:54 北京
+          ended_at: '2026-12-01T17:05:54.000Z',   // 2026-12-02 01:05:54 北京
+        },
+        {
+          run_id: 'tick-skip-2',
+          workflow: 'paios-night-tick',
+          status: 'skipped',
+          detail: '夜班 2026-12-01 已开过（running）',
+          started_at: '2026-12-01T16:40:53.560Z', // 2026-12-02 00:40:53 北京
+          ended_at: '2026-12-01T16:40:53.579Z',
+        },
+        {
+          run_id: 'dev-skip',
+          workflow: 'paios-dev',
+          status: 'skipped',
+          detail: '人工取消',
+          started_at: '2026-12-01T16:50:00.000Z', // 2026-12-02 00:50:00 北京
+          ended_at: '2026-12-01T16:50:01.000Z',   // 2026-12-02 00:50:01 北京
+        },
+        {
+          run_id: 'tick-skip-3',
+          workflow: 'paios-night-tick',
+          status: 'skipped',
+          detail: '已过结束时间',
+          started_at: '2026-12-01T22:55:53.100Z', // 2026-12-02 06:55:53 北京
+          ended_at: '2026-12-01T22:55:54.200Z',   // 2026-12-02 06:55:54 北京
+        },
+      ],
+      [
+        { run_id: 'tick-ok', name: 'check', kind: 'step', status: 'completed', started_at: '2026-12-01T16:35:53.276Z', ended_at: '2026-12-01T16:35:53.303Z' },
+        { run_id: 'night-1', name: 'plan', kind: 'step', status: 'completed', started_at: '2026-12-01T16:35:54.000Z', ended_at: '2026-12-01T16:36:54.000Z' },
+      ],
+    );
+
+    const reportsDir = path.join(tmp, 'reports');
+    const outDir = path.join(tmp, 'verify');
+    fs.mkdirSync(reportsDir, { recursive: true });
+
+    const { result, summary, outputPath } = await runVerify({
+      mode: 'night',
+      date: '2026-12-01',
+      fromMs,
+      toMs,
+      nowMs: Date.parse('2026-12-03T12:00:00+08:00'),
+      projectsFile,
+      t3Db: dbPath,
+      reportsDir,
+      outDir,
+      runGh: async () => '[]',
+      runRetroDay: async () => ({ ok: false, reason: 'skip' }),
+    });
+
+    // JSON 输出（返回值与落盘文件）保留全部运行明细
+    const disk = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
+    assert.equal(result.t3.totalRuns, 6);
+    assert.equal(disk.t3.totalRuns, 6);
+    assert.deepEqual(
+      disk.t3.runs.filter(r => r.workflow === 'paios-night-tick' && r.status === 'skipped').map(r => r.runId),
+      ['tick-skip-1', 'tick-skip-2', 'tick-skip-3'],
+    );
+
+    // 终端摘要：只看 T3 运行清单段落
+    const summaryLines = summary.split('\n');
+    const t3HeaderIdx = summaryLines.findIndex(l => l.includes('- T3 工作流：'));
+    const sec2Idx = summaryLines.findIndex(l => l.startsWith('2. '));
+    const runLines = summaryLines.slice(t3HeaderIdx + 1, sec2Idx).filter(l => l.trim().startsWith('·'));
+
+    assert.equal(runLines.length, 4, `应保留 3 条非跳过巡视运行 + 1 行汇总，实际：\n${runLines.join('\n')}`);
+    assert.match(runLines[0], /paios-night-tick \[completed\] 2026-12-02 00:35:53/);
+    assert.match(runLines[1], /paios-night \[completed\] 2026-12-02 00:35:54/);
+    assert.match(runLines[2], /paios-dev \[skipped\] 2026-12-02 00:50:00/);
+    assert.equal(
+      runLines[3],
+      '     · paios-night-tick [skipped] 巡视跳过汇总：共 3 次（2026-12-02 00:25:52 ～ 2026-12-02 06:55:54）',
+    );
+    assert.doesNotMatch(summary, /开关关着/);
+    assert.doesNotMatch(summary, /已开过/);
+    assert.doesNotMatch(summary, /已过结束时间/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('终端摘要 skipped 巡视汇总边界：乱序时间、单次跳过、缺北京字段与无跳过巡视', () => {
+  const baseResult = (runs) => ({
+    date: '2026-12-02',
+    window: { from: '2026-12-02T23:00:00+08:00', to: '2026-12-03T07:00:00+08:00' },
+    github: { status: 'ok', repos: [], totals: { commits: 0, openedPrs: 0, mergedPrs: 0 }, hourly: [], errors: [], warnings: [] },
+    t3: { status: 'ok', activeTimeStatus: 'ok', totalRuns: runs.length, totalActiveMinutes: 0, knownActiveMinutes: 0, unknownActiveRuns: [], runs, hourly: [] },
+    mainChecks: { status: 'ok', byRepo: [], summary: { before: {}, during: {}, after: {}, pairedRepos: [], reposWithActions: 0, reposWithoutActions: 0, reposErrored: 0 } },
+    reverts: { status: 'ok', count: 0, prs: [], warnings: [], errors: [], windowFrom: '', windowTo: '', observedUntil: '', observationComplete: true },
+    buttonClicks: { status: 'ok', days: [] },
+    reportComparison: { exists: false, reportPath: '/none', status: '无报告', checks: [] },
+  });
+
+  // 1) 乱序 + 仅 ISO 时间：正确按北京时间取最早与最晚
+  const unordered = renderSummary(baseResult([
+    { workflow: 'paios-night-tick', status: 'skipped', startedAt: '2026-12-02T17:10:00.000Z', endedAt: '2026-12-02T17:10:01.000Z' },
+    { workflow: 'paios-night-tick', status: 'skipped', startedAt: '2026-12-02T15:05:00.000Z', endedAt: '2026-12-02T15:05:00.000Z' },
+  ]));
+  assert.match(unordered, /paios-night-tick \[skipped\] 巡视跳过汇总：共 2 次（2026-12-02 23:05:00 ～ 2026-12-03 01:10:01）/);
+
+  // 2) 单次跳过且起止同秒：只显示单个时间点，不重复 A ～ A
+  const single = renderSummary(baseResult([
+    { workflow: 'paios-night-tick', status: 'skipped', startedAtBeijing: '2026-12-02 23:05:00', endedAtBeijing: '2026-12-02 23:05:00' },
+  ]));
+  assert.match(single, /paios-night-tick \[skipped\] 巡视跳过汇总：共 1 次（2026-12-02 23:05:00）/);
+
+  // 3) 缺失时间戳：不输出 null，显式写「时间未知」
+  const noTime = renderSummary(baseResult([
+    { workflow: 'paios-night-tick', status: 'skipped', startedAt: null, startedAtBeijing: null, endedAt: null, endedAtBeijing: null },
+  ]));
+  assert.match(noTime, /paios-night-tick \[skipped\] 巡视跳过汇总：共 1 次（时间未知）/);
+
+  // 4) 无跳过巡视：不出现汇总行
+  const none = renderSummary(baseResult([
+    { workflow: 'paios-dev', status: 'completed', startedAtBeijing: '2026-12-02 23:10:00', endedAtBeijing: '2026-12-02 23:20:00', activeTimeKnown: true, activeMinutesInWindow: 10 },
+  ]));
+  assert.doesNotMatch(none, /巡视跳过汇总/);
+});

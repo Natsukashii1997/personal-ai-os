@@ -2207,6 +2207,49 @@ function summarizeActiveHours(hourly, predicate) {
   return `${active[0]} ～ ${active[active.length - 1]}（共 ${active.length} 个活跃小时段：${active.map(short).join('、')}）`;
 }
 
+const SKIPPED_TICK_WORKFLOW = 'paios-night-tick';
+
+function isSkippedNightTick(run) {
+  return run?.workflow === SKIPPED_TICK_WORKFLOW && run?.status === 'skipped';
+}
+
+function resolveRunTimePoint(isoStr, beijingStr) {
+  const ms = parseIsoMs(isoStr);
+  if (ms !== null) {
+    return { ms, label: beijingStr || formatBeijingDateTime(ms) };
+  }
+  if (typeof beijingStr === 'string' && beijingStr.trim()) {
+    return { ms: null, label: beijingStr.trim() };
+  }
+  return null;
+}
+
+function compareTimePoints(a, b) {
+  if (a.ms !== null && b.ms !== null) return a.ms - b.ms;
+  return a.label.localeCompare(b.label);
+}
+
+function formatSkippedTickSummary(skippedRuns) {
+  let earliest = null;
+  let latest = null;
+  for (const run of skippedRuns) {
+    const startPt = resolveRunTimePoint(run.startedAt, run.startedAtBeijing);
+    const endPt = resolveRunTimePoint(run.endedAt, run.endedAtBeijing);
+    for (const pt of [startPt, endPt]) {
+      if (!pt) continue;
+      if (!earliest || compareTimePoints(pt, earliest) < 0) earliest = pt;
+      if (!latest || compareTimePoints(pt, latest) > 0) latest = pt;
+    }
+  }
+  let rangeText = '时间未知';
+  if (earliest && latest) {
+    rangeText = earliest.label === latest.label ? earliest.label : `${earliest.label} ～ ${latest.label}`;
+  } else if (earliest || latest) {
+    rangeText = (earliest || latest).label;
+  }
+  return `     · ${SKIPPED_TICK_WORKFLOW} [skipped] 巡视跳过汇总：共 ${skippedRuns.length} 次（${rangeText}）`;
+}
+
 export function renderSummary(result) {
   const lines = [];
   const { window: win, github, t3, mainChecks, reverts, buttonClicks, reportComparison } = result;
@@ -2240,13 +2283,21 @@ export function renderSummary(result) {
         ? `未知（${t3.unknownActiveRuns.length} 个运行缺少步骤明细，已核实部分 ${t3.knownActiveMinutes} 分钟）`
         : `${t3.totalActiveMinutes} 分钟（活跃时段：${t3ActiveDesc}）`;
     lines.push(`   - T3 工作流：共 ${t3.totalRuns} 次运行，累计实际执行 ${activeSummary}`);
-    for (const run of t3.runs) {
+    const skippedTickRuns = [];
+    for (const run of t3.runs ?? []) {
+      if (isSkippedNightTick(run)) {
+        skippedTickRuns.push(run);
+        continue;
+      }
       const endLabel = run.endedAtBeijing ?? '进行中';
       const detailText = run.detail ? `｜${run.detail}` : '';
       const execLabel = run.activeTimeKnown ? `执行 ${run.activeMinutesInWindow} 分` : '执行时长未知：缺步骤明细';
       lines.push(
         `     · ${run.workflow} [${run.status}] ${run.startedAtBeijing} ～ ${endLabel}（${execLabel}）${detailText}`,
       );
+    }
+    if (skippedTickRuns.length > 0) {
+      lines.push(formatSkippedTickSummary(skippedTickRuns));
     }
   }
   lines.push('');

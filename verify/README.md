@@ -21,7 +21,7 @@ node verify/check.mjs --from 2026-12-01T00:00:00+08:00 --to 2026-12-02T00:00:00+
 运行后会：
 - 原子写入 `~/Library/Application Support/personal-ai-os/verify/<日期>.json`（`--night` 取夜班开始日期，`--from/--to` 默认取 `from` 所在北京时间日期，可用 `--date YYYY-MM-DD` 指定，加 `--no-write` 可跳过写盘）；
 - 命令行 `--out-dir` 限定位于 `~/Library/Application Support/personal-ai-os/verify` 内。这个允许目录的边界独立确定（取其上级目录的真实路径再接上 `verify`），默认核对目录本身或 `--out-dir` 路径上任何一段是符号链接、被重定向到外部时一律拒绝写入；写入前还校验解析后的目标路径不得与夜班报告目录或任一输入文件重合；
-- 在终端打印面向非技术读者的中文纯文字摘要。
+- 在终端打印面向非技术读者的中文纯文字摘要（其中状态为 `skipped` 的 `paios-night-tick` 巡视运行不逐条展开，只在 T3 运行清单末尾汇总为一行展示次数与北京时间范围；JSON 输出仍保留完整 `t3.runs` 明细）。
 
 ## 输出 JSON 字段说明与来源
 
