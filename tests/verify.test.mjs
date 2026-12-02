@@ -21,6 +21,7 @@ import {
   parseArgs,
   readT3WorkflowRuns,
   renderSummary,
+  resolveAssignedNightWindow,
   runVerify,
   validateOutputPath,
 } from '../verify/check.mjs';
@@ -3346,6 +3347,83 @@ test('续做（6）：同日别的运行写入停班键时，已正常收工、�
     const noReportStep = await compareNight(tmp, mk('c', base), 'c.json', rep);
     assert.equal(noReportStep.night.haltStatus, 'halted');
     assert.equal(noReportStep.night.haltSource, 'store:halt');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('续做（7）：同日混合班次（短指派班 + v3 测试班）按早报 runId 选班：选中 v3 保留固定窗口，选中指派班用它自己的起止；无早报多班取最近一班并写明', async () => {
+  const tmp = makeTempDir();
+  try {
+    const P = n => `https://github.com/org/repo/pull/${n}`;
+    const projectsFile = path.join(tmp, 'projects.json');
+    fs.writeFileSync(projectsFile, JSON.stringify({ projects: [{ id: 'demo', github: 'org/demo', main: 'main' }] }));
+    const d = path.join(tmp, 'mixed'); fs.mkdirSync(d);
+    const child = (id, n) => ({ run_id: `c-${id}`, workflow: 'paios-dev', version: 5, idempotency_key: `dev/night-2026-12-02-${id}/`, parent_run_id: 'night-b', parent_wait: `item-${id}`, input_json: JSON.stringify({ id: `night-2026-12-02-${id}` }), status: 'completed', result_json: JSON.stringify({ prUrl: P(n), merged: '已合并' }), started_at: '2026-12-02T15:05:00.000Z', ended_at: '2026-12-02T22:50:00.000Z' });
+    const runs = [
+      // 指派班 22:00～22:40（北京）；v3 测试班 23:00 开、次日 06:58 收
+      { run_id: 'night-a', workflow: 'paios-night', version: 4, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T14:00:00.000Z', ended_at: '2026-12-02T14:40:00.000Z' },
+      { run_id: 'night-b', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T22:58:00.000Z' },
+      child('b1', 11), child('b2', 12),
+    ];
+    const steps = [
+      nightStep('night-a', 'mode', 'assigned'), nightStep('night-a', 'apick-0', { item: null, why: '队列做完了' }),
+      ...['b1', 'b2'].flatMap((id, i) => [
+        nightStep('night-b', `pick-0-${i}`, { kind: 'item', item: { id }, waitMs: 0, why: '' }),
+        nightStep('night-b', `gate-${id}`, { go: true, why: '', at: '2026-12-02T15:01:00.000Z' }),
+        nightStep('night-b', `item-${id}/start`, `c-${id}`),
+        nightStep('night-b', `item-${id}`, { outcome: 'completed', value: { prUrl: P(11 + i), merged: '已合并' } }, { kind: 'wait' }),
+        nightStep('night-b', `after-${id}`, '2026-12-02T22:51:00.000Z'),
+      ]),
+      nightStep('night-b', 'pick-0-2', doneQueueEmpty), nightStep('night-b', 'pick-1-0', doneQueueEmpty),
+    ];
+    const dbPath = createTempT3Db(d, runs, steps, [
+      { key: 'paios/night/2026-12-02/claimed/b1', value: 'lane 0' }, { key: 'paios/night/2026-12-02/claimed/b2', value: 'lane 0' },
+    ]);
+    const mergedAt = { 11: '2026-12-02T16:30:00Z', 12: '2026-12-02T22:55:00Z' }; // 次日 00:30、06:55（北京）
+    const reportsDir = path.join(d, 'reports'); fs.mkdirSync(reportsDir);
+    const writeRep = (obj) => fs.writeFileSync(path.join(reportsDir, '2026-12-02.json'), JSON.stringify(obj));
+    const run = () => runVerify({
+      mode: 'night', date: '2026-12-02', ...NIGHT_WIN, nowMs: Date.parse('2026-12-03T12:00:00+08:00'),
+      projectsFile, t3Db: dbPath, reportsDir, outDir: path.join(d, 'out'), write: false,
+      runGh: async (args) => {
+        if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify({ state: 'MERGED', mergedAt: mergedAt[Number(args[2].split('/').pop())], url: args[2] });
+        return '[]';
+      },
+      runRetroDay: async () => ({ ok: false, reason: 'skip' }),
+    });
+    // 早报指向 v3 测试班：保留固定 23:00～07:00，两次合并都在窗口内，整份一致，不被同日短指派班的 22:00～22:40 带偏
+    writeRep({ date: '2026-12-02', runId: 'night-b', items: [11, 12].map((n, i) => ({ id: `b${i + 1}`, status: 'merged', prUrl: P(n), reason: '' })), counts: { merged: 2, parked: 0, waitingOwner: 0, skipped: 0 } });
+    const b = await run();
+    assert.equal(b.result.window.from, '2026-12-02T23:00:00+08:00');
+    assert.equal(b.result.window.to, '2026-12-03T07:00:00+08:00');
+    assert.equal(b.result.window.source, undefined);
+    assert.equal(b.result.reportComparison.status, '一致', JSON.stringify(b.result.reportComparison.checks.filter(c => c.status !== '一致'), null, 2));
+    // 早报指向指派班：只用它自己的实际起止
+    writeRep({ date: '2026-12-02', runId: 'night-a', mode: 'assigned', early: true, items: [], counts: { merged: 0, parked: 0, waitingOwner: 0, skipped: 0 } });
+    const a = await run();
+    assert.equal(a.result.window.from, '2026-12-02T22:00:00+08:00');
+    assert.equal(a.result.window.runId, 'night-a');
+    assert.ok(a.result.window.to < '2026-12-02T22:41:00+08:00');
+    // 早报 runId 不在同日父运行里：不改窗口
+    writeRep({ date: '2026-12-02', runId: 'night-zzz', items: [], counts: { merged: 0, parked: 0, waitingOwner: 0, skipped: 0 } });
+    assert.equal((await run()).result.window.from, '2026-12-02T23:00:00+08:00');
+
+    // 没有早报：同日多班取最近开班的一班（这里是 v3 → 固定窗口）；最近一班是指派班时用它并写明
+    const none = path.join(d, 'none.json');
+    assert.equal(resolveAssignedNightWindow({ dbPath, dateKey: '2026-12-02', reportPath: none }), null);
+    const d2 = path.join(tmp, 'mixed2'); fs.mkdirSync(d2);
+    const db2 = createTempT3Db(d2, [
+      { run_id: 'night-x', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T16:00:00.000Z' },
+      { run_id: 'night-y', workflow: 'paios-night', version: 4, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T17:00:00.000Z', ended_at: '2026-12-02T18:00:00.000Z' },
+    ], [nightStep('night-y', 'mode', 'assigned')]);
+    const w = resolveAssignedNightWindow({ dbPath: db2, dateKey: '2026-12-02', reportPath: none });
+    assert.equal(w.runId, 'night-y');
+    assert.match(w.note, /2 个夜班父运行.*night-y/);
+    // 同日只有一个指派班：直接用它，没有 note
+    const single = resolveAssignedNightWindow({ dbPath: db2, dateKey: '2026-12-02', reportPath: (() => { fs.writeFileSync(path.join(d2, 'r.json'), JSON.stringify({ runId: 'night-y' })); return path.join(d2, 'r.json'); })() });
+    assert.equal(single.runId, 'night-y');
+    assert.equal(single.note, null);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

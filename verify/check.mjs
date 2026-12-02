@@ -1129,10 +1129,18 @@ function safeParseJson(str) {
 }
 
 // 夜班第 4 版（指派模式）不按固定 23:00～07:00：可以 23:00 前开班，已开工的一步也可以在截止后做完。
-// 这种班的核对窗口取 T3 父运行实际开班到实际收工（还在跑就到 nowMs）；测试模式（第 3 版及以前）仍按固定窗口，结果不变。
-// 只读：读不到库、表或没有指派班时返回 null。合并归属仍由子运行、孙运行和 PR 地址确认，窗口只决定统计范围。
-export function resolveAssignedNightWindow({ dbPath, dateKey, nowMs = Date.now() }) {
+// 先按日期和早报 runId 定位本次核对的那一班（和 compareWithReport 选班一致）：
+//   - 早报有 runId：只认同日父运行里 runId 相同的那一班，找不到就不改窗口（早报对照会报不一致）；
+//   - 没有早报或早报没写 runId：同日只有一班就用它；多班取最近开班的一班，并在返回值 note 里写明；
+// 选中的是指派班才用它的实际开班到实际收工（还在跑到 nowMs），选中测试班（第 3 版及以前）保留固定窗口，返回 null。
+// 只读：读不到库、表或没有可选的班时返回 null。合并归属仍由子运行、孙运行和 PR 地址确认，窗口只决定统计范围。
+export function resolveAssignedNightWindow({ dbPath, dateKey, reportPath = null, nowMs = Date.now() }) {
   if (!dateKey || !fs.existsSync(dbPath)) return null;
+  let reportRunId = null;
+  if (reportPath && fs.existsSync(reportPath)) {
+    const rep = safeParseJson(fs.readFileSync(reportPath, 'utf8'));
+    if (typeof rep?.runId === 'string' && rep.runId.trim()) reportRunId = rep.runId.trim();
+  }
   let db;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
@@ -1140,22 +1148,30 @@ export function resolveAssignedNightWindow({ dbPath, dateKey, nowMs = Date.now()
     if (!has('workflow_runs') || !has('workflow_steps')) return null;
     const cols = new Set(db.prepare('PRAGMA table_info(workflow_runs)').all().map(c => c.name));
     if (!cols.has('idempotency_key')) return null;
-    const parents = db
-      .prepare("SELECT run_id, started_at, ended_at, status FROM workflow_runs WHERE workflow = 'paios-night' AND idempotency_key LIKE ?")
-      .all(`night/${dateKey.replace(/[%_]/g, '')}/%`);
-    let lo = null;
-    let hi = null;
-    for (const r of parents) {
-      const mode = db.prepare("SELECT result_json FROM workflow_steps WHERE run_id = ? AND name = 'mode' AND status = 'completed'").get(r.run_id);
-      if (safeParseJson(mode?.result_json) !== 'assigned') continue;
-      const start = parseIsoMs(r.started_at);
-      if (start === null) continue;
-      const end = parseIsoMs(r.ended_at) ?? nowMs;
-      lo = lo === null ? start : Math.min(lo, start);
-      hi = hi === null ? end : Math.max(hi, end);
+    const rows = db
+      .prepare(`SELECT run_id, started_at, ended_at, idempotency_key, ${cols.has('input_json') ? 'input_json' : 'NULL AS input_json'} FROM workflow_runs WHERE workflow = 'paios-night' ORDER BY started_at ASC`)
+      .all();
+    const parents = rows.filter(r =>
+      (typeof r.idempotency_key === 'string' && r.idempotency_key.startsWith(`night/${dateKey}/`)) ||
+      safeParseJson(r.input_json)?.date === dateKey);
+    let chosen = null;
+    let note = null;
+    if (reportRunId) {
+      chosen = parents.find(r => r.run_id === reportRunId) ?? null;
+    } else if (parents.length === 1) {
+      chosen = parents[0];
+    } else if (parents.length > 1) {
+      chosen = parents[parents.length - 1];
+      note = `同日有 ${parents.length} 个夜班父运行且没有早报 runId，按最近开班的一班 ${chosen.run_id} 核对`;
     }
+    if (!chosen) return null;
+    const mode = db.prepare("SELECT result_json FROM workflow_steps WHERE run_id = ? AND name = 'mode' AND status = 'completed'").get(chosen.run_id);
+    if (safeParseJson(mode?.result_json) !== 'assigned') return null;
+    const start = parseIsoMs(chosen.started_at);
+    if (start === null) return null;
+    const end = parseIsoMs(chosen.ended_at) ?? nowMs;
     // 右端开区间，收工那一刻的合并也算在内
-    return lo === null ? null : { fromMs: lo, toMs: hi + 1 };
+    return { fromMs: start, toMs: end + 1, runId: chosen.run_id, note };
   } catch {
     return null;
   } finally {
@@ -3655,6 +3671,7 @@ export function renderSummary(result) {
   const { window: win, github, t3, mainChecks, reverts, buttonClicks, reportComparison } = result;
   lines.push(`【夜班独立核对摘要｜${result.date}】`);
   lines.push(`核对时段（北京时间）：${win.from} ～ ${win.to}`);
+  if (win.note) lines.push(`核对班次：${win.note}`);
   lines.push('');
 
   // 1. 有没有在干活
@@ -3884,11 +3901,11 @@ export async function runVerify(options) {
   } = options;
 
   const dateKey = date ?? formatBeijingDate(nominalFromMs);
+  const reportPath = path.join(reportsDir, `${dateKey}.json`);
   // 指派班按父运行实际开班、收工时间核对，GitHub 产出、分时统计、按钮点击和报告对照共用这同一个窗口
-  const assignedWindow = mode === 'night' ? resolveAssignedNightWindow({ dbPath: t3Db, dateKey, nowMs }) : null;
+  const assignedWindow = mode === 'night' ? resolveAssignedNightWindow({ dbPath: t3Db, dateKey, reportPath, nowMs }) : null;
   const fromMs = assignedWindow?.fromMs ?? nominalFromMs;
   const toMs = assignedWindow?.toMs ?? nominalToMs;
-  const reportPath = path.join(reportsDir, `${dateKey}.json`);
   const protectedPaths = [reportPath, projectsFile, t3Db, retroScript];
 
   if (write) {
@@ -3947,7 +3964,7 @@ export async function runVerify(options) {
       fromUtc: new Date(fromMs).toISOString(),
       toUtc: new Date(toMs).toISOString(),
       timezone: BEIJING_TZ,
-      ...(assignedWindow ? { source: 'assigned-parent-run' } : {}),
+      ...(assignedWindow ? { source: 'assigned-parent-run', runId: assignedWindow.runId, ...(assignedWindow.note ? { note: assignedWindow.note } : {}) } : {}),
     },
     github: ghRes.github,
     t3,
