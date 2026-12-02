@@ -300,3 +300,57 @@ test("paios-dev 第 6 版：autoloop 缺省 true，false 才问；asks 注册了
   const m = t.match(/const old = "([^"]+)";/);
   assert.ok(m && t.slice(0, t.indexOf("const implBriefFor")).includes(m[1]));
 });
+
+test("任务总状态：进度员判定整件已做完而跳过的步骤（notNeeded）算做完", () => {
+  const steps = [{ n: 1, status: "done" }, { n: 2, status: "skipped", notNeeded: true }];
+  assert.equal(L.taskOutcome(steps), "done");
+  // 因依赖没做成而跳过的仍不算做完
+  assert.equal(L.taskOutcome([{ n: 1, status: "done" }, { n: 2, status: "skipped" }]), "parked");
+});
+
+test("拆解问题：只挡某几步的把那几步标成等常浩，依赖它们的跳过，其余照做；挡整件、没写步骤或写错的整件等", () => {
+  const base = mk([S("a"), S("b", [1]), S("c")]);
+  const r = L.applyPlanQuestions(base, [{ q: "删旧数据吗", recommendation: "先备份再删", blocksAll: false, steps: [1] }]);
+  assert.equal(r.whole, false);
+  assert.equal(r.steps[0].status, "waiting");
+  assert.match(r.steps[0].reason, /删旧数据吗/);
+  assert.equal(r.blockers.length, 1);
+  assert.equal(base[0].status, "pending"); // 不改原数组
+  const nx = L.nextStep(r.steps);
+  assert.equal(nx.next.n, 3); // 第 2 步依赖第 1 步，跳过
+  assert.equal(nx.steps[1].status, "skipped");
+  assert.equal(L.taskOutcome([...nx.steps.slice(0, 2), { ...nx.steps[2], status: "done" }]), "waiting-owner");
+  for (const q of [
+    { q: "x", recommendation: "y", blocksAll: true, steps: [] },
+    { q: "x", recommendation: "y", blocksAll: false, steps: [] },
+    { q: "x", recommendation: "y", blocksAll: false },
+    { q: "x", recommendation: "y", blocksAll: false, steps: [9] },
+  ]) assert.equal(L.applyPlanQuestions(base, [q]).whole, true, JSON.stringify(q));
+  assert.equal(L.applyPlanQuestions([], []).whole, true); // 没拆出步骤
+  assert.equal(L.applyPlanQuestions(base, []).whole, false);
+});
+
+test("指派模式修复点：分步的每一步和指派的一次做完都不带截止时间（开工门已查过），拆解问题不再按推荐记成代定", () => {
+  const t = readFileSync(T, "utf8");
+  const task = t.slice(t.indexOf('"paios-task",'), t.indexOf("// ───────────────────────── paios-precheck-assigned"));
+  assert.match(task, /invoke\(`step-\$\{s\.n\}`, dev, \{[^}]*\}/);
+  assert.doesNotMatch(task.match(/invoke\(`step-\$\{s\.n\}`, dev, \{[^}]*\}/)[0], /until/);
+  assert.match(task, /lastGate\(haltDate, p\.night !== undefined, p\.until\)/); // 截止只管开不开下一步
+  assert.doesNotMatch(task, /按推荐（已问过）/);
+  assert.match(task, /applyPlanQuestions\(raw, qs\)/);
+  const night = t.slice(t.indexOf("const runAssigned"), t.indexOf("const assignedLane"));
+  const devCall = night.match(/invoke\(`item-\$\{it\.id\}`, dev, \{[^}]*\}/)[0];
+  assert.doesNotMatch(devCall, /until/);
+  // 预检第 2 版定义保留且没有定时触发
+  assert.match(t, /"paios-precheck",\n  \{ version: 2, payload: Tick \}/);
+});
+
+test("paios-dev 第 6 版：独立审查排除所有派过实现的执行方；第 3 轮答复也会交给实现方", () => {
+  const t = readFileSync(T, "utf8");
+  const v6 = t.slice(t.indexOf("{ version: 6, payload: DevPayloadV6"), t.indexOf("// ───────────────────────── paios-review"));
+  assert.match(v6, /for \(const x of im\.ran \?\? \[\]\)/);
+  assert.match(v6, /for \(let q = 0; q < 4; q\+\+\)/);
+  assert.match(v6, /if \(q === 3\) return yield\* stop\(`等常浩：问了 3 轮/);
+  assert.match(v6, /选了「换个做法」但没写怎么做/);
+  assert.match(t, /return \{ r, who, ran: dispatched \}/);
+});

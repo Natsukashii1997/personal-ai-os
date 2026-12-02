@@ -195,14 +195,30 @@ function composeStepTask(total, steps, step, answers) {
   if (answers) lines.push("", "## 常浩的答复", answers);
   return lines.filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
 }
+// 拆解后还没答复的问题（只有硬清单和要常浩本人定的事）：挡整件、没写受影响步骤或写错的，整件等常浩（返回 whole: true）；
+// 否则把受影响的步骤标成 waiting，依赖它们的步骤之后会被 nextStep 跳过。返回 { whole, steps（新数组）, blockers }
+function applyPlanQuestions(steps, qs) {
+  const out = steps.map((s) => ({ ...s }));
+  const byN = new Map(out.map((s) => [s.n, s]));
+  const blockers = [];
+  let whole = out.length === 0;
+  for (const x of qs || []) {
+    const line = `${x.q}（推荐：${x.recommendation}）`;
+    blockers.push(line);
+    const ns = Array.isArray(x.steps) ? x.steps : [];
+    if (x.blocksAll || ns.length === 0 || ns.some((n) => !byN.has(n))) { whole = true; continue; }
+    for (const n of ns) Object.assign(byN.get(n), { status: "waiting", reason: `要常浩先定：${line}` });
+  }
+  return { whole, steps: out, blockers };
+}
 // 指派队列的顺序：order 小的先做，没有 order 的排最后，再按加入时间、编号
 function sortQueue(items) {
   const num = (x) => (typeof x.order === "number" && Number.isFinite(x.order) ? x.order : Infinity);
   return [...items].sort((a, b) => (num(a) === num(b) ? 0 : num(a) < num(b) ? -1 : 1) || String(a.addedAt || "").localeCompare(String(b.addedAt || "")) || String(a.id).localeCompare(String(b.id)));
 }
-// 一件指派任务做完后的总状态
+// 一件指派任务做完后的总状态。进度员判定整件已做完而跳过的步骤（notNeeded）不算没做成
 function taskOutcome(steps) {
-  const live = steps.filter((s) => s.status !== "replaced");
+  const live = steps.filter((s) => s.status !== "replaced" && !s.notNeeded);
   if (live.length > 0 && live.every((s) => s.status === "done")) return "done";
   if (live.some((s) => s.status === "waiting")) return "waiting-owner";
   return "parked";
@@ -242,4 +258,4 @@ function assignedReport(input) {
 }
 // @paios-lib-end
 
-export { NO_CI_REPOS, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, validateSteps, nextStep, applyAdjust, composeStepTask, sortQueue, taskOutcome, assignedReport };
+export { NO_CI_REPOS, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, validateSteps, nextStep, applyAdjust, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, assignedReport };

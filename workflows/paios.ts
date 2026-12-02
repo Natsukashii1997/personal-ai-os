@@ -2,7 +2,9 @@
 //   paios-dev        一件事：实现 → 审查 → 合并（额度用完自动换家；执行方没开 PR 由流程补开）
 //   paios-night      夜班：按队列和「可以交给 AI」的待办取活，同时 2 件，到点或没活结束，出报告、私发飞书
 //   paios-night-tick 每 5 分钟看一次夜班开关，开着且今晚还没开班就开一班
-// 版本：paios-dev 5（4 是原样副本，带 V4 后缀的辅助函数同理，还有第 4 版运行没结束时不能删）、paios-night 3、paios-review 3、paios-precheck 2。
+//   paios-task       分步推进：拆成几步，每步交 paios-dev，做完一步看一眼整体进度（指派模式，接口约定第 5 节）
+// 版本：paios-dev 6（4、5 是原样副本，带 V4 后缀的辅助函数同理；还有旧版运行没结束时不能删）、paios-night 4（3 保留）、paios-review 3、
+//   paios-precheck 3（2 保留、无定时）、paios-task 1、paios-precheck-assigned 1。
 // 纯函数（额度解析、检查归类、PR 归属核对）在 @paios-lib 段，scripts/paios-lib.mjs 有同样一份供测试，改一边必须改另一边。
 import { execFile, spawn } from "node:child_process";
 import { homedir } from "node:os";
@@ -309,14 +311,30 @@ function composeStepTask(total, steps, step, answers) {
   if (answers) lines.push("", "## 常浩的答复", answers);
   return lines.filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
 }
+// 拆解后还没答复的问题（只有硬清单和要常浩本人定的事）：挡整件、没写受影响步骤或写错的，整件等常浩（返回 whole: true）；
+// 否则把受影响的步骤标成 waiting，依赖它们的步骤之后会被 nextStep 跳过。返回 { whole, steps（新数组）, blockers }
+function applyPlanQuestions(steps, qs) {
+  const out = steps.map((s) => ({ ...s }));
+  const byN = new Map(out.map((s) => [s.n, s]));
+  const blockers = [];
+  let whole = out.length === 0;
+  for (const x of qs || []) {
+    const line = `${x.q}（推荐：${x.recommendation}）`;
+    blockers.push(line);
+    const ns = Array.isArray(x.steps) ? x.steps : [];
+    if (x.blocksAll || ns.length === 0 || ns.some((n) => !byN.has(n))) { whole = true; continue; }
+    for (const n of ns) Object.assign(byN.get(n), { status: "waiting", reason: `要常浩先定：${line}` });
+  }
+  return { whole, steps: out, blockers };
+}
 // 指派队列的顺序：order 小的先做，没有 order 的排最后，再按加入时间、编号
 function sortQueue(items) {
   const num = (x) => (typeof x.order === "number" && Number.isFinite(x.order) ? x.order : Infinity);
   return [...items].sort((a, b) => (num(a) === num(b) ? 0 : num(a) < num(b) ? -1 : 1) || String(a.addedAt || "").localeCompare(String(b.addedAt || "")) || String(a.id).localeCompare(String(b.id)));
 }
-// 一件指派任务做完后的总状态
+// 一件指派任务做完后的总状态。进度员判定整件已做完而跳过的步骤（notNeeded）不算没做成
 function taskOutcome(steps) {
-  const live = steps.filter((s) => s.status !== "replaced");
+  const live = steps.filter((s) => s.status !== "replaced" && !s.notNeeded);
   if (live.length > 0 && live.every((s) => s.status === "done")) return "done";
   if (live.some((s) => s.status === "waiting")) return "waiting-owner";
   return "parked";
@@ -580,6 +598,7 @@ const tryAgents = (name: string, order: Who[], mk: (who: Who) => any, opts: { de
     const uniq = order.filter((w, i) => order.indexOf(w) === i);
     const Sel = Schema.Struct({ avail: Schema.Array(WHO), who: Schema.String, waitMs: Schema.Number, stop: Schema.String });
     const tried: Who[] = [];
+    const dispatched: Who[] = []; // 真正派过活的执行方（失败的也算：可能已经在分支上留下提交）
     let waited = 0;
     let ran = 0;
     let last: any = { outcome: "failed", reason: `没有可用的执行方（${uniq.join("、")}）` };
@@ -617,7 +636,8 @@ const tryAgents = (name: string, order: Who[], mk: (who: Who) => any, opts: { de
       const r = yield* agent.try(`${name}-${n}`, { ...mk(who), model: MODELS[who] });
       ran++;
       lastWho = who;
-      if (r.outcome === "done") return { r, who };
+      if (!dispatched.includes(who)) dispatched.push(who);
+      if (r.outcome === "done") return { r, who, ran: dispatched };
       last = r;
       const reason = String(r.reason);
       const limited = yield* step(`${name}-${n}-quota`, { returns: Schema.Boolean }, Effect.gen(function* () {
@@ -630,7 +650,7 @@ const tryAgents = (name: string, order: Who[], mk: (who: Who) => any, opts: { de
       }));
       if (!limited) tried.push(who);
     }
-    return { r: last, who: lastWho };
+    return { r: last, who: lastWho, ran: dispatched };
   });
 
 // 分支已推上去但没有 PR：先可靠地查，查询失败不创建；已有终态 PR 也不重复开。返回 { url, err }
@@ -1064,21 +1084,26 @@ const dev = workflow(
     let task = p.task;
     let im: any;
     let impl: any;
-    for (let q = 0; q < 3; q++) {
+    const touched: Who[] = []; // 派过实现的执行方（含失败、换家前可能留下提交的）；审查方要排除他们全部
+    for (let q = 0; q < 4; q++) {
       im = yield* tryAgents(q === 0 ? "impl" : `impl-q${q}`, [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
         project: p.project, brief: implBriefFor(task, p.id, branch, auto), returns: ImplV6, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
       }), opts);
+      for (const x of im.ran ?? []) if (!touched.includes(x)) touched.push(x);
       impl = im.r;
       if (impl.outcome === "failed") return yield* stop(`放一边：实现失败（${impl.reason}）`);
       const qn = String(impl.value.question ?? "").trim();
       if (auto || !qn || impl.value.blocked) break;
       const rec = String(impl.value.recommendation ?? "").trim();
+      if (q === 3) return yield* stop(`等常浩：问了 3 轮实现方还有要定的事（${qn}，推荐：${rec}）${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
       const ans = yield* ask(`ask-impl-${q}`, { title: qn, choices: ["按推荐", "换个做法"], kind: "decide", data: { question: qn, recommendation: rec, id: p.id, prUrl: impl.value.prUrl }, timeout: "12 hours" });
       if (Option.isNone(ans)) return yield* stop(`等常浩：${qn}（没人答复，推荐：${rec}）${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
-      task = `${task}\n\n常浩的答复（问：${qn}）：${ans.value.choice === "按推荐" ? `按推荐：${rec}` : `换个做法：${ans.value.reason ?? "（没写具体做法，请换一个合理的）"}`}`;
-      if (q === 2) return yield* stop(`等常浩：问了 3 轮实现方还有要定的事（${qn}）`);
+      const why = String(ans.value.reason ?? "").trim();
+      if (ans.value.choice !== "按推荐" && !why) return yield* stop(`等常浩：${qn}（选了「换个做法」但没写怎么做，推荐：${rec}）${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
+      task = `${task}\n\n常浩的答复（问：${qn}）：${ans.value.choice === "按推荐" ? `按推荐：${rec}${why ? `；补充：${why}` : ""}` : `换个做法：${why}`}`;
     }
     const who: Who = im.who;
+    if (!touched.includes(who)) touched.push(who);
     if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? "等常浩" : "放一边"}：${impl.value.blocked}${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
     let prUrl = impl.value.prUrl;
     if (!prUrl) {
@@ -1093,7 +1118,6 @@ const dev = workflow(
     const num = pu ? pu.num : "";
 
     // 2. 审查（绑定受审的完整提交）→ 等检查 → 合并前回读 head。不通过返修（最多 2 次）；审查或检查期间 PR 又被推了新提交，重新审查，算一轮
-    const touched: Who[] = [who]; // 改过这个 PR 的执行方；审查方要排除他们全部
     const result = (merged: string, rev: string) => ({ prUrl, verdict, merged, implementer: who, reviewer: rev });
     let verdict = "未审";
     let reviewedBy = "";
@@ -1121,7 +1145,7 @@ const dev = workflow(
         }), opts);
         if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
         fixes++;
-        if (!touched.includes(fx.who)) touched.push(fx.who);
+        for (const x of [...(fx.ran ?? []), fx.who]) if (!touched.includes(x)) touched.push(x);
         if (fx.r.value.blocked) return yield* stop(`等常浩：${fx.r.value.blocked}（PR ${prUrl}）`);
         continue;
       }
@@ -1601,7 +1625,7 @@ const night = workflow(
       const payload = { project: it.project, task: taskText, id: `night-${p.date}-${it.id}`, implementer: it.implementer, until: p.until, night: p.date, autoloop: true };
       const ended = it.wf === "task"
         ? yield* invoke(`item-${it.id}`, taskWf, payload, { key: `task/night-${p.date}-${it.id}/` })
-        : yield* invoke(`item-${it.id}`, dev, { ...payload, merge: true }, { key: `dev/night-${p.date}-${it.id}/` });
+        : yield* invoke(`item-${it.id}`, dev, { project: payload.project, task: payload.task, id: payload.id, implementer: payload.implementer, night: payload.night, autoloop: true, merge: true }, { key: `dev/night-${p.date}-${it.id}/` }); // 开工门已过截止检查：已开工的一件做到底（合并、看主干），停班键和开关照旧管
       const fin = yield* step(`after-${it.id}`, { returns: Schema.String }, Effect.gen(function* () {
         const ok = ended.outcome === "completed"
           ? (it.wf === "task" ? ["done", "waiting-owner"].includes((ended.value as any).outcome) : true)
@@ -1634,8 +1658,8 @@ const night = workflow(
     });
     const assignedLane = Effect.gen(function* () {
       const out: any[] = [];
-      let end = "取活次数用完";
-      for (let k = 0; k < 50; k++) {
+      let end = "取活次数用完（200 次）";
+      for (let k = 0; k < 200; k++) {
         // 取活：开关、停班、截止、认领在一个步骤里；认领结果按 run.id + 轮次存一份，步骤重跑先返回原结果
         const pk = yield* step(`apick-${k}`, { returns: Schema.Struct({ item: Schema.NullOr(Item), why: Schema.String }) }, Effect.gen(function* () {
           const memo = store.entry(`paios/night/${p.date}/pick/${run.id}/a-${k}`, Schema.String);
@@ -1796,6 +1820,55 @@ const precheckBrief = (items: readonly any[]) => `你是夜班的睡前预检员
 今晚的活：
 ${items.map((it) => `- id=${it.id}｜${it.issue || "今晚队列"}｜${it.task.slice(0, 300)}`).join("\n")}`;
 
+// 第 2 版原样保留（去掉定时触发，只为上线时还没跑完的第 2 版运行能接着跑）；确认没有第 2 版运行后可删
+workflow(
+  "paios-precheck",
+  { version: 2, payload: Tick },
+  Effect.fn(function* (tick) {
+    const plan = yield* step("candidates", { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, date: Schema.String, items: Schema.Array(Item) }) }, Effect.gen(function* () {
+      const sw = yield* autoloop.get;
+      if (Option.isNone(sw) || !sw.value.on) return { go: false, why: "开关关着", date: "", items: [] };
+      const start = sw.value.from ? new Date(sw.value.from) : new Date();
+      if (new Date(sw.value.until).getTime() <= Date.now()) return { go: false, why: "已过结束时间", date: "", items: [] };
+      const date = nightDate(start.getTime() > Date.now() ? start : new Date());
+      const out: any[] = [];
+      for (const { value } of yield* store.entries("paios/queue/", QueueItem)) out.push({ id: `q-${value.id}`, project: value.project, task: value.task, source: "queue", issue: "", implementer: value.implementer ?? "antigravity" });
+      const paths = repoPaths();
+      const want = (sw.value.maxItems ?? 10) * 2;
+      for (const repo of sw.value.repos ?? []) {
+        if (out.length >= want || !paths[repo]) continue;
+        out.push(...(yield* pickIssues(repo, paths[repo], want - out.length, "antigravity")));
+      }
+      return { go: out.length > 0, why: out.length ? "" : "今晚没有可取的活", date, items: out };
+    }));
+    if (!plan.go) return yield* skip(plan.why);
+    yield* title(`睡前预检 ${plan.date}（${plan.items.length} 件）`);
+    yield* tags(["paios-precheck"]);
+    const r = yield* tryAgents("precheck", ["antigravity", "claude", "codex"], () => ({
+      project: `${WORK}/personal-ai-os`, brief: precheckBrief(plan.items), returns: PrecheckOut,
+      workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
+    }));
+    if (r.r.outcome === "failed") return yield* stop(`预检没做成：${r.r.reason}`);
+    const asks = r.r.value.items.filter((x) => x.needsOwner && plan.items.some((it) => it.id === x.id));
+    yield* step("mark", { returns: Schema.Void }, Effect.gen(function* () {
+      for (const a of asks) yield* store.entry(`paios/night/${plan.date}/claimed/${a.id}`, Schema.String).set(`预检剔出：${a.question}`);
+    }));
+    const text = [
+      `睡前预检 ${plan.date}：今晚可取 ${plan.items.length} 件，其中 ${asks.length} 件要你定，已先剔出今晚，其余照常做。`,
+      ...asks.map((a, i) => `${i + 1}. ${plan.items.find((it) => it.id === a.id)?.issue || a.id}：${a.question}（推荐：${a.recommendation}）`),
+      asks.length ? "这些明天白天处理；不用现在回。" : "没有要你定的，今晚放心睡。",
+    ].join("\n");
+    yield* step("feishu", { returns: ShOut, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, Effect.gen(function* () {
+      const chat = readFileSync(`${DT}/owner_chat_id`, "utf8").trim();
+      const lark = readFileSync(`${DT}/lark_cli`, "utf8").trim();
+      const r = yield* sh(lark, ["--profile", "cli_a96f5f9ac63adcd4", "im", "+messages-send", "--chat-id", chat, "--text", text, "--idempotency-key", `paios-precheck-${plan.date}`.slice(0, 50), "--as", "bot", "--format", "json"], 60_000);
+      if (r.code !== 0) return yield* Effect.fail(new Error(`飞书发送失败（退出码 ${r.code}）：${r.out.slice(-200)}`));
+      return r;
+    }));
+    return { date: plan.date, candidates: plan.items.length, needsOwner: asks.map((a) => a.id) };
+  }),
+);
+
 workflow(
   "paios-precheck",
   { version: 3, payload: Tick, triggers: [daily("21:30")] },
@@ -1852,7 +1925,7 @@ workflow(
 const StepRaw = Schema.Struct({ title: Schema.String, goal: Schema.String, acceptance: Schema.String, dependsOn: Schema.Array(Schema.Number) });
 const PlanOut = Schema.Struct({
   steps: Schema.Array(StepRaw),
-  questions: Schema.Array(Schema.Struct({ q: Schema.String, recommendation: Schema.String, blocksAll: Schema.Boolean })),
+  questions: Schema.Array(Schema.Struct({ q: Schema.String, recommendation: Schema.String, blocksAll: Schema.Boolean, steps: Schema.optional(Schema.Array(Schema.Number)) })),
 });
 const ProgressOut = Schema.Struct({ finished: Schema.Boolean, summary: Schema.String, decisions: Schema.Array(Schema.String), adjust: Schema.Boolean, steps: Schema.Array(StepRaw) });
 const TaskStepOut = Schema.Struct({ n: Schema.Number, title: Schema.String, status: Schema.String, prUrl: Schema.String, merged: Schema.String, reason: Schema.String });
@@ -1883,7 +1956,8 @@ ${task}
 - 最多 ${MAX_STEPS} 步，每步做完是一个能独立合并的 PR（实现 + 测试），写清这一步的目标 goal 和验收 acceptance（验收要能判对错）。
 - dependsOn 写这一步依赖哪些更早的步骤的序号（从 1 起；没有就空数组）。不依赖的步骤标空数组，这样前面的步骤卡住时可以跳过去做它。
 - 一步能做完的任务就只拆一步，不要硬拆。
-- 要做的事碰到这些就不要替常浩定，写进 questions：${HARD_LIST}；${OWNER_ONLY}。每条写 q（一句不懂技术的人看得懂的问题）、recommendation（你推荐怎么定）、blocksAll（整件任务都得等这个答复才能开始就写 true，只影响某几步或只是个选择就写 false）。
+- 要做的事碰到这些就不要替常浩定，写进 questions：${HARD_LIST}；${OWNER_ONLY}。每条写 q（一句不懂技术的人看得懂的问题）、recommendation（你推荐怎么定）、blocksAll（整件任务都得等这个答复才能开始写 true）、steps（只挡某几步时写受影响步骤的序号；blocksAll 为 true 时写空数组）。这些步骤夜里会停下等常浩，不会按推荐做。
+- 任务说明里「常浩睡前答复」「常浩的答复」已经答过的不要再问，照答复拆。
 - 有多个合理做法的技术选择不算问题，你自己定，不要写进 questions。
 - 拆不了（任务说明不清、前置条件没满足）时 steps 返回空数组，把原因写成一条 blocksAll 为 true 的 question。`;
 
@@ -1918,13 +1992,15 @@ const taskWf = workflow(
     const blockers: string[] = [];
     let task = p.task;
     let steps: any[] = [];
-    const finish = (ended: string) => ({
-      outcome: taskOutcome(steps) as "done" | "waiting-owner" | "parked",
+    const finish = (ended: string, outcome?: "done" | "waiting-owner" | "parked") => ({
+      outcome: outcome ?? (taskOutcome(steps) as "done" | "waiting-owner" | "parked"),
       steps: steps.filter((s) => s.status !== "replaced").map((s) => ({ n: s.n, title: s.title, status: s.status, prUrl: s.prUrl ?? "", merged: s.merged ?? "", reason: s.reason ?? "" })),
       decisions, blockers, ended,
     });
 
-    // 1. 拆解（只读）。有问题：开着 Autoloop 就按推荐定并记下，整件都得等答复的就等常浩；关着就问常浩，答复写回任务说明后重新拆一次
+    // 1. 拆解（只读）。questions 只有硬清单和要常浩本人定的事，夜里不按推荐定：
+    //    关着 Autoloop（白天）先逐条问（最多 3 条），答复写回任务说明后重新拆一次；
+    //    最后仍没答的：挡整件（或没写清挡哪几步）就整件等常浩，只挡某几步就把那几步标成等常浩、依赖它们的跳过，其余照做
     let plan = yield* tryAgents("plan", order, () => ({
       project: p.project, brief: planBrief(task), returns: PlanOut, workspace: ws, runtimeMode: "full-access", timeout: "1 hour",
     }), opts);
@@ -1933,8 +2009,11 @@ const taskWf = workflow(
     if (!auto && qs.length > 0) {
       for (let i = 0; i < Math.min(qs.length, 3); i++) {
         const ans = yield* ask(`ask-plan-${i}`, { title: qs[i].q, choices: ["按推荐", "换个做法"], kind: "decide", data: { question: qs[i].q, recommendation: qs[i].recommendation, id: p.id }, timeout: "12 hours" });
-        if (Option.isNone(ans)) { blockers.push(`${qs[i].q}（没人答复，推荐：${qs[i].recommendation}）`); return finish("等常浩答复拆解阶段的问题") as any; }
-        task = `${task}\n\n常浩的答复（问：${qs[i].q}）：${ans.value.choice === "按推荐" ? `按推荐：${qs[i].recommendation}` : `换个做法：${ans.value.reason ?? "（没写具体做法，请换一个合理的）"}`}`;
+        if (Option.isNone(ans)) { blockers.push(`${qs[i].q}（没人答复，推荐：${qs[i].recommendation}）`); return finish("等常浩答复拆解阶段的问题", "waiting-owner") as any; }
+        const why = String(ans.value.reason ?? "").trim();
+        if (ans.value.choice !== "按推荐" && !why) { blockers.push(`${qs[i].q}（选了「换个做法」但没写怎么做，推荐：${qs[i].recommendation}）`); return finish("等常浩答复拆解阶段的问题", "waiting-owner") as any; }
+        decisions.push(`${qs[i].q}：常浩答「${ans.value.choice === "按推荐" ? `按推荐：${qs[i].recommendation}` : `换个做法：${why}`}」`);
+        task = `${task}\n\n常浩的答复（问：${qs[i].q}）：${ans.value.choice === "按推荐" ? `按推荐：${qs[i].recommendation}${why ? `；补充：${why}` : ""}` : `换个做法：${why}`}`;
       }
       plan = yield* tryAgents("plan-2", order, () => ({
         project: p.project, brief: planBrief(task), returns: PlanOut, workspace: ws, runtimeMode: "full-access", timeout: "1 hour",
@@ -1942,15 +2021,19 @@ const taskWf = workflow(
       if (plan.r.outcome === "failed") return yield* stop(`放一边：重新拆解失败（${plan.r.reason}）`);
       qs = plan.r.value.questions;
     }
-    const blocking = qs.filter((x) => x.blocksAll);
-    if (blocking.length > 0 && (auto || plan.r.value.steps.length === 0)) {
-      for (const b of blocking) blockers.push(`${b.q}（推荐：${b.recommendation}）`);
-      return finish("整件任务要常浩先定") as any;
+    let raw: any[] = [];
+    if (plan.r.value.steps.length > 0) {
+      const v = validateSteps(plan.r.value.steps, { startN: 1, existing: 0 });
+      if (!v.ok) { blockers.push(`拆解结果不合格：${v.why}`); return finish("拆解结果不合格，放一边", "parked") as any; }
+      raw = v.steps.map((s: any) => ({ ...s, status: "pending", prUrl: "", merged: "", reason: "" }));
     }
-    for (const x of qs) if (!x.blocksAll) decisions.push(`${x.q}：${auto ? "按推荐" : "按推荐（已问过）"}「${x.recommendation}」`);
-    const v = validateSteps(plan.r.value.steps, { startN: 1, existing: 0 });
-    if (!v.ok) { blockers.push(`拆解结果不合格：${v.why}`); return finish("拆解结果不合格，放一边") as any; }
-    steps = v.steps.map((s: any) => ({ ...s, status: "pending", prUrl: "", merged: "", reason: "" }));
+    const pq = applyPlanQuestions(raw, qs);
+    for (const b of pq.blockers) blockers.push(b);
+    if (pq.whole) {
+      if (qs.length === 0) blockers.push("拆解员没有拆出步骤，也没有说明原因");
+      return finish(qs.length ? "整件任务要常浩先定" : "拆解员没有拆出步骤，放一边", qs.length ? "waiting-owner" : "parked") as any;
+    }
+    steps = pq.steps;
 
     // 2. 逐步做。每步开始前在同一个 step 里查截止、停班、开关；到点就在两步之间停
     let adjusts = 0;
@@ -1966,7 +2049,7 @@ const taskWf = workflow(
       }));
       if (!g.go) { ended = `第 ${s.n} 步开始前停下：${g.why}`; break; }
       const res = yield* invoke(`step-${s.n}`, dev, {
-        project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, until: p.until, night: p.night, autoloop: auto,
+        project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, night: p.night, autoloop: auto,
       }, { key: `dev/${p.id}-s${s.n}/` });
       const target = steps.find((x) => x.n === s.n);
       if (res.outcome === "completed") {
@@ -1986,7 +2069,7 @@ const taskWf = workflow(
         if (pg.r.outcome === "done") {
           for (const d of pg.r.value.decisions) decisions.push(d);
           if (pg.r.value.finished) {
-            for (const x of steps) if (x.status === "pending") Object.assign(x, { status: "skipped", reason: "进度员判定整件任务已做完，不需要了" });
+            for (const x of steps) if (x.status === "pending") Object.assign(x, { status: "skipped", notNeeded: true, reason: "进度员判定整件任务已做完，不需要了" });
           } else if (pg.r.value.adjust) {
             const ad = applyAdjust(steps, pg.r.value.steps, adjusts);
             if (ad.ok) { steps = ad.steps; adjusts++; } else decisions.push(`进度员想调整剩余步骤，被拒：${ad.why}`);
