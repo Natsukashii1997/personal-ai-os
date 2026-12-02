@@ -14,5 +14,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # 规则检查的实现在 agent-kit（各仓库共用一份），本仓库的差异写在 scripts/hooks.json。
+      # 钉在完整提交号上（标签和分支会动）：那边改了规则，这里改这个提交号才会生效。
+      - uses: actions/checkout@v4
+        with:
+          repository: Natsukashii1997/agent-kit
+          ref: 7892a7c1e55f8c6a82df5eafcb98d97d4a2b4377
+          path: .agent-kit
+          persist-credentials: false
+      - run: echo .agent-kit/ >> .git/info/exclude && node .agent-kit/git-hooks/check-rules.mjs . && rm -rf .agent-kit
       - run: node --test tests/*.test.mjs
-      - run: node scripts/check-rules.mjs
