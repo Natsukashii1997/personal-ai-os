@@ -1418,6 +1418,10 @@ test('开班：没答完的预检问题拒绝且什么都不写；答完写各�
     assert.equal(done.json.error.code, 'NIGHT_DONE');
     runs[runs.length - 1] = { ...runs[runs.length - 1], title: 'paios-night night/2026-12-01/' };
     assert.equal((await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), answers: {} } })).json.error.code, 'NIGHT_DONE');
+    // 结束时间跨过中午 12 点：下一班期（12-02）没开过，定时检查会在那一班开，放行
+    const cross = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T13:00', answers: {} } });
+    assert.equal(cross.status, 200);
+    store.set('paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
     // 别的班期（测试用日期键）开过不算
     runs[runs.length - 1] = { ...runs[runs.length - 1], title: '夜班 2026-12-01-asg（到 2026-12-01 17:00）' };
     // 结束时间赶不上下一次定时检查（5 分钟一次）：拦住
@@ -1425,7 +1429,7 @@ test('开班：没答完的预检问题拒绝且什么都不写；答完写各�
     assert.equal(soon.status, 400);
     assert.equal(soon.json.error.code, 'UNTIL_TOO_SOON');
     assert.equal(store.get('paios/autoloop').on, false);
-    const later = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T00:30', answers: {} } });
+    const later = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T00:22', answers: {} } });
     assert.equal(later.status, 200);
     assert.equal(store.get('paios/autoloop').on, true);
   });
