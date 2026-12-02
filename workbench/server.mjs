@@ -580,6 +580,17 @@ export function createWorkbenchApi(options = {}) {
   }
 
   // 正在进行的夜班：结束时间按开班时定的为准（paios-night 运行中不再读开关里的 until）
+  // 和 workflows/paios.ts 的 nightDate 同一算法：北京时间减 12 小时取日期（中午 12 点前算前一班）
+  function nightDateOf(d) {
+    return new Date(d.getTime() + 8 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10);
+  }
+
+  // 夜班运行属于哪一班：开始时标题是「paios-night night/<日期>/」，跑起来后改成「夜班 <日期>（到 …）」
+  function nightDateOfRun(run) {
+    const t = String(run?.title || '');
+    return t.match(/^夜班 (\S+?)（/)?.[1] ?? t.match(/night\/([^/\s]+)\//)?.[1] ?? null;
+  }
+
   function getActiveNight(allRuns) {
     const run = allRuns.find(r => r && r.workflow === 'paios-night' && isRunActive(r));
     if (!run) return null;
@@ -883,6 +894,8 @@ export function createWorkbenchApi(options = {}) {
   }
 
   const UNREGISTERED_TTL_MS = 12 * 60 * 60 * 1000;
+  // 指派开班的结束时间至少留这么久：定时检查 5 分钟一次，留两次的余量
+  const MIN_ASSIGNED_WINDOW_MS = 10 * 60 * 1000;
   let unregisteredSeen = null;
   const idsKey = ids => [...ids].sort().join('+');
 
@@ -962,8 +975,14 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
-      if (getActiveNight(await fetchAllRuns())) {
+      const allRuns = await fetchAllRuns();
+      if (getActiveNight(allRuns)) {
         throw new HttpError(409, 'NIGHT_ACTIVE', '夜班正在进行，这一班结束后才能重新开班');
+      }
+      // 定时检查（paios-night-tick）同一班期只开一次夜班：这一班期已开过就开不了，不能显示「已开班」
+      const date = nightDateOf(now());
+      if (allRuns.some(r => r && r.workflow === 'paios-night' && nightDateOfRun(r) === date)) {
+        throw new HttpError(409, 'NIGHT_DONE', `这一班（${date}）已经开过一次夜班了，同一班期不能再开：中午 12 点后再开就算下一班`);
       }
       const entries = await listStore('paios/');
       const items = extractQueueItems(entries);
@@ -978,6 +997,10 @@ export function createWorkbenchApi(options = {}) {
       // 指派模式开班就是现在开始：丢掉测试模式留下的开班时间（from），否则 from 在以后时夜班要等到那时才开，甚至晚于结束时间永远不开
       const { from: _staleFrom, ...opened } = buildAutoloopValue(extractRawAutoloop(entries), { on: true, until: body?.until });
       const value = { ...opened, mode: 'assigned' };
+      // 定时检查每 5 分钟一次：结束时间要留出至少一次检查，否则开不了班
+      if (new Date(value.until).getTime() - now().getTime() < MIN_ASSIGNED_WINDOW_MS) {
+        throw new HttpError(400, 'UNTIL_TOO_SOON', '结束时间离现在太近，夜班来不及开始：请选 10 分钟以后的时间');
+      }
 
       // 本批队列每一件都要有预检结果（没问题也要有一条空记录）；没有就是没预检过或预检没跑完，不能开班
       const noResult = items.filter(it => !prechecks[it.id]);
