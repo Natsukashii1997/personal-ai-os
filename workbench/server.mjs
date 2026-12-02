@@ -1381,7 +1381,10 @@ export function createWorkbenchApi(options = {}) {
       projectsWarning: projectsRes.warning,
       autoloop: extractAutoloop(storeRes),
       precheck: extractPrecheck(storeRes),
-      nightCurrent: getActiveNight(runsRes) ? extractNightCurrent(storeRes) : null, // 运行已结束（含被取消）时标记可能残留，不算夜班在做
+      // 运行已结束（含被取消）时标记可能残留，不算夜班在做；运行列表读不到时状态不明，按「还在做」处理，页面继续拦住入队
+      nightCurrent: errors.runs
+        ? { ...(extractNightCurrent(storeRes) || {}), unknown: true }
+        : (getActiveNight(runsRes) ? extractNightCurrent(storeRes) : null),
       nightActive: getActiveNight(runsRes),
       queue: extractQueueItems(storeRes),
       runs,

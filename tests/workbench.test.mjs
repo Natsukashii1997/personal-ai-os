@@ -2146,3 +2146,19 @@ test('当前步骤用中文：分步推进和指派模式的步骤名', () => {
   const steps = [{ name: 'plan-avail-0', status: 'completed', result: { avail: ['antigravity', 'claude'] } }, { name: 'plan-0', status: 'running' }];
   assert.equal(inferCurrentActor(run, steps), 'antigravity');
 });
+
+test('总览读不到运行列表时，夜班状态按「不明」返回，指派模式页面继续拦住入队', async () => {
+  const store = new Map([['paios/autoloop', { on: false, mode: 'assigned', until: '2026-12-02T07:00:00+08:00' }]]);
+  await withServer({
+    runT3: async args => {
+      if (args[1] === 'store' && args[2] === 'list') return { stdout: JSON.stringify([...store.entries()].map(([key, value]) => ({ key, value }))), stderr: '' };
+      if (args[1] === 'list') return { stdout: '{"error":"unexpected"}', stderr: '' };
+      return { stdout: '[]', stderr: '' };
+    },
+  }, async ({ port }) => {
+    const res = await request(port, 'GET', '/api/overview');
+    assert.equal(res.status, 200);
+    assert.ok(res.json.errors.runs);
+    assert.equal(res.json.nightCurrent?.unknown, true);
+  });
+});
