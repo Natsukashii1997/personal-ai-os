@@ -2002,6 +2002,17 @@ test('审查返修回归：failed 归 parked、晚到预检覆写 claimed 冲突
           started_at: '2026-12-02T15:19:05.000Z', ended_at: '2026-12-02T15:19:05.000Z',
           result_json: JSON.stringify({ go: false, why: '开关已关', at: '2026-12-02T15:19:05.000Z' }),
         },
+        // 两条线都已收尾（结束原因是队列空，排在停班判断之后）
+        {
+          run_id: 'night-r1', name: 'pick-0-2', kind: 'step', status: 'completed',
+          started_at: '2026-12-02T15:19:10.000Z', ended_at: '2026-12-02T15:19:11.000Z',
+          result_json: JSON.stringify({ kind: 'done', item: null, waitMs: 0, why: '队列空了，待办里也没有满足条件的' }),
+        },
+        {
+          run_id: 'night-r1', name: 'pick-1-1', kind: 'step', status: 'completed',
+          started_at: '2026-12-02T15:19:12.000Z', ended_at: '2026-12-02T15:19:13.000Z',
+          result_json: JSON.stringify({ kind: 'done', item: null, waitMs: 0, why: '队列空了，待办里也没有满足条件的' }),
+        },
       ],
       [
         { key: 'paios/night/2026-12-02/claimed/fail-1', value: 'lane 0' },
@@ -2717,6 +2728,16 @@ test('二轮审查返修（3）：第 3 版认领事务键 pick/<runId>/<线>-<�
           started_at: '2026-12-02T15:00:20.000Z', ended_at: '2026-12-02T15:00:20.000Z',
           result_json: JSON.stringify({ go: false, why: '开关已关', at: '2026-12-02T15:00:20.000Z' }),
         },
+        {
+          run_id: 'night-txn-2', name: 'pick-0-1', kind: 'step', status: 'completed',
+          started_at: '2026-12-02T15:00:30.000Z', ended_at: '2026-12-02T15:00:31.000Z',
+          result_json: JSON.stringify({ kind: 'done', item: null, waitMs: 0, why: '队列空了，待办里也没有满足条件的' }),
+        },
+        {
+          run_id: 'night-txn-2', name: 'pick-1-0', kind: 'step', status: 'completed',
+          started_at: '2026-12-02T15:00:30.000Z', ended_at: '2026-12-02T15:00:31.000Z',
+          result_json: JSON.stringify({ kind: 'done', item: null, waitMs: 0, why: '队列空了，待办里也没有满足条件的' }),
+        },
       ],
       [
         {
@@ -2902,6 +2923,325 @@ test('二轮审查返修（4）：第 1 版缺少有效 plan 时绝不因 item/a
     assert.equal(ghostRes.status, '不一致');
     assert.ok(!ghostRes.night.takenIds.includes('ghost'));
     assert.ok(ghostRes.checks.some(c => c.target === 'ghost (skipped)' && c.status === '不一致' && /未进入 T3 夜班取活记录/.test(c.detail)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ───────────── 续做：Codex 最后一轮三条意见的回归 + 夜班第 4 版（指派模式） ─────────────
+
+function nightStep(run_id, name, result, { status = 'completed', kind = 'step', at = '2026-12-02T15:10:00.000Z', endAt } = {}) {
+  return {
+    run_id, name, kind, status,
+    started_at: at, ended_at: status === 'completed' ? (endAt ?? at) : null,
+    result_json: result === undefined ? null : JSON.stringify(result),
+  };
+}
+const NIGHT_WIN = {
+  fromMs: Date.parse('2026-12-02T23:00:00+08:00'),
+  toMs: Date.parse('2026-12-03T07:00:00+08:00'),
+};
+const doneQueueEmpty = { kind: 'done', item: null, waitMs: 0, why: '队列空了，待办里也没有满足条件的' };
+const doneTimeUp = { kind: 'done', item: null, waitMs: 0, why: '到点了' };
+
+async function compareNight(tmp, t3, reportName, report, mergedPrList = []) {
+  const reportPath = path.join(tmp, reportName);
+  fs.writeFileSync(reportPath, JSON.stringify(report));
+  return compareWithReport({
+    reportPath, dateKey: '2026-12-02', ...NIGHT_WIN, mergedPrList,
+    runsById: t3.runsById, allRuns: t3.allRuns, stepsByRun: t3.stepsByRun, refsByRun: t3.refsByRun,
+    storeByKey: t3.storeByKey, t3Status: t3.t3.status,
+  });
+}
+
+test('续做（1）：同日后一班或定位不到单班时，前一班已取、被晚到预检覆写的条目不算预检剔出，也不并入本班取活', async () => {
+  const tmp = makeTempDir();
+  try {
+    // 第 2 版（没有事务 pick 记录）：night-a 取了 x1 并做完，随后预检晚到把 claimed/x1 覆写成「预检剔出」；night-b 同日重开只取 y1
+    const runs = [
+      { run_id: 'night-a', workflow: 'paios-night', version: 2, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T15:30:00.000Z' },
+      { run_id: 'child-x1', workflow: 'paios-dev', version: 5, idempotency_key: 'dev/night-2026-12-02-x1/', parent_run_id: 'night-a', parent_wait: 'item-x1', input_json: JSON.stringify({ id: 'night-2026-12-02-x1' }), status: 'completed', result_json: JSON.stringify({ prUrl: 'https://github.com/org/repo/pull/1', merged: '已合并' }), started_at: '2026-12-02T15:02:00.000Z', ended_at: '2026-12-02T15:20:00.000Z' },
+      { run_id: 'night-b', workflow: 'paios-night', version: 2, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T16:00:00.000Z', ended_at: '2026-12-02T16:30:00.000Z' },
+      { run_id: 'child-y1', workflow: 'paios-dev', version: 5, idempotency_key: 'dev/night-2026-12-02-y1/', parent_run_id: 'night-b', parent_wait: 'item-y1', input_json: JSON.stringify({ id: 'night-2026-12-02-y1' }), status: 'completed', result_json: JSON.stringify({ prUrl: 'https://github.com/org/repo/pull/2', merged: '已合并' }), started_at: '2026-12-02T16:02:00.000Z', ended_at: '2026-12-02T16:20:00.000Z' },
+    ];
+    const lane = (run, id, other) => [
+      nightStep(run, 'pick-0-0', { kind: 'item', item: { id }, waitMs: 0, why: '' }),
+      nightStep(run, `gate-${id}`, { go: true, why: '', at: '2026-12-02T15:10:00.000Z' }),
+      nightStep(run, `item-${id}/start`, `child-${id}`),
+      nightStep(run, `item-${id}`, { outcome: 'completed', value: { prUrl: id === 'x1' ? 'https://github.com/org/repo/pull/1' : 'https://github.com/org/repo/pull/2', merged: '已合并' } }, { kind: 'wait' }),
+      nightStep(run, `after-${id}`, '2026-12-02T15:25:00.000Z'),
+      nightStep(run, 'pick-0-1', doneQueueEmpty),
+      nightStep(run, 'pick-1-0', doneQueueEmpty),
+    ];
+    const dbPath = createTempT3Db(tmp, runs, [...lane('night-a', 'x1'), ...lane('night-b', 'y1')], [
+      { key: 'paios/night/2026-12-02/claimed/x1', value: '预检剔出：晚到预检覆写' },
+      { key: 'paios/night/2026-12-02/claimed/y1', value: 'lane 0' },
+      { key: 'paios/night/2026-12-02/claimed/z9', value: '预检剔出：确实要常浩定' },
+      { key: 'paios/night/2026-12-02/count', value: 2 },
+    ]);
+    const t3 = readT3WorkflowRuns({ dbPath, ...NIGHT_WIN });
+    const merged = [
+      { url: 'https://github.com/org/repo/pull/1', mergedAt: '2026-12-02T15:19:00Z', mergedAtBeijing: '2026-12-02 23:19:00' },
+      { url: 'https://github.com/org/repo/pull/2', mergedAt: '2026-12-02T16:19:00Z', mergedAtBeijing: '2026-12-03 00:19:00' },
+    ];
+    // 核对后一班 night-b：x1 是 night-a 取的，不算 b 班的预检剔出；真正被剔出的 z9 仍算
+    const resB = await compareNight(tmp, t3, 'b.json', {
+      date: '2026-12-02', runId: 'night-b',
+      items: [{ id: 'y1', status: 'merged', prUrl: 'https://github.com/org/repo/pull/2', reason: '' }],
+      counts: { merged: 1, parked: 0, waitingOwner: 0, skipped: 0 },
+    }, merged);
+    assert.equal(resB.status, '一致', JSON.stringify(resB.checks.filter(c => c.status !== '一致'), null, 2));
+    assert.deepEqual(resB.night.precheckExcluded.map(x => x.id), ['z9']);
+    assert.deepEqual(resB.night.precheckOverwritesOtherRun.map(x => x.id), ['x1']);
+    assert.deepEqual(resB.night.precheckOverwritesOtherRun[0].sources, ['run:night-a']);
+    assert.deepEqual(resB.night.precheckOverwrites, []);
+    assert.deepEqual(resB.night.takenIds, ['y1']);
+    // 报告计数仍按单班核对：x1 不会被当成 b 班漏报
+    assert.ok(!resB.checks.some(c => /x1/.test(c.target)));
+    // 同日两班又没有报告可定位单班：用两班全部取活证据核对，x1 是覆写，z9 才是剔出
+    const none = await compareWithReport({
+      reportPath: path.join(tmp, 'none.json'), dateKey: '2026-12-02', ...NIGHT_WIN, mergedPrList: [],
+      runsById: t3.runsById, allRuns: t3.allRuns, stepsByRun: t3.stepsByRun, refsByRun: t3.refsByRun,
+      storeByKey: t3.storeByKey, t3Status: t3.t3.status,
+    });
+    assert.equal(none.status, '无报告');
+    assert.deepEqual(none.night.precheckExcluded.map(x => x.id), ['z9']);
+    assert.deepEqual(none.night.precheckOverwrites.map(x => x.id), ['x1']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('续做（2）：同日多班时本班已完成的报告步骤写明停班就判已停班；两条线都因到点结束又缺报告证据时标未知', async () => {
+  const tmp = makeTempDir();
+  try {
+    const haltWhy = '连续 3 件失败，整晚停下';
+    const failedChild = (id, run, n) => ({
+      run_id: id, workflow: 'paios-dev', version: 5, idempotency_key: `dev/night-2026-12-02-${n}/`, parent_run_id: run, parent_wait: `item-${n}`,
+      input_json: JSON.stringify({ id: `night-2026-12-02-${n}` }), status: 'failed', detail: 'boom',
+      started_at: '2026-12-02T16:02:00.000Z', ended_at: '2026-12-02T16:10:00.000Z',
+    });
+    const runs = [
+      { run_id: 'night-a', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T15:30:00.000Z' },
+      { run_id: 'night-b', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T16:00:00.000Z', ended_at: '2026-12-02T17:00:00.000Z' },
+      failedChild('child-b1', 'night-b', 'b1'),
+    ];
+    const reportText = (withWarn) => ['夜班报告 2026-12-02（x 到 y）', '取了 1 件：合并 0，放一边 1，等你 0，没开始 0。',
+      ...(withWarn ? [`⚠ 这一班中途停班：${haltWhy}。停班后没有再合并，请先看主干状态。`] : []),
+      '两条线结束原因：线1：到点了；线2：到点了。'].join('\n');
+    const bSteps = (withReport, withWarn) => [
+      nightStep('night-b', 'pick-0-0', { kind: 'item', item: { id: 'b1' }, waitMs: 0, why: '' }),
+      nightStep('night-b', 'gate-b1', { go: true, why: '', at: '2026-12-02T16:01:00.000Z' }),
+      nightStep('night-b', 'item-b1/start', 'child-b1'),
+      nightStep('night-b', 'item-b1', { outcome: 'failed', reason: 'boom' }, { kind: 'wait' }),
+      nightStep('night-b', 'after-b1', '2026-12-02T16:11:00.000Z'),
+      // 到点了排在停班判断之前：结束原因看不出有没有停班
+      nightStep('night-b', 'pick-0-1', doneTimeUp),
+      nightStep('night-b', 'pick-1-0', doneTimeUp),
+      ...(withReport ? [nightStep('night-b', 'report', reportText(withWarn))] : []),
+    ];
+    const store = [
+      { key: 'paios/night/2026-12-02/claimed/b1', value: 'lane 0' },
+      { key: 'paios/night/2026-12-02/halt', value: haltWhy },
+      { key: 'paios/night/2026-12-02/fails', value: 3 },
+      { key: 'paios/night/2026-12-02/count', value: 1 },
+    ];
+    const reportFile = { date: '2026-12-02', runId: 'night-b', halted: true, haltReason: haltWhy,
+      items: [{ id: 'b1', status: 'parked', prUrl: '', reason: 'boom' }], counts: { merged: 0, parked: 1, waitingOwner: 0, skipped: 0 } };
+    const mk = (sub, steps) => {
+      const d = path.join(tmp, sub); fs.mkdirSync(d, { recursive: true });
+      return readT3WorkflowRuns({ dbPath: createTempT3Db(d, runs, steps, store), ...NIGHT_WIN });
+    };
+
+    // 2A 本班报告步骤带停班告警：判已停班，来源 step:report，报告声明停班一致
+    const a = await compareNight(tmp, mk('a', bSteps(true, true)), 'a.json', reportFile);
+    assert.equal(a.night.haltStatus, 'halted', JSON.stringify(a.night));
+    assert.equal(a.night.haltSource, 'step:report');
+    assert.equal(a.night.haltReason, haltWhy);
+    assert.ok(a.checks.some(c => c.target === 'night.halt' && c.status === '一致'));
+
+    // 2B 缺本班报告步骤：同日日期级 store 有停班记录、两条线又都是到点结束，证据不足，标未知，不放行「未停班」
+    const b = await compareNight(tmp, mk('b', bSteps(false, false)), 'b.json', { ...reportFile, halted: false, haltReason: undefined });
+    assert.equal(b.night.haltStatus, 'unknown', JSON.stringify(b.night));
+    assert.equal(b.night.halted, null);
+    assert.ok(b.checks.some(c => c.target === 'night.halt' && c.status === '不一致' && /未知/.test(c.detail)));
+
+    // 2C 报告步骤已完成且没有停班告警：本班报告生成时没停班，可判未停班（不受日期级 store 里其他班的停班记录影响）
+    const c = await compareNight(tmp, mk('c', bSteps(true, false)), 'c.json', { ...reportFile, halted: false, haltReason: undefined });
+    assert.equal(c.night.haltStatus, 'not-halted', JSON.stringify(c.night));
+    assert.equal(c.night.haltSource, null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('续做（3）：只有一条线取到活、另一条线还没出首个步骤时，已确认条目不等于全班取活完成，整份报告不判一致', async () => {
+  const tmp = makeTempDir();
+  try {
+    const runs = [
+      { run_id: 'night-p', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'running', started_at: '2026-12-02T15:00:00.000Z' },
+      { run_id: 'child-a1', workflow: 'paios-dev', version: 5, idempotency_key: 'dev/night-2026-12-02-a1/', parent_run_id: 'night-p', parent_wait: 'item-a1', input_json: JSON.stringify({ id: 'night-2026-12-02-a1' }), status: 'completed', result_json: JSON.stringify({ prUrl: 'https://github.com/org/repo/pull/1', merged: '已合并' }), started_at: '2026-12-02T15:02:00.000Z', ended_at: '2026-12-02T15:20:00.000Z' },
+    ];
+    const base = [
+      nightStep('night-p', 'pick-0-0', { kind: 'item', item: { id: 'a1' }, waitMs: 0, why: '' }),
+      nightStep('night-p', 'gate-a1', { go: true, why: '', at: '2026-12-02T15:01:00.000Z' }),
+      nightStep('night-p', 'item-a1/start', 'child-a1'),
+      nightStep('night-p', 'item-a1', { outcome: 'completed', value: { prUrl: 'https://github.com/org/repo/pull/1', merged: '已合并' } }, { kind: 'wait' }),
+      nightStep('night-p', 'after-a1', '2026-12-02T15:21:00.000Z'),
+    ];
+    const store = [{ key: 'paios/night/2026-12-02/claimed/a1', value: 'lane 0' }, { key: 'paios/night/2026-12-02/count', value: 1 }];
+    const rep = { date: '2026-12-02', runId: 'night-p', items: [{ id: 'a1', status: 'merged', prUrl: 'https://github.com/org/repo/pull/1', reason: '' }], counts: { merged: 1, parked: 0, waitingOwner: 0, skipped: 0 } };
+    const merged = [{ url: 'https://github.com/org/repo/pull/1', mergedAt: '2026-12-02T15:19:00Z', mergedAtBeijing: '2026-12-02 23:19:00' }];
+    const mk = (sub, steps, status) => {
+      const d = path.join(tmp, sub); fs.mkdirSync(d, { recursive: true });
+      const rs = runs.map(r => (r.run_id === 'night-p' ? { ...r, status } : r));
+      return readT3WorkflowRuns({ dbPath: createTempT3Db(d, rs, steps, store), ...NIGHT_WIN });
+    };
+    // 3A 线 0 做完 a1 并正在取下一件，线 1 还没有任何步骤：条目本身逐条核得上，但整份报告不能判一致
+    const partial = await compareNight(tmp, mk('a', base, 'running'), 'a.json', rep, merged);
+    assert.equal(partial.status, '不一致');
+    assert.equal(partial.night.takeComplete, false);
+    assert.deepEqual(partial.night.takenIds, ['a1']);
+    assert.ok(partial.checks.some(c => c.target === 'night.take' && c.status === '不一致' && /尚未收尾/.test(c.detail)));
+    assert.ok(partial.checks.some(c => c.target === 'a1 (run child-a1)' && c.status === '一致'));
+    assert.equal(partial.night.haltStatus, 'unknown');
+
+    // 3B 只有线 0 收尾、线 1 仍缺：还是部分
+    const oneLane = await compareNight(tmp, mk('b', [...base, nightStep('night-p', 'pick-0-1', doneQueueEmpty)], 'running'), 'b.json', rep, merged);
+    assert.equal(oneLane.status, '不一致');
+    assert.equal(oneLane.night.takeComplete, false);
+
+    // 3C 两条线都出了结束步骤：整班取活完成，报告判一致
+    const full = await compareNight(tmp, mk('c', [...base, nightStep('night-p', 'pick-0-1', doneQueueEmpty), nightStep('night-p', 'pick-1-0', doneQueueEmpty)], 'completed'), 'c.json', rep, merged);
+    assert.equal(full.status, '一致', JSON.stringify(full.checks.filter(c => c.status !== '一致'), null, 2));
+    assert.equal(full.night.takeComplete, true);
+
+    // 3D 报告步骤已完成（它在所有取活线结束后才跑）也能证明收尾
+    const withReport = await compareNight(tmp, mk('d', [...base, nightStep('night-p', 'report', '夜班报告')], 'completed'), 'd.json', rep, merged);
+    assert.equal(withReport.night.takeComplete, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('续做（4）：夜班第 4 版指派模式——一件一次做完、一件分步推进（一步合并、一步等常浩）逐件对上；少报一件、early、步骤、kind 对不上都判不一致', async () => {
+  const tmp = makeTempDir();
+  try {
+    const P = n => `https://github.com/org/repo/pull/${n}`;
+    const taskValue = {
+      outcome: 'waiting-owner',
+      steps: [
+        { n: 1, title: '先做接口', status: 'done', prUrl: P(2), merged: '已合并', reason: '' },
+        { n: 2, title: '再改界面', status: 'waiting', prUrl: '', merged: '', reason: '等常浩：要定新的视觉方向' },
+      ],
+      decisions: ['接口字段按推荐命名'], blockers: ['再改界面：要定新的视觉方向'], ended: '第 2 步等常浩',
+    };
+    const until = '2026-12-02T22:00:00.000Z';
+    const runs = [
+      { run_id: 'night-v4', workflow: 'paios-night', version: 4, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02', until }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T17:00:00.000Z' },
+      { run_id: 'c-q1', workflow: 'paios-dev', version: 6, idempotency_key: 'dev/night-2026-12-02-q-1/', parent_run_id: 'night-v4', parent_wait: 'item-q-1', input_json: JSON.stringify({ id: 'night-2026-12-02-q-1' }), status: 'completed', result_json: JSON.stringify({ prUrl: P(1), merged: '已合并' }), started_at: '2026-12-02T15:02:00.000Z', ended_at: '2026-12-02T15:40:00.000Z' },
+      { run_id: 'c-q2', workflow: 'paios-task', version: 1, idempotency_key: 'task/night-2026-12-02-q-2/', parent_run_id: 'night-v4', parent_wait: 'item-q-2', input_json: JSON.stringify({ id: 'night-2026-12-02-q-2' }), status: 'completed', result_json: JSON.stringify(taskValue), started_at: '2026-12-02T15:41:00.000Z', ended_at: '2026-12-02T16:50:00.000Z' },
+      { run_id: 'g-q2-s1', workflow: 'paios-dev', version: 6, idempotency_key: 'dev/night-2026-12-02-q-2-s1/', parent_run_id: 'c-q2', parent_wait: 'step-1', input_json: JSON.stringify({ id: 'night-2026-12-02-q-2-s1' }), status: 'completed', result_json: JSON.stringify({ prUrl: P(2), merged: '已合并' }), started_at: '2026-12-02T15:50:00.000Z', ended_at: '2026-12-02T16:20:00.000Z' },
+      { run_id: 'g-q2-s2', workflow: 'paios-dev', version: 6, idempotency_key: 'dev/night-2026-12-02-q-2-s2/', parent_run_id: 'c-q2', parent_wait: 'step-2', input_json: JSON.stringify({ id: 'night-2026-12-02-q-2-s2' }), status: 'stopped', detail: '等常浩：要定新的视觉方向', started_at: '2026-12-02T16:21:00.000Z', ended_at: '2026-12-02T16:40:00.000Z' },
+    ];
+    const item = (id, v, wf) => ({ item: { id, project: '/p', task: 't', source: 'queue', issue: '', implementer: 'claude', wf, answers: '' }, why: '' });
+    const steps = [
+      nightStep('night-v4', 'mode', 'assigned'),
+      nightStep('night-v4', 'apick-0', item('q-1', 0, 'dev')),
+      nightStep('night-v4', 'gate-q-1', { go: true, why: '', at: '2026-12-02T15:01:00.000Z' }),
+      nightStep('night-v4', 'item-q-1/start', 'c-q1'),
+      nightStep('night-v4', 'item-q-1', { outcome: 'completed', value: { prUrl: P(1), merged: '已合并' } }, { kind: 'wait' }),
+      nightStep('night-v4', 'after-q-1', '2026-12-02T15:41:00.000Z'),
+      nightStep('night-v4', 'apick-1', item('q-2', 1, 'task')),
+      nightStep('night-v4', 'gate-q-2', { go: true, why: '', at: '2026-12-02T15:41:00.000Z' }),
+      nightStep('night-v4', 'item-q-2/start', 'c-q2'),
+      nightStep('night-v4', 'item-q-2', { outcome: 'completed', value: taskValue }, { kind: 'wait' }),
+      nightStep('night-v4', 'after-q-2', '2026-12-02T16:51:00.000Z'),
+      nightStep('night-v4', 'apick-2', { item: null, why: '队列做完了' }),
+      nightStep('night-v4', 'report', '夜班报告 2026-12-02（指派模式）', { at: '2026-12-02T16:55:00.000Z', endAt: '2026-12-02T16:55:05.000Z' }),
+    ];
+    const store = [
+      { key: 'paios/night/2026-12-02/claimed/q-1', value: 'assigned' },
+      { key: 'paios/night/2026-12-02/claimed/q-2', value: 'assigned' },
+      { key: 'paios/night/2026-12-02/pick/night-v4/a-0', value: JSON.stringify(item('q-1', 0, 'dev')) },
+      { key: 'paios/night/2026-12-02/pick/night-v4/a-1', value: JSON.stringify(item('q-2', 1, 'task')) },
+      { key: 'paios/night/2026-12-02/settled/q-1', value: 'ok' },
+      { key: 'paios/night/2026-12-02/settled/q-2', value: 'ok' },
+    ];
+    const dbPath = createTempT3Db(tmp, runs, steps, store);
+    const t3 = readT3WorkflowRuns({ dbPath, ...NIGHT_WIN });
+    const merged = [
+      { url: P(1), mergedAt: '2026-12-02T15:39:00Z', mergedAtBeijing: '2026-12-02 23:39:00' },
+      { url: P(2), mergedAt: '2026-12-02T16:19:00Z', mergedAtBeijing: '2026-12-03 00:19:00' },
+    ];
+    const good = () => ({
+      date: '2026-12-02', runId: 'night-v4', mode: 'assigned', early: true,
+      items: [
+        { id: 'q-1', project: '/p', source: 'queue', status: 'merged', kind: 'dev', title: '一次做完', prUrl: P(1), reason: '' },
+        { id: 'q-2', project: '/p', source: 'queue', status: 'waiting-owner', kind: 'task', title: '分步推进', prUrl: P(2), reason: '第 2 步等常浩',
+          steps: structuredClone(taskValue.steps), decisions: [...taskValue.decisions], blockers: [...taskValue.blockers] },
+      ],
+      decisions: [], counts: { merged: 1, parked: 0, waitingOwner: 1, skipped: 0 },
+    });
+    const bad = (res) => res.checks.filter(c => c.status !== '一致');
+
+    // 4A 正常对照
+    const ok = await compareNight(tmp, t3, 'ok.json', good(), merged);
+    assert.equal(ok.status, '一致', JSON.stringify(bad(ok), null, 2));
+    assert.equal(ok.night.assigned, true);
+    assert.equal(ok.night.workflowMode, 'assigned');
+    assert.equal(ok.night.takeComplete, true);
+    assert.deepEqual(ok.night.takenIds.sort(), ['q-1', 'q-2']);
+    assert.equal(ok.night.haltStatus, 'not-halted');
+    assert.ok(ok.checks.some(c => c.target === 'night.early' && c.status === '一致'));
+    assert.ok(ok.checks.some(c => /第 1 步（done）/.test(c.target) && c.status === '一致'));
+    assert.ok(ok.checks.some(c => /第 2 步（waiting）/.test(c.target) && c.status === '一致'));
+
+    // 4B 少报一件（q-2 没列）：判不一致，点名漏报
+    const missing = good(); missing.items.pop(); missing.counts = { merged: 1, parked: 0, waitingOwner: 0, skipped: 0 };
+    const rMissing = await compareNight(tmp, t3, 'missing.json', missing, merged);
+    assert.equal(rMissing.status, '不一致');
+    assert.ok(rMissing.checks.some(c => c.target === '漏报已取条目 (q-2)' || c.target === '漏报子运行 (c-q2)'));
+
+    // 4C early 与结束原因不符：T3 是「队列做完了」且在截止前收工，报告写 early=false
+    const early = good(); early.early = false;
+    const rEarly = await compareNight(tmp, t3, 'early.json', early, merged);
+    assert.ok(rEarly.checks.some(c => c.target === 'night.early' && c.status === '不一致'));
+    // 报告没写 mode，或把指派班写成测试班
+    const noMode = good(); delete noMode.mode;
+    assert.ok((await compareNight(tmp, t3, 'nomode.json', noMode, merged)).checks.some(c => c.target === 'night.mode' && c.status === '不一致'));
+
+    // 4D 分步任务的步骤状态与 T3 对不上：报告把等常浩的第 2 步写成 done
+    const wrongStep = good(); wrongStep.items[1].steps[1].status = 'done';
+    const rStep = await compareNight(tmp, t3, 'step.json', wrongStep, merged);
+    assert.equal(rStep.status, '不一致');
+    assert.ok(rStep.checks.some(c => /steps/.test(c.target) && c.status === '不一致' && /第 2 步/.test(c.detail)));
+    // 报告漏写一步：T3 有孙运行而报告 steps 没有
+    const fewer = good(); fewer.items[1].steps.pop();
+    assert.ok((await compareNight(tmp, t3, 'fewer.json', fewer, merged)).checks.some(c => /漏报第 2 步/.test(c.target)));
+    // 条目 kind 写错（一件分步任务写成 dev）
+    const wrongKind = good(); wrongKind.items[1].kind = 'dev';
+    assert.ok((await compareNight(tmp, t3, 'kind.json', wrongKind, merged)).checks.some(c => /kind=dev/.test(c.detail) && c.status === '不一致'));
+    // 分步任务的 done 步骤 PR 没合并：GitHub 清单里没有 P(2) 时判不一致
+    const rUnmerged = await compareWithReport({
+      reportPath: (() => { const f = path.join(tmp, 'unmerged.json'); fs.writeFileSync(f, JSON.stringify(good())); return f; })(),
+      dateKey: '2026-12-02', ...NIGHT_WIN, mergedPrList: [merged[0]],
+      runsById: t3.runsById, allRuns: t3.allRuns, stepsByRun: t3.stepsByRun, refsByRun: t3.refsByRun,
+      storeByKey: t3.storeByKey, t3Status: t3.t3.status,
+      runGh: async () => JSON.stringify({ state: 'OPEN', mergedAt: null, url: P(2) }),
+    });
+    assert.ok(rUnmerged.checks.some(c => /第 1 步（done）/.test(c.target) && c.status === '不一致' && /未合并/.test(c.detail)));
+
+    // 4E 指派线还没出结束步骤（队列没取空、也没报告步骤）：不判一致，early 无法核实
+    const noEnd = new Map(t3.stepsByRun);
+    noEnd.set('night-v4', (t3.stepsByRun.get('night-v4') ?? []).filter(s => s.name !== 'apick-2' && s.name !== 'report'));
+    const rNoEnd = await compareWithReport({
+      reportPath: path.join(tmp, 'ok.json'), dateKey: '2026-12-02', ...NIGHT_WIN, mergedPrList: merged,
+      runsById: t3.runsById, allRuns: t3.allRuns, stepsByRun: noEnd, refsByRun: t3.refsByRun,
+      storeByKey: t3.storeByKey, t3Status: t3.t3.status,
+    });
+    assert.equal(rNoEnd.status, '不一致');
+    assert.equal(rNoEnd.night.takeComplete, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
