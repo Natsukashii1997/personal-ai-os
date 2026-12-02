@@ -351,7 +351,7 @@ const pickIssues = (repo: string, path: string, want: number, implementer: Who) 
 
 const night = workflow(
   "paios-night",
-  { version: 1, payload: NightPayload, concurrency: 1 },
+  { version: 2, payload: NightPayload, concurrency: 1 },
   Effect.fn(function* (p, run) {
     yield* title(`夜班 ${p.date}（到 ${bj(new Date(p.until))}）`);
     yield* tags(["paios-night"]);
@@ -365,19 +365,6 @@ const night = workflow(
     }));
     yield* step("mark-current", { returns: Schema.Void }, store.entry("paios/night/current", Schema.Struct({ runId: Schema.String, startedAt: Schema.String })).set({ runId: run.id, startedAt: new Date().toISOString() }));
 
-    // 取活：今晚队列 → 「可以交给 AI」的待办
-    const items = yield* step("plan", { returns: Schema.Array(Item) }, Effect.gen(function* () {
-      const out: any[] = [];
-      const q = yield* store.entries("paios/queue/", QueueItem);
-      for (const { value } of q) out.push({ id: `q-${value.id}`, project: value.project, task: value.task, source: "queue", issue: "", implementer: value.implementer ?? p.implementer });
-      const paths = repoPaths();
-      for (const repo of p.repos) {
-        if (out.length >= p.maxItems) break;
-        if (!paths[repo]) continue;
-        out.push(...(yield* pickIssues(repo, paths[repo], p.maxItems - out.length, p.implementer)));
-      }
-      return out.slice(0, p.maxItems);
-    }));
     const fails = store.entry(`paios/night/${p.date}/fails`, Schema.Number);
     const runItem = (it: any) => Effect.gen(function* () {
       const gate = yield* step(`gate-${it.id}`, { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, at: Schema.String }) }, Effect.gen(function* () {
@@ -410,7 +397,57 @@ const night = workflow(
       const pr = (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
       return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, endedAt: fin };
     });
-    const results = yield* Effect.all(items.map(runItem), { concurrency: 2 });
+    // 两条流水线：每条做完一件就取下一件，一直做到结束时间；三家额度都用完时睡到最早恢复的那家（12-02 常浩：额度一恢复就要接着干）
+    const Pick = Schema.Struct({ kind: Schema.Literals(["item", "wait", "done"]), item: Schema.NullOr(Item), waitMs: Schema.Number, why: Schema.String });
+    const pickNext = (lane: number, k: number) => step(`pick-${lane}-${k}`, { returns: Pick }, Effect.gen(function* () {
+      const now = Date.now();
+      const none = (kind: "wait" | "done", why: string, waitMs = 0) => ({ kind, item: null, waitMs, why });
+      if (now >= new Date(p.until).getTime()) return none("done", "到点了");
+      const sw = yield* autoloop.get;
+      if (Option.isNone(sw) || !sw.value.on) return none("done", "开关已关");
+      if (Option.getOrElse(yield* fails.get, () => 0) >= 3) return none("done", "连续 3 件失败，整晚停下");
+      let earliest = Infinity;
+      let free = 0;
+      for (const w of ["claude", "codex", "antigravity"] as Who[]) {
+        const q = yield* quotaEntry(w).get;
+        const at = Option.isSome(q) ? new Date(q.value).getTime() : 0;
+        if (at > now) earliest = Math.min(earliest, at); else free++;
+      }
+      if (free < 2) return none("wait", "可用的执行方不到两家（实现和审查要不同家）", Math.min(Math.max(60_000, earliest - now), new Date(p.until).getTime() - now));
+      const count = store.entry(`paios/night/${p.date}/count`, Schema.Number);
+      if (Option.getOrElse(yield* count.get, () => 0) >= p.maxItems) return none("done", `今晚上限 ${p.maxItems} 件已取满`);
+      const claim = (id: string) => store.transaction(Effect.gen(function* () {
+        const c = store.entry(`paios/night/${p.date}/claimed/${id}`, Schema.String);
+        if (Option.isSome(yield* c.get)) return false;
+        yield* c.set(`lane ${lane}`);
+        yield* count.update((n) => Option.getOrElse(n, () => 0) + 1);
+        return true;
+      }));
+      const q = yield* store.entries("paios/queue/", QueueItem);
+      for (const { value } of q) {
+        const it = { id: `q-${value.id}`, project: value.project, task: value.task, source: "queue" as const, issue: "", implementer: value.implementer ?? p.implementer };
+        if (yield* claim(it.id)) return { kind: "item" as const, item: it, waitMs: 0, why: "" };
+      }
+      const paths = repoPaths();
+      for (const repo of p.repos) {
+        if (!paths[repo]) continue;
+        for (const it of yield* pickIssues(repo, paths[repo], 12, p.implementer)) {
+          if (yield* claim(it.id)) return { kind: "item" as const, item: it, waitMs: 0, why: "" };
+        }
+      }
+      return none("done", "队列空了，待办里也没有满足条件的");
+    }));
+    const lane = (n: number) => Effect.gen(function* () {
+      const out: any[] = [];
+      for (let k = 0; k < 300; k++) {
+        const pk = yield* pickNext(n, k);
+        if (pk.kind === "done") break;
+        if (pk.kind === "wait") { yield* T3.sleep(`wait-${n}-${k}`, Duration.millis(Math.max(60_000, pk.waitMs))); continue; }
+        out.push(yield* runItem(pk.item));
+      }
+      return out;
+    });
+    const results = (yield* Effect.all([lane(0), lane(1)], { concurrency: 2 })).flat();
 
     // 报告：写文件 + 私发飞书纯文字
     const report = yield* step("report", { returns: Schema.String }, Effect.sync(() => {
@@ -462,7 +499,7 @@ workflow(
       const existing = yield* runs({ workflow: night, keyPrefix: `night/${date}/` });
       if (existing.length > 0) return { act: false, why: `夜班 ${date} 已开过（${existing[0].status}）` };
       const r = yield* start(night, {
-        date, until: sw.value.until, maxItems: sw.value.maxItems ?? 5,
+        date, until: sw.value.until, maxItems: sw.value.maxItems ?? 10,
         repos: sw.value.repos ?? ["Natsukashii1997/trainee-hub"], implementer: "antigravity",
       }, { key: `night/${date}/` });
       return { act: true, why: `夜班 ${date} 运行 ${r.runId}` };
