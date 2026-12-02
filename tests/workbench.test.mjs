@@ -13,8 +13,9 @@ import {
   generateTaskId,
   normalizeBeijingUntil,
 } from '../workbench/time.mjs';
-import { createWorkbenchServer, inferActualImplementer, inferCurrentActor } from '../workbench/server.mjs';
+import { createWorkbenchServer, inferActualImplementer, inferCurrentActor, sortQueueItems } from '../workbench/server.mjs';
 import {
+  buildAssignedReportHtml,
   buildMorningReportHtml,
   buildVerifyHtml,
   initWorkbenchApp,
@@ -297,10 +298,12 @@ test('运行列表、当前步骤执行方与步骤 PR 带入：审查中显示�
   assert.equal(inferCurrentActor(fakeRuns[0], [{ name: 'impl', status: 'completed' }, { name: 'review-0-fallback', status: 'running' }]), 'claude');
   assert.equal(inferCurrentActor(fakeRuns[0], [{ name: 'impl', status: 'completed' }, { name: 'checks', status: 'waiting' }]), 'system');
 
+  const signals = [];
   await withServer({
     runT3: async args => {
       if (args[1] === 'list') return { stdout: JSON.stringify(fakeRuns), stderr: '' };
-      if (args[1] === 'questions') return { stdout: JSON.stringify(fakeQuestions), stderr: '' };
+      if (args[1] === 'questions') return { stdout: JSON.stringify(signals.length ? [] : fakeQuestions), stderr: '' };
+      if (args[1] === 'signal') { signals.push(args); return { stdout: '{}', stderr: '' }; }
       if (args[1] === 'show' && fakeShows[args[2]]) return { stdout: JSON.stringify(fakeShows[args[2]]), stderr: '' };
       return { stdout: '{}', stderr: '' };
     },
@@ -319,15 +322,27 @@ test('运行列表、当前步骤执行方与步骤 PR 带入：审查中显示�
     assert.equal(fbFix.prUrl, 'https://github.com/Natsukashii1997/personal-ai-os/pull/7');
     assert.equal(fbFix.currentActor, 'claude');
 
-    // 「等你」只包含 detail 以「等常浩：」开头的，不包含「放一边：」；且不允许通过工作台向外部发信号
+    // 「等你」只包含 detail 以「等常浩：」开头的，不包含「放一边：」
     assert.deepEqual(res.json.waitingRuns.map(r => r.runId), ['run-dev-owner']);
     assert.equal(res.json.questions.length, 1);
 
-    const noAnswer = await request(port, 'POST', '/api/questions/answer', {
-      headers: { origin: `http://127.0.0.1:${port}` },
-      body: { runId: 'run-night-1', wait: 'confirm-scope', choice: '跳过' },
-    });
-    assert.equal(noAnswer.status, 404);
+    // 工作流提问在工作台直接答：不在可选项里的拒绝，选中的经 t3 workflow signal 交回，回读问题消失才算收到
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const bad = await request(port, 'POST', '/api/questions/answer', { headers: origin, body: { runId: 'run-night-1', wait: 'confirm-scope', choice: '随便' } });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error.code, 'INVALID_CHOICE');
+    assert.equal(signals.length, 0);
+    const gone = await request(port, 'POST', '/api/questions/answer', { headers: origin, body: { runId: 'run-night-1', wait: 'no-such', choice: '跳过' } });
+    assert.equal(gone.status, 404);
+
+    const ok = await request(port, 'POST', '/api/questions/answer', { headers: origin, body: { runId: 'run-night-1', wait: 'confirm-scope', choice: '跳过', reason: '先别动' } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.verified, true);
+    assert.equal(signals.length, 1);
+    const sig = signals[0];
+    assert.deepEqual(sig.slice(0, 7), ['workflow', 'signal', '--run', 'run-night-1', '--wait', 'confirm-scope', '--id']);
+    assert.match(sig[7], /^workbench-[0-9a-f]{16}$/);
+    assert.deepEqual(JSON.parse(sig[8]), { choice: '跳过', reason: '先别动' });
   });
 });
 
@@ -609,6 +624,7 @@ test('页面交互回归：先选 05:30 再打开夜班开关不被默认值覆�
       };
     }
     if (url === '/api/queue' && method === 'POST') {
+      assert.equal(body.workflow, 'dev');
       if (failFirstQueue) {
         failFirstQueue = false;
         return { ok: false, status: 504, json: async () => ({ ok: false, error: { message: '超时' } }) };
@@ -625,9 +641,8 @@ test('页面交互回归：先选 05:30 再打开夜班开关不被默认值覆�
   const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-01T16:16:08.000Z') });
   await app.refreshAll();
   assert.equal(app.els.autoloopUntil.value, '2026-12-02T07:00');
-  // 「等你」只读展示问题，不含回答按钮
-  assert.match(app.els.waitingPanel.innerHTML, /请在 T3 中处理/);
-  assert.doesNotMatch(app.els.waitingPanel.innerHTML, /btn-answer-question/);
+  // 「等你」里的工作流提问带回答按钮（按可选项一项一个）
+  assert.match(app.els.waitingPanel.innerHTML, /btn-answer-question[^>]*data-choice="是"/);
 
   // 1. 用户先选 05:30（即使中间触发一次后台轮询，选择仍应保留），再点打开开关
   app.els.autoloopUntil.value = '2026-12-02T05:30';
@@ -636,11 +651,11 @@ test('页面交互回归：先选 05:30 再打开夜班开关不被默认值覆�
   await app.refreshAll({ silent: true });
   assert.equal(app.els.autoloopUntil.value, '2026-12-02T05:30');
 
+  // 打开开关先弹出开班面板，面板里的「做到几点」沿用刚选的 05:30，不直接写开关
   await app.els.autoloopSwitch.dispatch('click');
-  const autoloopPost = requests.find(r => r.url === '/api/autoloop' && r.method === 'POST');
-  assert.ok(autoloopPost);
-  assert.equal(autoloopPost.body.on, true);
-  assert.equal(autoloopPost.body.until, '2026-12-02T05:30');
+  assert.equal(app.els.assignModal.hidden, false);
+  assert.equal(app.els.assignUntil.value, '2026-12-02T05:30');
+  assert.equal(requests.filter(r => r.url === '/api/autoloop' && r.method === 'POST').length, 0);
 
   // 2. 入队超时后重试：两次请求发送完全相同的 id
   app.els.taskInput.value = '重试不重复入队';
@@ -793,9 +808,11 @@ test('安全守卫与失败路径（G-07 / G-39）：拦截跨源、非法 Host�
 
 // ───────── 第 2 轮审查返修（6843305）的回归测试 ─────────
 
-function makeStoreT3({ store, runs, steps = {}, onCancel = null, onList = null }) {
+function makeStoreT3({ store, runs, steps = {}, onCancel = null, onList = null, onStart = null, calls = null }) {
   let listCalls = 0;
   return async args => {
+    if (calls) calls.push(args);
+    if (args[1] === 'start' && onStart) return onStart(args);
     if (args[1] === 'store' && args[2] === 'list') {
       const prefix = args[3] === '--json' ? '' : args[3];
       const items = [...store.entries()].filter(([k]) => !prefix || k.startsWith(prefix)).map(([key, value]) => ({ key, value }));
@@ -1043,8 +1060,11 @@ test('页面：夜班进行中锁住结束时间并写明实际收工时间；�
     const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-01T16:16:08.000Z') });
     await app.refreshAll();
     assert.equal(app.els.autoloopUntil.value, '2026-12-02T07:00');
+    // 打开开关弹出开班面板，「做到几点」默认下一个 07:00（不沿用上一晚过期的时间）
     await app.els.autoloopSwitch.dispatch('click');
-    assert.equal(posts[0].until, '2026-12-02T07:00');
+    assert.equal(app.els.assignModal.hidden, false);
+    assert.equal(app.els.assignUntil.value, '2026-12-02T07:00');
+    assert.equal(posts.length, 0);
   }
 
   // 场景 B：夜班进行中，输入框锁住、写明这一班 07:00 收工；改时间不会触发保存，打开开关不发结束时间
@@ -1139,4 +1159,451 @@ test('当前步骤用中文：第 3 版步骤名和夜班步骤名都翻成人�
   assert.equal(translateStepName('impl-fallback'), '换家实现');
   assert.equal(translateStepName('review-0-fallback'), '第 1 轮换家审查');
   assert.equal(translateStepName('fix-1'), '第 2 轮返修');
+});
+
+// ───── 指派模式（issue #12）：派单带工作流、今晚队列排序、睡前预检、开班、早报按任务 ─────
+
+const PAIOS = '/Users/tester/Documents/ChatGPT/个人/work/personal-ai-os';
+
+test('放进今晚队列：带 workflow（默认一次做完）和 order（排队尾）；上移下移改 order 并回读；夜班进行中不让改顺序', async () => {
+  const store = new Map();
+  const runs = [];
+  let hex = 0;
+  await withServer({ runT3: makeStoreT3({ store, runs }), randomHex: () => `00000${++hex}` }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const a = await request(port, 'POST', '/api/queue', { headers: origin, body: { project: PAIOS, task: '任务甲' } });
+    assert.equal(a.status, 201);
+    assert.equal(a.json.item.workflow, 'dev');
+    assert.equal(a.json.item.order, 1);
+    assert.equal(a.json.item.answers, '');
+    const b = await request(port, 'POST', '/api/queue', { headers: origin, body: { project: PAIOS, task: '任务乙', workflow: 'task' } });
+    assert.equal(b.json.item.workflow, 'task');
+    assert.equal(b.json.item.order, 2);
+    const c = await request(port, 'POST', '/api/queue', { headers: origin, body: { project: PAIOS, task: '任务丙' } });
+    assert.equal(c.json.item.order, 3);
+    const bad = await request(port, 'POST', '/api/queue', { headers: origin, body: { project: PAIOS, task: '任务丁', workflow: 'night' } });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error.code, 'INVALID_WORKFLOW');
+    assert.equal(store.get(`paios/queue/${b.json.item.id}`).workflow, 'task');
+
+    // 同编号重试：工作流不同算冲突，相同算去重
+    const dupDiff = await request(port, 'POST', '/api/queue', { headers: origin, body: { id: a.json.item.id, project: PAIOS, task: '任务甲', workflow: 'task' } });
+    assert.equal(dupDiff.status, 409);
+    const dupSame = await request(port, 'POST', '/api/queue', { headers: origin, body: { id: a.json.item.id, project: PAIOS, task: '任务甲' } });
+    assert.equal(dupSame.status, 200);
+    assert.equal(dupSame.json.deduplicated, true);
+
+    // 丙上移：顺序变成 甲、丙、乙，order 重排成 1..3；其余字段原样保留
+    const up = await request(port, 'POST', `/api/queue/${c.json.item.id}/move`, { headers: origin, body: { direction: 'up' } });
+    assert.equal(up.status, 200);
+    assert.deepEqual(up.json.items.map(x => x.task), ['任务甲', '任务丙', '任务乙']);
+    assert.equal(store.get(`paios/queue/${c.json.item.id}`).order, 2);
+    assert.equal(store.get(`paios/queue/${b.json.item.id}`).order, 3);
+    assert.equal(store.get(`paios/queue/${b.json.item.id}`).workflow, 'task');
+    // 甲下移到第二
+    const down = await request(port, 'POST', `/api/queue/${a.json.item.id}/move`, { headers: origin, body: { direction: 'down' } });
+    assert.deepEqual(down.json.items.map(x => x.task), ['任务丙', '任务甲', '任务乙']);
+    // 已在最前再上移：不动
+    const top = await request(port, 'POST', `/api/queue/${c.json.item.id}/move`, { headers: origin, body: { direction: 'up' } });
+    assert.equal(top.json.moved, false);
+    const overview = await request(port, 'GET', '/api/overview');
+    assert.deepEqual(overview.json.queue.map(x => [x.task, x.order, x.workflow]), [['任务丙', 1, 'dev'], ['任务甲', 2, 'dev'], ['任务乙', 3, 'task']]);
+
+    // 夜班进行中：拒绝改顺序，store 不变
+    runs.push({ runId: 'n-1', workflow: 'paios-night', title: '夜班 2026-12-02（到 2026-12-03 07:00）', status: 'running', endedAt: null });
+    const locked = await request(port, 'POST', `/api/queue/${a.json.item.id}/move`, { headers: origin, body: { direction: 'up' } });
+    assert.equal(locked.status, 409);
+    assert.equal(locked.json.error.code, 'NIGHT_ACTIVE');
+    assert.equal(store.get(`paios/queue/${a.json.item.id}`).order, 2);
+  });
+
+  // 排序规则与夜班一致：order 小的先做，没有 order 的排最后，再按加入时间
+  assert.deepEqual(sortQueueItems([
+    { id: 'x', order: null, addedAt: '2026-12-01T01:00:00Z' },
+    { id: 'y', order: 2, addedAt: '2026-12-01T03:00:00Z' },
+    { id: 'z', order: 1, addedAt: '2026-12-01T04:00:00Z' },
+    { id: 'w', addedAt: '2026-12-01T00:00:00Z' },
+  ]).map(x => x.id), ['z', 'y', 'w', 'x']);
+});
+
+test('白天「现在做」：带上所选工作流，autoloop:false；分步推进走 paios-task（key task/<id>/）', async () => {
+  const store = new Map();
+  const runs = [];
+  const starts = [];
+  await withServer({
+    runT3: makeStoreT3({ store, runs, onStart: args => { starts.push(args); return { stdout: JSON.stringify({ runId: `r-${starts.length}` }), stderr: '' }; } }),
+  }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const dev = await request(port, 'POST', '/api/dispatch', { headers: origin, body: { id: 'day-dev-1', project: PAIOS, task: '小活' } });
+    assert.equal(dev.status, 201);
+    const task = await request(port, 'POST', '/api/dispatch', { headers: origin, body: { id: 'day-task-1', project: PAIOS, task: '大活', workflow: 'task', implementer: 'codex' } });
+    assert.equal(task.status, 201);
+  });
+  assert.equal(starts[0][2], 'paios-dev');
+  assert.deepEqual(JSON.parse(starts[0][4]), { project: PAIOS, task: '小活', id: 'day-dev-1', implementer: 'claude', merge: true, autoloop: false });
+  assert.equal(starts[0][6], 'dev/day-dev-1/');
+  assert.equal(starts[1][2], 'paios-task');
+  assert.deepEqual(JSON.parse(starts[1][4]), { project: PAIOS, task: '大活', id: 'day-task-1', implementer: 'codex', autoloop: false });
+  assert.equal(starts[1][6], 'task/day-task-1/');
+});
+
+test('睡前预检：启动 paios-precheck-assigned 并带上队列编号；预检还没上线时按已有结果返回；按运行编号读结果', async () => {
+  const q1 = { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, addedAt: '2026-12-01T15:00:00Z' };
+  const q2 = { id: 'q-bbbb', project: PAIOS, task: '任务乙', implementer: 'claude', workflow: 'task', order: 2, addedAt: '2026-12-01T15:01:00Z' };
+  const store = new Map([['paios/queue/q-aaaa', q1], ['paios/queue/q-bbbb', q2]]);
+  const runs = [{ runId: 'pc-1', workflow: 'paios-precheck-assigned', title: '预检', status: 'running', endedAt: null }];
+  const starts = [];
+  await withServer({
+    runT3: makeStoreT3({ store, runs, onStart: args => { starts.push(args); return { stdout: JSON.stringify({ runId: 'pc-1', workflow: 'paios-precheck-assigned', status: 'running' }), stderr: '' }; } }),
+  }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const res = await request(port, 'POST', '/api/precheck', { headers: origin, body: {} });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.available, true);
+    assert.equal(res.json.runId, 'pc-1');
+    assert.equal(starts[0][2], 'paios-precheck-assigned');
+    assert.deepEqual(JSON.parse(starts[0][4]), { ids: ['q-aaaa', 'q-bbbb'] });
+    assert.match(starts[0][6], /^precheck-assigned\/q-aaaa\+q-bbbb\/\d{14}$/);
+
+    // 运行中：结果还没出
+    const mid = await request(port, 'GET', '/api/precheck?runId=pc-1');
+    assert.equal(mid.json.run.isActive, true);
+    // 跑完：读 paios/precheck/<id>
+    runs[0].status = 'completed'; runs[0].endedAt = '2026-12-01T15:10:00Z';
+    store.set('paios/precheck/q-aaaa', { questions: [{ q: '要不要顺手改文案？', recommendation: '不改' }] });
+    store.set('paios/precheck/q-bbbb', { questions: [] });
+    const done = await request(port, 'GET', '/api/precheck?runId=pc-1');
+    assert.equal(done.json.run.status, 'completed');
+    assert.deepEqual(done.json.results, {
+      'q-aaaa': { questions: [{ q: '要不要顺手改文案？', recommendation: '不改' }], answeredAt: null },
+      'q-bbbb': { questions: [], answeredAt: null },
+    });
+  });
+
+  // 预检工作流还没装上：不报错，返回「预检还没上线」和已有的结果
+  const store2 = new Map([['paios/queue/q-aaaa', q1], ['paios/precheck/q-aaaa', { questions: [{ q: '旧问题', recommendation: '旧推荐' }] }]]);
+  await withServer({
+    runT3: makeStoreT3({ store: store2, runs: [], onStart: () => { const e = new Error('t3 命令执行失败：Unknown workflow: paios-precheck-assigned'); e.code = 'T3_EXEC_FAILED'; throw e; } }),
+  }, async ({ port }) => {
+    const res = await request(port, 'POST', '/api/precheck', { headers: { origin: `http://127.0.0.1:${port}` }, body: {} });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.available, false);
+    assert.equal(res.json.message, '预检还没上线');
+    assert.deepEqual(res.json.results['q-aaaa'].questions, [{ q: '旧问题', recommendation: '旧推荐' }]);
+  });
+
+  // 其他启动失败照实报错；队列空不预检
+  await withServer({
+    runT3: makeStoreT3({ store: new Map([['paios/queue/q-aaaa', q1]]), runs: [], onStart: () => { const e = new Error('调用 t3 超时（15000ms）'); e.code = 'T3_TIMEOUT'; throw e; } }),
+  }, async ({ port }) => {
+    const res = await request(port, 'POST', '/api/precheck', { headers: { origin: `http://127.0.0.1:${port}` }, body: {} });
+    assert.equal(res.status, 504);
+  });
+  await withServer({ runT3: makeStoreT3({ store: new Map(), runs: [] }) }, async ({ port }) => {
+    const res = await request(port, 'POST', '/api/precheck', { headers: { origin: `http://127.0.0.1:${port}` }, body: {} });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.code, 'QUEUE_EMPTY');
+  });
+});
+
+test('开班：没答完的预检问题拒绝且什么都不写；答完写各项 answers、answeredAt 和 paios/autoloop（mode:"assigned"、until、by）', async () => {
+  const q1 = { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' };
+  const q2 = { id: 'q-bbbb', project: PAIOS, task: '任务乙', implementer: 'antigravity', workflow: 'task', order: 2, answers: '', addedAt: '2026-12-01T15:01:00Z' };
+  const q3 = { id: 'q-cccc', project: PAIOS, task: '任务丙', implementer: 'claude', workflow: 'dev', order: 3, answers: '', addedAt: '2026-12-01T15:02:00Z' };
+  const store = new Map([
+    ['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench', maxItems: 4 }],
+    ['paios/queue/q-aaaa', q1], ['paios/queue/q-bbbb', q2], ['paios/queue/q-cccc', q3],
+    ['paios/precheck/q-aaaa', { questions: [{ q: '要不要顺手改文案？', recommendation: '不改' }, { q: '用哪个库？', recommendation: '用内置模块' }] }],
+    ['paios/precheck/q-bbbb', { questions: [{ q: '拆几步？', recommendation: '三步' }] }],
+    ['paios/precheck/q-cccc', { questions: [] }],
+  ]);
+  const runs = [];
+  await withServer({ runT3: makeStoreT3({ store, runs }) }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    // 只答了一部分：409，开关和队列都没动
+    const partial = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: {
+      until: '2026-12-02T06:30',
+      answers: { 'q-aaaa': [{ q: '要不要顺手改文案？', choice: 'recommend' }] },
+    } });
+    assert.equal(partial.status, 409);
+    assert.equal(partial.json.error.code, 'PRECHECK_UNANSWERED');
+    assert.equal(store.get('paios/autoloop').on, false);
+    assert.equal(store.get('paios/queue/q-aaaa').answers, '');
+    // 「自己填」但内容为空也不算答了
+    const blank = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: {
+      answers: {
+        'q-aaaa': [{ q: '要不要顺手改文案？', choice: 'recommend' }, { q: '用哪个库？', choice: 'custom', text: '   ' }],
+        'q-bbbb': [{ q: '拆几步？', choice: 'recommend' }],
+      },
+    } });
+    assert.equal(blank.status, 409);
+
+    const ok = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: {
+      until: '2026-12-02T06:30',
+      answers: {
+        'q-aaaa': [{ q: '要不要顺手改文案？', choice: 'recommend', text: '页面传来的推荐不算数' }, { q: '用哪个库？', choice: 'custom', text: '用 node:test' }],
+        'q-bbbb': [{ q: '拆几步？', choice: 'recommend' }],
+      },
+    } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.verified, true);
+    assert.deepEqual(ok.json.answered.sort(), ['q-aaaa', 'q-bbbb']);
+    assert.deepEqual(store.get('paios/autoloop'), { on: true, until: '2026-12-02T06:30:00+08:00', by: 'workbench', maxItems: 4, mode: 'assigned' });
+    assert.equal(store.get('paios/queue/q-aaaa').answers, '问：要不要顺手改文案？\n答：按推荐：不改\n\n问：用哪个库？\n答：用 node:test');
+    assert.equal(store.get('paios/queue/q-bbbb').answers, '问：拆几步？\n答：按推荐：三步');
+    assert.equal(store.get('paios/queue/q-cccc').answers, '');
+    // 其余字段原样保留
+    assert.equal(store.get('paios/queue/q-bbbb').workflow, 'task');
+    assert.equal(store.get('paios/queue/q-bbbb').order, 2);
+    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(store.get('paios/precheck/q-cccc').answeredAt, undefined);
+    assert.equal(store.get('paios/precheck/q-aaaa').questions.length, 2);
+
+    // 已答过（answeredAt 在）的不再要求重答；不带 until 用下一个 07:00
+    store.set('paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
+    const again = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { answers: {} } });
+    assert.equal(again.status, 200);
+    assert.deepEqual(store.get('paios/autoloop'), { on: true, until: '2026-12-02T07:00:00+08:00', by: 'workbench', mode: 'assigned' });
+
+    // 夜班进行中不能重新开班
+    runs.push({ runId: 'n-1', workflow: 'paios-night', title: '夜班 2026-12-01（到 2026-12-02 07:00）', status: 'running', endedAt: null });
+    const busy = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { answers: {} } });
+    assert.equal(busy.status, 409);
+    assert.equal(busy.json.error.code, 'NIGHT_ACTIVE');
+  });
+
+  // 队列空：不开班
+  const empty = new Map([['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00' }]]);
+  await withServer({ runT3: makeStoreT3({ store: empty, runs: [] }) }, async ({ port }) => {
+    const res = await request(port, 'POST', '/api/autoloop/start', { headers: { origin: `http://127.0.0.1:${port}` }, body: { answers: {} } });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.code, 'QUEUE_EMPTY');
+    assert.equal(empty.get('paios/autoloop').on, false);
+  });
+});
+
+function makeAssignOverview(over = {}) {
+  return {
+    ok: true,
+    serverTime: '2026-12-02T21:30:00+08:00',
+    defaultUntil: '2026-12-03T07:00:00+08:00',
+    projects: [{ id: 'personal-ai-os', name: 'Personal AI OS 个人 AI 底座', path: '/repo/paios', category: '活跃', writeAllowed: true }],
+    autoloop: { on: false, until: '2026-12-02T07:00:00+08:00', by: 'workbench' },
+    precheck: {},
+    nightCurrent: null,
+    nightActive: null,
+    queue: [
+      { id: 'q-aaaa', project: '/repo/paios', task: '任务甲\n第二行', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-02T13:00:00Z' },
+      { id: 'q-bbbb', project: '/repo/paios', task: '任务乙', implementer: 'claude', workflow: 'task', order: 2, answers: '', addedAt: '2026-12-02T13:01:00Z' },
+    ],
+    runs: [], waitingRuns: [], questions: [],
+    reportData: { date: null, dates: [], reportStatus: 'missing', verifyStatus: 'missing' },
+    errors: {},
+    ...over,
+  };
+}
+
+function jsonRes(payload, status = 200) {
+  return { ok: status < 400, status, json: async () => payload };
+}
+
+test('页面：今晚队列显示顺序和工作流，第一件不能上移；派单区切换工作流时说明跟着变', async () => {
+  const doc = makeFakeDoc();
+  const moves = [];
+  const fetchFn = async (url, opts = {}) => {
+    if (url.startsWith('/api/overview')) return jsonRes(makeAssignOverview());
+    if (url.endsWith('/move')) { moves.push([url, JSON.parse(opts.body)]); return jsonRes({ ok: true, items: makeAssignOverview().queue.reverse(), moved: true }); }
+    throw new Error(`unexpected ${url}`);
+  };
+  const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-02T13:30:00.000Z') });
+  await app.refreshAll();
+  const html = app.els.queueContainer.innerHTML;
+  assert.match(html, /queue-order num">1<[\s\S]*一次做完[\s\S]*queue-order num">2<[\s\S]*分步推进/);
+  assert.match(html, /data-queue-id="q-aaaa" data-direction="up" aria-label="上移" title="上移" disabled>/);
+  assert.doesNotMatch(html, /data-queue-id="q-bbbb" data-direction="up"[^>]*disabled/);
+  assert.match(html, /data-queue-id="q-bbbb" data-direction="down"[^>]*disabled/);
+
+  await app.els.queueContainer.dispatch('click', { target: { closest: sel => (sel === '.btn-move-queue' ? { dataset: { queueId: 'q-bbbb', direction: 'up' }, disabled: false } : null) } });
+  assert.deepEqual(moves, [['/api/queue/q-bbbb/move', { direction: 'up' }]]);
+
+  assert.match(app.els.workflowHint.textContent, /实现、审查、合并一口气走完/);
+  app.els.workflowSelect.value = 'task';
+  await app.els.workflowSelect.dispatch('change');
+  assert.match(app.els.workflowHint.textContent, /先拆成几步，一步一个 PR/);
+});
+
+test('页面：打开开关 → 预检 → 逐条按推荐或自己填 → 全部答完才能开班，开班发出答复和结束时间', async () => {
+  const doc = makeFakeDoc();
+  const posts = [];
+  let polls = 0;
+  const fetchFn = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url.startsWith('/api/overview')) return jsonRes(makeAssignOverview());
+    if (url === '/api/precheck' && method === 'POST') return jsonRes({ ok: true, available: true, runId: 'pc-1', ids: ['q-aaaa', 'q-bbbb'] });
+    if (url.startsWith('/api/precheck?runId=pc-1')) {
+      polls += 1;
+      if (polls === 1) return jsonRes({ ok: true, run: { runId: 'pc-1', status: 'running', isActive: true }, results: {} });
+      return jsonRes({ ok: true, run: { runId: 'pc-1', status: 'completed', isActive: false }, results: {
+        'q-aaaa': { questions: [{ q: '要不要顺手改文案？', recommendation: '不改' }, { q: '用哪个库？', recommendation: '用内置模块' }], answeredAt: null },
+        'q-bbbb': { questions: [], answeredAt: null },
+      } });
+    }
+    if (url === '/api/autoloop/start') {
+      posts.push(JSON.parse(opts.body));
+      return jsonRes({ ok: true, autoloop: { on: true, mode: 'assigned', until: '2026-12-03T06:30:00+08:00', by: 'workbench' }, verified: true });
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+  const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, precheckPollMs: 0, nowFn: () => new Date('2026-12-02T13:30:00.000Z') });
+  await app.refreshAll();
+
+  await app.els.autoloopSwitch.dispatch('click');
+  assert.equal(app.els.assignModal.hidden, false);
+  assert.equal(app.els.assignUntil.value, '2026-12-03T07:00');
+  assert.match(app.els.assignQueue.innerHTML, /任务甲[\s\S]*一次做完[\s\S]*任务乙[\s\S]*分步推进/);
+  assert.doesNotMatch(app.els.assignQueue.innerHTML, /第二行/);
+  // 没预检前不能开班
+  assert.equal(app.els.btnAssignStart.disabled, true);
+
+  await app.startPrecheck();
+  assert.equal(polls, 2);
+  assert.equal(app.els.assignPrecheckStatus.textContent, '预检完成');
+  assert.match(app.els.assignQuestions.innerHTML, /共 2 个要你定的事，还剩 2 个没答/);
+  assert.match(app.els.assignQuestions.innerHTML, /class="assign-q-summary"/);
+  assert.match(app.els.assignQuestions.innerHTML, /推荐：不改/);
+  assert.match(app.els.assignQuestions.innerHTML, /没有要你定的事。/);
+  assert.equal(app.els.btnAssignStart.disabled, true);
+
+  const clickReply = (key, choice) => app.els.assignQuestions.dispatch('click', { target: { closest: sel => (sel === '.btn-q-reply' ? { dataset: { key, choice } } : null) } });
+  await clickReply('q-aaaa#0', 'recommend');
+  assert.equal(app.els.btnAssignStart.disabled, true);
+  await clickReply('q-aaaa#1', 'custom');
+  assert.match(app.els.assignQuestions.innerHTML, /q-custom-input" data-key="q-aaaa#1"/);
+  // 选了「自己填」但还没写：仍不能开班
+  assert.equal(app.els.btnAssignStart.disabled, true);
+  await app.els.assignQuestions.dispatch('input', { target: { dataset: { key: 'q-aaaa#1' }, classList: { contains: c => c === 'q-custom-input' }, value: '用 node:test' } });
+  assert.equal(app.els.btnAssignStart.disabled, false);
+
+  app.els.assignUntil.value = '2026-12-03T06:30';
+  await app.confirmStartAssigned();
+  assert.deepEqual(posts, [{
+    answers: { 'q-aaaa': [{ q: '要不要顺手改文案？', choice: 'recommend', text: '' }, { q: '用哪个库？', choice: 'custom', text: '用 node:test' }] },
+    until: '2026-12-03T06:30',
+  }]);
+  assert.equal(app.els.assignModal.hidden, true);
+  assert.match(app.els.globalBannerText.textContent, /已开班：今晚按队列顺序做 2 件指派任务，做到北京时间 12-03 06:30/);
+});
+
+test('页面：预检还没上线时写明，没有要定的事可以直接开班；开关已开时点击直接关掉', async () => {
+  const doc = makeFakeDoc();
+  const calls = [];
+  let on = false;
+  const fetchFn = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    calls.push(`${method} ${url}`);
+    if (url.startsWith('/api/overview')) return jsonRes(makeAssignOverview({ autoloop: { on, until: '2026-12-03T07:00:00+08:00', by: 'workbench', mode: on ? 'assigned' : undefined } }));
+    if (url === '/api/precheck' && method === 'POST') return jsonRes({ ok: true, available: false, message: '预检还没上线', results: { 'q-aaaa': null, 'q-bbbb': null } });
+    if (url === '/api/autoloop/start') { on = true; return jsonRes({ ok: true, autoloop: { on: true, mode: 'assigned', until: '2026-12-03T07:00:00+08:00', by: 'workbench' } }); }
+    if (url === '/api/autoloop' && method === 'POST') { on = false; return jsonRes({ ok: true, autoloop: { on: false, mode: 'assigned', until: '2026-12-03T07:00:00+08:00' }, nightActive: null }); }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+  const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, precheckPollMs: 0, nowFn: () => new Date('2026-12-02T13:30:00.000Z') });
+  await app.refreshAll();
+  await app.els.autoloopSwitch.dispatch('click');
+  await app.startPrecheck();
+  assert.match(app.els.assignPrecheckStatus.textContent, /预检还没上线/);
+  assert.match(app.els.assignQuestions.innerHTML, /没有要你定的事，可以直接开班/);
+  assert.equal(app.els.btnAssignStart.disabled, false);
+  await app.confirmStartAssigned();
+  assert.ok(calls.includes('POST /api/autoloop/start'));
+  assert.match(app.els.autoloopStateText.textContent, /做指派任务/);
+
+  await app.els.autoloopSwitch.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.ok(calls.includes('POST /api/autoloop'));
+});
+
+test('页面：「等你」里的工作流提问能直接答，「换个做法」要先写一句；轮询不冲掉正在写的说明', async () => {
+  const doc = makeFakeDoc();
+  const answers = [];
+  let answered = false;
+  const question = { runId: 'run-day-1', wait: 'ask-impl-0', workflow: 'paios-dev', kind: 'decide', title: '登录页要不要加记住我？', choices: [{ label: '按推荐', value: '按推荐' }, { label: '换个做法', value: '换个做法' }], data: { recommendation: '先不加', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/21' }, askedAt: '2026-12-02T03:00:00Z' };
+  const fetchFn = async (url, opts = {}) => {
+    if (url.startsWith('/api/overview')) return jsonRes(makeAssignOverview({ questions: answered ? [] : [question] }));
+    if (url === '/api/questions/answer') { answers.push(JSON.parse(opts.body)); answered = true; return jsonRes({ ok: true, verified: true }); }
+    throw new Error(`unexpected ${url}`);
+  };
+  const app = initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-02T03:30:00.000Z') });
+  await app.refreshAll();
+  const html = app.els.waitingPanel.innerHTML;
+  assert.match(html, /推荐：先不加/);
+  assert.match(html, /data-choice="按推荐">按推荐</);
+  assert.match(html, /data-choice="换个做法">换个做法</);
+  assert.match(html, /pull\/21/);
+
+  // 「换个做法」没写说明：不发
+  await app.answerQuestion('run-day-1', 'ask-impl-0', '换个做法');
+  assert.equal(answers.length, 0);
+  assert.match(app.els.globalBannerText.textContent, /写一句具体怎么做/);
+
+  // 写了说明，轮询时内容没变不重画
+  await app.els.waitingPanel.dispatch('input', { target: { classList: { contains: c => c === 'answer-reason' }, dataset: { runId: 'run-day-1', wait: 'ask-impl-0' }, value: '加，默认不勾' } });
+  app.els.waitingPanel.innerHTML = '<!-- 正在编辑 -->';
+  await app.refreshAll({ silent: true });
+  assert.equal(app.els.waitingPanel.innerHTML, '<!-- 正在编辑 -->');
+
+  await app.els.waitingPanel.dispatch('click', { target: { closest: sel => (sel === '.btn-answer-question' ? { dataset: { runId: 'run-day-1', wait: 'ask-impl-0', choice: '换个做法' } } : null) } });
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(answers, [{ runId: 'run-day-1', wait: 'ask-impl-0', choice: '换个做法', reason: '加，默认不勾' }]);
+  assert.match(app.els.waitingPanel.innerHTML, /目前没有需要你亲自拍板的事/);
+});
+
+test('早报：指派模式按任务写步骤、PR、代定的事、卡点、下一步建议；测试模式的旧报告照旧', () => {
+  const projectNameFor = p => (p === '/repo/paios' ? 'Personal AI OS' : p);
+  const report = {
+    date: '2026-12-03', mode: 'assigned', early: true,
+    items: [
+      { id: 'q-aaaa', title: '工作台加设置页', kind: 'task', project: '/repo/paios', status: 'waiting-owner', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/30', reason: '等常浩答复第 3 步',
+        steps: [
+          { n: 1, title: '拆出设置接口', status: 'done', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/30', merged: '已合并', reason: '' },
+          { n: 2, title: '页面骨架', status: 'done', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/31', merged: '已合并', reason: '' },
+          { n: 3, title: '改配色', status: 'waiting', prUrl: '', reason: '要定新的视觉方向' },
+          { n: 4, title: '旧方案', status: 'replaced', prUrl: '', reason: '' },
+        ],
+        decisions: ['接口用 JSON 文件存（推荐：零依赖）'], blockers: ['第 3 步要你定配色'] },
+      { id: 'q-bbbb', title: '修错别字', kind: 'dev', project: '/repo/paios', status: 'merged', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/32', reason: '' },
+    ],
+    decisions: [], counts: { merged: 1, parked: 0, waitingOwner: 1, skipped: 0 },
+  };
+  const html = buildMorningReportHtml(report, projectNameFor);
+  assert.equal(html, buildAssignedReportHtml(report, projectNameFor));
+  assert.match(html, /提前做完/);
+  assert.match(html, /工作台加设置页[\s\S]*等你[\s\S]*分步推进/);
+  assert.match(html, /拆成 3 步，做完 2 步/);
+  assert.match(html, /1\. 拆出设置接口[\s\S]*已合并[\s\S]*#30[\s\S]*2\. 页面骨架[\s\S]*#31[\s\S]*3\. 改配色[\s\S]*等你/);
+  assert.doesNotMatch(html, /旧方案/);
+  assert.match(html, /修错别字[\s\S]*做完[\s\S]*一次做完 · <a[^>]*>#32/);
+  assert.match(html, /代你定了哪些（1）[\s\S]*工作台加设置页：接口用 JSON 文件存/);
+  assert.match(html, /卡在哪[\s\S]*第 3 步要你定配色[\s\S]*等常浩答复第 3 步/);
+  assert.match(html, /下一步建议[\s\S]*先在上面「等你」里处理要你定的事/);
+
+  // 测试模式（没有 mode）照旧：合了哪些 / 放一边和原因
+  const legacy = buildMorningReportHtml({ date: '2026-12-02', items: [{ id: 'a1', project: '/repo/paios', status: 'merged', prUrl: 'https://github.com/x/y/pull/1', implementer: 'claude', reviewer: 'codex' }], decisions: [] }, projectNameFor);
+  assert.match(legacy, /合了哪些/);
+  assert.doesNotMatch(legacy, /每件任务/);
+});
+
+test('当前步骤用中文：分步推进和指派模式的步骤名', () => {
+  assert.equal(translateStepName('plan-0'), '拆解任务');
+  assert.equal(translateStepName('plan-2-1'), '重新拆解任务');
+  assert.equal(translateStepName('prog-1-0'), '看整体进度');
+  assert.equal(translateStepName('step-3'), '做第 3 步');
+  assert.equal(translateStepName('tgate-2'), '看能否开始下一步');
+  assert.equal(translateStepName('ask-impl-0'), '等你回答');
+  assert.equal(translateStepName('apick-0'), '取下一件指派任务');
+  assert.equal(translateStepName('plan'), '取活');
+  // 分步推进的拆解按可用名单换家：谁在做照 -avail- 记下的名单
+  const run = { runId: 't-1', workflow: 'paios-task', tags: ['paios-task', 'claude'], status: 'running' };
+  const steps = [{ name: 'plan-avail-0', status: 'completed', result: { avail: ['antigravity', 'claude'] } }, { name: 'plan-0', status: 'running' }];
+  assert.equal(inferCurrentActor(run, steps), 'antigravity');
 });

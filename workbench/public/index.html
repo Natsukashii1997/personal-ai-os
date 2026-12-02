@@ -87,6 +87,15 @@
             ></textarea>
           </div>
 
+          <div class="field">
+            <label class="field-label" for="workflow-select">工作流</label>
+            <select id="workflow-select" class="select">
+              <option value="dev" selected>一次做完（默认）</option>
+              <option value="task">分步推进</option>
+            </select>
+            <p id="workflow-hint" class="field-hint"></p>
+          </div>
+
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="project-select">项目</label>
@@ -200,6 +209,35 @@
       </div>
     </section>
   </main>
+
+  <!-- 打开夜班开关：选到几点 → 睡前预检 → 逐条答复 → 开班（docs/接口约定.md 第 5.1 节） -->
+  <div id="assign-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assign-modal-title" hidden>
+    <div class="modal-dialog modal-dialog-wide">
+      <h2 id="assign-modal-title" class="modal-title">开班前预检</h2>
+      <p class="modal-body">今晚按队列顺序一件一件做你指派的任务，做完就收工。先预检：把预计要你本人定的事列出来，答完再开班。</p>
+
+      <div class="assign-until-row">
+        <label class="field-label" for="assign-until">做到几点（北京时间）</label>
+        <input id="assign-until" type="datetime-local" class="input input-datetime">
+      </div>
+
+      <ol id="assign-queue" class="assign-queue"></ol>
+
+      <div class="assign-precheck-bar">
+        <button id="btn-precheck" type="button" class="btn btn-secondary">预检</button>
+        <span id="assign-precheck-status" class="section-meta">还没预检</span>
+      </div>
+
+      <div id="assign-questions" class="assign-questions"></div>
+
+      <div id="assign-feedback" class="inline-feedback" role="status" aria-live="polite" hidden></div>
+
+      <div class="modal-actions">
+        <button id="btn-assign-cancel" type="button" class="btn btn-secondary">先不开</button>
+        <button id="btn-assign-start" type="button" class="btn btn-primary" disabled>开班</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 全部停止二次确认弹窗 -->
   <div id="stop-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-modal-title" hidden>

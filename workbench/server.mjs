@@ -25,9 +25,13 @@ const T3_MAX_BUFFER = 8 * 1024 * 1024;
 const MAX_ENRICH_RUNS = 20;
 
 const IMPLEMENTERS = new Set(['claude', 'codex', 'antigravity']);
+// 派单可选的两条工作流（docs/接口约定.md 第 5 节）：一次做完 = paios-dev，分步推进 = paios-task
+export const WORKFLOW_BY_KIND = { dev: 'paios-dev', task: 'paios-task' };
+const PRECHECK_WORKFLOW = 'paios-precheck-assigned';
+const MAX_ANSWER_LENGTH = 2_000;
 const IMPL_FALLBACK = { claude: 'antigravity', antigravity: 'claude', codex: 'claude' };
 const REVIEW_ORDER = ['codex', 'claude', 'antigravity'];
-const WORKBENCH_WORKFLOWS = new Set(['paios-dev', 'paios-night']);
+const WORKBENCH_WORKFLOWS = new Set(['paios-dev', 'paios-task', 'paios-night']);
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const STOP_ALL_MAX_ROUNDS = 3;
@@ -172,7 +176,8 @@ function parseStepResult(step) {
 // 再跑 `<棒>-<i>`，第 i 个就是 avail[i]（第 5 版起结果里有 who，同序号的那个步骤直接给出）。棒名是 impl、review-<轮>、fix-<轮>（workflows/paios.ts 的 tryAgents）。
 // 旧版本运行用 impl / impl-fallback / review-<轮> / review-<轮>-fallback / fix-<轮>，不走这里。
 export function agentForStep(stepName, steps = []) {
-  const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+|fix-\d+)-(\d+)$/) : null;
+  // paios-task 的拆解（plan、重新拆解 plan-2）和进度员（prog-<k>）也按可用名单换家
+  const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+|fix-\d+|plan|plan-2|prog-\d+)-(\d+)$/) : null;
   if (!m) return null;
   let avail = null;
   let exact = null; // 第 5 版起：同序号的 `<棒>-avail-<n>` 步骤结果里直接写了这一次派给谁（who）
@@ -316,6 +321,19 @@ function summarizeRun(run, steps = []) {
   };
 }
 
+// 今晚队列的顺序：order 小的先做，没有 order 的排最后，再按加入时间、编号（与 workflows/paios.ts 的 sortQueue 一致）
+export function sortQueueItems(items) {
+  const num = x => (typeof x.order === 'number' && Number.isFinite(x.order) ? x.order : Infinity);
+  return [...items].sort((a, b) => (num(a) === num(b) ? 0 : num(a) < num(b) ? -1 : 1)
+    || String(a.addedAt || '').localeCompare(String(b.addedAt || ''))
+    || String(a.id).localeCompare(String(b.id)));
+}
+
+// 睡前预检的答复写进队列项 answers 的样子：一问一答，夜班把它附在任务说明末尾
+export function composePrecheckAnswers(rows) {
+  return rows.map(r => `问：${r.q}\n答：${r.answer}`).join('\n\n');
+}
+
 export function checkRequestOrigin(req) {
   const host = req.headers.host;
   if (typeof host !== 'string' || !/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host)) {
@@ -416,6 +434,14 @@ export function createWorkbenchApi(options = {}) {
   const dataDir = options.dataDir ?? path.join(homeDir, 'Library/Application Support/personal-ai-os');
   const now = options.now ?? (() => new Date());
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
+
+  // 串行协调今晚队列的写入（入队、调顺序、开班写答复），避免并发改 order 互相覆盖
+  let queueChain = Promise.resolve();
+  function withQueueLock(fn) {
+    const run = queueChain.then(fn, fn);
+    queueChain = run.then(() => {}, () => {});
+    return run;
+  }
 
   // 串行协调夜班开关与全部停止的写入，防止先发出的开启请求在停止之后覆盖开关
   let controlChain = Promise.resolve();
@@ -564,22 +590,43 @@ export function createWorkbenchApi(options = {}) {
     return { run, steps };
   }
 
+  function queueEntries(entries) {
+    return entries.filter(e => e && typeof e.key === 'string' && e.key.startsWith('paios/queue/'));
+  }
+
   function extractQueueItems(entries) {
-    return entries
-      .filter(e => e && typeof e.key === 'string' && e.key.startsWith('paios/queue/'))
-      .map(e => {
-        const val = e.value && typeof e.value === 'object' ? e.value : {};
-        const keyId = e.key.slice('paios/queue/'.length);
-        return {
-          key: e.key,
-          id: String(val.id || keyId),
-          project: String(val.project || ''),
-          task: String(val.task || ''),
-          implementer: IMPLEMENTERS.has(val.implementer) ? val.implementer : 'claude',
-          addedAt: val.addedAt ?? null,
-        };
-      })
-      .sort((a, b) => String(a.addedAt || a.id).localeCompare(String(b.addedAt || b.id)));
+    return sortQueueItems(queueEntries(entries).map(e => {
+      const val = e.value && typeof e.value === 'object' ? e.value : {};
+      const keyId = e.key.slice('paios/queue/'.length);
+      return {
+        key: e.key,
+        id: String(val.id || keyId),
+        project: String(val.project || ''),
+        task: String(val.task || ''),
+        implementer: IMPLEMENTERS.has(val.implementer) ? val.implementer : 'claude',
+        workflow: val.workflow === 'task' ? 'task' : 'dev',
+        order: typeof val.order === 'number' && Number.isFinite(val.order) ? val.order : null,
+        answers: typeof val.answers === 'string' ? val.answers : '',
+        addedAt: val.addedAt ?? null,
+      };
+    }));
+  }
+
+  // paios/precheck/<队列编号> = { questions: [{ q, recommendation }], answeredAt? }（docs/接口约定.md 第 5.3 节）
+  function extractPrecheck(entries) {
+    const out = {};
+    for (const e of entries) {
+      if (!e || typeof e.key !== 'string' || !e.key.startsWith('paios/precheck/')) continue;
+      const val = e.value && typeof e.value === 'object' && !Array.isArray(e.value) ? e.value : {};
+      const questions = (Array.isArray(val.questions) ? val.questions : [])
+        .filter(x => x && typeof x.q === 'string' && x.q.trim())
+        .map(x => ({ q: x.q, recommendation: typeof x.recommendation === 'string' ? x.recommendation : '' }));
+      out[e.key.slice('paios/precheck/'.length)] = {
+        questions,
+        answeredAt: typeof val.answeredAt === 'string' ? val.answeredAt : null,
+      };
+    }
+    return out;
   }
 
   function extractRawAutoloop(entries) {
@@ -636,6 +683,11 @@ export function createWorkbenchApi(options = {}) {
       throw new HttpError(400, 'INVALID_IMPLEMENTER', '执行方只能选 Claude、Codex 或 Antigravity');
     }
 
+    const workflow = body?.workflow === undefined || body?.workflow === '' ? 'dev' : String(body.workflow);
+    if (!WORKFLOW_BY_KIND[workflow]) {
+      throw new HttpError(400, 'INVALID_WORKFLOW', '工作流只能选「一次做完」或「分步推进」');
+    }
+
     let id = null;
     let clientSuppliedId = false;
     if (body?.id !== undefined && body?.id !== null && body?.id !== '') {
@@ -649,17 +701,21 @@ export function createWorkbenchApi(options = {}) {
       id = generateTaskId(now(), randomHex(3));
     }
 
-    return { task, project: matched.path, implementer, id, clientSuppliedId };
+    return { task, project: matched.path, implementer, workflow, id, clientSuppliedId };
   }
 
+  // 白天「现在做」：常浩在场，autoloop:false，遇到要定的事工作流用提问停下，在「等你」里答
   async function dispatchNow(body) {
-    const { task, project, implementer, id, clientSuppliedId } = await validateTaskInput(body);
-    const key = `dev/${id}/`;
-    const payload = { project, task, id, implementer, merge: true };
+    const { task, project, implementer, workflow, id, clientSuppliedId } = await validateTaskInput(body);
+    const workflowName = WORKFLOW_BY_KIND[workflow];
+    const key = `${workflow}/${id}/`;
+    const payload = workflow === 'dev'
+      ? { project, task, id, implementer, merge: true, autoloop: false }
+      : { project, task, id, implementer, autoloop: false };
 
     if (clientSuppliedId) {
       const existingRuns = await fetchAllRuns();
-      const dup = existingRuns.find(r => r && r.workflow === 'paios-dev' && (
+      const dup = existingRuns.find(r => r && r.workflow === workflowName && (
         r.idempotencyKey === key
         || (typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `)))
       ));
@@ -669,7 +725,7 @@ export function createWorkbenchApi(options = {}) {
     }
 
     const { stdout } = await runT3([
-      'workflow', 'start', 'paios-dev',
+      'workflow', 'start', workflowName,
       '--input', JSON.stringify(payload),
       '--key', key,
       '--json',
@@ -680,34 +736,245 @@ export function createWorkbenchApi(options = {}) {
     } catch {
       run = null;
     }
-    return { id, key, payload, run, deduplicated: false };
+    return { id, key, payload, run, deduplicated: false, workflow };
   }
 
   async function enqueueTask(body) {
-    const { task, project, implementer, id } = await validateTaskInput(body);
+    const { task, project, implementer, workflow, id } = await validateTaskInput(body);
     const key = `paios/queue/${id}`;
 
-    // 写入前回读，重试同一编号时避免重复写入
-    const existingEntries = await listStore(key);
-    const hit = existingEntries.find(e => e && e.key === key);
-    if (hit && hit.value && typeof hit.value === 'object') {
-      const ex = hit.value;
-      const same = ex.project === project && ex.task === task && (ex.implementer || 'claude') === implementer;
-      if (same) {
-        return { key, item: ex, deduplicated: true };
+    return withQueueLock(async () => {
+      // 写入前回读，重试同一编号时避免重复写入
+      const entries = await listStore('paios/queue/');
+      const hit = entries.find(e => e && e.key === key);
+      if (hit && hit.value && typeof hit.value === 'object') {
+        const ex = hit.value;
+        const same = ex.project === project && ex.task === task
+          && (ex.implementer || 'claude') === implementer
+          && (ex.workflow || 'dev') === workflow;
+        if (same) {
+          return { key, item: ex, deduplicated: true };
+        }
+        throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
       }
-      throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
-    }
 
-    const item = {
-      id,
-      project,
-      task,
-      implementer,
-      addedAt: now().toISOString(),
-    };
-    await setStore(key, item);
-    return { key, item, deduplicated: false };
+      // 排在队尾：比现有最大的 order 大 1
+      const orders = extractQueueItems(entries).map(x => x.order).filter(x => x !== null);
+      const order = orders.length ? Math.max(...orders) + 1 : 1;
+      const item = {
+        id,
+        project,
+        task,
+        implementer,
+        workflow,
+        order,
+        answers: '',
+        addedAt: now().toISOString(),
+      };
+      await setStore(key, item);
+      return { key, item, deduplicated: false };
+    });
+  }
+
+  // 上移 / 下移：按当前顺序交换相邻两件，再把整列 order 重排成 1..n，只写变了的
+  async function moveQueueItem(id, body) {
+    if (!/^[A-Za-z0-9-]+$/.test(id)) {
+      throw new HttpError(400, 'INVALID_QUEUE_ID', '队列编号格式不正确');
+    }
+    const direction = body?.direction;
+    if (direction !== 'up' && direction !== 'down') {
+      throw new HttpError(400, 'INVALID_DIRECTION', '只能上移或下移');
+    }
+    return withQueueLock(async () => {
+      // 夜班进行中会边做边从队列里删掉做完的那件；这时改顺序可能把刚删掉的写回来，所以不让改
+      if (getActiveNight(await fetchAllRuns())) {
+        throw new HttpError(409, 'NIGHT_ACTIVE', '夜班正在进行，今晚队列的顺序改不了；要调整请先关掉开关或等这一班结束');
+      }
+      const entries = queueEntries(await listStore('paios/queue/'));
+      const rawByKey = new Map(entries.map(e => [e.key, e.value && typeof e.value === 'object' ? e.value : {}]));
+      const items = extractQueueItems(entries);
+      const idx = items.findIndex(x => x.id === id);
+      if (idx < 0) throw new HttpError(404, 'QUEUE_ITEM_NOT_FOUND', '今晚队列里没有这一件，请刷新');
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= items.length) {
+        return { items, moved: false };
+      }
+      [items[idx], items[target]] = [items[target], items[idx]];
+      const writes = [];
+      items.forEach((it, i) => {
+        if (it.order !== i + 1) writes.push({ key: it.key, value: { ...rawByKey.get(it.key), order: i + 1 } });
+      });
+      for (const w of writes) await setStore(w.key, w.value);
+
+      // 回读：顺序确实是新的样子
+      const after = extractQueueItems(await listStore('paios/queue/'));
+      const expected = items.map(x => x.id).join(',');
+      if (after.map(x => x.id).join(',') !== expected) {
+        throw new HttpError(502, 'QUEUE_MOVE_UNVERIFIED', '回读发现顺序没改成功，请刷新后重试');
+      }
+      return { items: after, moved: true };
+    });
+  }
+
+  // 睡前预检：启动 paios-precheck-assigned（docs/接口约定.md 第 5.5 节），结果写在 paios/precheck/<队列编号>
+  function isWorkflowMissingError(err) {
+    const text = `${err?.message || ''} ${err?.stderr || ''}`;
+    return /(unknown|no such|not found|not registered|does not exist|未找到|不存在|没有.*工作流)/i.test(text);
+  }
+
+  async function startPrecheck() {
+    const entries = await listStore('paios/');
+    const items = extractQueueItems(entries);
+    if (!items.length) {
+      throw new HttpError(400, 'QUEUE_EMPTY', '今晚队列是空的，先放一件任务进去再预检');
+    }
+    const ids = items.map(x => x.id);
+    const stamp = formatBeijingIso(now()).replace(/[^0-9]/g, '').slice(0, 14);
+    const key = `precheck-assigned/${ids.join('+')}/${stamp}`;
+    let run = null;
+    try {
+      const { stdout } = await runT3([
+        'workflow', 'start', PRECHECK_WORKFLOW,
+        '--input', JSON.stringify({ ids }),
+        '--key', key,
+        '--json',
+      ]);
+      run = parseJsonOutput(stdout, 't3 workflow start');
+    } catch (err) {
+      if (isWorkflowMissingError(err)) {
+        // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」
+        return { available: false, message: '预检还没上线', ids, results: pickPrecheck(entries, ids) };
+      }
+      throw err;
+    }
+    const runId = run && typeof run === 'object' ? String(run.runId || run.id || '') : '';
+    if (!runId) throw new HttpError(502, 'PRECHECK_NO_RUN', '启动预检后没有拿到运行编号，请到 T3 检查');
+    return { available: true, runId, ids, run: summarizeRun({ ...run, runId }) };
+  }
+
+  function pickPrecheck(entries, ids) {
+    const all = extractPrecheck(entries);
+    const out = {};
+    for (const id of ids) out[id] = all[id] ?? null;
+    return out;
+  }
+
+  async function getPrecheck(runId) {
+    const entries = await listStore('paios/');
+    const ids = extractQueueItems(entries).map(x => x.id);
+    let run = null;
+    if (runId) {
+      if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId)) {
+        throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
+      }
+      const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
+      const parsed = parseJsonOutput(stdout, 't3 workflow show');
+      if (!parsed?.run) throw new HttpError(404, 'RUN_NOT_FOUND', '未找到预检的运行');
+      run = summarizeRun(parsed.run);
+    }
+    return { ids, run, results: pickPrecheck(entries, ids) };
+  }
+
+  // 开班（指派模式）：把预检答复写进对应队列项的 answers，再写 paios/autoloop = { on, mode: "assigned", until, by }
+  // body: { until?, answers: { <队列编号>: [{ q, choice: "recommend" | "custom", text? }] } }
+  async function startAssigned(body) {
+    if (body?.until !== undefined && body?.until !== null && body?.until !== '' && !normalizeBeijingUntil(body.until)) {
+      throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
+    }
+    const rawAnswers = body?.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
+
+    const requestStopGen = stopGeneration;
+    return withControlLock(() => withQueueLock(async () => {
+      if (stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
+      }
+      if (getActiveNight(await fetchAllRuns())) {
+        throw new HttpError(409, 'NIGHT_ACTIVE', '夜班正在进行，这一班结束后才能重新开班');
+      }
+      const entries = await listStore('paios/');
+      const items = extractQueueItems(entries);
+      if (!items.length) {
+        throw new HttpError(400, 'QUEUE_EMPTY', '今晚队列是空的，先放一件任务进去再开班');
+      }
+      const prechecks = extractPrecheck(entries);
+      const rawByKey = new Map(queueEntries(entries).map(e => [e.key, e.value && typeof e.value === 'object' ? e.value : {}]));
+      const precheckRaw = new Map(entries.filter(e => e?.key?.startsWith('paios/precheck/')).map(e => [e.key, e.value]));
+
+      // 每件任务：预检列出、还没答过的问题都要有答复；推荐以预检写的为准，不信页面传来的
+      const writes = [];
+      const unanswered = [];
+      for (const it of items) {
+        const pc = prechecks[it.id];
+        if (!pc || pc.questions.length === 0 || pc.answeredAt) continue;
+        const given = Array.isArray(rawAnswers[it.id]) ? rawAnswers[it.id] : [];
+        const rows = [];
+        for (const q of pc.questions) {
+          const a = given.find(x => x && x.q === q.q);
+          let answer = '';
+          if (a?.choice === 'recommend') answer = `按推荐：${q.recommendation || '（预检没写推荐，按最合理的做）'}`;
+          else if (a?.choice === 'custom' && typeof a.text === 'string' && a.text.trim()) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
+          if (!answer) unanswered.push(q.q);
+          rows.push({ q: q.q, answer });
+        }
+        if (rows.every(r => r.answer)) {
+          const text = composePrecheckAnswers(rows);
+          writes.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text }, check: v => v?.answers === text });
+          const pk = `paios/precheck/${it.id}`;
+          const answeredAt = now().toISOString();
+          writes.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
+        }
+      }
+      if (unanswered.length) {
+        throw new HttpError(409, 'PRECHECK_UNANSWERED', `还有 ${unanswered.length} 个预检问题没答：${unanswered.slice(0, 2).join('；')}`);
+      }
+      for (const w of writes) await setStore(w.key, w.value);
+
+      const existing = extractRawAutoloop(entries);
+      const value = { ...buildAutoloopValue(existing, { on: true, until: body?.until }), mode: 'assigned' };
+      await setStore('paios/autoloop', value);
+
+      // 回读：答复和开关都写进去了
+      const after = await listStore('paios/');
+      const byKey = new Map(after.map(e => [e.key, e.value]));
+      const missing = writes.filter(w => !w.check(byKey.get(w.key)));
+      const sw = extractRawAutoloop(after);
+      if (missing.length || !sw || sw.on !== true || sw.mode !== 'assigned' || sw.until !== value.until) {
+        throw new HttpError(502, 'START_UNVERIFIED', '回读发现开班没写成功，请刷新后重试或到 T3 检查');
+      }
+      if (stopGeneration > requestStopGen) {
+        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
+      }
+      return { autoloop: sw, answered: writes.filter(w => w.key.startsWith('paios/queue/')).map(w => w.key.slice('paios/queue/'.length)), verified: true };
+    }));
+  }
+
+  // 「等你」里回答工作流的提问：t3 workflow signal --run <运行> --wait <问题名> '{"choice": ..., "reason"?: ...}'
+  async function answerQuestion(body) {
+    const runId = typeof body?.runId === 'string' ? body.runId : '';
+    const wait = typeof body?.wait === 'string' ? body.wait : '';
+    const choice = typeof body?.choice === 'string' ? body.choice.trim() : '';
+    const reason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, MAX_ANSWER_LENGTH) : '';
+    if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId) || !wait || wait.length > 200) {
+      throw new HttpError(400, 'INVALID_QUESTION', '问题编号格式不正确');
+    }
+    if (!choice) throw new HttpError(400, 'EMPTY_CHOICE', '请选一个答复');
+
+    const q = (await fetchQuestions()).find(x => x.runId === runId && x.wait === wait);
+    if (!q) throw new HttpError(404, 'QUESTION_GONE', '这个问题已经不在了（可能已答复或超时），请刷新');
+    if (q.choices.length && !q.choices.some(c => c.value === choice)) {
+      throw new HttpError(400, 'INVALID_CHOICE', '答复不在这个问题的可选项里');
+    }
+    if (choice === '换个做法' && !reason) {
+      throw new HttpError(400, 'REASON_REQUIRED', '选「换个做法」要写一句具体怎么做');
+    }
+    const value = reason ? { choice, reason } : { choice };
+    // 同一个问题重发用同一个 id，T3 当成同一次答复，不会答两遍
+    const signalId = `workbench-${crypto.createHash('sha1').update(`${runId}\n${wait}`).digest('hex').slice(0, 16)}`;
+    await runT3(['workflow', 'signal', '--run', runId, '--wait', wait, '--id', signalId, JSON.stringify(value)]);
+
+    // 回读：问题从待答列表里消失才算 T3 收到了
+    const still = (await fetchQuestions()).some(x => x.runId === runId && x.wait === wait);
+    return { runId, wait, answer: value, verified: !still };
   }
 
   // 夜班取活时会把队列里的条目记进计划，开工前的 gate-q-<编号> 步骤再查一次队列键还在不在（workflows/paios.ts）。
@@ -980,6 +1247,7 @@ export function createWorkbenchApi(options = {}) {
       projects: projectsRes.projects,
       projectsWarning: projectsRes.warning,
       autoloop: extractAutoloop(storeRes),
+      precheck: extractPrecheck(storeRes),
       nightCurrent: extractNightCurrent(storeRes),
       nightActive: getActiveNight(runsRes),
       queue: extractQueueItems(storeRes),
@@ -999,7 +1267,12 @@ export function createWorkbenchApi(options = {}) {
     dispatchNow,
     getQueue,
     enqueueTask,
+    moveQueueItem,
     deleteQueueItem,
+    startPrecheck,
+    getPrecheck,
+    startAssigned,
+    answerQuestion,
     getAutoloop,
     setAutoloop,
     stopAll,
@@ -1052,6 +1325,30 @@ export function createWorkbenchServer(options = {}) {
           const body = await readJsonBody(req);
           const data = await api.enqueueTask(body);
           return sendJson(res, data.deduplicated ? 200 : 201, { ok: true, ...data });
+        }
+        const moveMatch = pathname.match(/^\/api\/queue\/([^/]+)\/move$/);
+        if (req.method === 'POST' && moveMatch) {
+          const body = await readJsonBody(req);
+          const data = await api.moveQueueItem(decodeURIComponent(moveMatch[1]), body);
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/precheck') {
+          const data = await api.startPrecheck();
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'GET' && pathname === '/api/precheck') {
+          const data = await api.getPrecheck(searchParams.get('runId'));
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/autoloop/start') {
+          const body = await readJsonBody(req);
+          const data = await api.startAssigned(body);
+          return sendJson(res, 200, { ok: true, ...data });
+        }
+        if (req.method === 'POST' && pathname === '/api/questions/answer') {
+          const body = await readJsonBody(req);
+          const data = await api.answerQuestion(body);
+          return sendJson(res, 200, { ok: true, ...data });
         }
         const queueMatch = pathname.match(/^\/api\/queue\/([^/]+)$/);
         if (req.method === 'DELETE' && queueMatch) {
