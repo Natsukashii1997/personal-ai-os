@@ -678,7 +678,23 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     return parts[parts.length - 1] || projectPath;
   }
 
+  // 指派班开着时夜班每轮重读队列，新任务没经过预检会被领走：不让放进今晚队列
+  const ENQUEUE_BLOCKED_TEXT = '今晚已开班，要加任务先关 Autoloop，加完重新预检再开班。';
+  let enqueueBlockShown = false;
+  function updateEnqueueAvailability() {
+    const blocked = Boolean(state.autoloop.on) && state.autoloop.mode === 'assigned';
+    els.btnEnqueue.disabled = blocked || Boolean(state.busy.dispatch);
+    els.btnEnqueue.title = blocked ? ENQUEUE_BLOCKED_TEXT : '';
+    if (blocked && !enqueueBlockShown) {
+      showDispatchFeedback(ENQUEUE_BLOCKED_TEXT, 'error');
+    } else if (!blocked && enqueueBlockShown && els.dispatchFeedback.textContent === ENQUEUE_BLOCKED_TEXT) {
+      clearDispatchFeedback();
+    }
+    enqueueBlockShown = blocked;
+  }
+
   function renderTopbar() {
+    updateEnqueueAvailability();
     const isOn = Boolean(state.autoloop.on);
     els.autoloopSwitch.setAttribute('aria-checked', String(isOn));
     els.autoloopSwitch.disabled = state.busy.autoloop;
@@ -1264,7 +1280,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   function openAssignPanel() {
     const until = (state.untilDirty ? (els.autoloopUntil.value || state.draftUntil) : els.autoloopUntil.value)
       || isoToBeijingDatetimeLocal(usableSavedUntil() || state.defaultUntil || '');
-    state.assign = { open: true, phase: 'idle', runId: null, message: '', items: [...state.queue], results: {}, replies: {}, busy: false };
+    state.assign = { open: true, phase: 'idle', runId: null, message: '', items: [...state.queue], results: {}, versions: {}, replies: {}, busy: false };
     els.assignUntil.value = until || '';
     els.assignFeedback.hidden = true;
     renderAssignPanel();
@@ -1282,6 +1298,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     if (!state.assign.open || state.assign !== a) return true;
     if (data.run && data.run.isActive) return false;
     a.results = data.results || {};
+    a.versions = data.versions || {};
     if (data.run && String(data.run.status).toLowerCase() === 'completed') {
       a.phase = 'done';
     } else {
@@ -1297,6 +1314,9 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     a.phase = 'running';
     a.message = '';
     a.replies = {};
+    a.results = {};
+    a.versions = {};
+    a.runId = null;
     els.assignFeedback.hidden = true;
     renderAssignPanel();
     try {
@@ -1305,6 +1325,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       if (!data.available) {
         a.phase = 'unavailable';
         a.results = data.results || {};
+        a.versions = data.versions || {};
         renderAssignPanel();
         return;
       }
@@ -1333,7 +1354,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     a.busy = true;
     updateAssignStartButton();
     try {
-      const payload = { answers };
+      // 开班绑定页面上展示的这一批预检：运行号和各任务结果的版本；服务端核对运行成功结束、版本没变
+      const payload = { answers, precheck: { runId: a.phase === 'done' ? a.runId : null, fallback: a.phase === 'unavailable', versions: a.versions || {} } };
       if (els.assignUntil.value) payload.until = els.assignUntil.value;
       const data = await apiFetch('/api/autoloop/start', { method: 'POST', body: JSON.stringify(payload) });
       state.autoloop = data.autoloop;
@@ -1484,7 +1506,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     } finally {
       state.busy.dispatch = false;
       els.btnDispatchNow.disabled = false;
-      els.btnEnqueue.disabled = false;
+      updateEnqueueAvailability();
     }
   }
 

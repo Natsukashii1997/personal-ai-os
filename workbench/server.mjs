@@ -344,12 +344,28 @@ export function composePrecheckAnswers(rows) {
   return rows.map(r => `问：${r.q}\n答：${r.answer}`).join('\n\n');
 }
 
-// 把队列项里已有的答复文本拆回一问一答，和这次的答复合并：同一个问题以这次为准，别的旧答复保留
-export function mergePrecheckAnswers(existingText, rows) {
+// 预检结果的「版本」：这件任务预检键里问题列表的哈希（不含 answeredAt，开班写已答标记不会让版本变）
+// 页面展示哪一版，开班就只认这一版；预检期间结果被改写了就不一致，要求重新预检
+export function precheckVersion(rawValue) {
+  const qs = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue) ? rawValue.questions : undefined;
+  if (qs === undefined) return null;
+  return crypto.createHash('sha1').update(JSON.stringify(qs)).digest('hex').slice(0, 16);
+}
+
+// 历次答复和这次的答复合并：同一个问题以这次为准，别的旧答复保留。
+// 历次答复以结构化的 answerRows（队列项里工作台自己的字段）为准，答复里带空行、带「问：」都不会被拆坏；
+// 只有升级前没有 answerRows 的旧项，才从 answers 文本里尽力拆回（夜班读的仍是 answers 字符串）
+export function mergePrecheckAnswers(existingRows, existingText, rows) {
   const merged = new Map();
-  for (const block of String(existingText || '').split(/\n\n(?=问：)/)) {
-    const m = block.match(/^问：([\s\S]*?)\n答：([\s\S]*)$/);
-    if (m) merged.set(m[1], m[2]);
+  if (Array.isArray(existingRows)) {
+    for (const r of existingRows) {
+      if (r && typeof r.q === 'string' && typeof r.answer === 'string') merged.set(r.q, r.answer);
+    }
+  } else {
+    for (const block of String(existingText || '').split(/\n\n(?=问：)/)) {
+      const m = block.match(/^问：([\s\S]*?)\n答：([\s\S]*)$/);
+      if (m) merged.set(m[1], m[2]);
+    }
   }
   for (const r of rows) merged.set(r.q, r.answer);
   return [...merged].map(([q, answer]) => ({ q, answer }));
@@ -757,6 +773,10 @@ export function createWorkbenchApi(options = {}) {
     } catch {
       run = null;
     }
+    if (!run || !run.runId) {
+      // 回包里没有运行编号：不知道有没有真的启动，不报成功；页面保留原任务和重试编号，重试时会按编号回读去重
+      throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话点「现在做」重试`);
+    }
     return { id, key, payload, run, deduplicated: false, workflow };
   }
 
@@ -765,6 +785,11 @@ export function createWorkbenchApi(options = {}) {
     const key = `paios/queue/${id}`;
 
     return withQueueLock(async () => {
+      // 指派班开着时，夜班每轮都会重读队列，新加的任务没有经过预检就可能被领走：先拒绝
+      const loop = extractRawAutoloop(await listStore('paios/autoloop'));
+      if (loop && loop.on === true && loop.mode === 'assigned') {
+        throw new HttpError(409, 'ASSIGNED_OPEN', '今晚已开班，要加任务先关 Autoloop，加完重新预检再开班');
+      }
       // 写入前回读，重试同一编号时避免重复写入
       const entries = await listStore('paios/queue/');
       const hit = entries.find(e => e && e.key === key);
@@ -781,12 +806,14 @@ export function createWorkbenchApi(options = {}) {
 
       // 排在队尾。升级前留下的队列项没有 order（排序时它们排在有 order 的后面）：先按当前顺序给它们依次补上，再让新任务排在最后
       const current = extractQueueItems(entries);
-      const rawBy = new Map(queueEntries(entries).map(e => [e.key, e.value && typeof e.value === 'object' ? e.value : {}]));
       let order = Math.max(0, ...current.map(x => x.order).filter(x => x !== null));
       for (const it of current) {
         if (it.order !== null) continue;
+        // 补序前重新读这一条：已经被移除或被夜班做完删掉的，不能用旧快照写回
+        const fresh = (await listStore(it.key)).find(e => e && e.key === it.key);
+        if (!fresh) continue;
         order += 1;
-        await setStore(it.key, { ...rawBy.get(it.key), order });
+        await setStore(it.key, { ...(fresh.value && typeof fresh.value === 'object' ? fresh.value : {}), order });
       }
       order += 1;
       const item = {
@@ -873,7 +900,7 @@ export function createWorkbenchApi(options = {}) {
     } catch (err) {
       if (isWorkflowMissingError(err, PRECHECK_WORKFLOW)) {
         // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」
-        return { available: false, message: '预检还没上线', ids, results: pickPrecheck(entries, ids) };
+        return { available: false, message: '预检还没上线', ids, results: pickPrecheck(entries, ids), versions: pickVersions(entries, ids) };
       }
       throw err;
     }
@@ -890,8 +917,6 @@ export function createWorkbenchApi(options = {}) {
   }
 
   async function getPrecheck(runId) {
-    const entries = await listStore('paios/');
-    const ids = extractQueueItems(entries).map(x => x.id);
     let run = null;
     if (runId) {
       if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId)) {
@@ -902,7 +927,17 @@ export function createWorkbenchApi(options = {}) {
       if (!parsed?.run) throw new HttpError(404, 'RUN_NOT_FOUND', '未找到预检的运行');
       run = summarizeRun(parsed.run);
     }
-    return { ids, run, results: pickPrecheck(entries, ids) };
+    // 先读运行状态、再读预检结果：读到「已完成」时，结果一定是这次运行写完之后的，不会把旧结果当成本次的
+    const entries = await listStore('paios/');
+    const ids = extractQueueItems(entries).map(x => x.id);
+    return { ids, run, results: pickPrecheck(entries, ids), versions: pickVersions(entries, ids) };
+  }
+
+  function pickVersions(entries, ids) {
+    const raw = new Map(entries.filter(e => e?.key?.startsWith('paios/precheck/')).map(e => [e.key.slice('paios/precheck/'.length), e.value]));
+    const out = {};
+    for (const id of ids) out[id] = raw.has(id) ? precheckVersion(raw.get(id)) : null;
+    return out;
   }
 
   // 开班（指派模式）：把预检答复写进对应队列项的 answers，再写 paios/autoloop = { on, mode: "assigned", until, by }
@@ -939,6 +974,30 @@ export function createWorkbenchApi(options = {}) {
         throw new HttpError(409, 'PRECHECK_MISSING', `还有 ${noResult.length} 件任务没有预检结果（${noResult.slice(0, 2).map(it => String(it.task).split('\n')[0].slice(0, 20)).join('、')}）：预检没跑完或没跑过，请先点「重新预检」`);
       }
 
+      // 开班绑定页面展示的那一批预检：运行必须是预检工作流、已成功结束；每件任务预检键现在的版本必须和页面展示的一致。
+      // 没有运行号只允许「预检还没上线」的回退（页面声明），同样要求版本一致。
+      const pre = body?.precheck && typeof body.precheck === 'object' && !Array.isArray(body.precheck) ? body.precheck : null;
+      if (!pre) throw new HttpError(409, 'PRECHECK_REQUIRED', '开班要先预检：请点「预检」，跑完再开班');
+      if (pre.runId) {
+        const runId = String(pre.runId);
+        if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId)) throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
+        const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
+        const shown = parseJsonOutput(stdout, 't3 workflow show')?.run;
+        if (!shown || shown.workflow !== PRECHECK_WORKFLOW) {
+          throw new HttpError(409, 'PRECHECK_RUN_INVALID', '页面带来的预检运行不是预检工作流的运行，请重新预检');
+        }
+        if (String(shown.status).toLowerCase() !== 'completed') {
+          throw new HttpError(409, 'PRECHECK_NOT_DONE', '这次预检没有成功跑完（还在跑、失败或被取消），不能开班：请点「重新预检」');
+        }
+      } else if (pre.fallback !== true) {
+        throw new HttpError(409, 'PRECHECK_REQUIRED', '开班要先预检：请点「预检」，跑完再开班');
+      }
+      const pageVersions = pre.versions && typeof pre.versions === 'object' && !Array.isArray(pre.versions) ? pre.versions : {};
+      const stale = items.filter(it => pageVersions[it.id] !== precheckVersion(precheckRaw.get(`paios/precheck/${it.id}`)));
+      if (stale.length) {
+        throw new HttpError(409, 'PRECHECK_STALE', `${stale.length} 件任务的预检结果和页面上看到的不一样（预检期间被更新了）：请点「重新预检」，确认后再开班`);
+      }
+
       // 每件任务：预检列出、还没答过的问题都要有答复；推荐以预检写的为准，不信页面传来的
       const answerWrites = [];
       const markWrites = [];
@@ -958,8 +1017,11 @@ export function createWorkbenchApi(options = {}) {
         }
         if (rows.every(r => r.answer)) {
           // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
-          const text = composePrecheckAnswers(mergePrecheckAnswers(it.answers, rows));
-          answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text }, check: v => v?.answers === text });
+          const merged = mergePrecheckAnswers(rawByKey.get(it.key)?.answerRows, it.answers, rows);
+          const text = composePrecheckAnswers(merged);
+          const rowsJson = JSON.stringify(merged);
+          // answers 是夜班读的字符串；answerRows 是工作台自己留的结构化问答，下次合并用，不靠拆字符串
+          answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
           const pk = `paios/precheck/${it.id}`;
           const answeredAt = now().toISOString();
           markWrites.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
@@ -1046,6 +1108,11 @@ export function createWorkbenchApi(options = {}) {
     if (!/^[A-Za-z0-9-]+$/.test(id)) {
       throw new HttpError(400, 'INVALID_QUEUE_ID', '队列编号格式不正确');
     }
+    // 和入队、调顺序、开班共用一把锁，不会在它们读完旧快照之后又被写回
+    return withQueueLock(() => deleteQueueItemLocked(id));
+  }
+
+  async function deleteQueueItemLocked(id) {
     const key = `paios/queue/${id}`;
     const nights = (await fetchAllRuns()).filter(r => r && r.workflow === 'paios-night' && isRunActive(r));
 
