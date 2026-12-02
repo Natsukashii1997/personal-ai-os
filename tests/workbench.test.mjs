@@ -1109,6 +1109,19 @@ test('第 3 版工作流按可用名单换家：谁在做按 -avail- 步骤记�
   assert.equal(inferCurrentActor(run, fixSteps), 'codex');
 });
 
+test('第 5 版工作流：同序号的 -avail- 步骤结果里的 who 就是这一次派给谁（第一家冷却、第二次才轮到别家）', () => {
+  const run = { runId: 'r-v5', workflow: 'paios-dev', tags: ['paios-dev', 'claude'], status: 'running', detail: 'agent review-0-2', endedAt: null };
+  const steps = [
+    { name: 'review-0-avail-0', kind: 'step', status: 'completed', result: { avail: ['codex', 'antigravity'], who: 'codex', waitMs: 0, stop: '' } },
+    { name: 'review-0-0', kind: 'agent', status: 'completed', result: null },
+    { name: 'review-0-avail-1', kind: 'step', status: 'completed', result: { avail: [], who: '', waitMs: 600000, stop: '' } },
+    { name: 'review-0-quota-wait-1', kind: 'sleep', status: 'completed' },
+    { name: 'review-0-avail-2', kind: 'step', status: 'completed', result: { avail: ['antigravity'], who: 'antigravity', waitMs: 0, stop: '' } },
+    { name: 'review-0-2', kind: 'agent', status: 'running' },
+  ];
+  assert.equal(inferCurrentActor(run, steps), 'antigravity');
+});
+
 test('当前步骤用中文：第 3 版步骤名和夜班步骤名都翻成人话，旧版本名照旧', () => {
   assert.equal(translateStepName('agent impl-0'), '实现中');
   assert.equal(translateStepName('impl-1'), '换家实现');

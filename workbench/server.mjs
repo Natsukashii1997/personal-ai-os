@@ -169,18 +169,20 @@ function parseStepResult(step) {
 }
 
 // paios-dev 第 3 版起，每一棒按可用名单试：先记 `<棒>-avail-<n>` 步骤（结果里 avail 是这次可用的执行方，额度没恢复的已跳过），
-// 再跑 `<棒>-<i>`，第 i 个就是 avail[i]。棒名是 impl、review-<轮>、fix-<轮>（workflows/paios.ts 的 tryAgents）。
+// 再跑 `<棒>-<i>`，第 i 个就是 avail[i]（第 5 版起结果里有 who，同序号的那个步骤直接给出）。棒名是 impl、review-<轮>、fix-<轮>（workflows/paios.ts 的 tryAgents）。
 // 旧版本运行用 impl / impl-fallback / review-<轮> / review-<轮>-fallback / fix-<轮>，不走这里。
 export function agentForStep(stepName, steps = []) {
   const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+|fix-\d+)-(\d+)$/) : null;
   if (!m) return null;
   let avail = null;
+  let exact = null; // 第 5 版起：同序号的 `<棒>-avail-<n>` 步骤结果里直接写了这一次派给谁（who）
   for (const s of steps || []) {
     if (!s || typeof s.name !== 'string' || !s.name.startsWith(`${m[1]}-avail-`) || s.status !== 'completed') continue;
     const r = parseStepResult(s);
+    if (s.name === `${m[1]}-avail-${m[2]}` && typeof r?.who === 'string') exact = r.who;
     if (Array.isArray(r?.avail)) avail = r.avail;
   }
-  const who = avail ? avail[Number(m[2])] : null;
+  const who = exact !== null ? exact : avail ? avail[Number(m[2])] : null;
   return IMPLEMENTERS.has(who) ? who : null;
 }
 
