@@ -720,17 +720,20 @@ const watchMain = (prUrl: string, full: string, repo: string, num: string, runId
     }
     // 退回前再确认：合并提交是 main 的祖先，且 main 最新提交的检查还是红的；已转绿就不退回，读不清就不退回并写停班
     const cf = yield* step("revert-confirm", { returns: Schema.Struct({ ok: Schema.Boolean, ancestor: Schema.Boolean, head: Schema.String, state: Schema.String }) }, Effect.gen(function* () {
-      const cmp = yield* sh("gh", ["api", `repos/${full}/compare/${sha}...main`, "-q", ".status"]);
+      // 先固定 main 当前的提交号，祖先关系和检查结果都按这同一个提交核对
       const hd = yield* sh("gh", ["api", `repos/${full}/commits/main`, "-q", ".sha"]);
-      if (cmp.code !== 0 || hd.code !== 0 || !hd.out.trim()) return { ok: false, ancestor: false, head: "", state: "unknown" };
-      const c = yield* checkCommit(full, hd.out.trim());
-      return { ok: true, ancestor: ["ahead", "identical"].includes(cmp.out.trim()), head: hd.out.trim(), state: c.state };
+      const mainSha = hd.out.trim();
+      if (hd.code !== 0 || !/^[0-9a-f]{40}$/.test(mainSha)) return { ok: false, ancestor: false, head: "", state: "unknown" };
+      const cmp = yield* sh("gh", ["api", `repos/${full}/compare/${sha}...${mainSha}`, "-q", ".status"]);
+      if (cmp.code !== 0) return { ok: false, ancestor: false, head: mainSha, state: "unknown" };
+      const c = yield* checkCommit(full, mainSha);
+      return { ok: true, ancestor: ["ahead", "identical"].includes(cmp.out.trim()), head: mainSha, state: c.state };
     }));
-    if (!cf.ok || cf.state === "unknown" || !cf.ancestor) {
-      yield* haltStep("main-halt-confirm", haltDate, `${repo}#${num} 主干检查变红，但退回前读不清主干状态（${cf.ok ? (cf.ancestor ? cf.state : "合并提交不在 main 上") : "读取失败"}），没有退回`);
-      return { kind: "unknown", text: "主干检查变红，但退回前读不清主干状态，没有退回，夜班已停班" };
+    if (cf.ok && cf.ancestor && cf.state === "passing") return { kind: "green", text: "主干已转绿，不退回" };
+    if (!cf.ok || !cf.ancestor || cf.state !== "failing") {
+      yield* haltStep("main-halt-confirm", haltDate, `${repo}#${num} 主干检查变红，但退回前主干状态不是明确失败（${cf.ok ? (cf.ancestor ? cf.state : "合并提交不在 main 上") : "读取失败"}），没有退回`);
+      return { kind: "unknown", text: `主干检查变红，但退回前主干状态不是明确失败（${cf.state}），没有退回，夜班已停班` };
     }
-    if (cf.state === "passing" && cf.head !== sha) return { kind: "green", text: "主干已转绿，不退回" };
     const rv = yield* revertMain(prUrl, full, repo, num, sha, runId, haltDate);
     return { kind: rv.ok ? "reverted" : "revert-failed", text: rv.text };
   });
@@ -890,6 +893,10 @@ const dev = workflow(
         if (mg.code !== 0) return yield* stop(`放一边：合并失败（${mg.out}），PR 保留 ${prUrl}`);
       }
     }
+    // 所有接着往下走的路径（执行器回执丢失、等合并、外部已合并）都要先确认：已合并，且合的就是审过的那个提交
+    const fin = yield* step("merged-verify-final", { returns: PrInfo }, readPr(prUrl, full, branch));
+    if (!fin.ok || fin.state !== "MERGED") return yield* stop(`放一边：合并结果核对不上（${fin.ok ? fin.state : fin.why}），PR ${prUrl}`);
+    if (approved && fin.sha !== approved) return yield* stop(`等常浩：PR 已被合并，但合并时的版本 ${fin.sha.slice(0, 7)} 不是审查通过的 ${approved.slice(0, 7)}，需要人看。PR ${prUrl}`);
     // 4. 合并后看主干检查：变红就自动退回；结果不明写停班状态（施工方案第 5 节）
     const watch = yield* watchMain(prUrl, full, repo, num, run.id, haltDate);
     if (watch.kind === "green") return result(alreadyMerged ? "已被合并" : "已合并", reviewedBy);
