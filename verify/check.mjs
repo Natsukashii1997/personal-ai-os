@@ -1533,45 +1533,117 @@ export async function collectButtonClicks({
 
 // ------------------------------------------------------------------ 5. 与夜班报告对照（按请求日期独立定位 T3 父运行 + 计划/门控/身份/PR 全链路证据）
 
-function classifyT3ChildRun(t3Run) {
-  const detail = typeof t3Run?.detail === 'string' ? t3Run.detail : '';
-  if (t3Run?.status === 'completed') {
-    const mergedLabel = t3Run.result?.merged;
-    if (typeof mergedLabel === 'string' && mergedLabel.startsWith('按要求不合并')) return 'completed-unmerged';
-    return 'merged';
+const TERMINAL_NON_COMPLETED_OUTCOMES = new Set(['stopped', 'failed', 'cancelled']);
+
+function resolveChildItemStep(t3Run, itemSteps, dateKey, itemIdHint = null) {
+  if (!itemSteps || typeof itemSteps.get !== 'function') return null;
+  if (itemIdHint && itemSteps.has(itemIdHint)) return itemSteps.get(itemIdHint);
+  if (typeof t3Run?.parentWait === 'string' && t3Run.parentWait.startsWith('item-')) {
+    const id = t3Run.parentWait.slice('item-'.length).trim();
+    if (id && itemSteps.has(id)) return itemSteps.get(id);
   }
-  if (t3Run?.status === 'stopped') {
-    return detail.startsWith('等常浩') ? 'waiting-owner' : 'parked';
+  if (dateKey && typeof t3Run?.idempotencyKey === 'string') {
+    const prefix = `dev/night-${dateKey}-`;
+    if (t3Run.idempotencyKey.startsWith(prefix) && t3Run.idempotencyKey.endsWith('/')) {
+      const id = t3Run.idempotencyKey.slice(prefix.length, -1).trim();
+      if (id && itemSteps.has(id)) return itemSteps.get(id);
+    }
   }
-  return t3Run?.status ?? 'unknown';
+  if (t3Run?.runId) {
+    for (const entry of itemSteps.values()) {
+      if (entry?.startRunId === t3Run.runId) return entry;
+    }
+  }
+  return null;
 }
 
-function matchesT3Status(reportStatus, t3Run) {
-  const detail = typeof t3Run.detail === 'string' ? t3Run.detail : '';
-  const kind = classifyT3ChildRun(t3Run);
-  if (reportStatus === 'merged') {
-    if (kind === 'merged') return { ok: true, reason: 'T3 状态为 completed' };
-    const unmergedNote =
-      typeof t3Run.result?.merged === 'string' && t3Run.result.merged.startsWith('按要求不合并')
-        ? `（${t3Run.result.merged}）`
-        : '';
+function getCompletedItemStepOutcome(itemStep) {
+  if (!itemStep || itemStep.waitStatus !== 'completed') return null;
+  if (typeof itemStep.outcome !== 'string' || !itemStep.outcome.trim()) return null;
+  return itemStep.outcome.trim();
+}
+
+function resolveTerminalReason(t3Run, itemStep, fallbackOutcome) {
+  const stepReason = typeof itemStep?.result?.reason === 'string' ? itemStep.result.reason : '';
+  if (stepReason) return stepReason;
+  const runDetail = typeof t3Run?.detail === 'string' ? t3Run.detail : '';
+  if (runDetail) return runDetail;
+  return fallbackOutcome ?? '';
+}
+
+function classifyT3ChildRun(t3Run, itemStep = null) {
+  const stepOutcome = getCompletedItemStepOutcome(itemStep);
+  const runStatus = typeof t3Run?.status === 'string' ? t3Run.status : null;
+
+  if (runStatus && stepOutcome && runStatus !== stepOutcome) {
+    return 'outcome-conflict';
+  }
+
+  const outcome = stepOutcome ?? runStatus;
+  if (outcome === 'completed') {
+    const stepMerged = itemStep?.result?.value?.merged;
+    const runMerged = t3Run?.result?.merged;
+    if (
+      (typeof stepMerged === 'string' && stepMerged.startsWith('按要求不合并')) ||
+      (typeof runMerged === 'string' && runMerged.startsWith('按要求不合并'))
+    ) {
+      return 'completed-unmerged';
+    }
+    return 'merged';
+  }
+  if (TERMINAL_NON_COMPLETED_OUTCOMES.has(outcome)) {
+    const reason = resolveTerminalReason(t3Run, itemStep, outcome);
+    return reason.startsWith('等常浩') ? 'waiting-owner' : 'parked';
+  }
+  return outcome ?? 'unknown';
+}
+
+function matchesT3Status(reportStatus, t3Run, itemStep = null) {
+  const stepOutcome = getCompletedItemStepOutcome(itemStep);
+  const runStatus = typeof t3Run?.status === 'string' ? t3Run.status : null;
+  const actualOutcome = stepOutcome ?? runStatus ?? 'unknown';
+  const reasonText = resolveTerminalReason(t3Run, itemStep, '');
+  const kind = classifyT3ChildRun(t3Run, itemStep);
+  const runLabel = t3Run?.runId ? `T3 run ${t3Run.runId}` : `父运行 item-${itemStep?.id ?? '?'}`;
+
+  if (kind === 'outcome-conflict') {
     return {
       ok: false,
-      reason: `报告标为 merged，T3 run ${t3Run.runId} 实际为 ${t3Run.status}${detail ? `（${detail}）` : ''}${unmergedNote}`,
+      reason: `T3 run ${t3Run.runId} 状态为 ${runStatus}，但父运行 item-${itemStep.id} 返回 outcome=${stepOutcome}，终态口径冲突`,
+    };
+  }
+  if (reportStatus === 'merged') {
+    if (kind === 'merged') return { ok: true, reason: 'T3 状态为 completed' };
+    const stepMerged = itemStep?.result?.value?.merged;
+    const runMerged = t3Run?.result?.merged;
+    const unmergedText =
+      typeof stepMerged === 'string' && stepMerged.startsWith('按要求不合并')
+        ? stepMerged
+        : typeof runMerged === 'string' && runMerged.startsWith('按要求不合并')
+          ? runMerged
+          : '';
+    const unmergedNote = unmergedText ? `（${unmergedText}）` : '';
+    return {
+      ok: false,
+      reason: `报告标为 merged，${runLabel} 实际为 ${actualOutcome}${reasonText ? `（${reasonText}）` : ''}${unmergedNote}`,
     };
   }
   if (reportStatus === 'parked') {
-    if (kind === 'parked') return { ok: true, reason: `T3 状态为 stopped${detail ? `（${detail}）` : ''}` };
+    if (kind === 'parked') {
+      return { ok: true, reason: `T3 终态为 ${actualOutcome}${reasonText ? `（${reasonText}）` : ''}` };
+    }
     return {
       ok: false,
-      reason: `报告标为 parked，T3 run ${t3Run.runId} 实际为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
+      reason: `报告标为 parked，${runLabel} 实际为 ${actualOutcome}${reasonText ? `（${reasonText}）` : ''}`,
     };
   }
   if (reportStatus === 'waiting-owner') {
-    if (kind === 'waiting-owner') return { ok: true, reason: `T3 状态为 stopped（${detail}）` };
+    if (kind === 'waiting-owner') {
+      return { ok: true, reason: `T3 终态为 ${actualOutcome}${reasonText ? `（${reasonText}）` : ''}` };
+    }
     return {
       ok: false,
-      reason: `报告标为 waiting-owner，T3 run ${t3Run.runId} 实际为 ${t3Run.status}${detail ? `（${detail}）` : ''}`,
+      reason: `报告标为 waiting-owner，${runLabel} 实际为 ${actualOutcome}${reasonText ? `（${reasonText}）` : ''}`,
     };
   }
   return { ok: false, reason: `报告状态未知：${reportStatus}` };
@@ -1651,13 +1723,44 @@ function extractHaltReasonFromText(why) {
   return null;
 }
 
+function extractChildItemIds(childRuns = [], dateKey = null) {
+  const ids = new Set();
+  for (const child of childRuns ?? []) {
+    if (typeof child?.parentWait === 'string' && child.parentWait.startsWith('item-')) {
+      const id = child.parentWait.slice('item-'.length).trim();
+      if (id) ids.add(id);
+    }
+    if (dateKey && typeof child?.idempotencyKey === 'string') {
+      const keyPrefix = `dev/night-${dateKey}-`;
+      if (child.idempotencyKey.startsWith(keyPrefix) && child.idempotencyKey.endsWith('/')) {
+        const id = child.idempotencyKey.slice(keyPrefix.length, -1).trim();
+        if (id) ids.add(id);
+      }
+    }
+    if (dateKey && typeof child?.input?.id === 'string') {
+      const inputPrefix = `night-${dateKey}-`;
+      if (child.input.id.startsWith(inputPrefix)) {
+        const id = child.input.id.slice(inputPrefix.length).trim();
+        if (id) ids.add(id);
+      }
+    }
+  }
+  return ids;
+}
+
 export function extractNightEvidence({
   parentRun = null,
+  parentMatchCount = undefined,
+  parentMismatch = false,
   dateKey = null,
   stepsByRun = new Map(),
   storeByKey = new Map(),
+  childRuns = [],
 } = {}) {
+  const resolvedParentMatchCount =
+    typeof parentMatchCount === 'number' ? parentMatchCount : (parentRun ? 1 : 0);
   const steps = parentRun?.runId ? (stepsByRun?.get(parentRun.runId) ?? []) : [];
+  const childItemIds = extractChildItemIds(childRuns, dateKey);
 
   // 1) 旧版（v1）plan 步骤
   const planStep = steps.find(s => s.name === 'plan' && s.status === 'completed');
@@ -1767,10 +1870,8 @@ export function extractNightEvidence({
   });
 
   // 3) workflow_store：paios/night/<日期>/claimed/、count、halt、fails、settled/
-  const claimedNight = [];
-  const claimedNightIds = new Set();
-  const precheckExcluded = [];
-  const precheckExcludedIds = new Set();
+  // 先完整收集 claimed 与 settled，再结合 pick/gate/item/after/child/settled 证据识别预检晚到覆写冲突
+  const rawClaimed = [];
   const settledByStore = new Map();
   let storeCount = null;
   let storeFails = null;
@@ -1790,14 +1891,7 @@ export function extractNightEvidence({
           : typeof entry?.rawValue === 'string'
             ? entry.rawValue
             : '';
-        if (/^预检剔出/.test(val)) {
-          const reason = val.replace(/^预检剔出[：:]?\s*/, '').trim();
-          precheckExcluded.push({ id, reason, value: val });
-          precheckExcludedIds.add(id);
-        } else {
-          claimedNight.push({ id, value: val });
-          claimedNightIds.add(id);
-        }
+        rawClaimed.push({ id, value: val });
       } else if (key === `${prefix}count`) {
         if (typeof entry?.value === 'number' && Number.isFinite(entry.value)) {
           storeCount = entry.value;
@@ -1817,10 +1911,51 @@ export function extractNightEvidence({
     }
   }
 
-  // 4) 判断版本模式与独立取活清单
+  const claimedNight = [];
+  const claimedNightIds = new Set();
+  const precheckExcluded = [];
+  const precheckExcludedIds = new Set();
+  const precheckOverwrites = [];
+  const precheckOverwriteIds = new Set();
+
+  const getTakenEvidenceSources = (id) => {
+    const sources = [];
+    if (plannedIds.has(id)) sources.push('plan');
+    if (pickedIds.has(id)) sources.push('pick');
+    if (gates.has(id)) sources.push('gate');
+    if (itemSteps.has(id)) sources.push('item');
+    if (afterSteps.has(id)) sources.push('after');
+    if (childItemIds.has(id)) sources.push('child');
+    if (settledByStore.has(id)) sources.push('settled');
+    return sources;
+  };
+
+  for (const { id, value } of rawClaimed) {
+    if (/^预检剔出/.test(value)) {
+      const reason = value.replace(/^预检剔出[：:]?\s*/, '').trim();
+      const sources = getTakenEvidenceSources(id);
+      if (sources.length > 0) {
+        // 已有步骤/结算证据表明夜班先认领了该条目，预检晚到覆写了 claimed，不算剔出
+        precheckOverwrites.push({ id, reason, value, sources });
+        precheckOverwriteIds.add(id);
+      } else {
+        precheckExcluded.push({ id, reason, value });
+        precheckExcludedIds.add(id);
+      }
+    } else {
+      claimedNight.push({ id, value });
+      claimedNightIds.add(id);
+    }
+  }
+
+  // 4) 判断版本模式、归属范围与独立取活清单
   const hasPipelineSteps = pickSteps.length > 0 || waitSteps.length > 0;
   const hasNightStoreEvidence =
-    claimedNightIds.size > 0 || storeCount !== null || storeHaltReason !== null || settledByStore.size > 0;
+    claimedNightIds.size > 0 ||
+    precheckOverwriteIds.size > 0 ||
+    storeCount !== null ||
+    storeHaltReason !== null ||
+    settledByStore.size > 0;
   const hasExecutionSteps = itemSteps.size > 0 || afterSteps.size > 0;
   const hasPipelineEvidence =
     Boolean(parentRun) &&
@@ -1833,16 +1968,44 @@ export function extractNightEvidence({
   const mode = hasPlanEvidence ? 'plan' : hasPipelineEvidence ? 'pipeline' : 'unknown';
   const hasTakeEvidence = hasPlanEvidence || hasPipelineEvidence;
 
+  const attributionStatus = parentRun
+    ? 'unique'
+    : parentMismatch
+      ? 'report-mismatch'
+      : resolvedParentMatchCount > 1
+        ? 'ambiguous'
+        : 'missing';
+  const attributionNote =
+    attributionStatus === 'unique'
+      ? null
+      : attributionStatus === 'ambiguous'
+        ? `当日存在 ${resolvedParentMatchCount} 个 paios-night 父运行，无法唯一归属单次运行`
+        : attributionStatus === 'report-mismatch'
+          ? '报告声明的 runId 与当日父运行不符，未归属单次运行步骤'
+          : '未找到当日 paios-night 父运行，无法归属单次运行步骤';
+
   const takenIds = new Set();
+  let takenScope = 'unknown';
   if (mode === 'plan') {
+    takenScope = 'run';
     for (const id of plannedIds) takenIds.add(id);
     for (const id of itemSteps.keys()) takenIds.add(id);
     for (const id of afterSteps.keys()) takenIds.add(id);
   } else if (mode === 'pipeline') {
+    takenScope = 'run';
     for (const id of pickedIds) takenIds.add(id);
     for (const id of claimedNightIds) takenIds.add(id);
+    for (const id of precheckOverwriteIds) takenIds.add(id);
+    for (const id of gates.keys()) takenIds.add(id);
     for (const id of itemSteps.keys()) takenIds.add(id);
     for (const id of afterSteps.keys()) takenIds.add(id);
+    for (const id of childItemIds) takenIds.add(id);
+    for (const id of settledByStore.keys()) takenIds.add(id);
+  } else if (!parentRun) {
+    for (const id of claimedNightIds) takenIds.add(id);
+    for (const id of precheckOverwriteIds) takenIds.add(id);
+    for (const id of settledByStore.keys()) takenIds.add(id);
+    takenScope = takenIds.size > 0 ? 'store-unattributed' : 'unknown';
   }
 
   // 5) 停班判定：优先读 store halt，其次 pick/gate 的停班文案，最后兜底 fails >= 3
@@ -1888,6 +2051,10 @@ export function extractNightEvidence({
     hasPlanEvidence,
     hasPipelineEvidence,
     hasTakeEvidence,
+    attributionStatus,
+    attributionNote,
+    parentMatchCount: resolvedParentMatchCount,
+    takenScope,
     plannedIds,
     pickSteps,
     pickedIds,
@@ -1900,6 +2067,8 @@ export function extractNightEvidence({
     claimedNightIds,
     precheckExcluded,
     precheckExcludedIds,
+    precheckOverwrites,
+    precheckOverwriteIds,
     settledByStore,
     storeCount,
     storeFails,
@@ -1915,13 +2084,19 @@ function toNightSummary(evidence, parentRun = null) {
   const hasAnyInfo =
     evidence.mode !== 'unknown' ||
     evidence.precheckExcluded.length > 0 ||
+    evidence.precheckOverwrites.length > 0 ||
     evidence.halted ||
     evidence.storeCount !== null ||
-    evidence.claimedNight.length > 0;
+    evidence.claimedNight.length > 0 ||
+    evidence.settledByStore.size > 0;
   if (!hasAnyInfo) return null;
   return {
     mode: evidence.mode,
     workflowVersion: typeof parentRun?.version === 'number' ? parentRun.version : null,
+    attributionStatus: evidence.attributionStatus,
+    attributionNote: evidence.attributionNote,
+    parentMatchCount: evidence.parentMatchCount,
+    takenScope: evidence.takenScope,
     takenIds: Array.from(evidence.takenIds),
     takenBySource: {
       plan: Array.from(evidence.plannedIds),
@@ -1930,8 +2105,10 @@ function toNightSummary(evidence, parentRun = null) {
       item: Array.from(evidence.itemSteps.keys()),
       after: Array.from(evidence.afterSteps.keys()),
       gate: Array.from(evidence.gates.keys()),
+      settled: Array.from(evidence.settledByStore.keys()),
     },
     precheckExcluded: evidence.precheckExcluded.map(({ id, reason }) => ({ id, reason })),
+    precheckOverwrites: evidence.precheckOverwrites.map(({ id, reason, sources }) => ({ id, reason, sources })),
     storeCount: evidence.storeCount,
     storeFails: evidence.storeFails,
     halted: evidence.halted,
@@ -1970,11 +2147,16 @@ export async function compareWithReport({
   if (!fs.existsSync(reportPath)) {
     const matchingParents = findMatchingParents();
     const soloParent = matchingParents.length === 1 ? matchingParents[0] : null;
+    const soloChildRuns = soloParent
+      ? runList.filter(r => r.parentRunId === soloParent.runId)
+      : [];
     const noReportEvidence = extractNightEvidence({
       parentRun: soloParent,
+      parentMatchCount: matchingParents.length,
       dateKey: expectedDate,
       stepsByRun,
       storeByKey,
+      childRuns: soloChildRuns,
     });
     return {
       exists: false,
@@ -2044,6 +2226,7 @@ export async function compareWithReport({
   // 1) 按请求日期从 T3 独立定位该晚的 paios-night 父运行（绝不轻信报告自报的另一晚 runId）
   let nightParentRun = null;
   let parentLocated = false;
+  let matchingParents = [];
   if (t3Status !== 'ok') {
     checks.push({
       category: 'run',
@@ -2052,7 +2235,7 @@ export async function compareWithReport({
       detail: 'T3 数据库读取失败，无法独立定位夜班主运行',
     });
   } else {
-    const matchingParents = findMatchingParents();
+    matchingParents = findMatchingParents();
     if (matchingParents.length === 0) {
       checks.push({
         category: 'run',
@@ -2102,11 +2285,18 @@ export async function compareWithReport({
   }
 
   // 2) 从已独立定位的父运行提取全部真实子运行，以及新旧两版步骤（plan / pick / wait / gate / item / after）和 store 记录
+  const nightChildRuns =
+    parentLocated && nightParentRun
+      ? runList.filter(r => r.parentRunId === nightParentRun.runId)
+      : [];
   const nightEvidence = extractNightEvidence({
     parentRun: parentLocated ? nightParentRun : null,
+    parentMatchCount: matchingParents.length,
+    parentMismatch: Boolean(nightParentRun && !parentLocated),
     dateKey: expectedDate,
     stepsByRun,
     storeByKey,
+    childRuns: nightChildRuns,
   });
 
   if (parentLocated && nightParentRun) {
@@ -2124,10 +2314,6 @@ export async function compareWithReport({
     });
   }
 
-  const nightChildRuns =
-    parentLocated && nightParentRun
-      ? runList.filter(r => r.parentRunId === nightParentRun.runId)
-      : [];
   const childByParentWait = new Map();
   const childByKey = new Map();
   for (const r of nightChildRuns) {
@@ -2176,6 +2362,7 @@ export async function compareWithReport({
   const seenMergedPrUrls = new Set();
   const verifiedMergedPrUrls = new Set();
   const verifiedMergedRunIds = new Set();
+  const reportedSkippedIds = new Set();
   const validSkippedIds = new Set();
   const uniqueReportMergedIds = new Set();
   const uniqueReportParkedIds = new Set();
@@ -2268,20 +2455,37 @@ export async function compareWithReport({
             detail: `T3 中 gate-${itemId} 记录 go=${String(gate.go)}（非 false），与报告 skipped 不符`,
           });
         } else {
-          validSkippedIds.add(itemId);
-          const sourceDesc = nightEvidence.mode === 'plan' ? 'plan 清单' : '流水线取活/claimed 记录';
-          checks.push({
-            category: 'run',
-            target: `${label} (skipped)`,
-            status: '一致',
-            detail: `已在 T3 ${sourceDesc}中且 gate-${itemId} 记录 go=false（${gate.why || '门控跳过'}），T3 无对应子运行`,
-          });
+          reportedSkippedIds.add(itemId);
+          const gateWhy = typeof gate.why === 'string' ? gate.why.trim() : '';
+          const reportReason = typeof item?.reason === 'string' ? item.reason.trim() : '';
+          if (reportReason !== gateWhy) {
+            const reasonDetail = !gateWhy
+              ? `T3 中 gate-${itemId} 未记录跳过原因，但报告填写 reason「${reportReason}」`
+              : !reportReason
+                ? `T3 中 gate-${itemId} 记录跳过原因为「${gateWhy}」，但报告缺少对应的 reason`
+                : `T3 中 gate-${itemId} 记录跳过原因为「${gateWhy}」，与报告 reason「${reportReason}」不符`;
+            checks.push({
+              category: 'run',
+              target: `${label} (skipped)`,
+              status: '不一致',
+              detail: reasonDetail,
+            });
+          } else {
+            validSkippedIds.add(itemId);
+            const sourceDesc = nightEvidence.mode === 'plan' ? 'plan 清单' : '流水线取活/claimed 记录';
+            checks.push({
+              category: 'run',
+              target: `${label} (skipped)`,
+              status: '一致',
+              detail: `已在 T3 ${sourceDesc}中且 gate-${itemId} 记录 go=false（${gateWhy || '门控跳过'}），跳过原因与报告一致，T3 无对应子运行`,
+            });
+          }
         }
       }
       continue;
     }
 
-    // 非 skipped 条目：严格核对父运行归属、唯一性、条目身份与 T3 状态
+    // 非 skipped 条目：严格核对父运行归属、唯一性、条目身份与 T3 状态（结合父运行 item-<id> 返回值统一核对）
     let resolvedRun = null;
     let runVerified = false;
 
@@ -2294,7 +2498,24 @@ export async function compareWithReport({
       });
     } else {
       resolvedRun = findChildForItem(item);
-      if (!resolvedRun) {
+      const directItemStep = itemId ? (itemSteps.get(itemId) ?? null) : null;
+      const directStepOutcome = getCompletedItemStepOutcome(directItemStep);
+      const canVerifyByItemStepOnly =
+        !resolvedRun &&
+        !item?.runId &&
+        Boolean(directItemStep) &&
+        !directItemStep.startRunId &&
+        TERMINAL_NON_COMPLETED_OUTCOMES.has(directStepOutcome);
+      if (!resolvedRun && canVerifyByItemStepOnly) {
+        const m = matchesT3Status(status, null, directItemStep);
+        runVerified = m.ok;
+        checks.push({
+          category: 'run',
+          target: `${label} (item-${itemId})`,
+          status: m.ok ? '一致' : '不一致',
+          detail: m.reason,
+        });
+      } else if (!resolvedRun) {
         checks.push({
           category: 'run',
           target: `${label}${item?.runId ? ` (run ${item.runId})` : ''}`,
@@ -2329,7 +2550,8 @@ export async function compareWithReport({
             detail: idCheck.reason,
           });
         } else {
-          const m = matchesT3Status(status, resolvedRun);
+          const linkedItemStep = resolveChildItemStep(resolvedRun, itemSteps, expectedDate, itemId);
+          const m = matchesT3Status(status, resolvedRun, linkedItemStep);
           runVerified = m.ok;
           checks.push({
             category: 'run',
@@ -2455,7 +2677,7 @@ export async function compareWithReport({
     }
     const modeSourceLabel = nightEvidence.mode === 'plan' ? 'plan' : '流水线取活/claimed';
     for (const sid of t3SkippedIds) {
-      if (!validSkippedIds.has(sid)) {
+      if (!reportedSkippedIds.has(sid)) {
         checks.push({
           category: 'run',
           target: `漏报 skipped (${sid})`,
@@ -2480,15 +2702,34 @@ export async function compareWithReport({
     }
   }
 
-  // 4) 按独立定位到的 T3 夜班子运行与计划/流水线/门控记录验核汇总计数（定位失败绝不给一致）
+  // 4) 按独立定位到的 T3 夜班子运行、关联 item-<id> 返回值与计划/流水线/门控记录验核汇总计数（定位失败绝不给一致）
+  const childCoveredItemStepIds = new Set();
+  const childClassifications = parentLocated
+    ? nightChildRuns.map(r => {
+        const stepEntry = resolveChildItemStep(r, itemSteps, expectedDate);
+        if (stepEntry?.id) childCoveredItemStepIds.add(stepEntry.id);
+        return classifyT3ChildRun(r, stepEntry);
+      })
+    : [];
+  const stepOnlyClassifications = [];
+  if (parentLocated) {
+    for (const [sid, stepEntry] of itemSteps.entries()) {
+      if (childCoveredItemStepIds.has(sid) || stepEntry.startRunId) continue;
+      const stepOutcome = getCompletedItemStepOutcome(stepEntry);
+      if (TERMINAL_NON_COMPLETED_OUTCOMES.has(stepOutcome)) {
+        stepOnlyClassifications.push(classifyT3ChildRun(null, stepEntry));
+      }
+    }
+  }
+  const allTerminalClassifications = [...childClassifications, ...stepOnlyClassifications];
   const uniqueT3Merged = parentLocated
-    ? nightChildRuns.filter(r => classifyT3ChildRun(r) === 'merged').length
+    ? allTerminalClassifications.filter(k => k === 'merged').length
     : null;
   const uniqueT3Parked = parentLocated
-    ? nightChildRuns.filter(r => classifyT3ChildRun(r) === 'parked').length
+    ? allTerminalClassifications.filter(k => k === 'parked').length
     : null;
   const uniqueT3Waiting = parentLocated
-    ? nightChildRuns.filter(r => classifyT3ChildRun(r) === 'waiting-owner').length
+    ? allTerminalClassifications.filter(k => k === 'waiting-owner').length
     : null;
 
   const counts = report.counts && typeof report.counts === 'object' ? report.counts : {};
@@ -2527,8 +2768,8 @@ export async function compareWithReport({
     target: 'counts.parked',
     status: parkedOk ? '一致' : '不一致',
     detail: parkedOk
-      ? `报告 counts.parked=${reportedParked}，与唯一条目(${uniqueReportParkedIds.size})、T3 唯一 stopped(放一边) 子运行(${uniqueT3Parked}) 一致`
-      : `报告 counts.parked=${reportedParked ?? '缺失'}，items 中 parked=${itemParkedRaw}（去重 ${uniqueReportParkedIds.size}），T3 独立子运行 stopped(放一边)=${parentLocated ? uniqueT3Parked : '未定位父运行'}`,
+      ? `报告 counts.parked=${reportedParked}，与唯一条目(${uniqueReportParkedIds.size})、T3 唯一放一边终态(stopped/failed/cancelled)记录(${uniqueT3Parked}) 一致`
+      : `报告 counts.parked=${reportedParked ?? '缺失'}，items 中 parked=${itemParkedRaw}（去重 ${uniqueReportParkedIds.size}），T3 独立放一边终态(stopped/failed/cancelled)=${parentLocated ? uniqueT3Parked : '未定位父运行'}`,
   });
 
   if (counts.waitingOwner !== undefined || itemWaitingRaw > 0 || (uniqueT3Waiting ?? 0) > 0) {
@@ -2544,8 +2785,8 @@ export async function compareWithReport({
       target: 'counts.waitingOwner',
       status: waitingOk ? '一致' : '不一致',
       detail: waitingOk
-        ? `报告 counts.waitingOwner=${reportedWaiting}，与唯一条目(${uniqueReportWaitingIds.size})、T3 唯一 stopped(等常浩) 子运行(${uniqueT3Waiting}) 一致`
-        : `报告 counts.waitingOwner=${reportedWaiting ?? '缺失'}，items 中 waiting-owner=${itemWaitingRaw}（去重 ${uniqueReportWaitingIds.size}），T3 独立子运行 stopped(等常浩)=${parentLocated ? uniqueT3Waiting : '未定位父运行'}`,
+        ? `报告 counts.waitingOwner=${reportedWaiting}，与唯一条目(${uniqueReportWaitingIds.size})、T3 唯一等常浩终态记录(${uniqueT3Waiting}) 一致`
+        : `报告 counts.waitingOwner=${reportedWaiting ?? '缺失'}，items 中 waiting-owner=${itemWaitingRaw}（去重 ${uniqueReportWaitingIds.size}），T3 独立等常浩终态=${parentLocated ? uniqueT3Waiting : '未定位父运行'}`,
     });
   }
 
@@ -2569,23 +2810,28 @@ export async function compareWithReport({
     });
   }
 
-  // 新版流水线 store 计数核对：paios/night/<日期>/count 仅计夜班认领条目，不含预检剔出
+  // 新版流水线 store 计数核对：paios/night/<日期>/count 仅计夜班认领条目，不含真正预检剔出（但计入被晚到预检覆写 claimed 的已取条目）
   if (parentLocated && nightEvidence.storeCount !== null) {
+    const effectiveClaimedCount =
+      nightEvidence.claimedNightIds.size + nightEvidence.precheckOverwriteIds.size;
     const claimedMatch =
-      nightEvidence.claimedNightIds.size === 0 ||
-      nightEvidence.storeCount === nightEvidence.claimedNightIds.size;
+      effectiveClaimedCount === 0 ||
+      nightEvidence.storeCount === effectiveClaimedCount;
     const countOk =
       nightEvidence.storeCount === takenIds.size &&
       claimedMatch &&
       nightEvidence.storeCount === report.items.length &&
       nightEvidence.storeCount === seenItemIds.size;
+    const overwriteNote = nightEvidence.precheckOverwrites.length > 0
+      ? `；含 ${nightEvidence.precheckOverwrites.length} 件晚到预检覆写 claimed 但已有步骤证据（${nightEvidence.precheckOverwrites.map(x => x.id).join('、')}）`
+      : '';
     checks.push({
       category: 'count',
       target: 'night.count',
       status: countOk ? '一致' : '不一致',
       detail: countOk
-        ? `store 键 count=${nightEvidence.storeCount}，与夜班认领/步骤取活(${takenIds.size})、报告条目(${seenItemIds.size}) 一致（另预检剔出 ${nightEvidence.precheckExcluded.length} 件不计入）`
-        : `store 键 count=${nightEvidence.storeCount}，夜班 claimed=${nightEvidence.claimedNightIds.size}、步骤+认领取活=${takenIds.size}、报告条目=${report.items.length}（去重 ${seenItemIds.size}）不一致`,
+        ? `store 键 count=${nightEvidence.storeCount}，与夜班认领/步骤取活(${takenIds.size})、报告条目(${seenItemIds.size}) 一致（另预检剔出 ${nightEvidence.precheckExcluded.length} 件不计入${overwriteNote}）`
+        : `store 键 count=${nightEvidence.storeCount}，有效夜班 claimed=${effectiveClaimedCount}（未覆写 ${nightEvidence.claimedNightIds.size} + 预检覆写冲突 ${nightEvidence.precheckOverwriteIds.size}）、步骤+认领取活=${takenIds.size}、报告条目=${report.items.length}（去重 ${seenItemIds.size}）不一致`,
     });
   }
 
@@ -2822,9 +3068,25 @@ export function renderSummary(result) {
         : night.mode === 'pipeline'
           ? '新版流水线'
           : '仅 store 记录';
-    const takenText = night.takenIds?.length ? `（${night.takenIds.join('、')}）` : '';
+    const scopeSuffix = night.attributionNote ? `｜${night.attributionNote}` : '';
+    const takenIds = Array.isArray(night.takenIds) ? night.takenIds : [];
+    const takenText = takenIds.length ? `（${takenIds.join('、')}）` : '';
     const countText = night.storeCount !== null && night.storeCount !== undefined ? `，store 计数 ${night.storeCount}` : '';
-    lines.push(`   - 夜班独立核算（${modeLabel}）：取活 ${night.takenIds?.length ?? 0} 件${takenText}${countText}`);
+    let takenSummary;
+    if (night.takenScope === 'store-unattributed') {
+      takenSummary = `已确认当日认领 ${takenIds.length} 件${takenText}${countText}`;
+    } else if (night.takenScope === 'unknown' || (night.mode === 'unknown' && takenIds.length === 0)) {
+      takenSummary = `取活未知${countText}`;
+    } else {
+      takenSummary = `取活 ${takenIds.length} 件${takenText}${countText}`;
+    }
+    lines.push(`   - 夜班独立核算（${modeLabel}${scopeSuffix}）：${takenSummary}`);
+    if (Array.isArray(night.precheckOverwrites) && night.precheckOverwrites.length > 0) {
+      const owList = night.precheckOverwrites
+        .map(x => `${x.id}${x.reason ? `（晚到预检：${x.reason}）` : ''}`)
+        .join('；');
+      lines.push(`   - 预检覆写冲突：${night.precheckOverwrites.length} 件已由夜班取活执行，晚到预检覆写 claimed（${owList}），不计入预检剔出`);
+    }
     if (Array.isArray(night.precheckExcluded) && night.precheckExcluded.length > 0) {
       const exList = night.precheckExcluded
         .map(x => (x.reason ? `${x.id}（${x.reason}）` : x.id))
