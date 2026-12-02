@@ -16,6 +16,13 @@ export const IMPLEMENTER_LABELS = {
   system: '系统自动',
 };
 
+// 两条工作流的名字和大白话说明（docs/接口约定.md 第 5.1 节）
+export const WORKFLOW_LABELS = { dev: '一次做完', task: '分步推进' };
+export const WORKFLOW_HINTS = {
+  dev: '一个 PR 能做完的事：实现、审查、合并一口气走完。',
+  task: '大一点的事：先拆成几步，一步一个 PR，每做完一步再看下一步。',
+};
+
 export function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -76,6 +83,17 @@ export function translateStepName(rawName) {
   const v3Fix = bare.match(/^fix-(\d+)-(\d+)$/);
   if (v3Fix) return `第 ${Number(v3Fix[1]) + 1} 轮${v3Fix[2] === '0' ? '' : '换家'}返修`;
   if (bare === 'open-pr') return '补开 PR';
+  // 分步推进（paios-task）与指派模式的步骤
+  if (/^plan-2-\d+$/.test(bare)) return '重新拆解任务';
+  if (/^plan-\d+$/.test(bare)) return '拆解任务';
+  if (/^prog-\d+-\d+$/.test(bare)) return '看整体进度';
+  const taskStep = bare.match(/^step-(\d+)$/);
+  if (taskStep) return `做第 ${taskStep[1]} 步`;
+  if (/^tgate-\d+$/.test(bare)) return '看能否开始下一步';
+  if (/^ask-(impl|plan)-\d+$/.test(bare)) return '等你回答';
+  if (/^apick-\d+$/.test(bare)) return '取下一件指派任务';
+  if (bare === 'mode') return '读开班模式';
+  if (/^pc-\d+-\d+$/.test(bare)) return '预检中';
   // 夜班（paios-night）的步骤
   if (bare === 'plan') return '取活';
   const lanePick = bare.match(/^pick-(\d+)-\d+$/);
@@ -156,7 +174,95 @@ function mainChecksGap(mc) {
   return `${count} 个仓库的检查记录没读到${names.length ? `（${names.join('、')}${more}）` : ''}，通过率只算了读到的仓库`;
 }
 
+// 指派模式的早报：按任务写拆了几步、做完几步、每步的 PR、代你定了什么、卡在哪、下一步建议（docs/接口约定.md 第 5.4 节）
+export function buildAssignedReportHtml(report, projectNameFor) {
+  const items = Array.isArray(report.items) ? report.items : [];
+  const tag = {
+    merged: { label: '做完', cls: 'status-completed' },
+    'waiting-owner': { label: '等你', cls: 'status-waiting' },
+    parked: { label: '放一边', cls: 'status-parked' },
+    skipped: { label: '没开始', cls: 'status-parked' },
+  };
+  const stepTag = { done: '已合并', waiting: '等你', parked: '放一边', skipped: '跳过', pending: '没开始' };
+  const count = st => items.filter(i => i.status === st).length;
+  const done = count('merged');
+  const waitingOrParked = count('waiting-owner') + count('parked');
+  const skipped = count('skipped');
+
+  const decisions = [];
+  const blockers = [];
+  for (const d of Array.isArray(report.decisions) ? report.decisions : []) {
+    decisions.push({ what: d?.what || String(d || ''), why: d?.why || '' });
+  }
+  const taskHtml = items.map(it => {
+    const name = it.title || it.id || '未命名任务';
+    const t = tag[it.status] || { label: it.status || '未知', cls: 'status-parked' };
+    for (const d of Array.isArray(it.decisions) ? it.decisions : []) decisions.push({ what: `${name}：${typeof d === 'string' ? d : (d?.what || '')}`, why: typeof d === 'object' ? (d?.why || '') : '' });
+    for (const b of Array.isArray(it.blockers) ? it.blockers : []) blockers.push(`${name}：${b}`);
+    if (it.status === 'waiting-owner' && it.reason) blockers.push(`${name}：${it.reason}`);
+
+    let stepsHtml = '';
+    if (it.kind === 'task' && Array.isArray(it.steps)) {
+      const live = it.steps.filter(x => x && x.status !== 'replaced');
+      const finished = live.filter(x => x.status === 'done').length;
+      stepsHtml = `
+        <p class="list-item-sub">拆成 ${live.length} 步，做完 ${finished} 步</p>
+        ${live.length ? `<ul class="assigned-steps">${live.map(x => `
+          <li>
+            <div class="list-item-row">
+              <span>${escapeHtml(x.n)}. ${escapeHtml(x.title || '')}</span>
+              <span class="assigned-step-state">${escapeHtml(stepTag[x.status] || x.status || '—')}${x.prUrl ? ` · ${formatPrLink(x.prUrl)}` : ''}</span>
+            </div>
+            ${x.reason ? `<p class="list-item-sub">${escapeHtml(x.reason)}</p>` : ''}
+          </li>`).join('')}</ul>` : ''}`;
+    }
+    return `
+      <li>
+        <div class="list-item-row">
+          <span class="assigned-task-title">${escapeHtml(name)}</span>
+          <span class="status-badge ${t.cls}"><span class="status-dot"></span>${escapeHtml(t.label)}</span>
+        </div>
+        <p class="list-item-sub">${escapeHtml(projectNameFor(it.project))} · ${escapeHtml(WORKFLOW_LABELS[it.kind] || WORKFLOW_LABELS.dev)}${it.prUrl && it.kind !== 'task' ? ` · ${formatPrLink(it.prUrl)}` : ''}</p>
+        ${it.reason && it.status !== 'merged' ? `<p class="list-item-sub">${escapeHtml(it.status === 'skipped' ? `原因：${it.reason}` : it.reason)}</p>` : ''}
+        ${stepsHtml}
+      </li>`;
+  }).join('');
+
+  const hasWaiting = items.some(i => i.status === 'waiting-owner');
+  const hasParked = items.some(i => i.status === 'parked' || i.status === 'skipped');
+  const advice = hasWaiting
+    ? '先在上面「等你」里处理要你定的事。'
+    : hasParked ? '看一下放一边的原因，决定重做还是改任务。' : '无需动作。';
+
+  return `
+    <div class="kpi-strip">
+      <div><span class="kpi-label">指派任务</span><span class="kpi-value num">${items.length}</span></div>
+      <div><span class="kpi-label">做完</span><span class="kpi-value num is-success">${done}</span></div>
+      <div><span class="kpi-label">放一边 / 等你</span><span class="kpi-value num ${waitingOrParked > 0 ? 'is-warning' : ''}">${waitingOrParked}</span></div>
+      <div><span class="kpi-label">没开始</span><span class="kpi-value num ${skipped > 0 ? 'is-warning' : ''}">${skipped}</span></div>
+    </div>
+    ${report.early ? '<p class="report-note">提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。</p>' : ''}
+
+    <h4 class="report-subhead">每件任务</h4>
+    ${items.length ? `<ul class="plain-list">${taskHtml}</ul>` : '<p class="empty-note">今晚没有做任何指派任务。</p>'}
+
+    <h4 class="report-subhead">代你定了哪些（${decisions.length}）</h4>
+    ${decisions.length ? `<ul class="plain-list">${decisions.map(d => `
+      <li>
+        <div>${escapeHtml(d.what || '—')}</div>
+        ${d.why ? `<p class="list-item-sub">理由：${escapeHtml(d.why)}</p>` : ''}
+      </li>`).join('')}</ul>` : '<p class="empty-note">本次没有需要代你做出的决定。</p>'}
+
+    <h4 class="report-subhead">卡在哪</h4>
+    ${blockers.length ? `<ul class="plain-list">${blockers.map(b => `<li><p class="list-item-sub">${escapeHtml(b)}</p></li>`).join('')}</ul>` : '<p class="empty-note">没有卡住的地方。</p>'}
+
+    <h4 class="report-subhead">下一步建议</h4>
+    <p class="report-note">${escapeHtml(advice)}</p>
+  `;
+}
+
 export function buildMorningReportHtml(report, projectNameFor) {
+  if (report?.mode === 'assigned') return buildAssignedReportHtml(report, projectNameFor);
   const items = Array.isArray(report.items) ? report.items : [];
   const decisions = Array.isArray(report.decisions) ? report.decisions : [];
   const mergedItems = items.filter(i => i.status === 'merged');
@@ -433,7 +539,7 @@ export function buildVerifyHtml(v) {
   return { statusLabel, html };
 }
 
-export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_000, nowFn = () => new Date() } = {}) {
+export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_000, precheckPollMs = 3_000, nowFn = () => new Date() } = {}) {
   const state = {
     projects: [],
     projectByPath: new Map(),
@@ -452,6 +558,12 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     reportData: null,
     selectedDate: null,
     expandedRuns: new Set(),
+    // 「等你」里每个问题正在写的补充说明（按 运行编号 + 问题名），轮询重画时不丢
+    answerDrafts: new Map(),
+    answering: new Set(),
+    waitingSig: '',
+    // 开班面板：phase = idle 还没预检 / running 预检中 / done 预检完 / unavailable 预检还没上线 / failed 预检没跑完
+    assign: { open: false, phase: 'idle', runId: null, message: '', items: [], results: {}, replies: {}, busy: false },
     runDetails: new Map(),
     loadingDetails: new Set(),
     busy: {
@@ -477,6 +589,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     dispatchForm: doc.getElementById('dispatch-form'),
     taskInput: doc.getElementById('task-input'),
     projectSelect: doc.getElementById('project-select'),
+    workflowSelect: doc.getElementById('workflow-select'),
+    workflowHint: doc.getElementById('workflow-hint'),
     implementerSelect: doc.getElementById('implementer-select'),
     btnDispatchNow: doc.getElementById('btn-dispatch-now'),
     btnEnqueue: doc.getElementById('btn-enqueue'),
@@ -497,6 +611,16 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     reportBody: doc.getElementById('report-body'),
     verifyStatusLabel: doc.getElementById('verify-status-label'),
     verifyBody: doc.getElementById('verify-body'),
+
+    assignModal: doc.getElementById('assign-modal'),
+    assignUntil: doc.getElementById('assign-until'),
+    assignQueue: doc.getElementById('assign-queue'),
+    btnPrecheck: doc.getElementById('btn-precheck'),
+    assignPrecheckStatus: doc.getElementById('assign-precheck-status'),
+    assignQuestions: doc.getElementById('assign-questions'),
+    assignFeedback: doc.getElementById('assign-feedback'),
+    btnAssignCancel: doc.getElementById('btn-assign-cancel'),
+    btnAssignStart: doc.getElementById('btn-assign-start'),
 
     stopModal: doc.getElementById('stop-modal'),
     stopModalDesc: doc.getElementById('stop-modal-desc'),
@@ -554,11 +678,29 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     return parts[parts.length - 1] || projectPath;
   }
 
+  // 指派班开着时夜班每轮重读队列，新任务没经过预检会被领走：不让放进今晚队列
+  const ENQUEUE_BLOCKED_TEXT = '今晚的指派班还没结束，明天白天再加，或用「现在做」。';
+  let enqueueBlockShown = false;
+  function updateEnqueueAvailability() {
+    const blocked = state.autoloop.mode === 'assigned' && (Boolean(state.autoloop.on) || Boolean(state.nightCurrent));
+    els.btnEnqueue.disabled = blocked || Boolean(state.busy.dispatch);
+    els.btnEnqueue.title = blocked ? ENQUEUE_BLOCKED_TEXT : '';
+    if (blocked && !enqueueBlockShown) {
+      showDispatchFeedback(ENQUEUE_BLOCKED_TEXT, 'error');
+    } else if (!blocked && enqueueBlockShown && els.dispatchFeedback.textContent === ENQUEUE_BLOCKED_TEXT) {
+      clearDispatchFeedback();
+    }
+    enqueueBlockShown = blocked;
+  }
+
   function renderTopbar() {
+    updateEnqueueAvailability();
     const isOn = Boolean(state.autoloop.on);
     els.autoloopSwitch.setAttribute('aria-checked', String(isOn));
     els.autoloopSwitch.disabled = state.busy.autoloop;
-    els.autoloopStateText.textContent = isOn ? '已开启' : '未开启';
+    els.autoloopStateText.textContent = isOn
+      ? (state.autoloop.mode === 'assigned' ? '已开启 · 做指派任务' : '已开启')
+      : '未开启';
     els.autoloopStateText.classList.toggle('is-on', isOn);
 
     // 夜班进行中：这一班按开班时定的结束时间收工，中途改不了，锁住输入框并写明实际生效的时间
@@ -637,23 +779,35 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       return;
     }
 
-    const rows = items.map(item => {
+    // 夜班进行中会边做边删队列项，这时不让改顺序（服务端同样拦）
+    const locked = Boolean(state.nightActive);
+    const rows = items.map((item, idx) => {
       const projName = projectNameFor(item.project);
       const who = IMPLEMENTER_LABELS[item.implementer] || item.implementer || 'Claude';
       const added = formatBeijingMonthDayTime(item.addedAt);
+      const wf = WORKFLOW_LABELS[item.workflow] || WORKFLOW_LABELS.dev;
+      const qid = escapeHtml(item.id);
       return `
-        <li class="queue-item" data-queue-id="${escapeHtml(item.id)}">
+        <li class="queue-item" data-queue-id="${qid}">
+          <span class="queue-order num">${idx + 1}</span>
           <div class="queue-item-body">
             <p class="queue-item-task" title="${escapeHtml(item.task)}">${escapeHtml(item.task)}</p>
+            <div class="queue-item-meta is-single-line">
+              <span class="workflow-tag">${escapeHtml(wf)}</span>
+              <span class="queue-item-project" title="${escapeHtml(projName)}">${escapeHtml(projName)}</span>
+            </div>
             <div class="queue-item-meta">
-              <span>${escapeHtml(projName)}</span>
-              <span class="meta-sep">·</span>
               <span>${escapeHtml(who)}</span>
               <span class="meta-sep">·</span>
               <span class="num">${escapeHtml(added)}</span>
+              ${item.answers ? '<span class="meta-sep">·</span><span>已写睡前答复</span>' : ''}
             </div>
           </div>
-          <button type="button" class="btn btn-ghost btn-remove-queue" data-queue-id="${escapeHtml(item.id)}">移除</button>
+          <div class="queue-item-actions">
+            <button type="button" class="btn btn-ghost btn-icon btn-move-queue" data-queue-id="${qid}" data-direction="up" aria-label="上移" title="上移"${idx === 0 || locked ? ' disabled' : ''}><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4"></path></svg></button>
+            <button type="button" class="btn btn-ghost btn-icon btn-move-queue" data-queue-id="${qid}" data-direction="down" aria-label="下移" title="下移"${idx === items.length - 1 || locked ? ' disabled' : ''}><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg></button>
+            <button type="button" class="btn btn-ghost btn-compact btn-remove-queue" data-queue-id="${qid}">移除</button>
+          </div>
         </li>
       `;
     }).join('');
@@ -661,10 +815,23 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     els.queueContainer.innerHTML = `<ul class="queue-list">${rows}</ul>`;
   }
 
-  function renderWaiting() {
+  function questionKey(q) {
+    return `${q.runId}\n${q.wait}`;
+  }
+
+  function renderWaiting({ force = false } = {}) {
     const total = state.waitingRuns.length + state.questions.length;
     els.waitingCount.textContent = `${total} 件需要你处理`;
     els.waitingPanel.classList.toggle('has-items', total > 0);
+
+    // 轮询时内容没变就不重画，免得正在写的补充说明被冲掉
+    const sig = JSON.stringify([
+      state.questions.map(q => [q.runId, q.wait, q.title, q.choices]),
+      state.waitingRuns.map(r => [r.runId, r.detail, r.prUrl, r.updatedAt]),
+      [...state.answering],
+    ]);
+    if (!force && sig === state.waitingSig) return;
+    state.waitingSig = sig;
 
     if (total === 0) {
       els.waitingPanel.innerHTML = '<p class="waiting-empty">目前没有需要你亲自拍板的事。</p>';
@@ -673,26 +840,36 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
 
     const parts = [];
 
-    // 「等你」只展示 T3 问题与「等常浩：」运行，不在工作台向外发信号，由用户在 T3 处理
+    // 工作流提问（白天「现在做」遇到要定的事）：在这里直接答，经 t3 workflow signal 交回工作流
     for (const q of state.questions) {
       const asked = q.askedAt ? formatBeijingMonthDayTime(q.askedAt) : '—';
-      const choiceText = Array.isArray(q.choices) && q.choices.length
-        ? `可选项：${q.choices.map(c => c.label || c.value).join(' / ')}`
-        : '';
+      const key = questionKey(q);
+      const busy = state.answering.has(key);
+      const rec = q.data && typeof q.data === 'object' && typeof q.data.recommendation === 'string' ? q.data.recommendation : '';
+      const choices = Array.isArray(q.choices) ? q.choices : [];
+      const attrs = `data-run-id="${escapeHtml(q.runId)}" data-wait="${escapeHtml(q.wait)}"`;
+      const buttons = choices.length
+        ? choices.map((c, i) => `<button type="button" class="btn ${i === 0 ? 'btn-primary' : 'btn-secondary'} btn-compact btn-answer-question" ${attrs} data-choice="${escapeHtml(c.value)}"${busy ? ' disabled' : ''}>${escapeHtml(c.label || c.value)}</button>`).join('')
+        : `<button type="button" class="btn btn-primary btn-compact btn-answer-question" ${attrs} data-choice=""${busy ? ' disabled' : ''}>发送答复</button>`;
+      const placeholder = choices.length
+        ? (choices.some(c => c.value === '换个做法') ? '选「换个做法」时写一句具体怎么做' : '可以补一句说明（可不填）')
+        : '写下你的答复';
 
       parts.push(`
-        <li class="waiting-item">
+        <li class="waiting-item waiting-question">
           <div class="waiting-item-main">
             <p class="waiting-item-title">${escapeHtml(q.title)}</p>
-            ${choiceText ? `<p class="waiting-item-reason">${escapeHtml(choiceText)}</p>` : ''}
+            ${rec ? `<p class="waiting-item-reason">推荐：${escapeHtml(rec)}</p>` : ''}
+            <textarea class="textarea textarea-compact answer-reason" ${attrs} rows="2" placeholder="${escapeHtml(placeholder)}"${busy ? ' disabled' : ''}>${escapeHtml(state.answerDrafts.get(key) || '')}</textarea>
             <div class="waiting-item-meta">
               <span>工作流提问</span>
               ${q.workflow ? `<span>${escapeHtml(q.workflow)}</span>` : ''}
               <span class="num">${escapeHtml(asked)}</span>
+              ${q.data?.prUrl ? formatPrLink(q.data.prUrl) : ''}
             </div>
           </div>
-          <div class="waiting-actions">
-            <span class="section-meta">请在 T3 中处理</span>
+          <div class="waiting-actions waiting-answer-actions">
+            ${busy ? '<span class="section-meta">正在发送…</span>' : buttons}
           </div>
         </li>
       `);
@@ -986,6 +1163,249 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     }
   }
 
+  // ───── 打开夜班开关：选到几点 → 预检 → 逐条答复 → 开班 ─────
+  function pendingPrecheckQuestions() {
+    const out = [];
+    for (const it of state.assign.items) {
+      const r = state.assign.results[it.id];
+      if (!r || r.answeredAt || !Array.isArray(r.questions)) continue;
+      r.questions.forEach((q, i) => out.push({ id: it.id, i, key: `${it.id}#${i}`, q }));
+    }
+    return out;
+  }
+
+  function isReplyComplete(reply) {
+    return Boolean(reply) && (reply.choice === 'recommend' || (reply.choice === 'custom' && String(reply.text || '').trim() !== ''));
+  }
+
+  function assignSummaryText() {
+    const pending = pendingPrecheckQuestions();
+    const left = pending.filter(x => !isReplyComplete(state.assign.replies[x.key])).length;
+    const block = assignBlockReason();
+    if (block) return block;
+    if (pending.length === 0) return '没有要你定的事，可以直接开班。';
+    return `共 ${pending.length} 个要你定的事${left ? `，还剩 ${left} 个没答` : '，都答完了，可以开班'}。`;
+  }
+
+  // 本批队列里没有预检结果的任务：预检没跑完、失败，或是预检后才加进来的；这样的批次不能开班
+  function itemsWithoutPrecheck() {
+    return state.assign.items.filter(it => !state.assign.results[it.id]);
+  }
+
+  // 不能开班时的原因（能开班返回空串）；服务端开班时同样会核对
+  function assignBlockReason() {
+    const a = state.assign;
+    if (!a.items.length) return '';
+    if (a.phase === 'failed') return `预检没跑完${a.message ? `（${a.message}）` : ''}，不能开班：请点「重新预检」，跑完再开班。`;
+    if (!['done', 'unavailable'].includes(a.phase)) return '';
+    const missing = itemsWithoutPrecheck();
+    if (!missing.length) return '';
+    return a.phase === 'unavailable'
+      ? `预检还没上线，有 ${missing.length} 件任务也没有以前的预检结果，不能开班：等预检上线后点「重新预检」。`
+      : `有 ${missing.length} 件任务没有预检结果，不能开班：请点「重新预检」。`;
+  }
+
+  function canStartAssigned() {
+    const a = state.assign;
+    if (a.busy || !a.items.length) return false;
+    if (!['done', 'unavailable'].includes(a.phase)) return false;
+    if (itemsWithoutPrecheck().length) return false;
+    return pendingPrecheckQuestions().every(x => isReplyComplete(a.replies[x.key]));
+  }
+
+  function showAssignFeedback(message, type = 'error') {
+    els.assignFeedback.textContent = message;
+    els.assignFeedback.classList.remove('is-success', 'is-error');
+    els.assignFeedback.classList.add(type === 'error' ? 'is-error' : 'is-success');
+    els.assignFeedback.hidden = false;
+  }
+
+  function updateAssignStartButton() {
+    els.btnAssignStart.disabled = !canStartAssigned();
+    els.btnAssignStart.textContent = state.assign.busy ? '正在开班…' : '开班';
+  }
+
+  function renderAssignPanel() {
+    const a = state.assign;
+    els.assignQueue.innerHTML = a.items.length
+      ? a.items.map((it, idx) => `<li><span class="num">${idx + 1}.</span> ${escapeHtml(String(it.task).split('\n')[0])}<span class="assign-queue-meta"> · ${escapeHtml(WORKFLOW_LABELS[it.workflow] || WORKFLOW_LABELS.dev)} · ${escapeHtml(projectNameFor(it.project))}</span></li>`).join('')
+      : '<li class="assign-queue-empty">今晚队列是空的：先在左边写好任务，点「放进今晚队列」，再来开班。</li>';
+
+    const statusText = {
+      idle: '还没预检',
+      running: '预检中：正在看每件任务有没有要你定的事…',
+      done: '预检完成',
+      unavailable: '预检还没上线：只能按已有的预检结果来',
+      failed: `预检没跑完${a.message ? `（${a.message}）` : ''}：请重新预检，跑完才能开班`,
+    }[a.phase] || '';
+    els.assignPrecheckStatus.textContent = statusText;
+    els.btnPrecheck.disabled = a.busy || a.phase === 'running' || !a.items.length;
+    els.btnPrecheck.textContent = a.phase === 'idle' ? '预检' : '重新预检';
+
+    if (a.phase === 'idle' || a.phase === 'running') {
+      els.assignQuestions.innerHTML = '';
+    } else {
+      const groups = a.items.map((it, idx) => {
+        const r = a.results[it.id];
+        const head = `<p class="assign-q-task"><span class="num">${idx + 1}.</span> ${escapeHtml(String(it.task).split('\n')[0])}</p>`;
+        if (r && r.answeredAt) return `<div class="assign-q-group">${head}<p class="assign-q-none">已答过，答复写在任务里。</p></div>`;
+        if (!r || !Array.isArray(r.questions) || r.questions.length === 0) {
+          return `<div class="assign-q-group">${head}<p class="assign-q-none">${r ? '没有要你定的事。' : '没有预检结果，不能开班。'}</p></div>`;
+        }
+        const qs = r.questions.map((q, i) => {
+          const key = `${it.id}#${i}`;
+          const reply = a.replies[key];
+          const isRec = reply?.choice === 'recommend';
+          const isCustom = reply?.choice === 'custom';
+          return `
+            <li class="assign-q${isReplyComplete(reply) ? ' is-answered' : ''}">
+              <p class="assign-q-text">${escapeHtml(q.q)}</p>
+              ${q.recommendation ? `<p class="assign-q-rec">推荐：${escapeHtml(q.recommendation)}</p>` : ''}
+              <div class="assign-q-actions">
+                <button type="button" class="btn ${isRec ? 'btn-primary' : 'btn-secondary'} btn-compact btn-q-reply" data-key="${escapeHtml(key)}" data-choice="recommend" aria-pressed="${isRec}">按推荐</button>
+                <button type="button" class="btn ${isCustom ? 'btn-primary' : 'btn-secondary'} btn-compact btn-q-reply" data-key="${escapeHtml(key)}" data-choice="custom" aria-pressed="${isCustom}">自己填一句</button>
+              </div>
+              ${isCustom ? `<textarea class="textarea textarea-compact q-custom-input" data-key="${escapeHtml(key)}" rows="2" placeholder="写一句你的决定">${escapeHtml(reply.text || '')}</textarea>` : ''}
+            </li>`;
+        }).join('');
+        return `<div class="assign-q-group">${head}<ul class="assign-q-list">${qs}</ul></div>`;
+      });
+      const pending = pendingPrecheckQuestions();
+      const left = pending.filter(x => !isReplyComplete(a.replies[x.key])).length;
+      els.assignQuestions.innerHTML = `<p class="assign-q-summary">${escapeHtml(assignSummaryText())}</p>${groups.join('')}`;
+    }
+    updateAssignStartButton();
+  }
+
+  function openAssignPanel() {
+    const until = (state.untilDirty ? (els.autoloopUntil.value || state.draftUntil) : els.autoloopUntil.value)
+      || isoToBeijingDatetimeLocal(usableSavedUntil() || state.defaultUntil || '');
+    state.assign = { open: true, phase: 'idle', runId: null, message: '', items: [...state.queue], results: {}, versions: {}, replies: {}, busy: false };
+    els.assignUntil.value = until || '';
+    els.assignFeedback.hidden = true;
+    renderAssignPanel();
+    els.assignModal.hidden = false;
+  }
+
+  function closeAssignPanel() {
+    state.assign.open = false;
+    els.assignModal.hidden = true;
+  }
+
+  async function pollPrecheckOnce() {
+    const a = state.assign;
+    const data = await apiFetch(`/api/precheck?runId=${encodeURIComponent(a.runId)}`);
+    if (!state.assign.open || state.assign !== a) return true;
+    if (data.run && data.run.isActive) return false;
+    a.results = data.results || {};
+    a.versions = data.versions || {};
+    if (data.run && String(data.run.status).toLowerCase() === 'completed') {
+      a.phase = 'done';
+    } else {
+      a.phase = 'failed';
+      a.message = data.run?.detail || '预检运行没有正常结束';
+    }
+    return true;
+  }
+
+  async function startPrecheck() {
+    const a = state.assign;
+    if (a.phase === 'running' || a.busy) return;
+    a.phase = 'running';
+    a.message = '';
+    a.replies = {};
+    a.results = {};
+    a.versions = {};
+    a.runId = null;
+    els.assignFeedback.hidden = true;
+    renderAssignPanel();
+    try {
+      const data = await apiFetch('/api/precheck', { method: 'POST', body: JSON.stringify({}) });
+      if (state.assign !== a || !a.open) return;
+      if (!data.available) {
+        a.phase = 'unavailable';
+        a.results = data.results || {};
+        a.versions = data.versions || {};
+        renderAssignPanel();
+        return;
+      }
+      a.runId = data.runId;
+      for (;;) {
+        await new Promise(resolve => setTimeout(resolve, precheckPollMs));
+        if (state.assign !== a || !a.open) return;
+        if (await pollPrecheckOnce()) break;
+      }
+    } catch (err) {
+      if (state.assign !== a) return;
+      a.phase = 'failed';
+      a.message = err.message;
+    }
+    if (state.assign === a && a.open) renderAssignPanel();
+  }
+
+  async function confirmStartAssigned() {
+    const a = state.assign;
+    if (!canStartAssigned()) return;
+    const answers = {};
+    for (const x of pendingPrecheckQuestions()) {
+      const reply = a.replies[x.key];
+      (answers[x.id] ||= []).push({ q: x.q.q, choice: reply.choice, text: reply.choice === 'custom' ? reply.text.trim() : '' });
+    }
+    a.busy = true;
+    updateAssignStartButton();
+    try {
+      // 开班绑定页面上展示的这一批预检：运行号和各任务结果的版本；服务端核对运行成功结束、版本没变
+      const payload = { answers, precheck: { runId: a.phase === 'done' ? a.runId : null, versions: a.versions || {} } };
+      if (els.assignUntil.value) payload.until = els.assignUntil.value;
+      const data = await apiFetch('/api/autoloop/start', { method: 'POST', body: JSON.stringify(payload) });
+      state.autoloop = data.autoloop;
+      state.untilDirty = false;
+      state.draftUntil = null;
+      closeAssignPanel();
+      renderTopbar();
+      showBanner(`已开班：今晚按队列顺序做 ${a.items.length} 件指派任务，做到北京时间 ${formatBeijingMonthDayTime(data.autoloop.until)}，做完就收工。`, 'success');
+      await refreshAll({ silent: true });
+    } catch (err) {
+      showAssignFeedback(`开班失败：${err.message}`);
+    } finally {
+      a.busy = false;
+      if (state.assign === a && a.open) renderAssignPanel();
+    }
+  }
+
+  async function answerQuestion(runId, wait, choice) {
+    const key = `${runId}\n${wait}`;
+    if (state.answering.has(key)) return;
+    const q = state.questions.find(x => x.runId === runId && x.wait === wait);
+    const text = String(state.answerDrafts.get(key) || '').trim();
+    const finalChoice = choice || text;
+    if (!finalChoice) {
+      showBanner('请先写下你的答复。', 'error');
+      return;
+    }
+    if (choice === '换个做法' && !text) {
+      showBanner('选「换个做法」要先在框里写一句具体怎么做。', 'error');
+      return;
+    }
+    state.answering.add(key);
+    renderWaiting();
+    try {
+      const body = { runId, wait, choice: finalChoice };
+      if (choice && text) body.reason = text;
+      const data = await apiFetch('/api/questions/answer', { method: 'POST', body: JSON.stringify(body) });
+      state.answerDrafts.delete(key);
+      showBanner(data.verified
+        ? `已答复「${q?.title || '工作流提问'}」，工作流接着做。`
+        : '答复已发出，T3 还没确认收到，稍后刷新看看是否还在「等你」里。', data.verified ? 'success' : 'info');
+    } catch (err) {
+      showBanner(`答复失败：${err.message}`, 'error');
+    } finally {
+      state.answering.delete(key);
+      await refreshAll({ silent: true });
+      renderWaiting({ force: true });
+    }
+  }
+
   function openStopModal() {
     const activeRuns = state.runs.filter(r => r.isActive);
     if (activeRuns.length) {
@@ -1036,6 +1456,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     const task = els.taskInput.value.trim();
     const project = els.projectSelect.value;
     const implementer = els.implementerSelect.value || 'claude';
+    const workflow = els.workflowSelect.value || 'dev';
 
     if (!task) {
       showDispatchFeedback('请先写清任务说明。', 'error');
@@ -1049,7 +1470,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     }
 
     // 同一次用户操作（含超时重试）复用同一个任务编号，防止重复派单或入队
-    const sig = JSON.stringify([mode, project, task, implementer]);
+    const sig = JSON.stringify([mode, project, task, implementer, workflow]);
     if (!state.pendingTaskId || state.pendingTaskSig !== sig) {
       state.pendingTaskId = generateClientTaskId(nowFn());
       state.pendingTaskSig = sig;
@@ -1063,20 +1484,20 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       if (mode === 'now') {
         const data = await apiFetch('/api/dispatch', {
           method: 'POST',
-          body: JSON.stringify({ id, project, task, implementer }),
+          body: JSON.stringify({ id, project, task, implementer, workflow }),
         });
         els.taskInput.value = '';
         clearPendingTaskId();
         const prefix = data.deduplicated ? '该任务已启动，未重复派单' : '已启动任务';
-        showDispatchFeedback(`${prefix}（编号 ${data.id}），交给 ${IMPLEMENTER_LABELS[implementer] || implementer} 执行。`, 'success');
+        showDispatchFeedback(`${prefix}（编号 ${data.id}，${WORKFLOW_LABELS[workflow]}），交给 ${IMPLEMENTER_LABELS[implementer] || implementer} 执行；遇到要你定的事会出现在右边「等你」里。`, 'success');
       } else {
         const data = await apiFetch('/api/queue', {
           method: 'POST',
-          body: JSON.stringify({ id, project, task, implementer }),
+          body: JSON.stringify({ id, project, task, implementer, workflow }),
         });
         els.taskInput.value = '';
         clearPendingTaskId();
-        const prefix = data.deduplicated ? '该任务已在今晚队列中，未重复写入' : '已放进今晚队列';
+        const prefix = data.deduplicated ? '该任务已在今晚队列中，未重复写入' : `已放进今晚队列（${WORKFLOW_LABELS[workflow]}，排在队尾）`;
         showDispatchFeedback(`${prefix}（编号 ${data.item.id}）。`, 'success');
       }
       await refreshAll({ silent: true });
@@ -1085,7 +1506,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     } finally {
       state.busy.dispatch = false;
       els.btnDispatchNow.disabled = false;
-      els.btnEnqueue.disabled = false;
+      updateEnqueueAvailability();
     }
   }
 
@@ -1104,7 +1525,48 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   els.globalBannerClose.addEventListener('click', hideBanner);
 
   els.autoloopSwitch.addEventListener('click', () => {
-    saveAutoloop(!state.autoloop.on);
+    // 打开：先弹出开班面板（选到几点、预检、答复），开班时才写开关；
+    // 关掉，或夜班正在进行时重新打开（这一班的结束时间已定），照旧直接写开关
+    // 指派模式下打开一律走预检开班（夜班还在做时也不直接恢复开关，新加的任务没预检过）；测试模式照旧
+    if (state.autoloop.on || (state.nightActive && state.autoloop.mode !== 'assigned')) {
+      saveAutoloop(!state.autoloop.on);
+      return;
+    }
+    openAssignPanel();
+  });
+
+  els.btnPrecheck.addEventListener('click', () => { startPrecheck(); });
+  els.btnAssignCancel.addEventListener('click', closeAssignPanel);
+  els.btnAssignStart.addEventListener('click', () => { confirmStartAssigned(); });
+  els.assignModal.addEventListener('click', e => {
+    if (e.target === els.assignModal) { closeAssignPanel(); return; }
+  });
+  els.assignQuestions.addEventListener('click', e => {
+    const btn = e.target.closest('.btn-q-reply');
+    if (!btn) return;
+    const { key, choice } = btn.dataset;
+    const prev = state.assign.replies[key];
+    state.assign.replies[key] = { choice, text: choice === 'custom' ? (prev?.text || '') : '' };
+    renderAssignPanel();
+  });
+  els.assignQuestions.addEventListener('input', e => {
+    const key = e.target?.dataset?.key;
+    if (!key || !e.target.classList?.contains('q-custom-input')) return;
+    state.assign.replies[key] = { choice: 'custom', text: e.target.value };
+    // 正在输入不重画（会丢光标），只就地更新这张卡的状态和汇总行
+    e.target.closest?.('.assign-q')?.classList.toggle('is-answered', isReplyComplete(state.assign.replies[key]));
+    const summary = els.assignQuestions.querySelector?.('.assign-q-summary');
+    if (summary) summary.textContent = assignSummaryText();
+    updateAssignStartButton();
+  });
+
+  function renderWorkflowHint() {
+    els.workflowHint.textContent = WORKFLOW_HINTS[els.workflowSelect.value] || WORKFLOW_HINTS.dev;
+  }
+  renderWorkflowHint();
+  els.workflowSelect.addEventListener('change', () => {
+    renderWorkflowHint();
+    clearPendingTaskId();
   });
 
   els.autoloopUntil.addEventListener('input', () => {
@@ -1128,6 +1590,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   });
   doc.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !els.stopModal.hidden) closeStopModal();
+    if (e.key === 'Escape' && !els.assignModal.hidden) closeAssignPanel();
   });
 
   els.dispatchForm.addEventListener('submit', e => {
@@ -1151,6 +1614,24 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   });
 
   els.queueContainer.addEventListener('click', async e => {
+    const moveBtn = e.target.closest('.btn-move-queue');
+    if (moveBtn) {
+      const id = moveBtn.dataset.queueId;
+      if (!id) return;
+      moveBtn.disabled = true;
+      try {
+        const data = await apiFetch(`/api/queue/${encodeURIComponent(id)}/move`, {
+          method: 'POST',
+          body: JSON.stringify({ direction: moveBtn.dataset.direction }),
+        });
+        state.queue = data.items || state.queue;
+        renderQueue();
+      } catch (err) {
+        showBanner(`调整顺序失败：${err.message}`, 'error');
+      }
+      await refreshAll({ silent: true });
+      return;
+    }
     const btn = e.target.closest('.btn-remove-queue');
     if (!btn) return;
     const id = btn.dataset.queueId;
@@ -1184,7 +1665,17 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     toggleRunExpand(row.dataset.runId);
   });
 
+  els.waitingPanel.addEventListener('input', e => {
+    if (!e.target?.classList?.contains('answer-reason')) return;
+    state.answerDrafts.set(`${e.target.dataset.runId}\n${e.target.dataset.wait}`, e.target.value);
+  });
+
   els.waitingPanel.addEventListener('click', e => {
+    const answerBtn = e.target.closest('.btn-answer-question');
+    if (answerBtn) {
+      answerQuestion(answerBtn.dataset.runId, answerBtn.dataset.wait, answerBtn.dataset.choice || '');
+      return;
+    }
     const jumpBtn = e.target.closest('.btn-jump-run');
     if (!jumpBtn) return;
     const runId = jumpBtn.dataset.runId;
@@ -1215,7 +1706,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   let timer = null;
   if (pollMs > 0) {
     timer = setInterval(() => {
-      if (!doc.hidden && els.stopModal.hidden) {
+      if (!doc.hidden && els.stopModal.hidden && els.assignModal.hidden) {
         refreshAll({ silent: true });
       }
     }, pollMs);
@@ -1227,6 +1718,10 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     refreshAll,
     saveAutoloop,
     handleDispatch,
+    openAssignPanel,
+    startPrecheck,
+    confirmStartAssigned,
+    answerQuestion,
     destroy: () => { if (timer) clearInterval(timer); },
   };
 }

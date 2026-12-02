@@ -626,6 +626,51 @@ textarea:focus-visible,
   color: var(--text-muted);
 }
 
+/* 派单：工作流说明 */
+.field-hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* 今晚队列：顺序号、工作流、上移下移 */
+.queue-order {
+  flex-shrink: 0;
+  width: 20px;
+  padding-top: 1px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.btn.btn-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.queue-item-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.workflow-tag {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.textarea.textarea-compact {
+  min-height: 0;
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+}
+
 /* 块 3：右侧 进行中与等你 */
 .right-column {
   min-width: 0;
@@ -713,6 +758,17 @@ textarea:focus-visible,
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
+}
+
+/* 等你：工作流提问直接在这里答 */
+.waiting-question .answer-reason {
+  margin: var(--space-1) 0 var(--space-2);
+  background-color: var(--bg-surface);
+}
+
+.waiting-answer-actions {
+  flex-direction: column;
+  align-items: stretch;
 }
 
 /* 运行表格：一行一条，点击展开时间线 */
@@ -1195,6 +1251,170 @@ textarea:focus-visible,
   display: flex;
   justify-content: flex-end;
   gap: var(--space-3);
+}
+
+/* 开班面板（打开夜班开关时弹出） */
+.modal-dialog.modal-dialog-wide {
+  width: 640px;
+  max-height: calc(100vh - 2 * var(--space-6));
+  overflow-y: auto;
+}
+
+.assign-until-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.assign-until-row .field-label {
+  margin: 0;
+}
+
+.assign-queue {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  list-style: none;
+  background-color: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  color: var(--text-primary);
+}
+
+.assign-queue li {
+  padding: var(--space-1) 0;
+}
+
+.assign-queue-meta,
+.assign-queue-empty {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.assign-precheck-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.assign-questions {
+  margin-bottom: var(--space-4);
+}
+
+.assign-q-summary {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-md);
+  color: var(--text-secondary);
+}
+
+.assign-q-group {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.assign-q-task {
+  margin: 0 0 var(--space-2);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.assign-q-none {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.assign-q-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.assign-q {
+  padding: var(--space-3);
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--warning-soft);
+}
+
+.assign-q.is-answered {
+  border-color: var(--border-subtle);
+  background-color: var(--bg-inset);
+}
+
+.assign-q-text {
+  margin: 0 0 var(--space-1);
+  color: var(--text-primary);
+}
+
+.assign-q-rec {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.assign-q-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.assign-q .q-custom-input {
+  margin-top: var(--space-2);
+  background-color: var(--bg-surface);
+}
+
+#assign-feedback {
+  margin-bottom: var(--space-4);
+}
+
+/* 指派模式早报：每件任务的步骤 */
+.assigned-task-title {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.assigned-steps {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+
+.assigned-steps li {
+  padding: var(--space-1) 0;
+  border-bottom: none;
+}
+
+.assigned-step-state {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.report-note {
+  margin: var(--space-2) 0;
+  font-size: var(--text-md);
+  color: var(--text-secondary);
+}
+
+.report-note + .report-subhead {
+  margin-top: var(--space-4);
+}
+
+/* 今晚队列：信息行不折行，项目名过长就省略 */
+.queue-item-meta.is-single-line {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+
+.queue-item-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (prefers-reduced-motion: reduce) {
