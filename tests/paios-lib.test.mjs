@@ -31,15 +31,19 @@ test("paios.ts 去掉类型后语法正确（按 .mts 检查）", () => {
 test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助函数带 V4 后缀", () => {
   const t = readFileSync(T, "utf8");
   assert.match(t, /const devV4 = workflow\(\s*"paios-dev",\s*\{ version: 4,/);
-  assert.match(t, /const dev = workflow\(\s*"paios-dev",\s*\{ version: 5,/);
-  assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 3,/);
+  assert.match(t, /const devV5 = workflow\(\s*"paios-dev",\s*\{ version: 5,/);
+  assert.match(t, /const dev = workflow\(\s*"paios-dev",\s*\{ version: 6,/);
+  assert.match(t, /const nightV3 = workflow\(\s*"paios-night",\s*\{ version: 3,/);
+  assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 4,/);
+  assert.match(t, /const taskWf = workflow\(\s*"paios-task",\s*\{ version: 1,/);
+  assert.match(t, /"paios-precheck-assigned",\s*\{ version: 1,/);
   assert.match(t, /"paios-review",\s*\{ version: 3,/);
-  assert.match(t, /"paios-precheck",\s*\{ version: 2,/);
+  assert.match(t, /"paios-precheck",\s*\{ version: 3,/);
   assert.match(t, /"paios-review",\s*\{ version: 2,/);
   assert.match(t, /const ReviewV4 = Schema\.Struct\(\{ verdict: Schema\.Literals\(\["pass", "fix"\]\), issues: Schema\.Array\(Schema\.String\), summary: Schema\.String \}\);/);
   assert.match(t, /brief: reviewBriefV4\(prUrl, p\.task\), returns: ReviewV4,/);
   // 合并请求前同一个 step 里过最后一道门
-  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 2);
+  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 4); // dev 5 和 6 各两处
   for (const n of ["tryAgentsV4", "watchMainV4", "openPrV4", "quotaUntilV4", "reviewBriefV4"]) assert.match(t, new RegExp(`const ${n} =`));
 });
 
@@ -149,4 +153,150 @@ test("审查方排除所有改过这个 PR 的执行方", () => {
   assert.deepEqual(L.independentReviewers(["codex", "claude", "antigravity"], ["claude"]), ["codex", "antigravity"]);
   assert.deepEqual(L.independentReviewers(["codex", "claude", "antigravity"], ["claude", "codex"]), ["antigravity"]);
   assert.deepEqual(L.independentReviewers(["codex", "claude", "antigravity"], ["claude", "codex", "antigravity"]), []);
+});
+
+// ───── 分步推进与指派模式 ─────
+const S = (title, deps = [], extra = {}) => ({ title, goal: "", acceptance: `${title}做完`, dependsOn: deps, ...extra });
+const mk = (raw) => L.validateSteps(raw).steps.map((s) => ({ ...s, status: "pending", prUrl: "", merged: "", reason: "" }));
+
+test("拆解校验：1 到 8 步、必须有标题和验收、依赖只能指向更早的步骤", () => {
+  assert.equal(L.validateSteps([S("a"), S("b", [1])]).ok, true);
+  assert.deepEqual(L.validateSteps([S("a"), S("b", [1, 1])]).steps[1].dependsOn, [1]);
+  assert.match(L.validateSteps([]).why, /没有拆出/);
+  assert.equal(L.validateSteps(Array.from({ length: 9 }, (_, i) => S(`s${i}`))).ok, false);
+  assert.equal(L.validateSteps(Array.from({ length: 8 }, (_, i) => S(`s${i}`))).ok, true);
+  assert.match(L.validateSteps([{ ...S("a"), title: " " }]).why, /没有标题/);
+  assert.match(L.validateSteps([{ ...S("a"), acceptance: "" }]).why, /没有写验收/);
+  assert.match(L.validateSteps([S("a", [1])]).why, /不是更早的步骤/);
+  assert.match(L.validateSteps([S("a"), S("b", [3])]).why, /不是更早的步骤/);
+  assert.match(L.validateSteps([S("a"), S("b", [0])]).why, /不是更早的步骤/);
+});
+
+test("依赖跳步：前面卡住时跳到不依赖它的下一步，依赖它的都跳过，都依赖就没有下一步", () => {
+  let steps = mk([S("a"), S("b", [1]), S("c"), S("d", [3])]);
+  let nx = L.nextStep(steps);
+  assert.equal(nx.next.n, 1);
+  steps = nx.steps;
+  steps[0].status = "waiting"; // 第 1 步等常浩
+  nx = L.nextStep(steps);
+  assert.equal(nx.next.n, 3); // 跳到不依赖第 1 步的第 3 步
+  assert.equal(nx.steps[1].status, "skipped");
+  assert.match(nx.steps[1].reason, /第 1 步/);
+  steps = nx.steps;
+  steps[2].status = "done";
+  nx = L.nextStep(steps);
+  assert.equal(nx.next.n, 4);
+  steps = nx.steps;
+  steps[3].status = "done";
+  assert.equal(L.nextStep(steps).next, null);
+  // 都依赖
+  const all = mk([S("a"), S("b", [1]), S("c", [2])]);
+  all[0].status = "parked";
+  const r = L.nextStep(all);
+  assert.equal(r.next, null);
+  assert.deepEqual(r.steps.map((x) => x.status), ["parked", "skipped", "skipped"]);
+  assert.equal(L.taskOutcome(r.steps), "parked");
+});
+
+test("任务总状态：全部做完 done，有等常浩 waiting-owner，其余 parked；被调整掉的不算", () => {
+  const st = (...xs) => xs.map((status, i) => ({ n: i + 1, status }));
+  assert.equal(L.taskOutcome(st("done", "done")), "done");
+  assert.equal(L.taskOutcome(st("done", "replaced")), "done");
+  assert.equal(L.taskOutcome(st("done", "waiting", "skipped")), "waiting-owner");
+  assert.equal(L.taskOutcome(st("done", "parked")), "parked");
+  assert.equal(L.taskOutcome([]), "parked");
+});
+
+test("调整剩余步骤：替换所有没做的，序号接在后面，总步数和调整次数有上限", () => {
+  let steps = mk([S("a"), S("b", [1]), S("c", [2])]);
+  steps[0].status = "done";
+  const ok = L.applyAdjust(steps, [S("b2", [1]), S("c2", [4])], 0);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.steps.map((x) => `${x.n}:${x.status}`), ["1:done", "2:replaced", "3:replaced", "4:pending", "5:pending"]);
+  // 总步数：有效步骤（不含被调整掉的）≤ 8
+  const many = L.applyAdjust(steps, Array.from({ length: 8 }, (_, i) => S(`n${i}`)), 0);
+  assert.equal(many.ok, false);
+  assert.equal(L.applyAdjust(steps, Array.from({ length: 7 }, (_, i) => S(`n${i}`)), 0).ok, true);
+  assert.match(L.applyAdjust(steps, [S("x")], 3).why, /调整次数已用完/);
+  assert.match(L.applyAdjust(steps, [S("x", [2])], 0).why, /被调整掉/);
+  assert.equal(steps[1].status, "pending"); // 不改原数组
+});
+
+test("本步任务说明：带总任务、已完成步骤摘要、本步验收", () => {
+  const steps = mk([S("建表"), S("做页面", [1])]);
+  steps[0].status = "done";
+  steps[0].prUrl = "https://github.com/a/b/pull/1";
+  steps[0].merged = "已合并";
+  const t = L.composeStepTask("做一个成员页", steps, steps[1], "");
+  assert.match(t, /做一个成员页/);
+  assert.match(t, /第 1 步「建表」：已合并（https:\/\/github\.com\/a\/b\/pull\/1）/);
+  assert.match(t, /第 2 步「做页面」/);
+  assert.match(t, /验收：做页面做完/);
+  assert.match(L.composeStepTask("x", mk([S("a")]), mk([S("a")])[0], ""), /（还没有）/);
+});
+
+test("队列排序：order 小的先做，没有 order 的排最后，再按加入时间和编号", () => {
+  const q = [{ id: "c" }, { id: "b", order: 2 }, { id: "a", order: 1, addedAt: "5" }, { id: "e", addedAt: "2" }, { id: "d", addedAt: "1" }, { id: "z", order: 1, addedAt: "0" }];
+  assert.deepEqual(L.sortQueue(q).map((x) => x.id), ["z", "a", "b", "c", "d", "e"]);
+  const orig = [...q];
+  L.sortQueue(q);
+  assert.deepEqual(q, orig);
+});
+
+test("指派模式早报：按任务写，含拆几步、做完几步、各步 PR、代定的事、卡点、提前做完", () => {
+  const text = L.assignedReport({
+    date: "2026-12-03", startedAt: "12-03 23:00", endedAt: "12-04 02:10", haltReason: "", ends: ["队列做完了"], early: true,
+    items: [{
+      id: "q-1", title: "做成员页", kind: "task", status: "waiting-owner", prUrl: "https://github.com/a/b/pull/1", reason: "第 3 步要常浩定版式",
+      steps: [
+        { n: 1, title: "建表", status: "done", prUrl: "https://github.com/a/b/pull/1", reason: "" },
+        { n: 2, title: "接口", status: "done", prUrl: "https://github.com/a/b/pull/2", reason: "" },
+        { n: 3, title: "页面", status: "waiting", prUrl: "", reason: "等常浩：版式" },
+        { n: 4, title: "旧步骤", status: "replaced", prUrl: "", reason: "" },
+      ],
+      decisions: ["分页大小按推荐 20"], blockers: ["第 3 步：版式要常浩定"],
+    }],
+  });
+  assert.match(text, /指派模式/);
+  assert.match(text, /提前做完/);
+  assert.match(text, /拆成 3 步，做完 2 步/);
+  assert.match(text, /pull\/2/);
+  assert.doesNotMatch(text, /旧步骤/);
+  assert.match(text, /代你定的事：\n {2}· 做成员页：分页大小按推荐 20/);
+  assert.match(text, /卡在哪：/);
+  assert.match(text, /下一步建议：先回工作台处理「等你」的事/);
+  const empty = L.assignedReport({ date: "d", startedAt: "a", endedAt: "b", items: [], haltReason: "连续 3 件失败，整晚停下", ends: ["已停班：x"], early: false });
+  assert.match(empty, /今晚没有做任何任务/);
+  assert.match(empty, /中途停班：连续 3 件失败/);
+  assert.match(empty, /代你定的事：没有/);
+});
+
+test("测试模式不变：night 第 4 版去掉指派模式新增的部分后，和第 3 版逐字一致（只差版本号和 dev 的版本）", () => {
+  const t = readFileSync(T, "utf8");
+  const cut = (name, next) => t.slice(t.indexOf(`const ${name} = workflow(`), t.indexOf(next));
+  const v3 = cut("nightV3", "const night = workflow(");
+  let v4 = cut("night", "// ───────────────────────── paios-night-tick");
+  const drop = (from, to) => {
+    const a = v4.indexOf(from);
+    const b = v4.indexOf(to, a);
+    assert.ok(a >= 0 && b > a, `找不到 ${from.slice(0, 20)}`);
+    v4 = v4.slice(0, a) + v4.slice(b);
+  };
+  drop("    // 模式：assigned（指派）", "    const fails = ");
+  drop("    // 指派模式：只按队列 order", "    const lanes = ");
+  v4 = v4.replace('    const lanes = mode === "assigned" ? [yield* assignedLane] : yield* Effect.all', "    const lanes = yield* Effect.all");
+  v4 = v4.replace(/      const early = mode === "assigned"[^\n]*\n/, "");
+  v4 = v4.replace(", counts, ...(mode === \"assigned\" ? { mode, early } : {}) };", ", counts };");
+  drop('      if (mode === "assigned") {', "      const lines = [");
+  v4 = v4.replace("{ version: 4, payload: NightPayload", "{ version: 3, payload: NightPayload").replace("const night = workflow(", "const nightV3 = workflow(");
+  assert.equal(v4.trim(), v3.trim());
+});
+
+test("paios-dev 第 6 版：autoloop 缺省 true，false 才问；asks 注册了 decide", () => {
+  const t = readFileSync(T, "utf8");
+  assert.match(t, /const auto = p\.autoloop !== false;/);
+  assert.match(t, /asks: \{ decide:/);
+  // 提示词里要被替换的那句确实存在，否则 autoloop=false 的简报不会生效
+  const m = t.match(/const old = "([^"]+)";/);
+  assert.ok(m && t.slice(0, t.indexOf("const implBriefFor")).includes(m[1]));
 });
