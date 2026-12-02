@@ -1,0 +1,10 @@
+{
+  "说明": [
+    "推送前检查和提交信息检查的实现在 agent-kit git-hooks/（写法见那里的 config.mjs），本仓库只写和默认值不同的地方；CI 用 agent-kit 的固定提交跑同一份规则检查（.github/workflows/ci.yml）。",
+    "扫描目录多一个 workbench（本机工作台的前后端）；依赖白名单只有网页基线截图用的 @playwright/test。"
+  ],
+  "checkRules": {
+    "scan": ["src", "server", "workbench"],
+    "allowedDeps": ["@playwright/test"]
+  }
+}
