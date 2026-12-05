@@ -1549,7 +1549,13 @@ test('页面：上一班留下的开关过期了按没开显示，不拦放任�
 
 test('开关接口：指派模式下从关着或已过期直接写开一律拒绝（要走开班预检）；还生效时改结束时间照常', async () => {
   const store = new Map();
-  await withServer({ runT3: makeStoreT3({ store, runs: [] }) }, async ({ port }) => {
+  let listFails = false;
+  const inner = makeStoreT3({ store, runs: [] });
+  const t3 = async args => {
+    if (listFails && args[1] === 'list') { const e = new Error('t3 workflow list 失败'); e.code = 'T3_EXEC_FAILED'; throw e; }
+    return inner(args);
+  };
+  await withServer({ runT3: t3 }, async ({ port }) => {
     const origin = { origin: `http://127.0.0.1:${port}` };
     const post = body => request(port, 'POST', '/api/autoloop', { headers: origin, body });
     // 过期的开（页面上次读到还生效，写入时已过结束时间）
@@ -1568,6 +1574,15 @@ test('开关接口：指派模式下从关着或已过期直接写开一律拒�
     const ok = await post({ on: true, until: '2026-12-02T06:30' });
     assert.equal(ok.status, 200);
     assert.equal(store.get('paios/autoloop').until, '2026-12-02T06:30:00+08:00');
+    // 运行列表读不到时：照样先给开班提示，不写入
+    store.set('paios/autoloop', expired);
+    listFails = true;
+    const r3 = await post({ on: true, until: '2026-12-02T07:00' });
+    assert.equal(r3.status, 409);
+    assert.equal(r3.json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
+    assert.deepEqual(store.get('paios/autoloop'), expired);
+    listFails = false;
+    store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
     // 关开关不受影响；测试模式（没有 mode）从关打开照常
     assert.equal((await post({ on: false })).status, 200);
     store.set('paios/autoloop', { on: false, until: '2026-12-02T07:00:00+08:00' });
