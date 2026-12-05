@@ -707,14 +707,15 @@ export function createWorkbenchApi(options = {}) {
   function extractAutoloop(entries) {
     const val = extractRawAutoloop(entries);
     if (!val) {
-      return { on: false, until: null, by: null };
+      return { on: false, active: false, until: null, by: null };
     }
-    // 开关只在结束时间之前生效（定时检查过了结束时间就不再开班）：过期的「开」按关算，
-    // 否则上一班留下的 on:true 会让页面显示「已开启」、指派模式下还拦着第二天放任务
+    // on 是存的原值（关开关、全部停止都按它回读）；active 是开关是否还生效：开着且没过结束时间
+    // （定时检查过了结束时间就不再开班）。上一班留下的 on:true 过期后 active 为假，页面按没开显示、不拦第二天放任务
     const until = typeof val.until === 'string' ? val.until : null;
     return {
       ...val,
-      on: Boolean(val.on) && until !== null && !isPastUntil(until),
+      on: Boolean(val.on),
+      active: Boolean(val.on) && until !== null && !isPastUntil(until),
       until,
       by: typeof val.by === 'string' ? val.by : null,
     };
@@ -826,7 +827,7 @@ export function createWorkbenchApi(options = {}) {
       // 「还没结束」看 T3 里 paios-night 运行的真实状态，不看 paios/night/current：夜班被取消时跳过末尾清理，那个标记会一直留着
       const gate = await listStore('paios/');
       const loop = extractRawAutoloop(gate);
-      if (loop && loop.mode === 'assigned' && (extractAutoloop(gate).on || getActiveNight(await fetchAllRuns()))) {
+      if (loop && loop.mode === 'assigned' && (extractAutoloop(gate).active || getActiveNight(await fetchAllRuns()))) {
         throw new HttpError(409, 'ASSIGNED_OPEN', '今晚的指派班还没结束，明天白天再加，或用「现在做」');
       }
       // 写入前回读，重试同一编号时避免重复写入
