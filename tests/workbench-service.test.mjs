@@ -74,8 +74,13 @@ test('install：模板填好绝对路径、代理两套写进 LaunchAgents，再
   assert.match(xml, /<key>https_proxy<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
   assert.match(xml, /<key>HTTPS_PROXY<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
   assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
-  // 不写 ProcessType，launchd 默认限流，机器忙时调 t3 超时（L-06）
-  assert.match(xml, /<key>ProcessType<\/key><string>Interactive<\/string>/);
+  // 不写 ProcessType，launchd 默认限流，机器忙时调 t3 超时（L-06）。只认顶层字典里的：注释掉或写进嵌套字典都不生效
+  const topLevel = xml
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/^[\s\S]*?<plist[^>]*>\s*<dict>/, '')
+    .replace(/<\/dict>\s*<\/plist>\s*$/, '')
+    .replace(/<dict>[\s\S]*?<\/dict>/g, '');
+  assert.match(topLevel, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
   assert.ok(fs.existsSync(path.join(s.dir, 'logs')));
   // 先查装没装、bootstrap，再用一次查询确认在跑、4317 由它的进程监听、页面是工作台（直连、HTTP 出错算不通）
   assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`]);

@@ -73,7 +73,7 @@
 ## L-06 launchd 起的工作台机器一忙就调 t3 超时，终端里跑同样的命令却不超时（2026-12-05）
 
 - 现象：12-05 工作台装成开机自启后，整机负载平均 100 多（别的应用占满 CPU）时，总览和放进队列全部报「调用 t3 超时（15000ms）」；同一时刻终端里 `t3 workflow store list` 只要 6～9 秒。
-- 根因：plist 没写 `ProcessType`，launchd 对这类任务默认限流 CPU 和磁盘，机器一忙它起的子进程（t3）就被压得更慢，并行几条就超过 15 秒。
-- 正确做法：给人用、要即时响应的 launchd 服务写 `<key>ProcessType</key><string>Interactive</string>`；纯后台定时任务才用默认或 `Background`。对照实验：同一负载下加上后总览从 15.7 秒（全超时）降到约 5 秒、没有报错。
-- 证据：本会话 12-05 09:50 的对照实验（已装 plist 加 ProcessType 前后各测 `/api/overview` 耗时）。
-- 升级：〔机检〕已升级（2026-12-05）：`tests/workbench-service.test.mjs` 断言模板里有 `ProcessType Interactive`。别的项目的界面类 launchd 服务（如 github-tidings 网站）同样没写，建议提升为全局坑。
+- 根因：plist 没写 `ProcessType`，launchd 对这类任务施加轻度限流（CPU 和磁盘带宽，等同 `Standard`），机器一忙它起的子进程（t3）就被压得更慢，并行几条就超过 15 秒。
+- 正确做法：本项目工作台写 `<key>ProcessType</key><string>Interactive</string>`。适用条件：服务平时空闲、只在常浩点页面时才干活，且响应快慢直接决定页面能不能用（工作台每次点击都要并行调 t3，超时就整页报错）。没用 `Adaptive`：它按 XPC 连接的活跃程度在后台档和交互档之间切换，工作台是普通 HTTP 服务、不走 XPC，用了等于一直在后台档。代价：工作台干活时不再让着别的应用，可能和它们抢 CPU 和磁盘；工作台空闲时不占资源，所以可以接受。纯后台定时任务（夜班检查、备份）不照搬，留默认或写 `Background`。
+- 证据：本会话 12-05 09:50 的对照实验（同一负载下，已装 plist 加这一项前后各测 `/api/overview`：15.7 秒且全部超时 → 约 5 秒、无报错）；`man launchd.plist` 的 ProcessType 一节。
+- 升级：〔机检〕已升级（2026-12-05）：`tests/workbench-service.test.mjs` 断言安装写出的 plist 顶层字典里有 `ProcessType Interactive`（注释掉或写进嵌套字典都会变红）。别的项目里同样「平时空闲、点一下要马上出结果」的 launchd 服务也没写，建议按上面的适用条件提升为全局坑。
