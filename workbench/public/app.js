@@ -678,11 +678,19 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     return parts[parts.length - 1] || projectPath;
   }
 
+  // 开关在页面上算不算开着：生效中（开着且没过结束时间，服务端给 active），或夜班还在跑（读不到运行列表、状态不明也按在跑算）、
+  // 存的开关没关。上一班留下的 on:true 过期、又确定没有夜班在跑时算关，点开关直接进开班流程，不用先关一次
+  function switchShownOn() {
+    const active = state.autoloop.active === undefined ? Boolean(state.autoloop.on) : Boolean(state.autoloop.active);
+    const nightMaybeRunning = Boolean(state.nightActive) || Boolean(state.nightCurrent?.unknown);
+    return active || (nightMaybeRunning && Boolean(state.autoloop.on));
+  }
+
   // 指派班开着时夜班每轮重读队列，新任务没经过预检会被领走：不让放进今晚队列
   const ENQUEUE_BLOCKED_TEXT = '今晚的指派班还没结束，明天白天再加，或用「现在做」。';
   let enqueueBlockShown = false;
   function updateEnqueueAvailability() {
-    const blocked = state.autoloop.mode === 'assigned' && (Boolean(state.autoloop.on) || Boolean(state.nightCurrent));
+    const blocked = state.autoloop.mode === 'assigned' && (switchShownOn() || Boolean(state.nightCurrent));
     els.btnEnqueue.disabled = blocked || Boolean(state.busy.dispatch);
     els.btnEnqueue.title = blocked ? ENQUEUE_BLOCKED_TEXT : '';
     if (blocked && !enqueueBlockShown) {
@@ -695,7 +703,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
 
   function renderTopbar() {
     updateEnqueueAvailability();
-    const isOn = Boolean(state.autoloop.on);
+    const isOn = switchShownOn();
     els.autoloopSwitch.setAttribute('aria-checked', String(isOn));
     els.autoloopSwitch.disabled = state.busy.autoloop;
     els.autoloopStateText.textContent = isOn
@@ -1128,8 +1136,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   async function saveAutoloop(nextOn) {
     if (state.busy.autoloop) return;
     // 先读取用户当前选中的时间，再重绘顶栏，避免未保存的选择被默认值覆盖
-    // 夜班进行中不发结束时间：这一班的结束时间开班时已定
-    const chosenUntil = state.nightActive
+    // 夜班进行中不发结束时间：这一班的结束时间开班时已定；关开关也不发（关不需要时间，带上推算的时间可能被夜班锁定拒绝）
+    const chosenUntil = (state.nightActive || !nextOn)
       ? null
       : (state.untilDirty ? (els.autoloopUntil.value || state.draftUntil) : els.autoloopUntil.value)
         || usableSavedUntil()
@@ -1528,10 +1536,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     // 打开：先弹出开班面板（选到几点、预检、答复），开班时才写开关；
     // 关掉，或夜班正在进行时重新打开（这一班的结束时间已定），照旧直接写开关
     // 指派模式下打开一律走预检开班（夜班还在做时也不直接恢复开关，新加的任务没预检过）；测试模式照旧
-    if (state.autoloop.on || (state.nightActive && state.autoloop.mode !== 'assigned')) {
-      saveAutoloop(!state.autoloop.on);
-      return;
-    }
+    if (switchShownOn()) { saveAutoloop(false); return; }
+    if (state.nightActive && state.autoloop.mode !== 'assigned') { saveAutoloop(true); return; }
     openAssignPanel();
   });
 
@@ -1577,7 +1583,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   els.autoloopUntil.addEventListener('change', () => {
     state.untilDirty = true;
     state.draftUntil = els.autoloopUntil.value;
-    if (state.autoloop.on && !state.nightActive && els.autoloopUntil.value) {
+    // 只有开关确实生效、确定没有夜班在跑时，改时间才顺手保存；过期或状态不明时不保存（否则会绕过开班预检把开关续上）
+    if (state.autoloop.active !== false && state.autoloop.on && !state.nightActive && !state.nightCurrent?.unknown && els.autoloopUntil.value) {
       saveAutoloop(true);
     }
   });

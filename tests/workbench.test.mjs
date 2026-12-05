@@ -568,6 +568,20 @@ test('全部停止失败路径：运行列表非数组或回读仍有活跃运�
     assert.equal(res.json.error.code, 'T3_BAD_JSON');
   });
 
+  // 场景 A2：关开关写入返回成功，回读仍是 on:true（哪怕结束时间已过）：按存的原值判断，不能报已停止
+  await withServer({
+    runT3: async args => {
+      if (args[1] === 'store' && args[2] === 'list') return { stdout: JSON.stringify([{ key: 'paios/autoloop', value: { on: true, until: '2026-12-01T07:00:00+08:00' } }]), stderr: '' };
+      if (args[1] === 'store' && args[2] === 'set') return { stdout: 'ok', stderr: '' };
+      if (args[1] === 'list') return { stdout: '[]', stderr: '' };
+      return { stdout: '[]', stderr: '' };
+    },
+  }, async ({ port }) => {
+    const res = await request(port, 'POST', '/api/stop-all', { headers: { origin: `http://127.0.0.1:${port}` }, body: { confirm: true } });
+    assert.equal(res.status, 502);
+    assert.equal(res.json.error.code, 'STOP_ALL_INCOMPLETE');
+  });
+
   // 场景 B：cancel 返回成功，但回读仍看到目标运行处于 running
   const store = new Map();
   await withServer({
@@ -1485,6 +1499,103 @@ test('开班：时间窗口按开关生效时刻核对；中午前开班，新�
   });
 });
 
+test('页面：上一班留下的开关过期了按没开显示，不拦放任务，点开关直接进开班面板；夜班还在跑时照旧显示开、点了是关', async () => {
+  const posts = [];
+  const make = (over) => {
+    const doc = makeFakeDoc();
+    const fetchFn = async (url, opts = {}) => {
+      if (url.startsWith('/api/overview')) return jsonRes(makeAssignOverview(over));
+      if (opts.method === 'POST') { posts.push({ url, body: JSON.parse(opts.body || '{}') }); return jsonRes({ ok: true, autoloop: { ...over.autoloop, on: false, active: false }, nightActive: over.nightActive ?? null }); }
+      return jsonRes({ ok: true });
+    };
+    return initWorkbenchApp({ doc, fetchFn, pollMs: 0, nowFn: () => new Date('2026-12-05T13:30:00.000Z') });
+  };
+  const expired = { on: true, active: false, mode: 'assigned', until: '2026-12-05T07:00:00+08:00', by: 'workbench' };
+  const a = make({ autoloop: expired });
+  await a.refreshAll();
+  assert.equal(a.els.autoloopSwitch.getAttribute('aria-checked'), 'false');
+  assert.equal(a.els.btnEnqueue.disabled, false);
+  await a.els.autoloopSwitch.dispatch('click');
+  assert.equal(a.els.assignModal.hidden, false);
+  assert.equal(posts.length, 0);
+
+  // 读不到运行列表（夜班状态不明）：存的开关开着就照旧显示开，点了是关，不进开班面板
+  const unknown = make({ autoloop: expired, nightCurrent: { unknown: true } });
+  await unknown.refreshAll();
+  assert.equal(unknown.els.autoloopSwitch.getAttribute('aria-checked'), 'true');
+  await unknown.els.autoloopSwitch.dispatch('click');
+  assert.equal(posts.length, 1); // 走的是关开关分支（和开班面板分支互斥）
+  assert.equal(posts[0].body.on, false);
+  assert.equal('until' in posts[0].body, false); // 关开关不带结束时间
+  posts.length = 0;
+  // 状态不明时改结束时间：不自动保存（否则会绕过预检把过期的指派班续上）
+  const unknown2 = make({ autoloop: expired, nightCurrent: { unknown: true } });
+  await unknown2.refreshAll();
+  unknown2.els.autoloopUntil.value = '2026-12-06T07:00';
+  await unknown2.els.autoloopUntil.dispatch('change');
+  // 过期、确定没夜班时改时间也不保存
+  await a.refreshAll();
+  a.els.autoloopUntil.value = '2026-12-06T07:00';
+  await a.els.autoloopUntil.dispatch('change');
+  assert.equal(posts.length, 0);
+
+  const running = make({ autoloop: { ...expired, mode: undefined }, nightActive: { runId: 'n-1', title: '夜班 2026-12-04（到 2026-12-05 07:00）' } });
+  await running.refreshAll();
+  assert.equal(running.els.autoloopSwitch.getAttribute('aria-checked'), 'true');
+  await running.els.autoloopSwitch.dispatch('click');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.on, false);
+});
+
+test('开关接口：指派模式下从关着或已过期直接写开一律拒绝（要走开班预检）；还生效时改结束时间照常', async () => {
+  const store = new Map();
+  let listFails = false;
+  const inner = makeStoreT3({ store, runs: [] });
+  const t3 = async args => {
+    if (listFails && args[1] === 'list') { const e = new Error('t3 workflow list 失败'); e.code = 'T3_EXEC_FAILED'; throw e; }
+    return inner(args);
+  };
+  await withServer({ runT3: t3 }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const post = body => request(port, 'POST', '/api/autoloop', { headers: origin, body });
+    // 过期的开（页面上次读到还生效，写入时已过结束时间）
+    const expired = { on: true, mode: 'assigned', until: '2026-12-01T07:00:00+08:00', by: 'workbench' };
+    store.set('paios/autoloop', expired);
+    const r1 = await post({ on: true, until: '2026-12-02T07:00' });
+    assert.equal(r1.status, 409);
+    assert.equal(r1.json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
+    assert.deepEqual(store.get('paios/autoloop'), expired);
+    // 另一页已经关了
+    store.set('paios/autoloop', { ...expired, on: false, until: '2026-12-02T07:00:00+08:00' });
+    assert.equal((await post({ on: true, until: '2026-12-02T06:30' })).json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
+    assert.equal(store.get('paios/autoloop').on, false);
+    // 还生效：改结束时间照常
+    store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
+    const ok = await post({ on: true, until: '2026-12-02T06:30' });
+    assert.equal(ok.status, 200);
+    assert.equal(store.get('paios/autoloop').until, '2026-12-02T06:30:00+08:00');
+    // 运行列表读不到时：照样先给开班提示，不写入
+    store.set('paios/autoloop', expired);
+    listFails = true;
+    const r3 = await post({ on: true, until: '2026-12-02T07:00' });
+    assert.equal(r3.status, 409);
+    assert.equal(r3.json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
+    assert.deepEqual(store.get('paios/autoloop'), expired);
+    // 运行列表读不到时关开关照样关得掉，结束时间不动
+    store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
+    const off = await post({ on: false, until: '2026-12-03T07:00' });
+    assert.equal(off.status, 200);
+    assert.equal(store.get('paios/autoloop').on, false);
+    assert.equal(store.get('paios/autoloop').until, '2026-12-02T07:00:00+08:00');
+    listFails = false;
+    store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
+    // 关开关不受影响；测试模式（没有 mode）从关打开照常
+    assert.equal((await post({ on: false })).status, 200);
+    store.set('paios/autoloop', { on: false, until: '2026-12-02T07:00:00+08:00' });
+    assert.equal((await post({ on: true, until: '2026-12-02T07:00' })).status, 200);
+  });
+});
+
 function makeAssignOverview(over = {}) {
   return {
     ok: true,
@@ -1794,6 +1905,13 @@ test('指派班开着时不让放进今晚队列；测试模式（没有 mode）
     // 测试模式开着（没有 mode）：照旧能加
     store.set('paios/autoloop', { on: true, until: '2026-12-02T07:00:00+08:00' });
     assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-test-mode', project: PAIOS, task: '测试模式加的' } })).status, 201);
+    // 上一班留下的 on:true 已过结束时间（定时检查不会再开班）：按关算，第二天能加；总览也显示没开
+    store.set('paios/autoloop', { on: true, mode: 'assigned', until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
+    assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-next-day', project: PAIOS, task: '第二天加的' } })).status, 201);
+    const ov = await request(port, 'GET', '/api/overview');
+    assert.equal(ov.json.autoloop.on, true); // 存的原值照给（关开关、全部停止按它回读）
+    assert.equal(ov.json.autoloop.active, false);
+    assert.equal(ov.json.autoloop.mode, 'assigned');
   });
 
   const doc = makeFakeDoc();

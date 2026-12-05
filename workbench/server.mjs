@@ -707,12 +707,16 @@ export function createWorkbenchApi(options = {}) {
   function extractAutoloop(entries) {
     const val = extractRawAutoloop(entries);
     if (!val) {
-      return { on: false, until: null, by: null };
+      return { on: false, active: false, until: null, by: null };
     }
+    // on 是存的原值（关开关、全部停止都按它回读）；active 是开关是否还生效：开着且没过结束时间
+    // （定时检查过了结束时间就不再开班）。上一班留下的 on:true 过期后 active 为假，页面按没开显示、不拦第二天放任务
+    const until = typeof val.until === 'string' ? val.until : null;
     return {
       ...val,
       on: Boolean(val.on),
-      until: typeof val.until === 'string' ? val.until : null,
+      active: Boolean(val.on) && until !== null && !isPastUntil(until),
+      until,
       by: typeof val.by === 'string' ? val.by : null,
     };
   }
@@ -823,7 +827,7 @@ export function createWorkbenchApi(options = {}) {
       // 「还没结束」看 T3 里 paios-night 运行的真实状态，不看 paios/night/current：夜班被取消时跳过末尾清理，那个标记会一直留着
       const gate = await listStore('paios/');
       const loop = extractRawAutoloop(gate);
-      if (loop && loop.mode === 'assigned' && (loop.on === true || getActiveNight(await fetchAllRuns()))) {
+      if (loop && loop.mode === 'assigned' && (extractAutoloop(gate).active || getActiveNight(await fetchAllRuns()))) {
         throw new HttpError(409, 'ASSIGNED_OPEN', '今晚的指派班还没结束，明天白天再加，或用「现在做」');
       }
       // 写入前回读，重试同一编号时避免重复写入
@@ -1261,7 +1265,22 @@ export function createWorkbenchApi(options = {}) {
       }
       const existingEntries = await listStore('paios/autoloop');
       const existing = extractRawAutoloop(existingEntries);
+      // 指派模式下这里写 on:true 只能是给还生效的开关改结束时间；从关着或已过期打开，必须走开班（先预检）。
+      // 页面上次读到的状态可能已经过时（另一页关了开关、跨过了结束时间），以存的值为准：先拦，再查运行列表，写入前再核一次
+      const needsPrecheck = () => body.on && existing?.mode === 'assigned' && !extractAutoloop(existingEntries).active;
+      if (needsPrecheck()) {
+        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');
+      }
+      // 关开关不看运行列表、不改结束时间：读不到运行列表时也要关得掉
+      if (!body.on) {
+        const value = buildAutoloopValue(existing, { on: false, until: undefined });
+        await setStore('paios/autoloop', value);
+        return { autoloop: value };
+      }
       const nightActive = getActiveNight(await fetchAllRuns());
+      if (needsPrecheck()) {
+        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');
+      }
       let until = body.until;
       if (nightActive) {
         // 这一班按开班时定的结束时间跑，中途改开关里的 until 不会生效，不能让页面显示「已生效」
