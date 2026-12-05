@@ -28,6 +28,9 @@ node ~/Documents/ChatGPT/个人/work/agent-kit/git-hooks/check-rules.mjs .   # �
 git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（转发到 agent-kit 共用实现；每个克隆、每台电脑各一次；不用 --no-verify 绕过）
 node scripts/ui-baseline.mjs shoot     # 网页项目：拍基线截图到 docs/design/baseline/
 node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，差异图写到证据目录
+scripts/workbench-service.sh install     # 工作台开机自启（launchd，cn.personal-ai-os.workbench）：在主目录执行，重复执行先卸再装
+scripts/workbench-service.sh status      # 是否装上、在跑、127.0.0.1:4317 通不通；日志 ~/Library/Application Support/personal-ai-os/logs/workbench.log
+scripts/workbench-service.sh uninstall   # 卸下开机自启
 ```
 
 ## 结构
@@ -43,8 +46,10 @@ docs/
   LESSONS.md         本项目的坑（排障、改脚本前先搜）
   OPERATIONS.md      操作手册：交接写法、报告与验收
   templates/handoff.md  交接一节的骨架
+ops/                 launchd 模板（工作台开机自启）
 scripts/
   hooks/             提交、推送前钩子：只转发到 agent-kit 共用实现
+  workbench-service.sh  工作台开机自启的安装、卸载、状态
   hooks.json         本仓库和共用检查默认值不同的地方（扫描目录、依赖白名单）
   ui-baseline.mjs    网页项目的基线截图：拍基线、对比（配 ui-baseline.spec.mjs）
 tests/               node:test 测试

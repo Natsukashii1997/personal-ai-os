@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 工作台开机自启模板：由 scripts/workbench-service.sh install 填好占位符后写进 ~/Library/LaunchAgents/。
+     launchd 直接起 node（node 有「文稿」读取权限，见全局坑 G-05），代理变量写全大小写两套（G-19：服务端要调 gh）。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>cn.personal-ai-os.workbench</string>
+  <key>WorkingDirectory</key><string>{{REPO}}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>{{PATH}}</string>
+    <key>WORKBENCH_PORT</key><string>{{PORT}}</string>
+    <key>HTTPS_PROXY</key><string>{{HTTPS_PROXY}}</string>
+    <key>HTTP_PROXY</key><string>{{HTTP_PROXY}}</string>
+    <key>NO_PROXY</key><string>{{NO_PROXY}}</string>
+    <key>https_proxy</key><string>{{HTTPS_PROXY}}</string>
+    <key>http_proxy</key><string>{{HTTP_PROXY}}</string>
+    <key>no_proxy</key><string>{{NO_PROXY}}</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array><string>{{NODE}}</string><string>{{REPO}}/workbench/server.mjs</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>{{LOG_DIR}}/workbench.log</string>
+  <key>StandardErrorPath</key><string>{{LOG_DIR}}/workbench.log</string>
+</dict>
+</plist>
