@@ -62,6 +62,34 @@ function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = tru
   return { dir, run, calls, plist, state };
 }
 
+// 按 plist 结构取根字典的键值：去掉注释后逐个标签走，只收第一层 <dict> 里的 key 和紧跟的值（嵌套 dict、array 跳过）
+function rootDictEntries(xml) {
+  const out = {};
+  let depth = 0;
+  let key = null;
+  for (const [, close, name, self, text] of xml.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<(\/?)([A-Za-z]+)\b[^>]*?(\/?)>([^<]*)/g)) {
+    const container = name === 'dict' || name === 'array';
+    if (close) { if (container) depth--; continue; }
+    if (depth === 1) {
+      if (name === 'key') key = text;
+      else if (key !== null) { out[key] = { type: name, text: self ? '' : text }; key = null; }
+    }
+    if (container && !self) depth++;
+  }
+  return out;
+}
+
+test('rootDictEntries：注释掉、写进嵌套字典（含带空白的开标签、多层嵌套）的键都不算根字典的', () => {
+  const wrap = (body) => `<?xml version="1.0"?><!DOCTYPE plist><plist version="1.0"><dict>${body}</dict></plist>`;
+  const hit = { type: 'string', text: 'Interactive' };
+  assert.deepEqual(rootDictEntries(wrap('<key>A</key><dict><key>B</key><true/></dict><key>ProcessType</key><string>Interactive</string>')).ProcessType, hit);
+  assert.equal(rootDictEntries(wrap('<!-- <key>ProcessType</key><string>Interactive</string> -->')).ProcessType, undefined);
+  assert.equal(rootDictEntries(wrap('<key>Env</key><dict ><key>ProcessType</key><string>Interactive</string></dict>')).ProcessType, undefined);
+  assert.equal(rootDictEntries(wrap('<key>Env</key><dict><key>X</key><dict><key>Y</key><string>1</string></dict><key>ProcessType</key><string>Interactive</string></dict>')).ProcessType, undefined);
+  assert.equal(rootDictEntries(wrap('<key>Args</key><array><dict><key>ProcessType</key><string>Interactive</string></dict></array>')).ProcessType, undefined);
+  assert.deepEqual(rootDictEntries(wrap('<key>KeepAlive</key><true/><key>ProcessType</key><string>Interactive</string>')).KeepAlive, { type: 'true', text: '' });
+});
+
 test('install：模板填好绝对路径、代理两套写进 LaunchAgents，再 bootstrap 并确认装上', () => {
   const s = setup();
   const r = s.run('install');
@@ -74,13 +102,8 @@ test('install：模板填好绝对路径、代理两套写进 LaunchAgents，再
   assert.match(xml, /<key>https_proxy<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
   assert.match(xml, /<key>HTTPS_PROXY<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
   assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
-  // 不写 ProcessType，launchd 默认限流，机器忙时调 t3 超时（L-06）。只认顶层字典里的：注释掉或写进嵌套字典都不生效
-  const topLevel = xml
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/^[\s\S]*?<plist[^>]*>\s*<dict>/, '')
-    .replace(/<\/dict>\s*<\/plist>\s*$/, '')
-    .replace(/<dict>[\s\S]*?<\/dict>/g, '');
-  assert.match(topLevel, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  // 不写 ProcessType，launchd 默认限流，机器忙时调 t3 超时（L-06）。只认根字典里的：注释掉或写进嵌套字典都不生效
+  assert.deepEqual(rootDictEntries(xml).ProcessType, { type: 'string', text: 'Interactive' });
   assert.ok(fs.existsSync(path.join(s.dir, 'logs')));
   // 先查装没装、bootstrap，再用一次查询确认在跑、4317 由它的进程监听、页面是工作台（直连、HTTP 出错算不通）
   assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`]);
