@@ -45,8 +45,13 @@ query() {
 loaded() { query; }
 svc_field() { printf '%s\n' "${SVC_OUT}" | awk -F' = ' -v k="$1" '$1 ~ "^[[:space:]]*"k"$" {print $2; exit}'; }
 
-# 页面要是工作台自己的（标题对得上），回环地址强制直连（终端代理会把没监听的端口回成 502，G-19）
-page_ok() { "${CURL}" -sf --noproxy '*' --max-time 3 "${URL}" 2>/dev/null | grep -q "${PAGE_MARK}"; }
+# 页面要是工作台自己的（<title> 对得上），回环地址强制直连（终端代理会把没监听的端口回成 502，G-19）。
+# 先把整页读完再比对：管道里 grep -q 提前退出会让 curl 收到 SIGPIPE，pipefail 下把正常页面判成失败
+page_ok() {
+  local body
+  body="$("${CURL}" -sf --noproxy '*' --max-time 3 "${URL}" 2>/dev/null)" || return 1
+  [[ "${body}" == *"<title>${PAGE_MARK}</title>"* ]]
+}
 
 # 4317 上监听的进程得是 launchd 这个任务的进程，不能是别的（比如预览服务）占着端口
 listener_is_ours() {
