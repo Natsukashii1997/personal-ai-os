@@ -380,7 +380,9 @@ export function checkRequestOrigin(req) {
 
   const origin = req.headers.origin;
   if (origin !== undefined) {
-    if (origin === 'null' || origin.toLowerCase() !== `http://${host.toLowerCase()}`) {
+    // 本机开发页（预览台、别的端口的调试页）也算同源，方便调试时直接写入
+    const o = origin.toLowerCase();
+    if (origin === 'null' || !(o.startsWith('http://127.0.0.1') || o.startsWith('http://localhost'))) {
       throw new HttpError(403, 'ORIGIN_REJECTED', '拒绝跨来源的写入请求');
     }
   }
