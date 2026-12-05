@@ -1136,8 +1136,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   async function saveAutoloop(nextOn) {
     if (state.busy.autoloop) return;
     // 先读取用户当前选中的时间，再重绘顶栏，避免未保存的选择被默认值覆盖
-    // 夜班进行中不发结束时间：这一班的结束时间开班时已定
-    const chosenUntil = state.nightActive
+    // 夜班进行中不发结束时间：这一班的结束时间开班时已定；关开关也不发（关不需要时间，带上推算的时间可能被夜班锁定拒绝）
+    const chosenUntil = (state.nightActive || !nextOn)
       ? null
       : (state.untilDirty ? (els.autoloopUntil.value || state.draftUntil) : els.autoloopUntil.value)
         || usableSavedUntil()
@@ -1583,7 +1583,8 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   els.autoloopUntil.addEventListener('change', () => {
     state.untilDirty = true;
     state.draftUntil = els.autoloopUntil.value;
-    if (switchShownOn() && !state.nightActive && els.autoloopUntil.value) {
+    // 只有开关确实生效、确定没有夜班在跑时，改时间才顺手保存；过期或状态不明时不保存（否则会绕过开班预检把开关续上）
+    if (state.autoloop.active !== false && state.autoloop.on && !state.nightActive && !state.nightCurrent?.unknown && els.autoloopUntil.value) {
       saveAutoloop(true);
     }
   });

@@ -1526,7 +1526,18 @@ test('页面：上一班留下的开关过期了按没开显示，不拦放任�
   await unknown.els.autoloopSwitch.dispatch('click');
   assert.equal(posts.length, 1); // 走的是关开关分支（和开班面板分支互斥）
   assert.equal(posts[0].body.on, false);
+  assert.equal('until' in posts[0].body, false); // 关开关不带结束时间
   posts.length = 0;
+  // 状态不明时改结束时间：不自动保存（否则会绕过预检把过期的指派班续上）
+  const unknown2 = make({ autoloop: expired, nightCurrent: { unknown: true } });
+  await unknown2.refreshAll();
+  unknown2.els.autoloopUntil.value = '2026-12-06T07:00';
+  await unknown2.els.autoloopUntil.dispatch('change');
+  // 过期、确定没夜班时改时间也不保存
+  await a.refreshAll();
+  a.els.autoloopUntil.value = '2026-12-06T07:00';
+  await a.els.autoloopUntil.dispatch('change');
+  assert.equal(posts.length, 0);
 
   const running = make({ autoloop: { ...expired, mode: undefined }, nightActive: { runId: 'n-1', title: '夜班 2026-12-04（到 2026-12-05 07:00）' } });
   await running.refreshAll();
