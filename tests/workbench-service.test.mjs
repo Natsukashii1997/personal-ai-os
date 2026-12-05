@@ -21,9 +21,11 @@ num() { [ -f "$D/$1" ] && cat "$D/$1" || echo 0; }
 case "$1" in
   print)
     [ -f "$D/printerr" ] && exit 1
+    if [ -f "$D/printerr2" ] && [ -f "$D/printed" ]; then exit 112; fi
+    touch "$D/printed"
     [ -f "$D/loaded" ] || exit 113
     n=$(num lagleft); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/lagleft"; [ "$n" -eq 1 ] && rm -f "$D/loaded"; fi
-    if [ -f "$D/notrunning" ]; then echo "	state = waiting"; else echo "	state = running"; fi; exit 0 ;;
+    if [ -f "$D/notrunning" ]; then echo "	state = waiting"; else echo "	state = running"; echo "	pid = 4242"; fi; exit 0 ;;
   bootout) if [ "$(num lag)" -gt 0 ]; then cp "$D/lag" "$D/lagleft"; else rm -f "$D/loaded"; fi; exit 0 ;;
   bootstrap)
     n=$(num fails); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/fails"; exit 5; fi
@@ -32,13 +34,14 @@ esac
 exit 0
 `;
 
-function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true } = {}) {
+function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true, page = '<title>Personal AI OS 工作台</title>', listener = '4242' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-svc-'));
   const bin = path.join(dir, 'bin');
   const state = path.join(dir, 'state');
   fs.mkdirSync(bin); fs.mkdirSync(state);
   fs.writeFileSync(path.join(bin, 'launchctl'), FAKE_LAUNCHCTL, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\necho "$*" >> "$(dirname "$0")/../state/curl.log"\nexit ${curlExit}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\necho "$*" >> "$(dirname "$0")/../state/curl.log"\n[ ${curlExit} -eq 0 ] && echo '${page}'\nexit ${curlExit}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'lsof'), `#!/bin/bash\necho "$*" >> "$(dirname "$0")/../state/lsof.log"\n${listener ? `echo ${listener}` : 'exit 1'}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(state, 'calls.log'), '');
   if (loaded) fs.writeFileSync(path.join(state, 'loaded'), '');
   if (!running) fs.writeFileSync(path.join(state, 'notrunning'), '');
@@ -46,7 +49,7 @@ function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = tru
   if (fails) fs.writeFileSync(path.join(state, 'fails'), String(fails));
   const env = {
     PATH: process.env.PATH, HOME: dir,
-    WORKBENCH_LAUNCHCTL: path.join(bin, 'launchctl'), WORKBENCH_CURL: path.join(bin, 'curl'), WORKBENCH_PLUTIL: '',
+    WORKBENCH_LAUNCHCTL: path.join(bin, 'launchctl'), WORKBENCH_CURL: path.join(bin, 'curl'), WORKBENCH_LSOF: path.join(bin, 'lsof'), WORKBENCH_PLUTIL: '',
     WORKBENCH_LAUNCH_AGENTS_DIR: path.join(dir, 'LaunchAgents'), WORKBENCH_LOG_DIR: path.join(dir, 'logs'),
     WORKBENCH_NODE: '/opt/node/bin/node', WORKBENCH_T3: '/opt/t3/bin/t3', WORKBENCH_WAIT_STEP: '0', WORKBENCH_WAIT_TRIES: '3',
     LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', // 照本机终端的 UTF-8 环境跑：自带 bash 3.2 在这里会把中文标点读进变量名
@@ -72,10 +75,11 @@ test('install：模板填好绝对路径、代理两套写进 LaunchAgents，再
   assert.match(xml, /<key>HTTPS_PROXY<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
   assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
   assert.ok(fs.existsSync(path.join(s.dir, 'logs')));
-  // 先查装没装、bootstrap，再等到 launchd 显示在跑、页面能打开（直连、HTTP 出错算不通）
-  assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`, `print gui/${UID}/${LABEL}`]);
-  assert.equal(fs.readFileSync(path.join(s.state, 'curl.log'), 'utf8').trim(), '-sf --noproxy * -o /dev/null --max-time 3 http://127.0.0.1:4317/');
-  assert.match(r.stdout, /已装上 cn\.personal-ai-os\.workbench（.*），工作台 http:\/\/127\.0\.0\.1:4317\/ 能打开/);
+  // 先查装没装、bootstrap，再用一次查询确认在跑、4317 由它的进程监听、页面是工作台（直连、HTTP 出错算不通）
+  assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`]);
+  assert.equal(fs.readFileSync(path.join(s.state, 'curl.log'), 'utf8').trim(), '-sf --noproxy * --max-time 3 http://127.0.0.1:4317/');
+  assert.equal(fs.readFileSync(path.join(s.state, 'lsof.log'), 'utf8').trim(), '-nP -iTCP:4317 -sTCP:LISTEN -t');
+  assert.match(r.stdout, /已装上 cn\.personal-ai-os\.workbench（.*进程 4242），工作台 http:\/\/127\.0\.0\.1:4317\/ 能打开/);
   assert.match(xml, /<key>WORKBENCH_PORT<\/key><string>4317<\/string>/);
   assert.equal(fs.readdirSync(path.join(s.dir, 'LaunchAgents')).length, 1); // 没留临时文件
 });
@@ -112,6 +116,32 @@ test('装上了但等不到在跑或页面打不开：非零退出并指向日�
   assert.notEqual(down.run('install').status, 0);
 });
 
+test('端口被别的程序占着、或页面不是工作台：装机不算成功，status 也报不对', () => {
+  const taken = setup({ listener: '999' });
+  const r = taken.run('install');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /端口可能被别的程序占着/);
+  const takenStatus = setup({ loaded: true, listener: '999' });
+  const st = takenStatus.run('status');
+  assert.equal(st.status, 1);
+  assert.match(st.stdout, /4317 不是这个任务在监听/);
+  const other = setup({ page: '<title>别的页面</title>' });
+  assert.notEqual(other.run('install').status, 0);
+  const otherStatus = setup({ loaded: true, page: 'Found. Redirecting' });
+  assert.equal(otherStatus.run('status').status, 1);
+});
+
+test('第一次查询成功、后面查询出错：照样报查询出错，不当成还没就绪；status 只查一次', () => {
+  const s = setup({ loaded: true });
+  fs.writeFileSync(path.join(s.state, 'printerr2'), '');
+  assert.equal(s.run('status').status, 0); // 状态、进程都取自同一次查询
+  assert.equal(s.calls().filter(x => x.startsWith('print ')).length, 1);
+  const r = s.run('install');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /查询出错（退出码 112）/);
+  assert.ok(!s.calls().some(x => x.startsWith('bootstrap')));
+});
+
 test('launchctl 查询本身出错（不是「没有这个服务」）：不卸、不删 plist，非零退出', () => {
   const s = setup();
   assert.equal(s.run('install').status, 0);
@@ -143,7 +173,8 @@ test('status：装上、在跑、端口通才退出 0；任一不对退出 1', (
   const ok = s.run('status');
   assert.equal(ok.status, 0, ok.stdout);
   assert.match(ok.stdout, /已装上，状态 running/);
-  assert.match(ok.stdout, /http:\/\/127\.0\.0\.1:4317\/ 通/);
+  assert.match(ok.stdout, /4317 由这个任务监听/);
+  assert.match(ok.stdout, /http:\/\/127\.0\.0\.1:4317\/ 是工作台/);
   assert.match(fs.readFileSync(path.join(s.state, 'curl.log'), 'utf8'), /http:\/\/127\.0\.0\.1:4317\//);
   const waiting = setup({ loaded: true, running: false });
   const w = waiting.run('status');

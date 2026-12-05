@@ -5,7 +5,7 @@
 # status 看是否装上、是否在跑、端口通不通（都正常退出 0，否则 1）。
 # 地址固定 127.0.0.1:4317（施工方案第 6 节「固定地址」）。
 # 测试用环境变量换掉外部命令和目录：WORKBENCH_LAUNCHCTL、WORKBENCH_PLUTIL、WORKBENCH_CURL、
-# WORKBENCH_LAUNCH_AGENTS_DIR、WORKBENCH_LOG_DIR、WORKBENCH_NODE、WORKBENCH_T3、WORKBENCH_WAIT_STEP、WORKBENCH_WAIT_TRIES。
+# WORKBENCH_LSOF、WORKBENCH_LAUNCH_AGENTS_DIR、WORKBENCH_LOG_DIR、WORKBENCH_NODE、WORKBENCH_T3、WORKBENCH_WAIT_STEP、WORKBENCH_WAIT_TRIES。
 # 注意：macOS 自带 bash 3.2 在 UTF-8 下会把紧跟变量名的中文标点读进变量名，变量一律写成 ${NAME}。
 set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true  # bash 5.2 起替换串里的 & 代表匹配到的原文，关掉
@@ -17,6 +17,7 @@ TEMPLATE="${REPO}/ops/${LABEL}.plist"
 LAUNCHCTL="${WORKBENCH_LAUNCHCTL:-launchctl}"
 PLUTIL="${WORKBENCH_PLUTIL-$(command -v plutil || true)}"
 CURL="${WORKBENCH_CURL:-curl}"
+LSOF="${WORKBENCH_LSOF:-lsof}"
 AGENTS_DIR="${WORKBENCH_LAUNCH_AGENTS_DIR:-${HOME}/Library/LaunchAgents}"
 LOG_DIR="${WORKBENCH_LOG_DIR:-${HOME}/Library/Application Support/personal-ai-os/logs}"
 NODE="${WORKBENCH_NODE:-$(command -v node || true)}"
@@ -26,26 +27,33 @@ TRIES="${WORKBENCH_WAIT_TRIES:-60}"
 PLIST="${AGENTS_DIR}/${LABEL}.plist"
 SERVICE="gui/$(id -u)/${LABEL}"
 URL="http://127.0.0.1:${PORT}/"
+PAGE_MARK="Personal AI OS 工作台"
 
 die() { echo "错误：$*" >&2; exit 1; }
 
-# launchctl print：0 = 装着，113 = 没有这个服务；别的退出码是查询本身出错，不能当成没装
-loaded() {
+# launchctl print 只调一次，结果放进 SVC_OUT：0 = 装着，113 = 没有这个服务；别的退出码是查询本身出错，不能当成没装
+SVC_OUT=""
+query() {
   local code=0
-  "${LAUNCHCTL}" print "${SERVICE}" >/dev/null 2>&1 || code=$?
+  SVC_OUT="$("${LAUNCHCTL}" print "${SERVICE}" 2>/dev/null)" || code=$?
   case "${code}" in
     0) return 0 ;;
-    113) return 1 ;;
+    113) SVC_OUT=""; return 1 ;;
     *) die "launchctl print 查询出错（退出码 ${code}），先不动 ${PLIST}" ;;
   esac
 }
+loaded() { query; }
+svc_field() { printf '%s\n' "${SVC_OUT}" | awk -F' = ' -v k="$1" '$1 ~ "^[[:space:]]*"k"$" {print $2; exit}'; }
 
-service_state() {
-  "${LAUNCHCTL}" print "${SERVICE}" 2>/dev/null | awk -F' = ' '/^[[:space:]]*state = /{print $2; exit}'
+# 页面要是工作台自己的（标题对得上），回环地址强制直连（终端代理会把没监听的端口回成 502，G-19）
+page_ok() { "${CURL}" -sf --noproxy '*' --max-time 3 "${URL}" 2>/dev/null | grep -q "${PAGE_MARK}"; }
+
+# 4317 上监听的进程得是 launchd 这个任务的进程，不能是别的（比如预览服务）占着端口
+listener_is_ours() {
+  local pid
+  pid="$(svc_field pid)"
+  [ -n "${pid}" ] && "${LSOF}" -nP -iTCP:"${PORT}" -sTCP:LISTEN -t 2>/dev/null | grep -qx "${pid}"
 }
-
-# 回环地址强制直连（终端里的代理会把没监听的端口回成 502，G-19），HTTP 出错算不通
-port_ok() { "${CURL}" -sf --noproxy '*' -o /dev/null --max-time 3 "${URL}"; }
 
 # bootout 是异步的：等它真卸完再往下（全局坑 G-18）
 unload() {
@@ -93,13 +101,13 @@ install() {
   [ -n "${ok}" ] || die "bootstrap 三次都失败；plist 已写到 ${PLIST}，可手动执行：launchctl bootstrap gui/$(id -u) \"${PLIST}\""
   # 装上不等于能用：等到 launchd 显示在跑、页面能打开
   for _ in $(seq 1 "${TRIES}"); do
-    if loaded && [ "$(service_state)" = "running" ] && port_ok; then
-      echo "已装上 ${LABEL}（${PLIST}），工作台 ${URL} 能打开；日志 ${LOG_DIR}/workbench.log"
+    if loaded && [ "$(svc_field state)" = "running" ] && listener_is_ours && page_ok; then
+      echo "已装上 ${LABEL}（${PLIST}，进程 $(svc_field pid)），工作台 ${URL} 能打开；日志 ${LOG_DIR}/workbench.log"
       return 0
     fi
     sleep "${STEP}"
   done
-  die "已装上 ${LABEL}，但没等到它在跑、${URL} 能打开；看日志 ${LOG_DIR}/workbench.log"
+  die "已装上 ${LABEL}，但没等到它在跑、自己监听 ${PORT} 且页面能打开（端口可能被别的程序占着：lsof -nP -iTCP:${PORT} -sTCP:LISTEN）；看日志 ${LOG_DIR}/workbench.log"
 }
 
 uninstall() {
@@ -112,17 +120,18 @@ status() {
   local bad=0
   if loaded; then
     local state
-    state="$(service_state)"
-    echo "launchd：已装上，状态 ${state:-未知}"
+    state="$(svc_field state)"
+    echo "launchd：已装上，状态 ${state:-未知}，进程 $(svc_field pid)"
     [ "${state}" = "running" ] || bad=1
+    if listener_is_ours; then echo "端口：${PORT} 由这个任务监听"; else echo "端口：${PORT} 不是这个任务在监听"; bad=1; fi
   else
     echo "launchd：没装上"
     bad=1
   fi
-  if port_ok; then
-    echo "端口：${URL} 通"
+  if page_ok; then
+    echo "页面：${URL} 是工作台"
   else
-    echo "端口：${URL} 不通"
+    echo "页面：${URL} 打不开或不是工作台"
     bad=1
   fi
   return "${bad}"
