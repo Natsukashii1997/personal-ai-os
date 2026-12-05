@@ -19,6 +19,8 @@
   </dict>
   <key>ProgramArguments</key>
   <array><string>{{NODE}}</string><string>{{REPO}}/workbench/server.mjs</string></array>
+  <!-- 给人用的界面服务：不写 ProcessType 时 launchd 默认限流 CPU 和磁盘，机器一忙调 t3 就超时（L-06） -->
+  <key>ProcessType</key><string>Interactive</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>

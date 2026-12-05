@@ -70,3 +70,10 @@
 - 证据：`~/.t3/userdata/logs/provider/events.workflow-ac0876798db17b47a3f2d71c7a0a4aa9a20b36612be2837670e2d7c57789304f.log`；代提交后的 PR #14。
 - 升级：〔提醒〕未升级。再出现一次就把仓库或 worktree 的 git 数据挪出「文稿」，或给夜班开班前加一次读 `.git` 的自检。
 
+## L-06 launchd 起的工作台机器一忙就调 t3 超时，终端里跑同样的命令却不超时（2026-12-05）
+
+- 现象：12-05 工作台装成开机自启后，整机负载平均 100 多（别的应用占满 CPU）时，总览和放进队列全部报「调用 t3 超时（15000ms）」；同一时刻终端里 `t3 workflow store list` 只要 6～9 秒。
+- 根因：plist 没写 `ProcessType`，launchd 对这类任务施加轻度限流（CPU 和磁盘带宽，等同 `Standard`），机器一忙它起的子进程（t3）就被压得更慢，并行几条就超过 15 秒。
+- 正确做法：本项目工作台写 `<key>ProcessType</key><string>Interactive</string>`。适用条件：工作台的活都由页面引起（点按钮，以及页面开着时的自动刷新和预检进度查询，条件和间隔以 `workbench/public/app.js` 的 pollMs、precheckPollMs 及其调用处为准），哪项查询超时，页面上那部分数据就刷不出来、那次操作就失败（12-05 那次是总览里运行、队列、问题全部超时）。没用 `Adaptive`：它按 XPC 连接的活跃程度在后台档和交互档之间切换，工作台是普通 HTTP 服务、不走 XPC，用了等于一直在后台档（按 man 手册推断，未实测）。代价：工作台干活时不再让着别的应用，可能和它们抢 CPU 和磁盘，页面开着时的自动查询会周期性带来这种抢占。权衡下来接受：页面开着就是常浩在用，慢到超时更糟。纯后台定时任务（夜班检查、备份）不照搬，留默认或写 `Background`。
+- 证据：本会话 12-05 09:50 的对照实验（同一负载下，已装 plist 加这一项前后各测 `/api/overview`：15.7 秒且全部超时 → 约 5 秒、无报错）；`man launchd.plist` 的 ProcessType 一节。
+- 升级：〔机检〕已升级（2026-12-05）：`tests/workbench-service.test.mjs` 断言安装写出的 plist 顶层字典里有 `ProcessType Interactive`（注释掉或写进嵌套字典都会变红）。别的项目里同样「平时空闲、点一下要马上出结果」的 launchd 服务也没写，建议按上面的适用条件提升为全局坑。
