@@ -1266,6 +1266,11 @@ export function createWorkbenchApi(options = {}) {
       const existingEntries = await listStore('paios/autoloop');
       const existing = extractRawAutoloop(existingEntries);
       const nightActive = getActiveNight(await fetchAllRuns());
+      // 指派模式下这里写 on:true 只能是给还生效的开关改结束时间；从关着或已过期打开，必须走开班（先预检）。
+      // 页面上次读到的状态可能已经过时（另一页关了开关、跨过了结束时间），以写入这一刻存的值为准
+      if (body.on && existing?.mode === 'assigned' && !extractAutoloop(existingEntries).active) {
+        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');
+      }
       let until = body.until;
       if (nightActive) {
         // 这一班按开班时定的结束时间跑，中途改开关里的 until 不会生效，不能让页面显示「已生效」

@@ -1547,6 +1547,34 @@ test('页面：上一班留下的开关过期了按没开显示，不拦放任�
   assert.equal(posts[0].body.on, false);
 });
 
+test('开关接口：指派模式下从关着或已过期直接写开一律拒绝（要走开班预检）；还生效时改结束时间照常', async () => {
+  const store = new Map();
+  await withServer({ runT3: makeStoreT3({ store, runs: [] }) }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const post = body => request(port, 'POST', '/api/autoloop', { headers: origin, body });
+    // 过期的开（页面上次读到还生效，写入时已过结束时间）
+    const expired = { on: true, mode: 'assigned', until: '2026-12-01T07:00:00+08:00', by: 'workbench' };
+    store.set('paios/autoloop', expired);
+    const r1 = await post({ on: true, until: '2026-12-02T07:00' });
+    assert.equal(r1.status, 409);
+    assert.equal(r1.json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
+    assert.deepEqual(store.get('paios/autoloop'), expired);
+    // 另一页已经关了
+    store.set('paios/autoloop', { ...expired, on: false, until: '2026-12-02T07:00:00+08:00' });
+    assert.equal((await post({ on: true, until: '2026-12-02T06:30' })).json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
+    assert.equal(store.get('paios/autoloop').on, false);
+    // 还生效：改结束时间照常
+    store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
+    const ok = await post({ on: true, until: '2026-12-02T06:30' });
+    assert.equal(ok.status, 200);
+    assert.equal(store.get('paios/autoloop').until, '2026-12-02T06:30:00+08:00');
+    // 关开关不受影响；测试模式（没有 mode）从关打开照常
+    assert.equal((await post({ on: false })).status, 200);
+    store.set('paios/autoloop', { on: false, until: '2026-12-02T07:00:00+08:00' });
+    assert.equal((await post({ on: true, until: '2026-12-02T07:00' })).status, 200);
+  });
+});
+
 function makeAssignOverview(over = {}) {
   return {
     ok: true,
