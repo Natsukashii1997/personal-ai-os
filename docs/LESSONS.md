@@ -70,3 +70,10 @@
 - 证据：`~/.t3/userdata/logs/provider/events.workflow-ac0876798db17b47a3f2d71c7a0a4aa9a20b36612be2837670e2d7c57789304f.log`；代提交后的 PR #14。
 - 升级：〔提醒〕未升级。再出现一次就把仓库或 worktree 的 git 数据挪出「文稿」，或给夜班开班前加一次读 `.git` 的自检。
 
+## L-06 launchd 起的工作台机器一忙就调 t3 超时，终端里跑同样的命令却不超时（2026-12-05）
+
+- 现象：12-05 工作台装成开机自启后，整机负载平均 100 多（别的应用占满 CPU）时，总览和放进队列全部报「调用 t3 超时（15000ms）」；同一时刻终端里 `t3 workflow store list` 只要 6～9 秒。
+- 根因：plist 没写 `ProcessType`，launchd 对这类任务默认限流 CPU 和磁盘，机器一忙它起的子进程（t3）就被压得更慢，并行几条就超过 15 秒。
+- 正确做法：给人用、要即时响应的 launchd 服务写 `<key>ProcessType</key><string>Interactive</string>`；纯后台定时任务才用默认或 `Background`。对照实验：同一负载下加上后总览从 15.7 秒（全超时）降到约 5 秒、没有报错。
+- 证据：本会话 12-05 09:50 的对照实验（已装 plist 加 ProcessType 前后各测 `/api/overview` 耗时）。
+- 升级：〔机检〕已升级（2026-12-05）：`tests/workbench-service.test.mjs` 断言模板里有 `ProcessType Interactive`。别的项目的界面类 launchd 服务（如 github-tidings 网站）同样没写，建议提升为全局坑。
