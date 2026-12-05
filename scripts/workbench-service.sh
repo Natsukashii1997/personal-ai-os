@@ -50,11 +50,15 @@ svc_field() { printf '%s\n' "${SVC_OUT}" | awk -F' = ' -v k="$1" '$1 ~ "^[[:spac
 page_ok() {
   local body
   body="$("${CURL}" -sf --noproxy '*' --max-time 3 "${URL}" 2>/dev/null)" || return 1
-  # 取文档里第一个 <title> 的内容比对（正文里出现同样字样不算）
-  [[ "${body}" == *"<title>"* ]] || return 1
-  local title="${body#*<title>}"
+  # 只看 <head> 里的标题（标签名不分大小写；正文、脚本里出现同样字样不算）
+  local lower head title
+  lower="$(printf '%s' "${body}" | LC_ALL=C tr 'A-Z' 'a-z')"
+  [[ "${lower}" == *"</head>"* ]] || return 1
+  head="${lower%%</head>*}"
+  [[ "${head}" == *"<title>"* ]] || return 1
+  title="${head#*<title>}"
   title="${title%%</title>*}"
-  [ "${title}" = "${PAGE_MARK}" ]
+  [ "${title}" = "$(printf '%s' "${PAGE_MARK}" | LC_ALL=C tr 'A-Z' 'a-z')" ]
 }
 
 # 4317 上监听的进程得是 launchd 这个任务的进程，不能是别的（比如预览服务）占着端口

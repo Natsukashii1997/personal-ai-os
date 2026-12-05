@@ -34,7 +34,7 @@ esac
 exit 0
 `;
 
-function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true, page = '<title>Personal AI OS 工作台</title>', listener = '4242' } = {}) {
+function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true, page = '<head><title>Personal AI OS 工作台</title></head>', listener = '4242' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-svc-'));
   const bin = path.join(dir, 'bin');
   const state = path.join(dir, 'state');
@@ -132,12 +132,18 @@ test('端口被别的程序占着、或页面不是工作台：装机不算成�
   // 标题不对、正文里提到工作台：不算
   const mention = setup({ loaded: true, page: '<title>服务提示</title><p>Personal AI OS 工作台 暂时不可用</p>' });
   assert.equal(mention.run('status').status, 1);
-  const embedded = setup({ loaded: true, page: '<title>服务提示</title><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
+  const embedded = setup({ loaded: true, page: '<head><title>服务提示</title></head><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
   assert.equal(embedded.run('status').status, 1);
+  const upper = setup({ loaded: true, page: '<HEAD><TITLE>服务提示</TITLE></HEAD><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
+  assert.equal(upper.run('status').status, 1);
+  const noTitle = setup({ loaded: true, page: '<head></head><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
+  assert.equal(noTitle.run('status').status, 1);
+  const upperOk = setup({ loaded: true, page: '<HEAD><TITLE>Personal AI OS 工作台</TITLE></HEAD>' });
+  assert.equal(upperOk.run('status').status, 0);
 });
 
 test('首页很长、标题之后还有大量内容：照样判为工作台（整页读完再比对，不被管道提前关闭打断）', () => {
-  const big = '<title>Personal AI OS 工作台</title>\n' + 'x'.repeat(200000);
+  const big = '<head><title>Personal AI OS 工作台</title></head>\n' + 'x'.repeat(200000);
   const s = setup({ loaded: true });
   // 假 curl 分两段吐出长页面，第二段前停一下，模拟真实服务分块返回
   fs.writeFileSync(path.join(s.dir, 'page.html'), big);
