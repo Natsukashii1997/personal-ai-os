@@ -1519,6 +1519,15 @@ test('页面：上一班留下的开关过期了按没开显示，不拦放任�
   assert.equal(a.els.assignModal.hidden, false);
   assert.equal(posts.length, 0);
 
+  // 读不到运行列表（夜班状态不明）：存的开关开着就照旧显示开，点了是关，不进开班面板
+  const unknown = make({ autoloop: expired, nightCurrent: { unknown: true } });
+  await unknown.refreshAll();
+  assert.equal(unknown.els.autoloopSwitch.getAttribute('aria-checked'), 'true');
+  await unknown.els.autoloopSwitch.dispatch('click');
+  assert.equal(posts.length, 1); // 走的是关开关分支（和开班面板分支互斥）
+  assert.equal(posts[0].body.on, false);
+  posts.length = 0;
+
   const running = make({ autoloop: { ...expired, mode: undefined }, nightActive: { runId: 'n-1', title: '夜班 2026-12-04（到 2026-12-05 07:00）' } });
   await running.refreshAll();
   assert.equal(running.els.autoloopSwitch.getAttribute('aria-checked'), 'true');

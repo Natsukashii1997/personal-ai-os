@@ -678,11 +678,12 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     return parts[parts.length - 1] || projectPath;
   }
 
-  // 开关在页面上算不算开着：生效中（开着且没过结束时间，服务端给 active），或夜班还在跑、存的开关没关。
-  // 上一班留下的 on:true 过期后算关，点开关直接进开班流程，不用先关一次
+  // 开关在页面上算不算开着：生效中（开着且没过结束时间，服务端给 active），或夜班还在跑（读不到运行列表、状态不明也按在跑算）、
+  // 存的开关没关。上一班留下的 on:true 过期、又确定没有夜班在跑时算关，点开关直接进开班流程，不用先关一次
   function switchShownOn() {
     const active = state.autoloop.active === undefined ? Boolean(state.autoloop.on) : Boolean(state.autoloop.active);
-    return active || (Boolean(state.nightActive) && Boolean(state.autoloop.on));
+    const nightMaybeRunning = Boolean(state.nightActive) || Boolean(state.nightCurrent?.unknown);
+    return active || (nightMaybeRunning && Boolean(state.autoloop.on));
   }
 
   // 指派班开着时夜班每轮重读队列，新任务没经过预检会被领走：不让放进今晚队列
