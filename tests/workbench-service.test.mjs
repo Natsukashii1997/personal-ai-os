@@ -1,0 +1,155 @@
+// scripts/workbench-service.sh：用假 launchctl / curl 测 install、uninstall、status 的命令和结果，不碰真实 launchd
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync, execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = path.join(ROOT, 'scripts/workbench-service.sh');
+const LABEL = 'cn.personal-ai-os.workbench';
+const UID = String(process.getuid());
+
+// 假 launchctl：调用记进 calls.log；state/loaded 存在表示已装上；
+// bootout 后 print 还能查到 state/lag 次（模拟异步卸载）；bootstrap 先失败 state/fails 次
+const FAKE_LAUNCHCTL = `#!/bin/bash
+D="$(dirname "$0")/../state"
+echo "$*" >> "$D/calls.log"
+num() { [ -f "$D/$1" ] && cat "$D/$1" || echo 0; }
+case "$1" in
+  print)
+    [ -f "$D/loaded" ] || exit 113
+    n=$(num lagleft); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/lagleft"; [ "$n" -eq 1 ] && rm -f "$D/loaded"; fi
+    if [ -f "$D/notrunning" ]; then echo "	state = waiting"; else echo "	state = running"; fi; exit 0 ;;
+  bootout) if [ "$(num lag)" -gt 0 ]; then cp "$D/lag" "$D/lagleft"; else rm -f "$D/loaded"; fi; exit 0 ;;
+  bootstrap)
+    n=$(num fails); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/fails"; exit 5; fi
+    touch "$D/loaded"; exit 0 ;;
+esac
+exit 0
+`;
+
+function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-svc-'));
+  const bin = path.join(dir, 'bin');
+  const state = path.join(dir, 'state');
+  fs.mkdirSync(bin); fs.mkdirSync(state);
+  fs.writeFileSync(path.join(bin, 'launchctl'), FAKE_LAUNCHCTL, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\necho "$*" >> "$(dirname "$0")/../state/curl.log"\nexit ${curlExit}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'calls.log'), '');
+  if (loaded) fs.writeFileSync(path.join(state, 'loaded'), '');
+  if (!running) fs.writeFileSync(path.join(state, 'notrunning'), '');
+  if (lag) fs.writeFileSync(path.join(state, 'lag'), String(lag));
+  if (fails) fs.writeFileSync(path.join(state, 'fails'), String(fails));
+  const env = {
+    PATH: process.env.PATH, HOME: dir,
+    WORKBENCH_LAUNCHCTL: path.join(bin, 'launchctl'), WORKBENCH_CURL: path.join(bin, 'curl'), WORKBENCH_PLUTIL: '',
+    WORKBENCH_LAUNCH_AGENTS_DIR: path.join(dir, 'LaunchAgents'), WORKBENCH_LOG_DIR: path.join(dir, 'logs'),
+    WORKBENCH_NODE: '/opt/node/bin/node', WORKBENCH_T3: '/opt/t3/bin/t3', WORKBENCH_WAIT_STEP: '0',
+    HTTPS_PROXY: 'http://127.0.0.1:8086', HTTP_PROXY: 'http://127.0.0.1:8086', NO_PROXY: 'localhost,127.0.0.1',
+  };
+  const run = (cmd, extra = {}) => spawnSync('bash', [SCRIPT, cmd], { env: { ...env, ...extra }, encoding: 'utf8' });
+  const calls = () => fs.readFileSync(path.join(state, 'calls.log'), 'utf8').trim().split('\n').filter(Boolean);
+  const plist = path.join(dir, 'LaunchAgents', `${LABEL}.plist`);
+  return { dir, run, calls, plist, state };
+}
+
+test('install：模板填好绝对路径、代理两套写进 LaunchAgents，再 bootstrap 并确认装上', () => {
+  const s = setup();
+  const r = s.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  const xml = fs.readFileSync(s.plist, 'utf8');
+  assert.doesNotMatch(xml, /\{\{/);
+  assert.match(xml, /<string>\/opt\/node\/bin\/node<\/string><string>[^<]*\/workbench\/server\.mjs<\/string>/);
+  assert.match(xml, new RegExp(`<key>WorkingDirectory</key><string>${ROOT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</string>`));
+  assert.match(xml, /<key>PATH<\/key><string>\/opt\/t3\/bin:\/opt\/node\/bin:\/opt\/homebrew\/bin:/);
+  assert.match(xml, /<key>https_proxy<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
+  assert.match(xml, /<key>HTTPS_PROXY<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
+  assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
+  assert.ok(fs.existsSync(path.join(s.dir, 'logs')));
+  assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`]);
+  assert.equal(fs.readdirSync(path.join(s.dir, 'LaunchAgents')).length, 1); // 没留临时文件
+});
+
+test('重复 install：先 bootout，等 print 查不到了才 bootstrap（异步卸载，G-18）', () => {
+  const s = setup({ loaded: true, lag: 2 });
+  const r = s.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  const c = s.calls();
+  const out = c.indexOf(`bootout gui/${UID}/${LABEL}`);
+  const boot = c.findIndex(x => x.startsWith('bootstrap '));
+  assert.ok(out >= 0 && boot > out);
+  // bootout 之后、bootstrap 之前至少查了 3 次（两次还在、一次查不到）
+  assert.ok(c.slice(out + 1, boot).filter(x => x.startsWith('print ')).length >= 3);
+});
+
+test('bootstrap 失败会重试，三次都失败非零退出并写明怎么手动装', () => {
+  const ok = setup({ fails: 2 });
+  assert.equal(ok.run('install').status, 0);
+  assert.equal(ok.calls().filter(x => x.startsWith('bootstrap ')).length, 3);
+  const bad = setup({ fails: 3 });
+  const r = bad.run('install');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /bootstrap 三次都失败.*launchctl bootstrap gui\//);
+  assert.ok(fs.existsSync(bad.plist)); // plist 留着，手动 bootstrap 用得上
+});
+
+test('uninstall：装着就 bootout 并删 plist；没装也不报错', () => {
+  const s = setup();
+  s.run('install');
+  const r = s.run('uninstall');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(s.plist));
+  assert.ok(s.calls().includes(`bootout gui/${UID}/${LABEL}`));
+  const fresh = setup();
+  assert.equal(fresh.run('uninstall').status, 0);
+  assert.ok(!fresh.calls().some(x => x.startsWith('bootout')));
+});
+
+test('status：装上、在跑、端口通才退出 0；任一不对退出 1', () => {
+  const s = setup({ loaded: true });
+  const ok = s.run('status');
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /已装上，状态 running/);
+  assert.match(ok.stdout, /http:\/\/127\.0\.0\.1:4317 通/);
+  assert.match(fs.readFileSync(path.join(s.state, 'curl.log'), 'utf8'), /http:\/\/127\.0\.0\.1:4317\//);
+  const waiting = setup({ loaded: true, running: false });
+  const w = waiting.run('status');
+  assert.equal(w.status, 1);
+  assert.match(w.stdout, /状态 waiting/);
+  const down = setup({ loaded: true, curlExit: 7 });
+  assert.equal(down.run('status').status, 1);
+  const none = setup();
+  const r = none.run('status');
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /没装上/);
+});
+
+test('node 不是绝对路径就拒绝安装；路径里的 & 等字符按 XML 转义', () => {
+  const s = setup();
+  const r = s.run('install', { WORKBENCH_NODE: 'node' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /绝对路径/);
+  assert.equal(s.calls().length, 0);
+  const amp = setup();
+  assert.equal(amp.run('install', { WORKBENCH_NODE: '/opt/a&b/node' }).status, 0);
+  assert.match(fs.readFileSync(amp.plist, 'utf8'), /<string>\/opt\/a&amp;b\/node<\/string>/);
+});
+
+test('生成的 plist 过 plutil -lint（本机有 plutil 时）', (t) => {
+  let plutil = '';
+  try { plutil = execSync('command -v plutil', { encoding: 'utf8', shell: '/bin/bash' }).trim(); } catch {}
+  if (!plutil) { t.skip('没有 plutil（非 macOS）'); return; }
+  const s = setup();
+  const r = s.run('install', { WORKBENCH_PLUTIL: plutil });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(spawnSync(plutil, ['-lint', s.plist]).status, 0);
+});
+
+test('参数不对打印用法并退出 2', () => {
+  const r = setup().run('restart');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /用法/);
+});
