@@ -1134,13 +1134,13 @@ function safeParseJson(str) {
 //   - 没有早报或早报没写 runId：同日只有一班就用它；多班取最近开班的一班，并在返回值 note 里写明；
 // 选中的是指派班才用它的实际开班到实际收工（还在跑到 nowMs），选中测试班（第 3 版及以前）保留固定窗口，返回 null。
 // 只读：读不到库、表或没有可选的班时返回 null。合并归属仍由子运行、孙运行和 PR 地址确认，窗口只决定统计范围。
-export function resolveAssignedNightWindow({ dbPath, dateKey, reportPath = null, nowMs = Date.now() }) {
+// reportText 是调用方读好的早报原文（没有早报传 null）：整次核对只读一次早报，窗口和报告对照用同一份，
+// 核对途中同日另一班覆盖早报文件也不会一半按前班、一半按后班。
+export function resolveAssignedNightWindow({ dbPath, dateKey, reportText = null, nowMs = Date.now() }) {
   if (!dateKey || !fs.existsSync(dbPath)) return null;
   let reportRunId = null;
-  if (reportPath && fs.existsSync(reportPath)) {
-    const rep = safeParseJson(fs.readFileSync(reportPath, 'utf8'));
-    if (typeof rep?.runId === 'string' && rep.runId.trim()) reportRunId = rep.runId.trim();
-  }
+  const rep = safeParseJson(reportText);
+  if (typeof rep?.runId === 'string' && rep.runId.trim()) reportRunId = rep.runId.trim();
   let db;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
@@ -2635,8 +2635,12 @@ function toNightSummary(evidence, parentRun = null) {
   };
 }
 
+// reportText：调用方读好的早报原文（没有早报传 null）；不传时按 reportPath 读文件。
+// windowRunId：没有早报、同日多班时，核对窗口选中的那一班（resolveAssignedNightWindow 的 runId），停班和取活按同一班核验。
 export async function compareWithReport({
   reportPath,
+  reportText,
+  windowRunId = null,
   dateKey,
   fromMs,
   toMs,
@@ -2665,9 +2669,15 @@ export async function compareWithReport({
   const buildSameDayRuns = (parents) =>
     parents.map(pr => ({ parentRun: pr, childRuns: runList.filter(r => r.parentRunId === pr.runId) }));
 
-  if (!fs.existsSync(reportPath)) {
+  const rawReport =
+    reportText !== undefined ? reportText : fs.existsSync(reportPath) ? fs.readFileSync(reportPath, 'utf8') : null;
+
+  if (rawReport === null) {
     const matchingParents = findMatchingParents();
-    const soloParent = matchingParents.length === 1 ? matchingParents[0] : null;
+    const soloParent =
+      matchingParents.length === 1
+        ? matchingParents[0]
+        : (windowRunId && matchingParents.find(r => r.runId === windowRunId)) || null;
     const soloChildRuns = soloParent
       ? runList.filter(r => r.parentRunId === soloParent.runId)
       : [];
@@ -2693,7 +2703,7 @@ export async function compareWithReport({
 
   let report;
   try {
-    report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    report = JSON.parse(rawReport);
   } catch (err) {
     return {
       exists: true,
@@ -3850,7 +3860,12 @@ export function renderSummary(result) {
       lines.push(`   - 睡前预检剔出：${night.precheckExcluded.length} 件（${exList}）`);
     }
     if (night.haltStatus === 'halted' || night.halted === true) {
-      lines.push(`   - 停班状态：已停班（${night.haltReason || '原因未知'}）`);
+      // 停班依据只有日期级 store、又没归属到单班：写明是这一天的记录，不说成某一班停了
+      const dateLevel =
+        typeof night.haltSource === 'string' && night.haltSource.startsWith('store:') && night.dateStoreAttributed === false
+          ? '；依据是当日共享停班记录，未归属单班'
+          : '';
+      lines.push(`   - 停班状态：已停班（${night.haltReason || '原因未知'}${dateLevel}）`);
     } else if (night.haltStatus === 'not-halted' || night.halted === false) {
       lines.push('   - 停班状态：未停班');
     } else {
@@ -3902,8 +3917,10 @@ export async function runVerify(options) {
 
   const dateKey = date ?? formatBeijingDate(nominalFromMs);
   const reportPath = path.join(reportsDir, `${dateKey}.json`);
+  // 早报只读这一次：窗口选班和报告对照共用同一份，核对途中同日另一班覆盖早报也不会串班
+  const reportText = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, 'utf8') : null;
   // 指派班按父运行实际开班、收工时间核对，GitHub 产出、分时统计、按钮点击和报告对照共用这同一个窗口
-  const assignedWindow = mode === 'night' ? resolveAssignedNightWindow({ dbPath: t3Db, dateKey, reportPath, nowMs }) : null;
+  const assignedWindow = mode === 'night' ? resolveAssignedNightWindow({ dbPath: t3Db, dateKey, reportText, nowMs }) : null;
   const fromMs = assignedWindow?.fromMs ?? nominalFromMs;
   const toMs = assignedWindow?.toMs ?? nominalToMs;
   const protectedPaths = [reportPath, projectsFile, t3Db, retroScript];
@@ -3940,6 +3957,8 @@ export async function runVerify(options) {
 
   const reportComparison = await compareWithReport({
     reportPath,
+    reportText,
+    windowRunId: assignedWindow?.runId ?? null,
     dateKey,
     fromMs,
     toMs,
