@@ -21,7 +21,7 @@ import {
   parseArgs,
   readT3WorkflowRuns,
   renderSummary,
-  resolveAssignedNightWindow,
+  resolveNightRun,
   runVerify,
   validateOutputPath,
 } from '../verify/check.mjs';
@@ -3410,17 +3410,20 @@ test('续做（7）：同日混合班次（短指派班 + v3 测试班）按早�
     assert.equal((await run()).result.window.from, '2026-12-02T23:00:00+08:00');
 
     // 没有早报：同日多班取最近开班的一班（这里是 v3 → 固定窗口）；最近一班是指派班时用它并写明
-    assert.equal(resolveAssignedNightWindow({ dbPath, dateKey: '2026-12-02', reportText: null }), null);
+    const latestV3 = resolveNightRun({ dbPath, dateKey: '2026-12-02', reportText: null });
+    assert.equal(latestV3.runId, 'night-b');
+    assert.equal(latestV3.window, null);
+    assert.match(latestV3.note, /2 个夜班父运行.*night-b/);
     const d2 = path.join(tmp, 'mixed2'); fs.mkdirSync(d2);
     const db2 = createTempT3Db(d2, [
       { run_id: 'night-x', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T16:00:00.000Z' },
       { run_id: 'night-y', workflow: 'paios-night', version: 4, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T17:00:00.000Z', ended_at: '2026-12-02T18:00:00.000Z' },
     ], [nightStep('night-y', 'mode', 'assigned')]);
-    const w = resolveAssignedNightWindow({ dbPath: db2, dateKey: '2026-12-02', reportText: null });
+    const w = resolveNightRun({ dbPath: db2, dateKey: '2026-12-02', reportText: null });
     assert.equal(w.runId, 'night-y');
     assert.match(w.note, /2 个夜班父运行.*night-y/);
     // 同日只有一个指派班：直接用它，没有 note
-    const single = resolveAssignedNightWindow({ dbPath: db2, dateKey: '2026-12-02', reportText: JSON.stringify({ runId: 'night-y' }) });
+    const single = resolveNightRun({ dbPath: db2, dateKey: '2026-12-02', reportText: JSON.stringify({ runId: 'night-y' }) });
     assert.equal(single.runId, 'night-y');
     assert.equal(single.note, null);
   } finally {
@@ -3428,7 +3431,7 @@ test('续做（7）：同日混合班次（短指派班 + v3 测试班）按早�
   }
 });
 
-test('续做（8）：整次核对只读一次早报，核对途中同日另一班覆盖早报不串班；无早报多班时停班按窗口选中的同一班核验', async () => {
+test('续做（8）：整次核对只读一次早报，核对途中同日另一班覆盖早报不串班；无早报多班时取活和停班按选中的同一班核验（测试班也一样）', async () => {
   const tmp = makeTempDir();
   try {
     const projectsFile = path.join(tmp, 'projects.json');
@@ -3479,20 +3482,43 @@ test('续做（8）：整次核对只读一次早报，核对途中同日另一�
     assert.match(res2.result.window.note, /night-y/);
     assert.equal(res2.result.reportComparison.night.haltStatus, 'not-halted', JSON.stringify(res2.result.reportComparison.night));
 
-    // C) 窗口没选班（最近一班是测试班，保留固定窗口）：停班只有日期级记录时，摘要写明未归属单班
+    // C) 定位不到单班（早报的 runId 在 T3 同日父运行里找不到）：停班只有日期级记录时，摘要写明未归属单班
     const d3 = path.join(tmp, 'datelevel'); fs.mkdirSync(d3);
     const db3 = createTempT3Db(d3, [
       { run_id: 'night-p', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T15:30:00.000Z' },
       { run_id: 'night-q', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T16:00:00.000Z', ended_at: '2026-12-02T16:30:00.000Z' },
     ], [], [{ key: 'paios/night/2026-12-02/halt', value: '撞了停班键' }]);
     const r3Dir = path.join(d3, 'reports'); fs.mkdirSync(r3Dir);
+    fs.writeFileSync(path.join(r3Dir, '2026-12-02.json'), JSON.stringify({ date: '2026-12-02', runId: 'night-zzz', items: [], counts: { merged: 0, parked: 0, waitingOwner: 0, skipped: 0 } }));
     const res3 = await runVerify({
       mode: 'night', date: '2026-12-02', ...NIGHT_WIN, nowMs,
       projectsFile, t3Db: db3, reportsDir: r3Dir, outDir: path.join(d3, 'out'), write: false,
       runGh: async () => '[]', runRetroDay: noRetro,
     });
+    assert.equal(res3.result.window.runId, undefined);
     assert.equal(res3.result.reportComparison.night.haltStatus, 'halted');
     assert.match(res3.summary, /停班状态：已停班（撞了停班键；依据是当日共享停班记录，未归属单班）/);
+
+    // D) 没有早报、同日两班，最近一班是正常收工的测试班（v3）：时段保留固定窗口，但取活和停班仍按选中的这一班核验
+    const d4 = path.join(tmp, 'v3latest'); fs.mkdirSync(d4);
+    const db4 = createTempT3Db(d4, [
+      { run_id: 'night-m', workflow: 'paios-night', version: 4, idempotency_key: 'night/2026-12-02/', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T13:00:00.000Z', ended_at: '2026-12-02T13:30:00.000Z' },
+      { run_id: 'night-n', workflow: 'paios-night', version: 3, idempotency_key: 'night/2026-12-02/rerun', input_json: JSON.stringify({ date: '2026-12-02' }), status: 'completed', started_at: '2026-12-02T15:00:00.000Z', ended_at: '2026-12-02T22:58:00.000Z' },
+    ], [
+      nightStep('night-m', 'mode', 'assigned'),
+      nightStep('night-n', 'pick-0-0', doneQueueEmpty), nightStep('night-n', 'pick-1-0', doneQueueEmpty), nightStep('night-n', 'report', '夜班报告'),
+    ], [{ key: 'paios/night/2026-12-02/halt', value: '前一班撞了停班键' }]);
+    const r4Dir = path.join(d4, 'reports'); fs.mkdirSync(r4Dir);
+    const res4 = await runVerify({
+      mode: 'night', date: '2026-12-02', ...NIGHT_WIN, nowMs,
+      projectsFile, t3Db: db4, reportsDir: r4Dir, outDir: path.join(d4, 'out'), write: false,
+      runGh: async () => '[]', runRetroDay: noRetro,
+    });
+    assert.equal(res4.result.window.from, '2026-12-02T23:00:00+08:00');
+    assert.equal(res4.result.window.source, undefined);
+    assert.equal(res4.result.window.runId, 'night-n');
+    assert.match(res4.summary, /核对班次：.*night-n/);
+    assert.equal(res4.result.reportComparison.night.haltStatus, 'not-halted', JSON.stringify(res4.result.reportComparison.night));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -1132,11 +1132,12 @@ function safeParseJson(str) {
 // 先按日期和早报 runId 定位本次核对的那一班（和 compareWithReport 选班一致）：
 //   - 早报有 runId：只认同日父运行里 runId 相同的那一班，找不到就不改窗口（早报对照会报不一致）；
 //   - 没有早报或早报没写 runId：同日只有一班就用它；多班取最近开班的一班，并在返回值 note 里写明；
-// 选中的是指派班才用它的实际开班到实际收工（还在跑到 nowMs），选中测试班（第 3 版及以前）保留固定窗口，返回 null。
+// 返回 { runId, note, window }：选班和定时段分开——选中的那一班（不论版本）交给报告对照核验取活和停班；
+// window 只在选中指派班时给出它的实际开班到实际收工（还在跑到 nowMs），选中测试班（第 3 版及以前）为 null，保留固定窗口。
 // 只读：读不到库、表或没有可选的班时返回 null。合并归属仍由子运行、孙运行和 PR 地址确认，窗口只决定统计范围。
 // reportText 是调用方读好的早报原文（没有早报传 null）：整次核对只读一次早报，窗口和报告对照用同一份，
 // 核对途中同日另一班覆盖早报文件也不会一半按前班、一半按后班。
-export function resolveAssignedNightWindow({ dbPath, dateKey, reportText = null, nowMs = Date.now() }) {
+export function resolveNightRun({ dbPath, dateKey, reportText = null, nowMs = Date.now() }) {
   if (!dateKey || !fs.existsSync(dbPath)) return null;
   let reportRunId = null;
   const rep = safeParseJson(reportText);
@@ -1165,13 +1166,14 @@ export function resolveAssignedNightWindow({ dbPath, dateKey, reportText = null,
       note = `同日有 ${parents.length} 个夜班父运行且没有早报 runId，按最近开班的一班 ${chosen.run_id} 核对`;
     }
     if (!chosen) return null;
+    const picked = { runId: chosen.run_id, note, window: null };
     const mode = db.prepare("SELECT result_json FROM workflow_steps WHERE run_id = ? AND name = 'mode' AND status = 'completed'").get(chosen.run_id);
-    if (safeParseJson(mode?.result_json) !== 'assigned') return null;
+    if (safeParseJson(mode?.result_json) !== 'assigned') return picked;
     const start = parseIsoMs(chosen.started_at);
-    if (start === null) return null;
+    if (start === null) return picked;
     const end = parseIsoMs(chosen.ended_at) ?? nowMs;
     // 右端开区间，收工那一刻的合并也算在内
-    return { fromMs: start, toMs: end + 1, runId: chosen.run_id, note };
+    return { ...picked, window: { fromMs: start, toMs: end + 1 } };
   } catch {
     return null;
   } finally {
@@ -2636,7 +2638,7 @@ function toNightSummary(evidence, parentRun = null) {
 }
 
 // reportText：调用方读好的早报原文（没有早报传 null）；不传时按 reportPath 读文件。
-// windowRunId：没有早报、同日多班时，核对窗口选中的那一班（resolveAssignedNightWindow 的 runId），停班和取活按同一班核验。
+// windowRunId：没有早报、同日多班时，resolveNightRun 选中的那一班（不论版本），停班和取活按同一班核验。
 export async function compareWithReport({
   reportPath,
   reportText,
@@ -3920,7 +3922,8 @@ export async function runVerify(options) {
   // 早报只读这一次：窗口选班和报告对照共用同一份，核对途中同日另一班覆盖早报也不会串班
   const reportText = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, 'utf8') : null;
   // 指派班按父运行实际开班、收工时间核对，GitHub 产出、分时统计、按钮点击和报告对照共用这同一个窗口
-  const assignedWindow = mode === 'night' ? resolveAssignedNightWindow({ dbPath: t3Db, dateKey, reportText, nowMs }) : null;
+  const nightRun = mode === 'night' ? resolveNightRun({ dbPath: t3Db, dateKey, reportText, nowMs }) : null;
+  const assignedWindow = nightRun?.window ?? null;
   const fromMs = assignedWindow?.fromMs ?? nominalFromMs;
   const toMs = assignedWindow?.toMs ?? nominalToMs;
   const protectedPaths = [reportPath, projectsFile, t3Db, retroScript];
@@ -3958,7 +3961,7 @@ export async function runVerify(options) {
   const reportComparison = await compareWithReport({
     reportPath,
     reportText,
-    windowRunId: assignedWindow?.runId ?? null,
+    windowRunId: nightRun?.runId ?? null,
     dateKey,
     fromMs,
     toMs,
@@ -3983,7 +3986,8 @@ export async function runVerify(options) {
       fromUtc: new Date(fromMs).toISOString(),
       toUtc: new Date(toMs).toISOString(),
       timezone: BEIJING_TZ,
-      ...(assignedWindow ? { source: 'assigned-parent-run', runId: assignedWindow.runId, ...(assignedWindow.note ? { note: assignedWindow.note } : {}) } : {}),
+      ...(assignedWindow ? { source: 'assigned-parent-run' } : {}),
+      ...(nightRun ? { runId: nightRun.runId, ...(nightRun.note ? { note: nightRun.note } : {}) } : {}),
     },
     github: ghRes.github,
     t3,
