@@ -1794,6 +1794,12 @@ test('指派班开着时不让放进今晚队列；测试模式（没有 mode）
     // 测试模式开着（没有 mode）：照旧能加
     store.set('paios/autoloop', { on: true, until: '2026-12-02T07:00:00+08:00' });
     assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-test-mode', project: PAIOS, task: '测试模式加的' } })).status, 201);
+    // 上一班留下的 on:true 已过结束时间（定时检查不会再开班）：按关算，第二天能加；总览也显示没开
+    store.set('paios/autoloop', { on: true, mode: 'assigned', until: '2026-12-01T07:00:00+08:00', by: 'workbench' });
+    assert.equal((await request(port, 'POST', '/api/queue', { headers: origin, body: { id: 'q-next-day', project: PAIOS, task: '第二天加的' } })).status, 201);
+    const ov = await request(port, 'GET', '/api/overview');
+    assert.equal(ov.json.autoloop.on, false);
+    assert.equal(ov.json.autoloop.mode, 'assigned');
   });
 
   const doc = makeFakeDoc();
