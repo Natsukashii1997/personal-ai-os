@@ -20,6 +20,7 @@ echo "$*" >> "$D/calls.log"
 num() { [ -f "$D/$1" ] && cat "$D/$1" || echo 0; }
 case "$1" in
   print)
+    [ -f "$D/printerr" ] && exit 1
     [ -f "$D/loaded" ] || exit 113
     n=$(num lagleft); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/lagleft"; [ "$n" -eq 1 ] && rm -f "$D/loaded"; fi
     if [ -f "$D/notrunning" ]; then echo "	state = waiting"; else echo "	state = running"; fi; exit 0 ;;
@@ -47,10 +48,12 @@ function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = tru
     PATH: process.env.PATH, HOME: dir,
     WORKBENCH_LAUNCHCTL: path.join(bin, 'launchctl'), WORKBENCH_CURL: path.join(bin, 'curl'), WORKBENCH_PLUTIL: '',
     WORKBENCH_LAUNCH_AGENTS_DIR: path.join(dir, 'LaunchAgents'), WORKBENCH_LOG_DIR: path.join(dir, 'logs'),
-    WORKBENCH_NODE: '/opt/node/bin/node', WORKBENCH_T3: '/opt/t3/bin/t3', WORKBENCH_WAIT_STEP: '0',
+    WORKBENCH_NODE: '/opt/node/bin/node', WORKBENCH_T3: '/opt/t3/bin/t3', WORKBENCH_WAIT_STEP: '0', WORKBENCH_WAIT_TRIES: '3',
+    LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', // 照本机终端的 UTF-8 环境跑：自带 bash 3.2 在这里会把中文标点读进变量名
     HTTPS_PROXY: 'http://127.0.0.1:8086', HTTP_PROXY: 'http://127.0.0.1:8086', NO_PROXY: 'localhost,127.0.0.1',
   };
-  const run = (cmd, extra = {}) => spawnSync('bash', [SCRIPT, cmd], { env: { ...env, ...extra }, encoding: 'utf8' });
+  // 按文档的用法直接执行（走脚本自己的 #!/bin/bash，本机是 bash 3.2），不借 PATH 里的新版 bash
+  const run = (cmd, extra = {}) => spawnSync(SCRIPT, [cmd], { env: { ...env, ...extra }, encoding: 'utf8' });
   const calls = () => fs.readFileSync(path.join(state, 'calls.log'), 'utf8').trim().split('\n').filter(Boolean);
   const plist = path.join(dir, 'LaunchAgents', `${LABEL}.plist`);
   return { dir, run, calls, plist, state };
@@ -69,7 +72,11 @@ test('install：模板填好绝对路径、代理两套写进 LaunchAgents，再
   assert.match(xml, /<key>HTTPS_PROXY<\/key><string>http:\/\/127\.0\.0\.1:8086<\/string>/);
   assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
   assert.ok(fs.existsSync(path.join(s.dir, 'logs')));
-  assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`]);
+  // 先查装没装、bootstrap，再等到 launchd 显示在跑、页面能打开（直连、HTTP 出错算不通）
+  assert.deepEqual(s.calls(), [`print gui/${UID}/${LABEL}`, `bootstrap gui/${UID} ${s.plist}`, `print gui/${UID}/${LABEL}`, `print gui/${UID}/${LABEL}`]);
+  assert.equal(fs.readFileSync(path.join(s.state, 'curl.log'), 'utf8').trim(), '-sf --noproxy * -o /dev/null --max-time 3 http://127.0.0.1:4317/');
+  assert.match(r.stdout, /已装上 cn\.personal-ai-os\.workbench（.*），工作台 http:\/\/127\.0\.0\.1:4317\/ 能打开/);
+  assert.match(xml, /<key>WORKBENCH_PORT<\/key><string>4317<\/string>/);
   assert.equal(fs.readdirSync(path.join(s.dir, 'LaunchAgents')).length, 1); // 没留临时文件
 });
 
@@ -96,6 +103,29 @@ test('bootstrap 失败会重试，三次都失败非零退出并写明怎么手�
   assert.ok(fs.existsSync(bad.plist)); // plist 留着，手动 bootstrap 用得上
 });
 
+test('装上了但等不到在跑或页面打不开：非零退出并指向日志', () => {
+  const waiting = setup({ running: false });
+  const r = waiting.run('install');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /没等到它在跑.*workbench\.log/);
+  const down = setup({ curlExit: 22 });
+  assert.notEqual(down.run('install').status, 0);
+});
+
+test('launchctl 查询本身出错（不是「没有这个服务」）：不卸、不删 plist，非零退出', () => {
+  const s = setup();
+  assert.equal(s.run('install').status, 0);
+  fs.writeFileSync(path.join(s.state, 'printerr'), '');
+  const r = s.run('uninstall');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /查询出错/);
+  assert.ok(fs.existsSync(s.plist));
+  assert.ok(!s.calls().some(x => x.startsWith('bootout')));
+  const again = s.run('install');
+  assert.notEqual(again.status, 0);
+  assert.ok(!s.calls().slice(-2).some(x => x.startsWith('bootstrap')));
+});
+
 test('uninstall：装着就 bootout 并删 plist；没装也不报错', () => {
   const s = setup();
   s.run('install');
@@ -113,7 +143,7 @@ test('status：装上、在跑、端口通才退出 0；任一不对退出 1', (
   const ok = s.run('status');
   assert.equal(ok.status, 0, ok.stdout);
   assert.match(ok.stdout, /已装上，状态 running/);
-  assert.match(ok.stdout, /http:\/\/127\.0\.0\.1:4317 通/);
+  assert.match(ok.stdout, /http:\/\/127\.0\.0\.1:4317\/ 通/);
   assert.match(fs.readFileSync(path.join(s.state, 'curl.log'), 'utf8'), /http:\/\/127\.0\.0\.1:4317\//);
   const waiting = setup({ loaded: true, running: false });
   const w = waiting.run('status');
