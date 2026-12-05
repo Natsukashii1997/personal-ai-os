@@ -1271,6 +1271,12 @@ export function createWorkbenchApi(options = {}) {
       if (needsPrecheck()) {
         throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');
       }
+      // 关开关不看运行列表、不改结束时间：读不到运行列表时也要关得掉
+      if (!body.on) {
+        const value = buildAutoloopValue(existing, { on: false, until: undefined });
+        await setStore('paios/autoloop', value);
+        return { autoloop: value };
+      }
       const nightActive = getActiveNight(await fetchAllRuns());
       if (needsPrecheck()) {
         throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');

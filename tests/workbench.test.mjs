@@ -1581,6 +1581,12 @@ test('开关接口：指派模式下从关着或已过期直接写开一律拒�
     assert.equal(r3.status, 409);
     assert.equal(r3.json.error.code, 'ASSIGNED_NEEDS_PRECHECK');
     assert.deepEqual(store.get('paios/autoloop'), expired);
+    // 运行列表读不到时关开关照样关得掉，结束时间不动
+    store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
+    const off = await post({ on: false, until: '2026-12-03T07:00' });
+    assert.equal(off.status, 200);
+    assert.equal(store.get('paios/autoloop').on, false);
+    assert.equal(store.get('paios/autoloop').until, '2026-12-02T07:00:00+08:00');
     listFails = false;
     store.set('paios/autoloop', { ...expired, until: '2026-12-02T07:00:00+08:00' });
     // 关开关不受影响；测试模式（没有 mode）从关打开照常
