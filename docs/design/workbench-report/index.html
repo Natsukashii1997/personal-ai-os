@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工程报告页</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+ * 风格参数表（沿用 ③ 过程设计稿开头那张，按实际值；本页只新增「区块标题 20」一档和图表的做法）
+ * 1 视觉主题：白底、大留白，内容居中一列；偏报告版式：一块一个重点，能画成图的画成图，其余是文字。参照 Covey。不要：卡片墙、渐变背景、到处胶囊标签。
+ * 2 色彩：画布 #FFFFFF；侧栏 #F9F9FA；轻底 #F6F6F7；线 rgba(17,17,22,.08) / .14；字 #141418 / #55555D / #74747C；主操作 = 字色黑；
+ *   状态：正常 #1A9B53、注意 #B26A00、停止 / 对不上 #C93A33。执行方颜色只表示「这一段是谁在做」：
+ *   Claude #D97757、Codex #6B5CF5、Antigravity #3B9AE8、GPT #3C3C44、工作台 #9B9BA3；等你 = 注意色。图里每一行都配真实图标和名字，不只靠颜色认。
+ * 3 字体：Inter + 苹方。本页字号：34（结论）/ 20（区块标题、关键数字）/ 16（已完成段摘要，沿用首页）/ 15（条目标题）/ 14（说明）/ 12（时间、标签、图注）；字重 400 / 500 / 600。
+ *   侧栏和顶行沿用首页：品牌 19、导航 15、分组名 13。
+ * 4 组件：大卡圆角 28、要你定的卡 20（和 ③ 的确认浮卡同一个组件）、列表卡 16、按钮 12（小号 10）、图上的条 4；主按钮黑底，次按钮白底细线。
+ *   记号沿用 ③：确认点 = 黑色菱形，代你定的 = 灰色菱形，里程碑 = 黑底白旗圆点。
+ * 5 间距：4 / 8 / 12 / 16 / 24 / 32 / 48 / 64；侧栏 288；顶行 48；内容列 780；报告里区块之间 64。
+ * 6 层级：0 画布；1 浮起（要你定的卡：细线 + 三层柔影）；2 弹层（图上的悬停说明：深色 + 柔影）。
+ * 7 护栏：一屏一个重点（第一屏是结论，往下依次是要你定的事、图）；彩色只表示执行方和状态；对不上、缺步一律用停止色并配文字。
+ * 8 窗口：按 1440×900 设计，1280 完整；只做电脑版。
+ */
+
+/* ================= 外壳（说明和演示开关，手机上要能读） ================= */
+:root{
+  --bg:#F4F5F7; --card:#FFFFFF; --soft:#ECEEF1; --line:#DDE1E7;
+  --ink:#1F232B; --mut:#5D6470; --acc:#2F67B8;
+  --sh:0 24px 60px -28px rgba(30,40,60,.28),0 2px 6px rgba(30,40,60,.06);
+  --f:Inter,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  --s:1;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#15171B; --card:#1E2127; --soft:#262A31; --line:#343944; --ink:#ECEEF2; --mut:#A3AAB6; --acc:#7FA8E8; color-scheme:dark;
+}}
+:root[data-theme="dark"]{--bg:#15171B; --card:#1E2127; --soft:#262A31; --line:#343944; --ink:#ECEEF2; --mut:#A3AAB6; --acc:#7FA8E8; color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f);font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+button{font:inherit;color:inherit}
+.wrap{max-width:1520px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.hd{padding-block:40px 0}
+.hd h1{margin:0;font-size:clamp(26px,4vw,40px);line-height:1.2;font-weight:600}
+.hd p{margin:10px 0 0;max-width:760px;color:var(--mut)}
+.demo{margin-top:20px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:13px;color:var(--mut)}
+.dseg{display:inline-flex;flex-wrap:wrap;padding:3px;border-radius:10px;background:var(--soft);gap:3px}
+.dseg button{border:0;cursor:pointer;height:30px;padding:0 12px;border-radius:8px;background:none;font-size:13px;font-weight:500;color:var(--mut)}
+.dseg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.dseg button:disabled{opacity:.4;cursor:not-allowed}
+.stage{margin-top:20px}
+.win{background:var(--card);border-radius:14px;box-shadow:var(--sh);overflow:hidden}
+.win>.bar{display:flex;align-items:center;gap:7px;height:38px;padding:0 12px;border-bottom:1px solid var(--line)}
+.win>.bar i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.win>.bar span{flex:1;min-width:0;margin-left:8px;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zoomb{border:0;cursor:pointer;background:var(--soft);border-radius:999px;padding:2px 12px;font-size:12px;font-weight:600;white-space:nowrap}
+.cap{margin-top:10px;font-size:13px;color:var(--mut)}
+.notes{padding-block:40px 64px}
+.notes h2{margin:0;font-size:22px}
+.nt{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.nt article{background:var(--card);border-radius:12px;box-shadow:inset 0 0 0 1px var(--line);padding:16px 18px}
+.nt h3{margin:0;font-size:16px}
+.nt p{margin:6px 0 0;font-size:14px;color:var(--mut)}
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,12px);opacity:0;pointer-events:none;max-width:calc(100% - 32px);background:#141418;color:#fff;font-size:14px;padding:10px 16px;border-radius:12px;transition:opacity .2s,transform .3s cubic-bezier(.22,1,.36,1);z-index:99}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ================= 画板：产品界面按电脑版画，固定 1440 宽，整体等比缩放 ================= */
+.fit{position:relative;overflow:hidden;height:calc(900px * var(--s))}
+.fit.full{overflow-x:auto;height:auto}
+.board{width:1440px;height:900px;transform:scale(var(--s));transform-origin:0 0;overflow:hidden;position:relative}
+.fit.full .board{transform:none}
+.bare .hd,.bare .notes,.bare .win>.bar,.bare .cap{display:none}
+.bare .wrap{max-width:none;padding-left:0;padding-right:0}
+.bare .stage{margin:0}
+.bare .win{border-radius:0;box-shadow:none}
+.bare .fit{height:auto}
+.bare .board{transform:none;width:100%;height:100vh}
+
+/* ================= 产品界面框架（侧栏、顶行、已完成的 ①②③，照首页和 ③ 定稿） ================= */
+.board{--soft:#f6f6f7;--soft-2:#efeff1;--line:rgba(17,17,22,.08);--line-2:rgba(17,17,22,.14);--ink:#141418;--ink-2:#55555d;--ink-3:#74747c;
+  --ok:#1a9b53;--warn:#b26a00;--stop:#c93a33;
+  --sh-1:0 1px 2px rgba(20,20,28,.04),0 10px 28px -8px rgba(20,20,28,.10),0 28px 64px -20px rgba(20,20,28,.10);
+  --sh-2:0 2px 6px rgba(20,20,28,.06),0 18px 48px -12px rgba(20,20,28,.20);
+  --ease:cubic-bezier(.22,1,.36,1);
+  background:#fff;color:#141418;font:400 14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;-webkit-font-smoothing:antialiased}
+.board *{min-width:0}
+.board button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+.board a{color:inherit;text-decoration:none}
+.board :focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:8px}
+.board svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.board .num{font-variant-numeric:tabular-nums}
+.board .app{display:grid;grid-template-columns:288px minmax(0,1fr);height:100%}
+.board .side{background:#f9f9fa;overflow:hidden}
+.board .side-in{width:288px;height:100%;display:flex;flex-direction:column;padding:0 8px}
+.board .logo{height:50px;margin-top:2px;display:flex;align-items:center;justify-content:space-between;padding:0 4px 0 9px;flex:none}
+.board .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:19px;letter-spacing:-.015em}
+.board .icon-btn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink-2)}
+.board .icon-btn:hover{background:#efeff1;color:var(--ink)}
+.board .icon-btn svg.i{width:18px;height:18px}
+.board .snav{margin-top:10px;display:flex;flex-direction:column;gap:3px;flex:none}
+.board .si{width:100%;height:33px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:9px;font-size:15px;color:var(--ink);transition:background .15s}
+.board .si:hover{background:#f0f0f2}
+.board .si[aria-current]{background:#ececef;font-weight:500}
+.board .si svg.i{width:18px;height:18px;color:var(--ink-2)}
+.board .si .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.board .si .st{font-size:12px;color:var(--ink-3);white-space:nowrap;font-weight:400}
+.board .si.sub{padding-left:38px;color:var(--ink-2)}
+.board .si.sub[aria-current]{color:var(--ink)}
+.board .si.empty{cursor:default;font-size:12px;color:var(--ink-3)}
+.board .si.empty:hover{background:none}
+.board .slabel{margin:24px 10px 6px;font-size:13px;color:var(--ink-3);flex:none}
+.board .sscroll{flex:1;overflow-y:auto;margin:0 -8px;padding:0 8px 8px}
+.board .side-foot{margin:0;padding:12px 10px 16px;font-size:12px;color:var(--ink-3);flex:none}
+.board .fd{display:block;flex:none}
+.board .mwrap{position:relative;height:100%;min-height:0}
+.board .mainc{position:relative;height:100%;overflow-y:auto;overflow-x:hidden}
+.board .toprow{position:sticky;top:0;z-index:30;height:48px;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:0 16px 0 24px;background:rgba(255,255,255,.88);backdrop-filter:saturate(1.6) blur(14px)}
+.board .toprow .l{display:flex;align-items:center;gap:16px;min-width:0}
+.board .cur{font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+.board .steps{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3)}
+.board .steps span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.board .steps i{width:6px;height:6px;border-radius:50%;background:var(--line-2)}
+.board .steps b{width:16px;height:1px;background:var(--line-2)}
+.board .steps .on{color:var(--ink);font-weight:500}.board .steps .on i{background:var(--ink)}
+.board .steps .done{color:var(--ink-2)}.board .steps .done i{background:var(--ok)}
+.board .top-r{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.board .pill{height:32px;display:inline-flex;align-items:center;gap:8px;padding:0 14px;border-radius:999px;background:var(--soft);font-weight:500;white-space:nowrap}
+.board .pill:hover{background:var(--soft-2)}
+.board .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(26,155,83,.16)}
+.board .sep{width:1px;height:12px;background:var(--line-2)}
+.board .muted{color:var(--ink-3)}
+.board .count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--ink);color:#fff;font-size:12px;font-weight:600;display:inline-grid;place-items:center}
+.board .count[hidden]{display:none}
+.board .btn-stop{height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--line-2);color:var(--stop);font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.board .btn-stop:hover{background:#fdf3f2;border-color:rgba(201,58,51,.35)}
+.board .col{width:780px;margin:0 auto}
+.board .sumb{padding-top:40px}
+.board .seglabel{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--ink-3);margin-bottom:12px}
+.board .seglabel .ok{width:16px;height:16px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center}
+.board .seglabel .ok svg{width:10px;height:10px;stroke-width:2.4}
+.board .sumb p{margin:0 0 12px;font-size:16px;line-height:1.6}
+.board .sumb .meta{display:flex;align-items:center;gap:16px;font-size:12px;color:var(--ink-3)}
+.board .sumb .meta span{display:inline-flex;align-items:center;gap:6px}
+.board .sumb .meta .lk{margin-left:auto;color:var(--ink-2);font-weight:500;display:inline-flex;align-items:center;gap:4px}
+.board .sumb .meta .lk:hover{color:var(--ink)}
+.board .sumb .meta .lk svg.i{width:12px;height:12px}
+.board .b1{height:40px;padding:0 20px;border-radius:12px;background:var(--ink);color:#fff;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .15s}
+.board .b1:hover{transform:translateY(-1px)}
+.board .b1:active{transform:scale(.97)}
+.board .b1.sm{height:32px;padding:0 14px;border-radius:10px}
+.board .b2{height:40px;padding:0 16px;border-radius:12px;border:1px solid var(--line-2);background:#fff;font-weight:500;display:inline-flex;align-items:center;justify-content:center;transition:border-color .15s}
+.board .b2.sm{height:32px;padding:0 12px;border-radius:10px}
+.board .b2:hover{border-color:rgba(17,17,22,.28)}
+.board .b2:active{transform:scale(.97)}
+/* 执行方图标、记号（和 ③ 同一套） */
+.board .chip{--z:24px;width:var(--z);height:var(--z);border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--line-2);display:inline-grid;place-items:center;flex:none;overflow:hidden;vertical-align:middle}
+.board .chip img{width:64%;height:64%;object-fit:contain;display:block}
+.board .chip.sys{color:var(--ink-2)}
+.board .chip.sys svg.i{width:58%;height:58%}
+.board .dm{display:inline-block;width:11px;height:11px;border-radius:2px;transform:rotate(45deg);background:var(--ink);flex:none}
+.board .dm.wait{background:#fff;box-shadow:inset 0 0 0 2px var(--warn);animation:pw 1.8s infinite}
+.board .dm.auto{background:var(--ink-3)}
+@keyframes pw{0%{outline:0 solid rgba(178,106,0,.35)}70%{outline:7px solid rgba(178,106,0,0)}100%{outline:0 solid rgba(178,106,0,0)}}
+.board .msn{width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;flex:none}
+.board .msn svg.i{width:12px;height:12px;stroke-width:1.9}
+.board .botlayer{position:absolute;inset:48px 0 0 0;overflow:hidden;pointer-events:none;z-index:25}
+.board .botlayer botamon-dot{position:absolute;left:0;top:0;pointer-events:auto;transition:opacity .2s}
+.board .botslot{display:inline-block;flex:none}
+.board .fresh{animation:rise .5s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.board *{animation:none!important;transition:none!important}}
+
+/* ================= ④ 报告 ================= */
+.board .s4{padding:96px 0 120px}
+.board .stag{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c)}
+.board .stag svg.i{width:12px;height:12px;stroke-width:2}
+.board .s4 h2{margin:0;font-size:34px;line-height:1.25;font-weight:600;letter-spacing:-.02em}
+.board .s4 .lead{margin:12px 0 0;max-width:680px;text-wrap:pretty;font-size:16px;line-height:1.6;color:var(--ink-2)}
+.board .s4 .rmeta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-top:16px;font-size:12px;color:var(--ink-3)}
+.board .rmeta span{display:inline-flex;align-items:center;gap:6px}
+.board .rmeta .fs{color:var(--ok);font-weight:500}
+.board .rmeta .fs svg.i{width:12px;height:12px;stroke-width:2}
+.board .rmeta a{color:var(--ink-2);font-weight:500;display:inline-flex;align-items:center;gap:3px}
+.board .rmeta a:hover{color:var(--ink)}
+.board .rmeta a svg.i{width:12px;height:12px}
+.board .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:32px;padding-top:24px;border-top:1px solid var(--line)}
+.board .fig b{display:block;font-size:20px;font-weight:600;line-height:1.3}
+.board .fig b.bad{color:var(--stop)}
+.board .fig b.w{color:var(--warn)}
+.board .fig span{display:block;margin-top:2px;font-size:12px;color:var(--ink-3)}
+.board .fig:hover b{text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:4px}
+.board .blk{padding-top:64px}
+.board .bh{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:16px}
+.board .bh h3{margin:0;font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-.01em}
+.board .bh .hint{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.board .bh .hint.ok-t{color:var(--ok);font-weight:500}
+.board .bh .hint.bad{color:var(--stop);font-weight:500}
+/* 做了什么 */
+.board .pr{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:start}
+.board .pr .t{font-size:15px;font-weight:500;line-height:24px}
+.board .pr .m{font-size:12px;color:var(--ink-3)}
+.board .pr .m .add{color:var(--ok)}.board .pr .m .del{color:var(--stop)}
+.board .pr .r{font-size:12px;line-height:24px;white-space:nowrap}
+.board .chg{list-style:none;margin:16px 0 0 44px;padding:0;display:grid;gap:4px}
+.board .chg li{display:flex;align-items:flex-start;gap:8px;font-size:14px;color:var(--ink-2)}
+.board .chg li svg.i{width:14px;height:14px;margin-top:4px;color:var(--ok);stroke-width:2}
+.board .chg li.no svg.i{color:var(--ink-3)}
+/* 需要你介入：和 ③ 的确认浮卡同一个组件 */
+.board .asks{display:grid;gap:16px}
+.board .ask{position:relative;padding:18px 20px;border-radius:20px;background:#fff;border:1px solid var(--line);box-shadow:var(--sh-1)}
+.board .ask .lb{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:500;color:var(--warn)}
+.board .ask .q{margin:8px 0 0;font-size:15px;font-weight:600}
+.board .ask .why{margin:4px 0 0;font-size:14px;color:var(--ink-2)}
+.board .ask .rec{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;font-weight:500}
+.board .ask .rec svg.i{width:14px;height:14px;color:var(--ok);stroke-width:2}
+.board .ask .foot{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.board .ask .foot .h{font-size:12px;color:var(--ink-3)}
+.board .ask .act{display:flex;gap:8px;flex:none}
+.board .ask .act button{min-width:96px}
+.board .ask .b1 svg.i{width:14px;height:14px}
+.board .ask .botslot{position:absolute;right:28px;top:-48px}
+.board .done-r{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;align-items:start;padding:4px 0}
+.board .done-r .t{font-size:15px;font-weight:500;line-height:24px}
+.board .done-r .d{font-size:14px;color:var(--ink-3)}
+.board .done-r .tm{font-size:12px;color:var(--ink-3);line-height:24px}
+.board .okc{width:18px;height:18px;margin-top:3px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center}
+.board .okc svg.i{width:11px;height:11px;stroke-width:2.4}
+.board .allset{position:relative;display:flex;align-items:center;gap:12px;padding:8px 0;font-size:14px;color:var(--ink-2)}
+/* 列表行：已替你做完、放一边（只用间距分隔） */
+.board .rows{display:grid;gap:4px}
+.board .row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;align-items:start;padding:8px 0}
+.board .row .ico{height:24px;display:grid;place-items:center}
+.board .row .t{font-size:15px;font-weight:500;line-height:24px}
+.board .row .d{font-size:14px;color:var(--ink-3)}
+.board .row .d b{font-weight:500;color:var(--ink-2)}
+.board .row .r{line-height:24px}
+.board .hol{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.board .fix{width:18px;height:18px;border-radius:50%;background:var(--soft-2);color:var(--ink-2);display:grid;place-items:center}
+.board .fix svg.i{width:11px;height:11px;stroke-width:2}
+.board .foot-n{margin-top:8px;padding-left:36px;font-size:12px;color:var(--ink-3)}
+/* 独立核对 */
+.board .ckt{width:100%;border-collapse:collapse;font-size:14px}
+.board .ckt th{font-size:12px;font-weight:500;color:var(--ink-3);text-align:left;padding:0 12px 8px 0;border-bottom:1px solid var(--line-2)}
+.board .ckt td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.board .ckt th:last-child,.board .ckt td:last-child{text-align:right;padding-right:0;white-space:nowrap}
+.board .ckt td:first-child{color:var(--ink-2)}
+.board .ckt td.src{font-size:12px;color:var(--ink-3);line-height:22px}
+.board .ckt .st{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500}
+.board .ckt .st svg.i{width:12px;height:12px;stroke-width:2}
+.board .ckt .st.ok{color:var(--ok)}
+.board .ckt .st.bad{color:var(--stop)}
+.board .ckt tr.bad td:nth-child(3){color:var(--stop);font-weight:600}
+.board .ckt tr.bad td{background:#fdf3f2}
+.board .ckt tr.bad td:first-child{padding-left:12px}
+.board .ckt tr.bad.has td{border-bottom:0;padding-bottom:4px}
+.board .ckt tr.bw td{padding:0 12px 12px;background:#fdf3f2;font-size:12px;color:var(--ink-2);text-align:left!important}
+.board .ckh{margin:-4px 0 16px;font-size:12px;color:var(--ink-3)}
+/* 用时：按执行方分行的时间条 */
+.board .gt{position:relative}
+.board .gt .ax{position:relative;height:20px;margin-left:136px;margin-right:80px;font-size:12px;color:var(--ink-3)}
+.board .gt .ax span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
+.board .gt .ax span.l{transform:none}
+.board .gt .ax span.r{transform:translateX(-100%)}
+.board .gt .ms{position:relative;height:22px;margin-left:136px;margin-right:80px}
+.board .gt .ms i{position:absolute;top:4px;transform:translateX(-50%);width:14px;height:14px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;cursor:default}
+.board .gt .ms i svg.i{width:8px;height:8px;stroke-width:2.2}
+.board .gt .grid{position:absolute;top:42px;bottom:0;left:136px;right:80px;pointer-events:none}
+.board .gt .grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+.board .gt .gr{position:relative;display:grid;grid-template-columns:136px minmax(0,1fr) 80px;align-items:center;height:36px}
+.board .gt .gr .nm{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.board .gt .gr .nm .dm{width:8px;height:8px;margin:0 5px}
+.board .gt .gr .tot{text-align:right;font-size:14px;font-weight:500}
+.board .gt .gr .tot.z{color:var(--ink-3);font-weight:400}
+.board .gt .trk{position:relative;height:100%}
+.board .gt .bar{position:absolute;top:12px;height:12px;border-radius:4px;background:var(--c);cursor:default;transition:filter .15s}
+.board .gt .bar.h1{top:9px;height:8px}
+.board .gt .bar.h2{top:19px;height:8px}
+.board .gt .bar:hover{filter:brightness(.92)}
+.board .gt .bar.cut{background:repeating-linear-gradient(-45deg,var(--c) 0 3px,color-mix(in srgb,var(--c) 45%,#fff) 3px 6px)}
+.board .gt .mk{position:absolute;top:18px;transform:translate(-50%,-50%)}
+.board .gt .mk .dm{width:10px;height:10px;box-shadow:0 0 0 2px #fff}
+.board .gt .xk{position:absolute;top:18px;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px #fff;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:600;line-height:1;cursor:default}
+.board .gt .xk.bad{background:var(--stop)}
+.board .gnote{margin-top:12px;padding-left:136px;font-size:12px;color:var(--ink-3)}
+.board .sub-h{display:flex;align-items:baseline;justify-content:space-between;margin:40px 0 8px}
+.board .sub-h b{font-size:15px;font-weight:600}
+.board .sub-h .lg{display:flex;gap:16px;font-size:12px;color:var(--ink-3)}
+.board .sub-h .lg span{display:inline-flex;align-items:center;gap:6px}
+.board .sub-h .lg i{width:12px;height:8px;border-radius:2px}
+.board .qr{display:grid;grid-template-columns:136px minmax(0,1fr) 160px;align-items:center;height:40px}
+.board .qr .nm{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.board .qm{position:relative;height:8px;border-radius:4px;background:var(--soft-2);overflow:hidden}
+.board .qm i{position:absolute;top:0;bottom:0}
+.board .qm .pre{left:0;background:#d4d4d9}
+.board .qm .use{background:var(--c)}
+.board .qm.cnt{background:none;display:flex;gap:4px;align-items:center}
+.board .qm.cnt i{position:static;width:8px;height:8px;border-radius:2px;background:var(--c)}
+.board .qr .v{text-align:right;font-size:14px;white-space:nowrap}
+.board .qr .v b{font-weight:500}
+.board .qr .v .muted{margin-left:6px}
+.board .qr .v.w{color:var(--warn);font-weight:500}
+/* 流程对照 */
+.board .fl{display:grid;grid-template-columns:56px repeat(6,minmax(0,1fr));row-gap:8px}
+.board .fl .rl{font-size:12px;color:var(--ink-3);line-height:24px}
+.board .fl .c{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 4px}
+.board .fl .c::before{content:"";position:absolute;top:11px;right:calc(50% + 15px);left:calc(-50% + 15px);height:1.5px;background:var(--ln,var(--line-2))}
+.board .fl .c.first::before{display:none}
+.board .fl .c.dash::before{background:repeating-linear-gradient(90deg,var(--stop) 0 4px,transparent 4px 8px);opacity:.6}
+.board .fl .n{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:600;position:relative;z-index:1}
+.board .fl .plan .n{background:#fff;box-shadow:inset 0 0 0 1.5px var(--line-2);color:var(--ink-2)}
+.board .fl .n svg.i{width:12px;height:12px;stroke-width:2.2}
+.board .fl .ok .n{background:var(--ok);color:#fff}
+.board .fl .warn .n{background:var(--warn);color:#fff}
+.board .fl .part .n{background:#fff;box-shadow:inset 0 0 0 2px var(--warn);color:var(--warn)}
+.board .fl .miss .n{background:#fff;box-shadow:inset 0 0 0 1.5px var(--stop);color:var(--stop);outline:1.5px dashed var(--stop);outline-offset:2px;box-shadow:none}
+.board .fl .nm{margin-top:8px;font-size:14px;font-weight:500;white-space:nowrap}
+.board .fl .who{display:flex;justify-content:center;margin-top:4px;height:18px}
+.board .fl .who .chip+.chip{margin-left:-5px}
+.board .fl .who .chip{box-shadow:0 0 0 1px var(--line-2),0 0 0 2px #fff}
+.board .fl .nt2{margin-top:6px;font-size:12px;color:var(--ink-3);line-height:1.45}
+.board .fl .warn .nt2,.board .fl .part .nt2{color:var(--warn)}
+.board .fl .miss .nt2{color:var(--stop);font-weight:500}
+.board .fl .div{grid-column:1/-1;height:1px;background:var(--line);margin:12px 0 8px}
+.board .fl-n{margin-top:16px;font-size:12px;color:var(--ink-3)}
+.board .tip{position:absolute;z-index:60;pointer-events:none;max-width:260px;padding:8px 12px;border-radius:10px;background:#141418;color:#fff;font-size:12px;line-height:1.5;box-shadow:var(--sh-2);opacity:0;transform:translate(-50%,calc(-100% - 10px));transition:opacity .12s}
+.board .tip.show{opacity:1}
+.board .tip b{font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hd">
+    <h1>④ 报告</h1>
+    <p>工程结束后出的报告，接在 ③ 过程下面：①②③ 收成摘要，默认停在 ④。同一场示例工程（待处理三处同步，数据和 ③ 过程设计稿对得上）。结束有四种，都能出报告；上面切换看。</p>
+    <div class="demo">
+      <span>结束方式</span>
+      <div class="dseg" role="group" aria-label="结束方式"><button type="button" data-end="done" aria-pressed="true">做完</button><button type="button" data-end="fail" aria-pressed="false">失败</button><button type="button" data-end="stop" aria-pressed="false">被打断</button><button type="button" data-end="time" aria-pressed="false">到点收工</button></div>
+      <span>模式</span>
+      <div class="dseg" role="group" aria-label="模式"><button type="button" data-mode="on" aria-pressed="true">在场</button><button type="button" data-mode="host" aria-pressed="false">托管</button></div>
+      <span>「到点收工」只有托管才有</span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <div class="win">
+      <div class="bar"><i></i><i></i><i></i><span>Personal AI OS 工作台 / 工程 / 待处理三处同步 / ④ 报告</span><button class="zoomb" id="zoom" type="button">按 100% 查看</button></div>
+      <div class="fit" id="fit"><div class="board" id="rb"></div></div>
+    </div>
+    <p class="cap">按 1440 × 900 设计的电脑版界面，窗口窄时整体等比缩小；点「按 100% 查看」看原尺寸。画板里可以上下滚动，往上是收起的 ①②③。</p>
+  </section>
+
+  <section class="notes">
+    <h2>这一版怎么排的</h2>
+    <div class="nt">
+      <article><h3>一屏一个重点</h3><p>第一屏只有结论：一句话、一段说明、四个关键数字，标明已同时发到飞书。往下依次是做了什么、要你定的事、替你做完的、放一边的；后半是三张图：独立核对、用时与额度、流程对照。</p></article>
+      <article><h3>和 ③ 同一套</h3><p>「需要你介入」用 ③ 的确认浮卡，煤球怪趴在第一张上；回了之后顶行「待处理」的数字同时减一（三处读同一份待处理）。代你定的是灰色菱形，你点的是黑色菱形；执行方用真实图标和同一套颜色。</p></article>
+      <article><h3>对不上、缺步标红</h3><p>独立核对里核对脚本算的数和报告写的对不上，整行标红并写出差在哪（看「被打断」）；流程对照里没走到的步骤是红色虚线圈（看「失败」「被打断」「到点收工」）。</p></article>
+      <article><h3>还没定的</h3><p>示例里 GPT 做「方案评审」，PRD 执行方名单里还没有 GPT；默认确认点按「拆解后、合并前」画。这两件仍等你定，本稿不代表已改。额度数字是示例。</p></article>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="botamon-dot.js"></script>
+<script>
+{
+/* ---------- 工具（和 ③ 同一套） ---------- */
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const iso=hm=>`2026-12-06T${hm}:00+08:00`;
+const HM=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const fmt=hm=>HM.format(new Date(iso(hm)));            // 页面上的时间一律经这里按北京时间显示
+const mins=(a,b)=>Math.round((new Date(iso(b))-new Date(iso(a)))/60000);
+const add=(hm,m)=>{const d=new Date(new Date(iso(hm)).getTime()+m*60000);return HM.format(d);};
+const dur=m=>m<1?'不到 1 分钟':m>=60?`${Math.floor(m/60)} 小时 ${m%60} 分`:`${m} 分钟`;
+const ic=(p,c='i')=>`<svg class="${c}" viewBox="0 0 16 16" aria-hidden="true">${p}</svg>`;
+const I={flag:'<path d="M4.5 13.5V2.5M4.5 3h7l-1.6 2.6 1.6 2.6h-7"/>',check:'<path d="M3.5 8.5 6.5 11.5 12.5 5"/>',arrow:'<path d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"/>',
+  warn:'<path d="M8 2.8 14 13H2z"/><path d="M8 6.8v2.6M8 11.2v.01"/>',ext:'<path d="M6.5 3.5H3.5v9h9v-3M9 3h4v4M13 3 7.5 8.5"/>',x:'<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+  send:'<path d="M13.5 2.5 2.5 7l4.2 1.8M13.5 2.5 9 13.5 6.7 8.8M13.5 2.5 6.7 8.8"/>',stop:'<rect x="4" y="4" width="8" height="8" rx="1.5"/>',clock:'<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>',
+  git:'<circle cx="5" cy="3.6" r="1.6"/><circle cx="5" cy="12.4" r="1.6"/><circle cx="11.2" cy="5.6" r="1.6"/><path d="M5 5.2v5.6M11.2 7.2c0 2.6-2.4 3.2-5.4 3.9"/>',
+  branch:'<circle cx="5" cy="3.6" r="1.6"/><circle cx="5" cy="12.4" r="1.6"/><path d="M5 5.2v5.6"/>',undo:'<path d="M5.5 4 3 6.5 5.5 9"/><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7"/>'};
+const AG={claude:{n:'Claude',ic:'icons/claude.png',c:'#d97757'},codex:{n:'Codex',ic:'icons/codex.png',c:'#6b5cf5'},
+  ag:{n:'Antigravity',ic:'icons/antigravity.png',c:'#3b9ae8'},gpt:{n:'GPT',ic:'icons/gpt.png',c:'#3c3c44'},
+  sys:{n:'工作台',c:'#9b9ba3'},you:{n:'等你',c:'#b26a00'}};
+const tint=a=>`color-mix(in srgb, ${AG[a].c} 78%, #fff)`;   // 图上的条一律用这个浓度
+const chip=(a,z=24)=>a==='sys'?`<span class="chip sys" style="--z:${z}px" title="工作台（机器记录）">${ic(I.git)}</span>`
+  :`<span class="chip" style="--z:${z}px" title="${AG[a].n}"><img src="${AG[a].ic}" alt="${AG[a].n}"></span>`;
+
+/* ---------- 示例数据：和 ③ 过程设计稿同一场工程（工作流 6 步，确认点在拆解后、合并前） ---------- */
+const STEPS=[{n:'拆解',who:['claude']},{n:'方案评审',who:['gpt']},{n:'实现',who:['claude','ag']},{n:'审查',who:['codex']},{n:'合并',who:['sys']},{n:'主干检查',who:['sys']}];
+const ENDS={done:['做完','var(--ok)',I.check],fail:['失败','var(--stop)',I.x],stop:['被打断','var(--warn)',I.stop],time:['到点收工','var(--ink-2)',I.clock]};
+/* 各家之前已用掉的额度（开工前），示例数 */
+const PRE={claude:14,codex:9,ag:91};
+const BASE_SEG={claude:[['20:06','20:14','拆解'],['20:24','20:41','数据与接口',1],['20:34','20:52','界面（从 Antigravity 接手）',2]],gpt:[['20:17','20:23','方案评审']],ag:[['20:24','20:33','界面（做到一半额度用完）']]};
+const ASK_STALE={id:'stale',q:'清掉 3 条来源已经没了的旧待处理吗？',why:'做数据与接口时发现：这 3 条的来源工程已经删了，回不了，也不会自己消失。删数据要你定，所以没动。',rec:'删掉这 3 条',yes:'删掉',no:'留着',cost:'不定的话，顶行「待处理」会一直多算 3 条',did:'已交给 Claude 删，删完记进这份报告'};
+const ASK_AG={id:'ag',q:'今晚托管的主力换成 Claude 吗？',why:'Antigravity 今天的额度 20:33 用完了，今晚托管排的主力是它。',rec:'今晚换成 Claude 做主力',yes:'换成 Claude',no:'照旧',cost:'不定的话，今晚托管第一步就会因为额度不够停下',did:'记为已定：今晚托管主力改用 Claude'};
+const AUTO_AG={ico:'fix',t:'Antigravity 额度用完，换 Claude 接着做界面',d:'没重来：从推到分支的半成品接着做，交接在 20:34'};
+const SIDE_GPT={t:'待处理加上「谁在哪儿回的」记录',d:'GPT 评审时提的建议，不在这次交代的范围'};
+
+function scen(end,mode){
+  const host=mode==='host',D={};
+  const dg=(t,what,why,undo)=>({ico:'auto',t:`代你定了：${what}`,d:`<b>理由</b> ${esc(why)}`,undo,tm:t});
+  const youSeg=list=>host?{mk:list.map(([t,,n])=>[t,`代你定了：${n}`])}:{seg:list.map(([a,b,n])=>[a,b,n])};
+  const CP1=['20:14','20:17','按这个拆法往下做'],CP2=['21:14','21:16','合并 PR #31'];
+  const youRow=(list,extra)=>host?{ico:'auto',t:'两个确认点都按推荐代你定了',d:'见上面两条，各自能撤回'}:{ico:'cp',t:`确认点是你当场点的：${list.map(([a,b,n])=>`${n}（${fmt(b)}）`).join('、')}`,d:extra||'没有代你定的事'};
+  if(end==='done'){
+    Object.assign(D,{t0:'20:05',t1:'21:19',
+      h:'做成了：待处理三处同步，已合并进 main',
+      lead:'整体顺利。中途 Antigravity 额度用完，换 Claude 接着做；审查退回 2 条，修完第 2 轮通过；主干检查全过。',
+      steps:6,proc:'6 步走完 · 23 条事件 · 1 个异常（额度用完换人）· 审查退回 1 次',
+      pr:{k:'merged',t:'PR #31 待处理三处同步',m:'<span class="add">+612</span> <span class="del">−87</span> · 14 个文件 · 测试 20 条全过',r:`<span class="stag" style="--c:var(--ok)">${ic(I.check)}${fmt('21:16')} 已合并</span>`},
+      chg:['顶行「待处理」、③ 的确认点、报告里的「需要你介入」读同一份数据','在任何一处回了，另外两处同时消失','托管前预检里的问题也算进同一份待处理'],
+      asks:[ASK_STALE,ASK_AG],
+      did:(host?[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做'),dg('21:14','合并 PR #31','审查第 2 轮通过，3 项检查全绿','开一个回滚 PR')]:[youRow([CP1,CP2])])
+        .concat([AUTO_AG,{ico:'fix',t:'审查退回 2 条，都修完了',d:'确认后会重复提交、有一处时间没走统一函数；补了 2 条测试，第 2 轮通过'}]),
+      side:[SIDE_GPT],
+      ck:[['合并的 PR','#31','#31','GitHub'],['改动','14 个文件，+612 −87','14 个文件，+612 −87','GitHub'],['审查轮次','2 轮','2 轮','GitHub'],['测试','20 条全过','20 条全过','检查日志'],['主干检查','3 项通过','3 项通过','GitHub'],['走了几步','6 / 6','6 / 6','T3 记录'],['总用时','1 小时 14 分','1 小时 14 分','T3 记录']],
+      seg:{...BASE_SEG,claude:BASE_SEG.claude.concat([['21:03','21:09','修退回的 2 条']]),codex:[['20:53','21:02','审查第 1 轮'],['21:09','21:14','审查第 2 轮']],you:youSeg([CP1,CP2]),sys:[['20:52','20:53','两条线汇合、开 PR'],['21:16','21:19','合并、主干检查']]},
+      x:[['ag','20:33','额度用完'],['codex','21:02','退回 2 条']],
+      ms:[['20:14','拆解完成'],['20:53','开了 PR #31'],['21:14','审查通过'],['21:16','已合并'],['21:19','收工']],
+      quota:{claude:22,codex:8,gpt:1},
+      flow:[['ok',host?'8 分钟 · 代你定了':'8 分钟 · 你确认'],['ok','6 分钟'],['ok','28 分钟 · 2 条线'],['ok','21 分钟 · 2 轮'],['ok',host?'代你定了':'你确认 · 等了 2 分钟'],['ok','3 分钟']],
+      flowSum:['ok','应走 6 步，实走 6 步，顺序一致']});
+  }
+  if(end==='fail'){
+    Object.assign(D,{t0:'20:05',t1:'21:30',
+      h:'没做成：审查 3 轮没过，PR #31 没合并',
+      lead:'卡在同一条：两次确认几乎同时到，还会重复提交。Claude 修了两次，Codex 第 3 轮仍能复现，到了审查 3 轮的上限，停下来等你定。',
+      steps:4,proc:'走到第 4 步 · 23 条事件 · 1 个异常（额度用完换人）· 审查退回 3 次',
+      pr:{k:'open',t:'PR #31 待处理三处同步',m:'<span class="add">+655</span> <span class="del">−90</span> · 15 个文件 · 测试 21 条，1 条没过',r:`<span class="stag" style="--c:var(--warn)">${ic(I.git)}开着，没合并</span>`},
+      chg:['还没进 main，现在打开工作台看不到变化','PR 里已做完：三处读同一份数据、回了同步消失，只差「同时确认」这一条'],nochg:true,
+      asks:[{id:'fail',q:'PR #31 审查 3 轮没过，接下来怎么办？',why:'Codex 给了能复现的步骤：两次确认间隔不到 1 秒时会写两条。Claude 两次都只在页面上防了重复点击，没在服务端去重。',rec:'交 Codex 主修这一条，Claude 复审',yes:'交 Codex 修',no:'先放着',cost:'不定的话 PR 一直开着，三处同步的其他改动也进不了 main',did:'已排进下一步：Codex 修，Claude 复审，再走合并前确认'},ASK_STALE,ASK_AG],
+      did:(host?[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做')]:[youRow([CP1],'合并前确认没走到')])
+        .concat([AUTO_AG,{ico:'fix',t:'审查第 1 轮退回的 2 条，修完了 1 条半',d:'时间没走统一函数那条修好了；重复提交那条只修了页面这一侧'}]),
+      side:[{t:'合并、主干检查',d:'审查没过，没往下走'},SIDE_GPT],
+      ck:[['PR #31','开着，没合并','开着，没合并','GitHub'],['改动','15 个文件，+655 −90','15 个文件，+655 −90','GitHub'],['审查轮次','3 轮，都退回','3 轮，都退回','GitHub'],['测试','21 条，1 条没过','21 条，1 条没过','检查日志'],['走了几步','4 / 6','4 / 6','T3 记录'],['总用时','1 小时 25 分','1 小时 25 分','T3 记录']],
+      seg:{...BASE_SEG,claude:BASE_SEG.claude.concat([['21:03','21:09','修退回的 2 条'],['21:15','21:24','再修重复提交']]),codex:[['20:53','21:02','审查第 1 轮'],['21:09','21:14','审查第 2 轮'],['21:24','21:30','审查第 3 轮']],you:youSeg([CP1]),sys:[['20:52','20:53','两条线汇合、开 PR']]},
+      x:[['ag','20:33','额度用完'],['codex','21:02','退回 2 条'],['codex','21:14','退回 1 条'],['codex','21:30','第 3 轮仍退回，到上限',1]],
+      ms:[['20:14','拆解完成'],['20:53','开了 PR #31'],['21:30','审查到上限，收工']],
+      quota:{claude:28,codex:12,gpt:1},
+      flow:[['ok',host?'8 分钟 · 代你定了':'8 分钟 · 你确认'],['ok','6 分钟'],['ok','28 分钟 · 2 条线'],['warn','3 轮，到上限'],['miss','没走到'],['miss','没走到']],
+      flowSum:['bad','应走 6 步，走到第 4 步，缺 2 步']});
+  }
+  if(end==='stop'){
+    Object.assign(D,{t0:'20:05',t1:'20:47',
+      h:'被你停下：做到一半，没开 PR',
+      lead:'你 20:47 点了「全部停止」。数据与接口做完了，界面做到约三分之二，进度都推到了分支 paios/31，没丢东西。',
+      steps:3,proc:'走到第 3 步（半路停下）· 12 条事件 · 1 个异常（额度用完换人）',
+      pr:{k:'branch',t:'分支 paios/31',m:'7 个提交 · 没开 PR',r:`<span class="stag" style="--c:var(--warn)">${ic(I.stop)}${fmt('20:47')} 停下</span>`},
+      chg:['还没进 main，现在打开工作台看不到变化','分支上做完：待处理表和 3 个接口（18 条测试通过）；界面三处做了两处（顶行、确认点）'],nochg:true,
+      asks:[{id:'stop',q:'从停下的地方接着做吗？',why:'界面剩报告里的「需要你介入」一处，接着做约 10 分钟，然后进审查。',rec:'从分支 paios/31 接着做',yes:'接着做',no:'不做了',cost:'不定的话分支留着，不会自己动',did:'已排进下一步：Claude 接着做界面，做完进审查'},ASK_STALE,ASK_AG],
+      did:(host?[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做')]:[youRow([CP1],'合并前确认没走到')])
+        .concat([{ico:'fix',t:'停下时把两条线的进度都推到了分支',d:'数据与接口做完的、界面做到一半的，都在 paios/31 上'},AUTO_AG]),
+      side:[{t:'界面剩下的一处、审查、合并、主干检查',d:'你停下了'},SIDE_GPT],
+      ck:[['分支上的提交','6 个','7 个','GitHub',"核对脚本多算出 1 个：20:47 停下前 Claude 推的最后一个提交，过程里没记这一条"],['PR','没开','没开','GitHub'],['测试','18 条通过','18 条通过','检查日志'],['走了几步','3 / 6（第 3 步半路停下）','3 / 6（第 3 步半路停下）','T3 记录'],['总用时','42 分钟','42 分钟','T3 记录']],
+      seg:{...BASE_SEG,claude:[BASE_SEG.claude[0],BASE_SEG.claude[1],['20:34','20:47','界面（从 Antigravity 接手，半路停下）',2,1]],you:youSeg([CP1])},
+      x:[['ag','20:33','额度用完'],['claude','20:47','你点了「全部停止」',1]],
+      ms:[['20:14','拆解完成'],['20:47','你点了全部停止']],
+      quota:{claude:16,codex:0,gpt:1},
+      flow:[['ok',host?'8 分钟 · 代你定了':'8 分钟 · 你确认'],['ok','6 分钟'],['part','23 分钟 · 半路停下'],['miss','没走到'],['miss','没走到'],['miss','没走到']],
+      flowSum:['bad','应走 6 步，走到第 3 步（半路停下），缺 3 步']});
+  }
+  if(end==='time'){
+    Object.assign(D,{t0:'20:05',t1:'21:00',
+      h:'到点收工：实现做完，审查做到一半',
+      lead:'托管时段到 21:00。PR #31 已开，Codex 审查到一半没出结果，没合并；收工前把进度都存好了。',
+      steps:4,proc:'走到第 4 步（半路到点）· 15 条事件 · 1 个异常（额度用完换人）',
+      pr:{k:'open',t:'PR #31 待处理三处同步',m:'<span class="add">+612</span> <span class="del">−87</span> · 14 个文件 · 测试 18 条通过',r:`<span class="stag" style="--c:var(--warn)">${ic(I.git)}开着，审查到一半</span>`},
+      chg:['还没进 main，现在打开工作台看不到变化','PR 里已做完：三处读同一份数据、回了同步消失、预检里的问题也算进去'],nochg:true,
+      asks:[{id:'time',q:'今晚接着跑，从审查开始吗？',why:'收工时 Codex 正在审第 1 轮，审查记录留在 PR #31 上，接着审不用重来。',rec:'排进今晚的托管，从审查接着做',yes:'排进今晚',no:'等我在场',cost:'不定的话 PR #31 一直开着，等你下次交代',did:'已排进今晚托管第 1 件：从审查接着做'},ASK_STALE,ASK_AG],
+      did:[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做'),
+        {ico:'fix',t:'到点前把进度存好',d:'代码都在 PR #31 上，Codex 的审查记录留在 PR 上'},AUTO_AG],
+      side:[{t:'审查（做了一半）、合并、主干检查',d:'到点了'},SIDE_GPT],
+      ck:[['PR #31','开着，审查中','开着，审查中','GitHub'],['改动','14 个文件，+612 −87','14 个文件，+612 −87','GitHub'],['审查轮次','第 1 轮没出结果','第 1 轮没出结果','GitHub'],['测试','18 条通过','18 条通过','检查日志'],['走了几步','4 / 6（第 4 步半路到点）','4 / 6（第 4 步半路到点）','T3 记录'],['总用时','55 分钟','55 分钟','T3 记录']],
+      seg:{...BASE_SEG,codex:[['20:53','21:00','审查第 1 轮（到点停下）',0,1]],you:{mk:[['20:14','代你定了：按这个拆法往下做']]},sys:[['20:52','20:53','两条线汇合、开 PR']]},
+      x:[['ag','20:33','额度用完'],['codex','21:00','到点收工']],
+      ms:[['20:14','拆解完成'],['20:53','开了 PR #31'],['21:00','到点收工']],
+      quota:{claude:19,codex:4,gpt:1},
+      flow:[['ok','8 分钟 · 代你定了'],['ok','6 分钟'],['ok','28 分钟 · 2 条线'],['part','7 分钟 · 半路到点'],['miss','没走到'],['miss','没走到']],
+      flowSum:['bad','应走 6 步，走到第 4 步（半路到点），缺 2 步']});
+  }
+  D.end=end;D.mode=host?'host':'on';
+  return D;
+}
+
+/* ---------- 状态 ---------- */
+const S={end:'done',mode:'on',ans:{}};
+const D0=()=>scen(S.end,S.mode);
+
+/* ---------- 共用框架（侧栏改名后的版本：新启、项目只写英文名） ---------- */
+const COLORS={pink:['#df5aae','#efb6dc'],violet:['#9a7bf2','#cdbbf8'],indigo:['#8a86da','#c4c2ef'],blue:['#6c9ad9','#bad1ef'],sky:['#63bde0','#b6e3f3'],teal:['#7fbcaf','#c2e4dc'],green:['#86c662','#ccecb2'],yellow:['#e2b532','#f4d77e'],brown:['#a77a5a','#d6b195'],orange:['#e8845a','#f4b597']};
+const folder=(c,w=18)=>{const[d,l]=COLORS[c];return`<svg class="fd" width="${w}" height="${Math.round(w*.82)}" viewBox="0 0 24 20" aria-hidden="true"><path d="M1.5 4.2A2.7 2.7 0 0 1 4.2 1.5h4.4c.7 0 1.3.3 1.8.8l1.2 1.3h8.2a2.7 2.7 0 0 1 2.7 2.7V8H1.5z" fill="${d}"/><rect x="1.5" y="5.6" width="21" height="12.9" rx="2.7" fill="${l}"/><path d="M4.2 6.2h15.6" stroke="#fff" stroke-opacity=".55" stroke-width=".8" stroke-linecap="round"/></svg>`};
+const PROJ=[['Personal AI OS 个人 AI 底座','indigo'],['DigiWorld 数码世界','sky'],['PostPane 驿窗','orange'],['NiumaHome 牛马之家','yellow'],['DigitalTwin 数字分身','violet'],['TraineeHub 管培生工作台','green'],['CarvoMOTO 汽配出海','brown'],['Agent Kit 协作底座','teal'],['Agent Autoloop 执行中台','blue'],['My Skills 自建技能库','pink']];
+const en=n=>n.replace(/\s*[一-鿿].*$/,'');   // 侧栏只留英文名（常浩 12-06 定）
+const HIST=[['工作台首页设计','已合并'],['核对脚本认指派班','已合并'],['工作台开机自启改成交互优先级','已合并']];
+const SIDE_ST={done:'已合并',fail:'没做成',stop:'已停下',time:'到点收工'};
+const LOGO='<svg width="26" height="22" viewBox="20 30 160 140" aria-hidden="true"><path fill="#16181d" d="M100 47.2C110.2 47.2 117.2 50.4 122.4 49.4 129.6 47.9 136.4 33.1 147.2 33.1 159.4 33.1 163.8 48.2 164.6 74.6 164.9 82.8 180 95.8 180 118 180 145.6 158 167.2 100 167.2 42 167.2 20 145.6 20 118 20 95.8 35.1 82.8 35.4 74.6 36.2 48.2 40.6 33.1 52.8 33.1 63.6 33.1 70.4 47.9 77.6 49.4 82.8 50.4 89.8 47.2 100 47.2Z"/><rect x="65.5" y="88.5" width="19" height="30" rx="9.5" fill="#ffd966"/><rect x="115.5" y="88.5" width="19" height="30" rx="9.5" fill="#ffd966"/></svg>';
+const PANEL='<svg class="i" viewBox="0 0 18 18"><rect x="2.5" y="3" width="13" height="12" rx="2.5"/><path d="M7 3v12"/></svg>';
+const OKI=`<span class="ok">${ic('<path d="M3.2 8.3 6.4 11.4 12.6 4.8"/>')}</span>`;
+function frame(){
+  return `<div class="app"><aside class="side"><div class="side-in">
+  <div class="logo"><div class="brand">${LOGO}Personal AI OS</div><button class="icon-btn" aria-label="收起侧栏">${PANEL}</button></div>
+  <nav class="snav" aria-label="主导航">
+    <button class="si"><svg class="i" viewBox="0 0 18 18"><path d="M9 3.5v11M3.5 9h11"/></svg>新启</button>
+    <button class="si"><svg class="i" viewBox="0 0 18 18"><rect x="3" y="3" width="12" height="12" rx="2.5"/><path d="M3 7.5h12M7.5 7.5V15"/></svg>工程</button>
+    <button class="si"><svg class="i" viewBox="0 0 18 18"><path d="M3.5 14.5V9M7.5 14.5V4M11.5 14.5V7M15 14.5H2.5"/></svg>数据</button>
+    <button class="si"><svg class="i" viewBox="0 0 18 18"><circle cx="9" cy="9" r="2.3"/><path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2M4.4 4.4l1.4 1.4M12.2 12.2l1.4 1.4M4.4 13.6l1.4-1.4M12.2 5.8l1.4-1.4"/></svg>设置</button>
+  </nav>
+  <div class="slabel">进行中</div><div style="flex:none"><div class="si empty">没有在跑的工程</div></div>
+  <div class="slabel">项目</div>
+  <div class="sscroll projs"></div>
+  <p class="side-foot">界面预览，数据为示例</p></div></aside>
+  <div class="mwrap"><div class="mainc">
+  <div class="toprow"><div class="l"><span class="cur">待处理三处同步</span><div class="steps">${['交代','设置','过程','报告'].map((n,i)=>`<span class="${i<3?'done':'on'}"><i></i>${n}</span>`).join('<b></b>')}</div></div>
+    <div class="top-r"><button class="pill sbtn"></button><button class="pill">待处理<span class="count num wcount"></span></button><button class="btn-stop"><svg class="i" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>全部停止</button></div></div>
+  <main>
+    <section class="col sumb"><div class="seglabel">${OKI}交代</div>
+      <p>待处理改成一份数据：托管前的预检、在场的确认点、报告里的「需要你介入」三处共用，在任何一处回了，其他地方同步消失。</p>
+      <div class="meta"><span>${folder('indigo',16)}Personal AI OS 个人 AI 底座</span><span class="num">${fmt('20:05')} 发出</span></div></section>
+    <section class="col sumb"><div class="seglabel">${OKI}设置</div>
+      <p class="setp"></p>
+      <div class="meta"><span><i class="dm" style="width:8px;height:8px"></i>确认点：拆解后、合并前</span><span>执行方 ${['claude','gpt','ag','codex'].map(a=>chip(a,18)).join('')}</span></div></section>
+    <section class="col sumb s3sum"></section>
+    <section class="col s4" id="s4"></section>
+  </main></div>
+  <div class="botlayer"></div><div class="tip" role="tooltip"></div></div></div>`;
+}
+
+/* ---------- ④ 报告 ---------- */
+const stag=end=>{const[n,c,p]=ENDS[end];return `<span class="stag" style="--c:${c}">${ic(p)}${n}</span>`;};
+const bot=(z,stt)=>`<span class="botslot" data-z="${z}" data-st="${stt}" style="width:${z}px;height:${z}px"></span>`;
+function report(D){
+  const host=D.mode==='host',total=mins(D.t0,D.t1);
+  const open=D.asks.filter(a=>!S.ans[a.id]),closed=D.asks.filter(a=>S.ans[a.id]);
+  const bad=D.ck.filter(r=>r[1]!==r[2]).length;
+  /* 1 结论 */
+  let h=`<div class="seglabel">报告 · ${stag(D.end)}</div><h2>${esc(D.h)}</h2><p class="lead">${esc(D.lead)}</p>
+  <div class="rmeta num"><span>${host?'托管':'在场'} · 分步推进 v1</span><span>${fmt(D.t0)}–${fmt(D.t1)}</span><span class="fs">${ic(I.send)}已同时发到飞书 ${fmt(D.t1)}</span><a href="#" data-toast="示例：会打开飞书里的这份报告">在飞书打开${ic(I.ext)}</a></div>
+  <div class="figs num">
+    <a href="#flow" class="fig" data-jump="flow"><b class="${D.steps<6?'bad':''}">${D.steps} / 6 步</b><span>走了几步</span></a>
+    <a href="#time" class="fig" data-jump="time"><b>${dur(total)}</b><span>总用时</span></a>
+    <a href="#ask" class="fig" data-jump="ask"><b class="${open.length?'w':''}">${open.length?open.length+' 件':'没有了'}</b><span>需要你定</span></a>
+    <a href="#ck" class="fig" data-jump="ck"><b class="${bad?'bad':''}">${bad?bad+' 处对不上':D.ck.length+' 项全对上'}</b><span>独立核对</span></a>
+  </div>`;
+  /* 2 做了什么 */
+  const pi=D.pr.k==='branch'?I.branch:I.git;
+  h+=`<div class="blk"><div class="bh"><h3>做了什么</h3></div>
+  <div class="pr"><span class="chip sys" style="--z:32px">${ic(pi)}</span><div><div class="t">${D.pr.t}</div><div class="m num">${D.pr.m}</div></div><div class="r">${D.pr.r}</div></div>
+  <ul class="chg">${D.chg.map((c,i)=>`<li class="${D.nochg&&i===0?'no':''}">${ic(D.nochg&&i===0?I.warn:I.check)}${esc(c)}</li>`).join('')}</ul></div>`;
+  /* 3 需要你介入 */
+  h+=`<div class="blk" id="ask"><div class="bh"><h3>需要你介入</h3></div><p class="ckh">${open.length?`${open.length} 件，每件回一下就行；顶行「待处理」里是同一份，在哪回都行。`:'都回完了。'}</p><div class="asks">`;
+  h+=open.map((a,i)=>`<div class="ask">${i===0?bot(56,'curious'):''}<div class="lb"><i class="dm wait" style="width:9px;height:9px"></i>要你定 · ${i+1} / ${open.length}</div>
+    <p class="q">${esc(a.q)}</p><p class="why">${esc(a.why)}</p><div class="rec">${ic(I.check)}推荐：${esc(a.rec)}</div>
+    <div class="foot"><span class="h">${esc(a.cost)}</span><span class="act"><button type="button" class="b2 sm" data-no="${a.id}">${esc(a.no)}</button><button type="button" class="b1 sm" data-yes="${a.id}">${esc(a.yes)}${ic(I.arrow)}</button></span></div></div>`).join('');
+  if(!open.length)h+=`<div class="allset">${bot(56,'sleepy')}<span>要你定的都回完了，结果记在下面。</span></div>`;
+  h+=closed.map(a=>{const r=S.ans[a.id];return `<div class="done-r fresh-k" data-k="${a.id}"><span class="okc">${ic(I.check)}</span><div><div class="t">已定：${esc(r==='yes'?a.rec:a.no)}</div><div class="d">${esc(r==='yes'?a.did:'记为已定：'+a.no+'。之后不再问')}</div></div><span class="tm num">刚刚</span></div>`;}).join('');
+  h+=`</div></div>`;
+  /* 4 已替你做完 */
+  const ico=k=>k==='auto'?'<i class="dm auto"></i>':k==='cp'?'<i class="dm"></i>':`<span class="fix">${ic(I.check)}</span>`;
+  h+=`<div class="blk"><div class="bh"><h3>已替你做完，不用再看</h3><span class="hint">${D.did.filter(r=>r.undo).length?'代你定的每条都能撤回':''}</span></div><div class="rows">`+
+    D.did.map(r=>`<div class="row"><span class="ico">${ico(r.ico)}</span><div><div class="t">${esc(r.t)}</div><div class="d">${r.ico==='auto'&&r.undo?`${r.d} · <b>撤回</b> ${esc(r.undo)}`:esc(r.d)}</div></div><span class="r">${r.undo?`<button type="button" class="b2 sm" data-toast="示例：会${esc(r.undo)}，先问你一次再动">${ic(I.undo)}&nbsp;撤回</button>`:''}</span></div>`).join('')+`</div></div>`;
+  /* 5 放一边的事 */
+  h+=`<div class="blk"><div class="bh"><h3>放一边的事</h3><span class="hint">${D.side.length} 件</span></div><div class="rows">`+
+    D.side.map(r=>`<div class="row"><span class="ico"><i class="hol"></i></span><div><div class="t">${esc(r.t)}</div><div class="d">${esc(r.d)}</div></div><span></span></div>`).join('')+
+    `</div><p class="foot-n">这些会出现在下次「新启」的任务推荐里，点一下就能接着交代。</p></div>`;
+  /* 6 独立核对 */
+  h+=`<div class="blk" id="ck"><div class="bh"><h3>独立核对</h3><span class="hint ${bad?'bad':'ok-t'}">${bad?`${bad} 处对不上`:`${D.ck.length} 项全对上`}</span></div>
+  <p class="ckh num">核对脚本 ${add(D.t1,1)} 从 GitHub 和 T3 的记录独立算出，不读这份报告。</p>
+  <table class="ckt num"><thead><tr><th style="width:20%">项目</th><th style="width:28%">报告写的</th><th>核对脚本算的</th><th style="width:14%">来源</th><th style="width:12%"></th></tr></thead><tbody>`+
+    D.ck.map(r=>{const ok=r[1]===r[2];return `<tr class="${ok?'':'bad'}${r[4]?' has':''}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td class="src">${esc(r[3])}</td><td><span class="st ${ok?'ok':'bad'}">${ic(ok?I.check:I.x)}${ok?'对上':'对不上'}</span></td></tr>${r[4]?`<tr class="bw"><td colspan="5">差在哪：${esc(r[4])}</td></tr>`:''}`;}).join('')+`</tbody></table></div>`;
+  /* 7 用时与额度 */
+  h+=`<div class="blk" id="time"><div class="bh"><h3>用时与额度</h3><span class="hint num">总用时 ${dur(total)} · ${fmt(D.t0)}–${fmt(D.t1)}</span></div>${gantt(D)}${quota(D)}</div>`;
+  /* 8 流程对照 */
+  const fs=D.flowSum;
+  h+=`<div class="blk" id="flow"><div class="bh"><h3>流程对照</h3><span class="hint ${fs[0]==='ok'?'ok-t':'bad'}">${esc(fs[1])}</span></div>${flow(D)}</div>`;
+  return h;
+}
+const X=(D,t)=>((mins(D.t0,t))/mins(D.t0,D.t1)*100);
+function gantt(D){
+  const rows=['claude','gpt','ag','codex','you','sys'],t0=D.t0,t1=D.t1,span=mins(t0,t1);
+  const ticks=[];for(let m=0;m<=span;m++){const t=add(t0,m);if(/:(00|15|30|45)$/.test(t)&&m>4&&span-m>4)ticks.push(t);}
+  const ax=`<div class="ax num"><span class="l" style="left:0">${fmt(t0)}</span>${ticks.map(t=>`<span style="left:${X(D,t)}%">${fmt(t)}</span>`).join('')}<span class="r" style="left:100%">${fmt(t1)}</span></div>`;
+  const grp=[];D.ms.forEach(m=>{const g=grp[grp.length-1];if(g&&X(D,m[0])-X(D,g[0][0])<4)g.push(m);else grp.push([m]);});   // 挨得太近的里程碑合成一个，悬停列出全部
+  const ms=`<div class="ms">${grp.map(g=>`<i style="left:${X(D,g[0][0])}%" data-tip="${g.map(([t,n])=>`<b>${fmt(t)}</b> ${esc(n)}`).join('<br>')}">${ic(I.flag)}</i>`).join('')}</div>`;
+  const grid=`<div class="grid">${ticks.map(t=>`<i style="left:${X(D,t)}%"></i>`).join('')}</div>`;
+  let sum=0;
+  const body=rows.map(r=>{
+    const sg=r==='you'?(D.seg.you&&D.seg.you.seg)||[]:(D.seg[r]||[]),mk=r==='you'&&D.seg.you&&D.seg.you.mk||[];
+    const m=sg.reduce((s,[a,b])=>s+mins(a,b),0);if(r!=='you'&&r!=='sys')sum+=m;
+    const col=r==='you'?'var(--warn)':tint(r);
+    const nm=r==='you'?'<i class="dm"></i>等你确认':r==='sys'?`${chip('sys',20)}工作台`:`${chip(r,20)}${AG[r].n}`;
+    const bars=sg.map(([a,b,n,half,cut])=>`<i class="bar ${half?'h'+half:''} ${cut?'cut':''}" style="--c:${col};left:${X(D,a)}%;width:max(4px,${X(D,b)-X(D,a)}%)" data-tip="<b>${esc(n)}</b><br>${fmt(a)}–${fmt(b)} · ${dur(mins(a,b))}${cut?' · 没做完':''}"></i>`).join('')
+      +mk.map(([t,n])=>`<span class="mk" style="left:${X(D,t)}%" data-tip="<b>${fmt(t)}</b> ${esc(n)}，没停"><i class="dm auto"></i></span>`).join('')
+      +D.x.filter(x=>x[0]===r).map(([,t,n,b])=>`<span class="xk ${b?'bad':''}" style="left:${X(D,t)}%" data-tip="<b>${fmt(t)}</b> ${esc(n)}">!</span>`).join('');
+    const tot=r==='you'&&!sg.length?`<span class="tot z">${mk.length?'没停':'—'}</span>`:m?`<span class="tot">${dur(m).replace(' 分钟',' 分')}</span>`:'<span class="tot z">没用到</span>';
+    return `<div class="gr"><span class="nm">${nm}</span><div class="trk">${bars}</div>${tot}</div>`;
+  }).join('');
+  const total=mins(t0,t1);
+  return `<div class="gt">${ax}${ms}${grid}${body}</div><p class="gnote num">AI 各家加起来 ${sum} 分钟，比总用时 ${total} 分钟${sum>total?'多：并行时两条线各算各的':'少：中间有等你、交接和机器跑检查的时间'}。悬停条看做了什么；斜纹是没做完就停下的。</p>`;
+}
+function quota(D){
+  const q=D.quota;
+  const row=(a)=>{
+    if(a==='gpt')return `<div class="qr"><span class="nm">${chip('gpt',20)}GPT</span><div class="qm cnt">${Array.from({length:q.gpt},()=>`<i style="--c:${tint('gpt')}"></i>`).join('')}</div><span class="v num"><b>${q.gpt} 次</b><span class="muted">按次数算</span></span></div>`;
+    if(a==='ag'){const pre=PRE.ag,use=100-pre;return `<div class="qr"><span class="nm">${chip('ag',20)}Antigravity</span><div class="qm" data-tip="开工前已用 ${pre}% · 这次用 ${use}%，${fmt('20:33')} 用完"><i class="pre" style="width:${pre}%"></i><i class="use" style="--c:${tint('ag')};left:${pre}%;width:${use}%"></i></div><span class="v w num">${fmt('20:33')} 用完</span></div>`;}
+    const pre=PRE[a],use=q[a],left=100-pre-use;
+    return `<div class="qr"><span class="nm">${chip(a,20)}${AG[a].n}</span><div class="qm" data-tip="开工前已用 ${pre}% · 这次用 ${use}% · 还剩 ${left}%"><i class="pre" style="width:${pre}%"></i><i class="use" style="--c:${tint(a)};left:${pre}%;width:${use}%"></i></div><span class="v num">${use?`<b>用了 ${use}%</b><span class="muted">剩 ${left}%</span>`:`<span class="muted">没用到 · 剩 ${left}%</span>`}</span></div>`;
+  };
+  return `<div class="sub-h"><b>额度</b><span class="lg"><span><i style="background:#d4d4d9"></i>开工前已用</span><span><i style="background:linear-gradient(90deg,${tint('claude')} 0 25%,${tint('codex')} 25% 50%,${tint('ag')} 50% 75%,${tint('gpt')} 75%)"></i>这次用的</span></span></div>${['claude','codex','ag','gpt'].map(row).join('')}`;
+}
+function flow(D){
+  const plan=STEPS.map((s,i)=>`<div class="c plan ${i?'':'first'}"><span class="n">${i+1}</span><span class="nm">${s.n}</span><span class="who">${s.who.map(a=>chip(a,18)).join('')}</span></div>`).join('');
+  const real=D.flow.map(([k,n],i)=>{
+    const prev=i?D.flow[i-1][0]:'';const dash=k==='miss';
+    const ln=k==='ok'||k==='warn'?'var(--ok)':k==='part'?'var(--warn)':'';
+    const mark=k==='ok'?ic(I.check):k==='warn'?'!':k==='part'?'…':ic(I.x);
+    return `<div class="c ${k} ${i?'':'first'} ${dash?'dash':''}" style="${ln&&prev!=='miss'?`--ln:${ln}`:''}"><span class="n">${mark}</span><span class="nt2 num">${esc(n)}</span></div>`;
+  }).join('');
+  return `<div class="fl"><span class="rl">应走</span>${plan}<span class="div"></span><span class="rl">实走</span>${real}</div><p class="fl-n">按这条工作流（分步推进 v1）的步骤清单逐步对；缺的步骤和顺序不对的标红。审查退回后再审算同一步走了几轮。</p>`;
+}
+
+/* ---------- 煤球怪：只建一只，常驻在不随重画的一层里，只跟着占位挪位置（理由见 ③ 过程稿 placeBots / prewarm 的注释） ---------- */
+const board=document.getElementById('rb');board.innerHTML=frame();
+const mc=board.querySelector('.mainc'),layer=board.querySelector('.botlayer'),tip=board.querySelector('.tip');
+let BOT=null;
+function prewarm(){BOT=document.createElement('botamon-dot');BOT.setAttribute('size','56');BOT.setAttribute('shadow','false');BOT.setAttribute('interactive','');BOT.setAttribute('aria-label','煤球怪');BOT.setAttribute('state','curious');BOT.style.display='none';layer.appendChild(BOT);}
+function placeBot(){
+  const lr=layer.getBoundingClientRect();if(!layer.offsetWidth||!lr.width)return;
+  const k=lr.width/layer.offsetWidth,sl=board.querySelector('.botslot');
+  if(!sl){BOT.style.display='none';return;}
+  if(BOT.getAttribute('state')!==sl.dataset.st)BOT.setAttribute('state',sl.dataset.st);
+  const r=sl.getBoundingClientRect(),x=(r.left-lr.left)/k,y=(r.top-lr.top)/k;
+  BOT.style.transform=`translate(${x}px,${y}px)`;BOT.style.display='';
+}
+
+/* ---------- 渲染 ---------- */
+function render(){
+  const D=D0(),host=D.mode==='host';
+  board.querySelector('#s4').innerHTML=report(D);
+  board.querySelector('.setp').textContent=host?(D.end==='time'?'分步推进 v1 · 托管模式：时段 20:05–21:00，确认点不停，能代定的按推荐代定，到点收工。':'分步推进 v1 · 托管模式：确认点不停，能代定的按推荐代定，今晚 07:00 前收工。'):'分步推进 v1 · 在场模式：到确认点停下，等你点了再往下走。';
+  board.querySelector('.s3sum').innerHTML=`<div class="seglabel">${OKI}过程</div><p>${esc(D.proc)}</p><div class="meta num"><span>${fmt(D.t0)}–${fmt(D.t1)}</span><span>${dur(mins(D.t0,D.t1))}</span><a href="#" class="lk" data-toast="示例：会展开 ③ 过程的时间轴（见过程设计稿）">展开过程${ic('<path d="M4 6l4 4 4-4"/>')}</a></div>`;
+  const n=D.asks.filter(a=>!S.ans[a.id]).length,wc=board.querySelector('.wcount');wc.textContent=n;wc.hidden=!n;
+  board.querySelector('.sbtn').innerHTML=`<span class="dot"></span>T3 在线<span class="sep"></span><span class="muted">没有在跑</span><span class="sep"></span><span class="muted">${host&&D.end!=='time'?'托管到 07:00':host?'托管已收工':'托管未开'}</span>`;
+  board.querySelector('.projs').innerHTML=PROJ.map(([nm,c],i)=>`<button class="si">${folder(c)}<span class="t">${en(nm)}</span></button>`+(i===0?`<button class="si sub" aria-current="page"><span class="t">待处理三处同步</span><span class="st">${SIDE_ST[D.end]}</span></button>`+HIST.map(h=>`<button class="si sub"><span class="t">${h[0]}</span><span class="st">${h[1]}</span></button>`).join(''):'')).join('');
+  requestAnimationFrame(placeBot);
+}
+const toTop=()=>offIn(board.querySelector('#s4'))+96-48-64;   // 结论标题停在顶行下面 64
+const toast=t=>{const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove('show'),2400);};
+function offIn(el){let y=0;while(el&&el!==mc){y+=el.offsetTop;el=el.offsetParent;}return y;}
+
+document.addEventListener('click',e=>{
+  const t=e.target;let x;
+  if((x=t.closest('[data-yes],[data-no]'))){const id=x.dataset.yes||x.dataset.no;S.ans[id]=x.dataset.yes?'yes':'no';const keep=mc.scrollTop;render();mc.scrollTop=keep;placeBot();const r=board.querySelector(`[data-k="${id}"]`);if(r)r.classList.add('fresh');return;}
+  if((x=t.closest('[data-jump]'))){e.preventDefault();const el=board.querySelector('#'+x.dataset.jump);mc.scrollTo({top:offIn(el)-64,behavior:'smooth'});return;}
+  if((x=t.closest('[data-toast]'))){e.preventDefault();toast(x.dataset.toast);return;}
+  if((x=t.closest('[data-end]'))){S.end=x.dataset.end;S.ans={};if(S.end==='time')S.mode='host';sync();render();mc.scrollTop=toTop();placeBot();return;}
+  if((x=t.closest('[data-mode]'))){if(x.disabled)return;S.mode=x.dataset.mode;S.ans={};sync();render();mc.scrollTop=toTop();placeBot();return;}
+  if(t.closest('.board button,.board a'))toast('这一版只设计 ④ 报告，其余按钮不在这次范围');
+});
+function sync(){
+  document.querySelectorAll('[data-end]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.end===S.end)));
+  document.querySelectorAll('[data-mode]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.mode===S.mode));b.disabled=S.end==='time'&&b.dataset.mode==='on';});
+}
+/* 悬停说明 */
+board.addEventListener('mouseover',e=>{const x=e.target.closest('[data-tip]');if(!x){tip.classList.remove('show');return;}
+  const br=board.querySelector('.mwrap').getBoundingClientRect(),r=x.getBoundingClientRect(),k=br.width/board.querySelector('.mwrap').offsetWidth;
+  tip.innerHTML=x.dataset.tip;tip.style.left=((r.left+r.width/2-br.left)/k)+'px';tip.style.top=((r.top-br.top)/k)+'px';tip.classList.add('show');});
+board.addEventListener('mouseleave',()=>tip.classList.remove('show'));
+mc.addEventListener('scroll',()=>{placeBot();tip.classList.remove('show');},{passive:true});
+
+/* 外壳：缩放、只看画板 */
+const root=document.documentElement,fit=document.getElementById('fit'),zoom=document.getElementById('zoom');let full=false;
+function scale(){const s=(full||root.classList.contains('bare'))?1:Math.min(1,fit.clientWidth/1440);root.style.setProperty('--s',s.toFixed(4));requestAnimationFrame(placeBot);}
+zoom.addEventListener('click',()=>{full=!full;fit.classList.toggle('full',full);zoom.textContent=full?'适应窗口':'按 100% 查看';scale();});
+function fromHash(){const h=location.hash.replace('#','').split('-');root.classList.toggle('bare',h[0]==='bare');if(ENDS[h[1]]){S.end=h[1];if(S.end==='time')S.mode='host';}if(h[2]==='host')S.mode='host';sync();render();scale();const j=h[3]&&board.querySelector('#'+h[3]);mc.scrollTop=j?offIn(j)-64:toTop();placeBot();}
+window.addEventListener('resize',scale);
+new ResizeObserver(()=>placeBot()).observe(mc);
+prewarm();
+fromHash();
+}
+</script>
+</body>
+</html>
