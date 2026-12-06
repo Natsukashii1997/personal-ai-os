@@ -580,6 +580,7 @@ function stepRange(L,i){const ev=L.filter(e=>e.s===i);if(!ev.length)return null;
 const COLORS={pink:['#df5aae','#efb6dc'],violet:['#9a7bf2','#cdbbf8'],indigo:['#8a86da','#c4c2ef'],blue:['#6c9ad9','#bad1ef'],sky:['#63bde0','#b6e3f3'],teal:['#7fbcaf','#c2e4dc'],green:['#86c662','#ccecb2'],yellow:['#e2b532','#f4d77e'],brown:['#a77a5a','#d6b195'],orange:['#e8845a','#f4b597']};
 const folder=(c,w=18)=>{const[d,l]=COLORS[c];return`<svg class="fd" width="${w}" height="${Math.round(w*.82)}" viewBox="0 0 24 20" aria-hidden="true"><path d="M1.5 4.2A2.7 2.7 0 0 1 4.2 1.5h4.4c.7 0 1.3.3 1.8.8l1.2 1.3h8.2a2.7 2.7 0 0 1 2.7 2.7V8H1.5z" fill="${d}"/><rect x="1.5" y="5.6" width="21" height="12.9" rx="2.7" fill="${l}"/><path d="M4.2 6.2h15.6" stroke="#fff" stroke-opacity=".55" stroke-width=".8" stroke-linecap="round"/></svg>`};
 const PROJ=[['Personal AI OS 个人 AI 底座','indigo'],['DigiWorld 数码世界','sky'],['PostPane 驿窗','orange'],['NiumaHome 牛马之家','yellow'],['DigitalTwin 数字分身','violet'],['TraineeHub 管培生工作台','green'],['CarvoMOTO 汽配出海','brown'],['Agent Kit 协作底座','teal'],['Agent Autoloop 执行中台','blue'],['My Skills 自建技能库','pink']];
+const en=n=>n.replace(/\s*[\u4e00-\u9fff].*$/,'');   // 侧栏只留英文名（常浩 12-06 定）
 const HIST=[['工作台首页设计','已合并'],['核对脚本认指派班','已合并'],['工作台开机自启改成交互优先级','已合并']];
 const LOGO='<svg width="26" height="22" viewBox="20 30 160 140" aria-hidden="true"><path fill="#16181d" d="M100 47.2C110.2 47.2 117.2 50.4 122.4 49.4 129.6 47.9 136.4 33.1 147.2 33.1 159.4 33.1 163.8 48.2 164.6 74.6 164.9 82.8 180 95.8 180 118 180 145.6 158 167.2 100 167.2 42 167.2 20 145.6 20 118 20 95.8 35.1 82.8 35.4 74.6 36.2 48.2 40.6 33.1 52.8 33.1 63.6 33.1 70.4 47.9 77.6 49.4 82.8 50.4 89.8 47.2 100 47.2Z"/><rect x="65.5" y="88.5" width="19" height="30" rx="9.5" fill="#ffd966"/><rect x="115.5" y="88.5" width="19" height="30" rx="9.5" fill="#ffd966"/></svg>';
 const PANEL='<svg class="i" viewBox="0 0 18 18"><rect x="2.5" y="3" width="13" height="12" rx="2.5"/><path d="M7 3v12"/></svg>';
@@ -587,14 +588,14 @@ function frame(){
   return `<div class="app"><aside class="side"><div class="side-in">
   <div class="logo"><div class="brand">${LOGO}Personal AI OS</div><button class="icon-btn" aria-label="收起侧栏">${PANEL}</button></div>
   <nav class="snav" aria-label="主导航">
-    <button class="si"><svg class="i" viewBox="0 0 18 18"><path d="M9 3.5v11M3.5 9h11"/></svg>新工程</button>
+    <button class="si"><svg class="i" viewBox="0 0 18 18"><path d="M9 3.5v11M3.5 9h11"/></svg>新启</button>
     <button class="si"><svg class="i" viewBox="0 0 18 18"><rect x="3" y="3" width="12" height="12" rx="2.5"/><path d="M3 7.5h12M7.5 7.5V15"/></svg>工程</button>
     <button class="si"><svg class="i" viewBox="0 0 18 18"><path d="M3.5 14.5V9M7.5 14.5V4M11.5 14.5V7M15 14.5H2.5"/></svg>数据</button>
     <button class="si"><svg class="i" viewBox="0 0 18 18"><circle cx="9" cy="9" r="2.3"/><path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2M4.4 4.4l1.4 1.4M12.2 12.2l1.4 1.4M4.4 13.6l1.4-1.4M12.2 5.8l1.4-1.4"/></svg>设置</button>
   </nav>
   <div class="slabel">进行中</div><div class="runside" style="flex:none"></div>
   <div class="slabel">项目</div>
-  <div class="sscroll">${PROJ.map(([n,c],i)=>`<button class="si">${folder(c)}<span class="t">${n}</span></button>`+(i===0?HIST.map(h=>`<button class="si sub"><span class="t">${h[0]}</span><span class="st">${h[1]}</span></button>`).join(''):'')).join('')}</div>
+  <div class="sscroll">${PROJ.map(([n,c],i)=>`<button class="si">${folder(c)}<span class="t">${en(n)}</span></button>`+(i===0?HIST.map(h=>`<button class="si sub"><span class="t">${h[0]}</span><span class="st">${h[1]}</span></button>`).join(''):'')).join('')}</div>
   <p class="side-foot">界面预览，数据为示例</p></div></aside>
   <div class="mwrap"><div class="mainc">
   <div class="toprow"><div class="l"><span class="cur">待处理三处同步</span><div class="steps"></div></div>
