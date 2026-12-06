@@ -355,3 +355,38 @@ test("paios-dev 第 6 版：独立审查排除所有派过实现的执行方；�
   assert.match(v6, /选了「换个做法」但没写怎么做/);
   assert.match(t, /return \{ r, who, ran: dispatched \}/);
 });
+
+test("审查说明按审查契约 v0.4：只有 P0、P1 判 fix，P2、P3 只作建议", () => {
+  const t = readFileSync(T, "utf8");
+  const a = t.indexOf("const reviewBrief = ");
+  const b = t.indexOf("`;", a);
+  const brief = t.slice(a, b);
+  assert.ok(a >= 0 && b > a, "找不到 reviewBrief");
+  assert.match(brief, /没有 P0、P1 就写 pass/);
+  assert.match(brief, /issues：只列 P0、P1/);
+  assert.match(brief, /P2、P3[^。]*不挡合并/);
+  assert.match(brief, /验收要求的证据[^。]*也算 P1/);
+  assert.match(brief, /会把已有功能改坏、缺了关键测试/);
+  assert.match(brief, /hardList：[^；]*summary 开头写清/);
+  // 等常浩的停止原因要带上 summary，pass 时 issues 为空也不丢理由
+  const stops = t.match(/`等常浩：审查方（\$\{reviewedBy\}）判定碰到了硬清单或要常浩定的事[^`]*`/g) || [];
+  assert.equal(stops.length, 2);
+  // 报告按停止原因里第一个 PR 链接取 prUrl：本次 PR 链接必须排在审查方自由文本前面，摘要里引用别的 PR 也不能取错
+  // 用报告实际取链的 L.prLink；摘要里的链接紧贴中文、没有空格也不能取错
+  const me = "https://github.com/o/r/pull/34";
+  for (const s of stops) {
+    for (const summary of ["改了 https://github.com/o/r/pull/26 定过的文案", "改了https://github.com/o/r/pull/26定过的文案"]) {
+      const reason = new Function("reviewedBy", "prUrl", "rv", `return ${s};`)("codex", me, { value: { issues: [], summary } });
+      assert.ok(reason.includes("改了"), "停止原因要带上 summary");
+      assert.equal(L.prLink(reason), me);
+    }
+  }
+  // 读停止原因取链的地方都走 prLink，不再各写一份宽松正则
+  assert.doesNotMatch(t, /github\\\.com\\\/\\S\+/);
+});
+
+test("prLink：取第一个 PR 链接，紧贴全角标点和中文也不多吞", () => {
+  assert.equal(L.prLink("见 https://github.com/a-b/c.d_e/pull/12）：改了https://github.com/x/y/pull/3"), "https://github.com/a-b/c.d_e/pull/12");
+  assert.equal(L.prLink("改了https://github.com/x/y/pull/3定过的"), "https://github.com/x/y/pull/3");
+  assert.equal(L.prLink("没有链接"), "");
+});
