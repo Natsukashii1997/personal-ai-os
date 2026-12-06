@@ -16,11 +16,15 @@
  *   Claude #D97757、Codex #6B5CF5、Antigravity #3B9AE8、GPT #3C3C44、工作台 #9B9BA3；等你 = 注意色。图里每一行都配真实图标和名字，不只靠颜色认。
  * 3 字体：Inter + 苹方。本页字号：34（结论）/ 20（区块标题、关键数字）/ 16（已完成段摘要，沿用首页）/ 15（条目标题）/ 14（说明）/ 12（时间、标签、图注）；字重 400 / 500 / 600。
  *   侧栏和顶行沿用首页：品牌 19、导航 15、分组名 13。
- * 4 组件：大卡圆角 28、要你定的卡 20（和 ③ 的确认浮卡同一个组件）、列表卡 16、按钮 12（小号 10）、图上的条 4；主按钮黑底，次按钮白底细线。
+ * 4 组件：大卡圆角 28、报告框 20（细线 rgba(17,17,22,.12)、白底、内边距 24 / 28）、要你定的卡 20（和 ③ 的确认浮卡同一个组件）、列表卡 16、按钮 12（小号 10）、图上的条 4；主按钮黑底，次按钮白底细线。
  *   记号沿用 ③：确认点 = 黑色菱形，代你定的 = 灰色菱形，里程碑 = 黑底白旗圆点。
  * 5 间距：4 / 8 / 12 / 16 / 24 / 32 / 48 / 64；侧栏 288；顶行 48；内容列 780；报告里区块之间 64。
  * 6 层级：0 画布；1 浮起（要你定的卡：细线 + 三层柔影）；2 弹层（图上的悬停说明：深色 + 柔影）。
  * 7 护栏：一屏一个重点（第一屏是结论，往下依次是要你定的事、图）；彩色只表示执行方和状态；对不上、缺步一律用停止色并配文字。
+ *   报告版式（常浩 12-07 纠正：「报告页它没有线的边框，这是不合理的，且报告页内也应该有一些虚线作为简单的分割」，参照他给的 GPT 报告 PDF）：
+ *   每块是「编号标题（框外）+ 细线圆角框」；框里的条目、表格行、上下两部分之间用 1px 虚线 rgba(17,17,22,.2) 分开；结论框底部是浅灰数字栏，数字之间竖虚线。
+ *   「需要你介入」本身是浮卡，不再外套框（不框里套框）。
+ *   例外：违反基础规范 C-02「默认不加容器」。理由：报告要一眼看出每块的边界，常浩定的；只用于报告类页面，工程页 ①②③ 仍按 C-02。
  * 8 窗口：按 1440×900 设计，1280 完整；只做电脑版。
  */
 
@@ -171,26 +175,29 @@ button{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){.board *{animation:none!important;transition:none!important}}
 
 /* ================= ④ 报告 ================= */
-.board .s4{padding:96px 0 120px}
+.board .s4{padding:96px 0 120px;--dash:rgba(17,17,22,.2)}
+.board .sheet{border:1px solid rgba(17,17,22,.12);border-radius:20px;padding:24px 28px;background:#fff}
+.board .bh h3 .no{margin-right:8px;color:var(--ink-3);font-weight:500}
 .board .stag{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c)}
 .board .stag svg.i{width:12px;height:12px;stroke-width:2}
 .board .s4 h2{margin:0;font-size:34px;line-height:1.25;font-weight:600;letter-spacing:-.02em}
-.board .s4 .lead{margin:12px 0 0;max-width:680px;text-wrap:pretty;font-size:16px;line-height:1.6;color:var(--ink-2)}
+.board .s4 .lead{margin:10px 0 0;max-width:680px;text-wrap:pretty;font-size:16px;line-height:1.6;color:var(--ink-2)}
 .board .s4 .rmeta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-top:16px;font-size:12px;color:var(--ink-3)}
 .board .rmeta span{display:inline-flex;align-items:center;gap:6px}
-.board .rmeta .fs{color:var(--ok);font-weight:500}
-.board .rmeta .fs svg.i{width:12px;height:12px;stroke-width:2}
+.board .fs{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:500}
+.board .fs svg.i{width:12px;height:12px;stroke-width:2}
 .board .rmeta a{color:var(--ink-2);font-weight:500;display:inline-flex;align-items:center;gap:3px}
 .board .rmeta a:hover{color:var(--ink)}
 .board .rmeta a svg.i{width:12px;height:12px}
-.board .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:32px;padding-top:24px;border-top:1px solid var(--line)}
+.board .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:24px -28px -24px;padding:18px 28px;background:var(--soft);border-top:1px dashed var(--dash);border-radius:0 0 19px 19px}
+.board .fig+.fig{border-left:1px dashed var(--dash);padding-left:20px}
 .board .fig b{display:block;font-size:20px;font-weight:600;line-height:1.3}
 .board .fig b.bad{color:var(--stop)}
 .board .fig b.w{color:var(--warn)}
 .board .fig span{display:block;margin-top:2px;font-size:12px;color:var(--ink-3)}
 .board .fig:hover b{text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:4px}
-.board .blk{padding-top:64px}
-.board .bh{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:16px}
+.board .blk{padding-top:56px}
+.board .bh{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:12px}
 .board .bh h3{margin:0;font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-.01em}
 .board .bh .hint{font-size:12px;color:var(--ink-3);white-space:nowrap}
 .board .bh .hint.ok-t{color:var(--ok);font-weight:500}
@@ -201,7 +208,7 @@ button{font:inherit;color:inherit}
 .board .pr .m{font-size:12px;color:var(--ink-3)}
 .board .pr .m .add{color:var(--ok)}.board .pr .m .del{color:var(--stop)}
 .board .pr .r{font-size:12px;line-height:24px;white-space:nowrap}
-.board .chg{list-style:none;margin:16px 0 0 44px;padding:0;display:grid;gap:4px}
+.board .chg{list-style:none;margin:16px 0 0;padding:16px 0 0 44px;border-top:1px dashed var(--dash);display:grid;gap:4px}
 .board .chg li{display:flex;align-items:flex-start;gap:8px;font-size:14px;color:var(--ink-2)}
 .board .chg li svg.i{width:14px;height:14px;margin-top:4px;color:var(--ok);stroke-width:2}
 .board .chg li.no svg.i{color:var(--ink-3)}
@@ -219,16 +226,16 @@ button{font:inherit;color:inherit}
 .board .ask .act button{min-width:96px}
 .board .ask .b1 svg.i{width:14px;height:14px}
 .board .ask .botslot{position:absolute;right:28px;top:-48px}
-.board .done-r{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;align-items:start;padding:4px 0}
-.board .done-r .t{font-size:15px;font-weight:500;line-height:24px}
-.board .done-r .d{font-size:14px;color:var(--ink-3)}
-.board .done-r .tm{font-size:12px;color:var(--ink-3);line-height:24px}
 .board .okc{width:18px;height:18px;margin-top:3px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center}
 .board .okc svg.i{width:11px;height:11px;stroke-width:2.4}
 .board .allset{position:relative;display:flex;align-items:center;gap:12px;padding:8px 0;font-size:14px;color:var(--ink-2)}
 /* 列表行：已替你做完、放一边（只用间距分隔） */
-.board .rows{display:grid;gap:4px}
-.board .row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;align-items:start;padding:8px 0}
+.board .rows{display:grid}
+.board .row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 0}
+.board .row+.row{border-top:1px dashed var(--dash)}
+.board .rows>.row:first-child{padding-top:0}.board .rows>.row:last-child{padding-bottom:0}
+.board .asks .sheet{margin-top:0}
+.board .row .tm{font-size:12px;color:var(--ink-3)}
 .board .row .ico{height:24px;display:grid;place-items:center}
 .board .row .t{font-size:15px;font-weight:500;line-height:24px}
 .board .row .d{font-size:14px;color:var(--ink-3)}
@@ -237,11 +244,13 @@ button{font:inherit;color:inherit}
 .board .hol{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
 .board .fix{width:18px;height:18px;border-radius:50%;background:var(--soft-2);color:var(--ink-2);display:grid;place-items:center}
 .board .fix svg.i{width:11px;height:11px;stroke-width:2}
-.board .foot-n{margin-top:8px;padding-left:36px;font-size:12px;color:var(--ink-3)}
+.board .foot-n{margin:14px 0 0;padding:14px 0 0 36px;border-top:1px dashed var(--dash);font-size:12px;color:var(--ink-3)}
 /* 独立核对 */
 .board .ckt{width:100%;border-collapse:collapse;font-size:14px}
-.board .ckt th{font-size:12px;font-weight:500;color:var(--ink-3);text-align:left;padding:0 12px 8px 0;border-bottom:1px solid var(--line-2)}
-.board .ckt td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.board .ckt th{font-size:12px;font-weight:500;color:var(--ink-3);text-align:left;padding:0 12px 8px 0;border-bottom:1px solid rgba(17,17,22,.12)}
+.board .ckt td{padding:10px 12px 10px 0;border-bottom:1px dashed var(--dash);vertical-align:top}
+.board .ckt tbody tr:last-child td{border-bottom:0;padding-bottom:0}
+.board .sheet.tbl{padding-top:16px}
 .board .ckt th:last-child,.board .ckt td:last-child{text-align:right;padding-right:0;white-space:nowrap}
 .board .ckt td:first-child{color:var(--ink-2)}
 .board .ckt td.src{font-size:12px;color:var(--ink-3);line-height:22px}
@@ -281,8 +290,8 @@ button{font:inherit;color:inherit}
 .board .gt .mk .dm{width:10px;height:10px;box-shadow:0 0 0 2px #fff}
 .board .gt .xk{position:absolute;top:18px;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px #fff;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:600;line-height:1;cursor:default}
 .board .gt .xk.bad{background:var(--stop)}
-.board .gnote{margin-top:12px;padding-left:136px;font-size:12px;color:var(--ink-3)}
-.board .sub-h{display:flex;align-items:baseline;justify-content:space-between;margin:40px 0 8px}
+.board .gnote{margin:12px 0 0;padding-left:136px;font-size:12px;color:var(--ink-3)}
+.board .sub-h{display:flex;align-items:baseline;justify-content:space-between;margin:24px 0 8px;padding-top:20px;border-top:1px dashed var(--dash)}
 .board .sub-h b{font-size:15px;font-weight:600}
 .board .sub-h .lg{display:flex;gap:16px;font-size:12px;color:var(--ink-3)}
 .board .sub-h .lg span{display:inline-flex;align-items:center;gap:6px}
@@ -320,8 +329,8 @@ button{font:inherit;color:inherit}
 .board .fl .nt2{margin-top:6px;font-size:12px;color:var(--ink-3);line-height:1.45}
 .board .fl .warn .nt2,.board .fl .part .nt2{color:var(--warn)}
 .board .fl .miss .nt2{color:var(--stop);font-weight:500}
-.board .fl .div{grid-column:1/-1;height:1px;background:var(--line);margin:12px 0 8px}
-.board .fl-n{margin-top:16px;font-size:12px;color:var(--ink-3)}
+.board .fl .div{grid-column:1/-1;height:0;border-top:1px dashed var(--dash);margin:12px 0 8px}
+.board .fl-n{margin:16px 0 0;padding-top:14px;border-top:1px dashed var(--dash);font-size:12px;color:var(--ink-3)}
 .board .tip{position:absolute;z-index:60;pointer-events:none;max-width:260px;padding:8px 12px;border-radius:10px;background:#141418;color:#fff;font-size:12px;line-height:1.5;box-shadow:var(--sh-2);opacity:0;transform:translate(-50%,calc(-100% - 10px));transition:opacity .12s}
 .board .tip.show{opacity:1}
 .board .tip b{font-weight:600}
@@ -352,7 +361,7 @@ button{font:inherit;color:inherit}
   <section class="notes">
     <h2>这一版怎么排的</h2>
     <div class="nt">
-      <article><h3>一屏一个重点</h3><p>第一屏只有结论：一句话、一段说明、四个关键数字，标明已同时发到飞书。往下依次是做了什么、要你定的事、替你做完的、放一边的；后半是三张图：独立核对、用时与额度、流程对照。</p></article>
+      <article><h3>像一份报告</h3><p>每块有编号标题和细线框，框里用虚线分条；结论框底部一条数字栏。第一屏只有结论：一句话、一段说明、四个关键数字，标明已同时发到飞书。往下依次是做了什么、要你定的事、替你做完的、放一边的；后半是三张图：独立核对、用时与额度、流程对照。</p></article>
       <article><h3>和 ③ 同一套</h3><p>「需要你介入」用 ③ 的确认浮卡，煤球怪趴在第一张上；回了之后顶行「待处理」的数字同时减一（三处读同一份待处理）。代你定的是灰色菱形，你点的是黑色菱形；执行方用真实图标和同一套颜色。</p></article>
       <article><h3>对不上、缺步标红</h3><p>独立核对里核对脚本算的数和报告写的对不上，整行标红并写出差在哪（看「被打断」）；流程对照里没走到的步骤是红色虚线圈（看「失败」「被打断」「到点收工」）。</p></article>
       <article><h3>还没定的</h3><p>示例里 GPT 做「方案评审」，PRD 执行方名单里还没有 GPT；默认确认点按「拆解后、合并前」画。这两件仍等你定，本稿不代表已改。额度数字是示例。</p></article>
@@ -532,46 +541,49 @@ function report(D){
   const host=D.mode==='host',total=mins(D.t0,D.t1);
   const open=D.asks.filter(a=>!S.ans[a.id]),closed=D.asks.filter(a=>S.ans[a.id]);
   const bad=D.ck.filter(r=>r[1]!==r[2]).length;
+  /* 每一块：编号标题在框外，内容放进细线框，框里的条目用虚线分开 */
+  const head=(n,t,hint='',cls='')=>`<div class="bh"><h3><span class="no">${n}.</span>${t}</h3>${hint?`<span class="hint ${cls}">${hint}</span>`:''}</div>`;
   /* 1 结论 */
-  let h=`<div class="seglabel">报告 · ${stag(D.end)}</div><h2>${esc(D.h)}</h2><p class="lead">${esc(D.lead)}</p>
-  <div class="rmeta num"><span>${host?'托管':'在场'} · 分步推进 v1</span><span>${fmt(D.t0)}–${fmt(D.t1)}</span><span class="fs">${ic(I.send)}已同时发到飞书 ${fmt(D.t1)}</span><a href="#" data-toast="示例：会打开飞书里的这份报告">在飞书打开${ic(I.ext)}</a></div>
+  let h=`<div class="seglabel">报告 · ${stag(D.end)}</div>${head(1,'结论',`<span class="fs">${ic(I.send)}已同时发到飞书 ${fmt(D.t1)}</span>`,'num')}
+  <div class="sheet hero"><h2>${esc(D.h)}</h2><p class="lead">${esc(D.lead)}</p>
+  <div class="rmeta num"><span>${host?'托管':'在场'} · 分步推进 v1</span><span>${fmt(D.t0)}–${fmt(D.t1)}</span><a href="#" data-toast="示例：会打开飞书里的这份报告">在飞书打开${ic(I.ext)}</a></div>
   <div class="figs num">
     <a href="#flow" class="fig" data-jump="flow"><b class="${D.steps<6?'bad':''}">${D.steps} / 6 步</b><span>走了几步</span></a>
     <a href="#time" class="fig" data-jump="time"><b>${dur(total)}</b><span>总用时</span></a>
     <a href="#ask" class="fig" data-jump="ask"><b class="${open.length?'w':''}">${open.length?open.length+' 件':'没有了'}</b><span>需要你定</span></a>
     <a href="#ck" class="fig" data-jump="ck"><b class="${bad?'bad':''}">${bad?bad+' 处对不上':D.ck.length+' 项全对上'}</b><span>独立核对</span></a>
-  </div>`;
+  </div></div>`;
   /* 2 做了什么 */
   const pi=D.pr.k==='branch'?I.branch:I.git;
-  h+=`<div class="blk"><div class="bh"><h3>做了什么</h3></div>
+  h+=`<div class="blk">${head(2,'做了什么')}<div class="sheet">
   <div class="pr"><span class="chip sys" style="--z:32px">${ic(pi)}</span><div><div class="t">${D.pr.t}</div><div class="m num">${D.pr.m}</div></div><div class="r">${D.pr.r}</div></div>
-  <ul class="chg">${D.chg.map((c,i)=>`<li class="${D.nochg&&i===0?'no':''}">${ic(D.nochg&&i===0?I.warn:I.check)}${esc(c)}</li>`).join('')}</ul></div>`;
-  /* 3 需要你介入 */
-  h+=`<div class="blk" id="ask"><div class="bh"><h3>需要你介入</h3></div><p class="ckh">${open.length?`${open.length} 件，每件回一下就行；顶行「待处理」里是同一份，在哪回都行。`:'都回完了。'}</p><div class="asks">`;
+  <ul class="chg">${D.chg.map((c,i)=>`<li class="${D.nochg&&i===0?'no':''}">${ic(D.nochg&&i===0?I.warn:I.check)}${esc(c)}</li>`).join('')}</ul></div></div>`;
+  /* 3 需要你介入：本身就是卡片，不再套框 */
+  h+=`<div class="blk" id="ask">${head(3,'需要你介入')}<p class="ckh">${open.length?`${open.length} 件，每件回一下就行；顶行「待处理」里是同一份，在哪回都行。`:'都回完了。'}</p><div class="asks">`;
   h+=open.map((a,i)=>`<div class="ask">${i===0?bot(56,'curious'):''}<div class="lb"><i class="dm wait" style="width:9px;height:9px"></i>要你定 · ${i+1} / ${open.length}</div>
     <p class="q">${esc(a.q)}</p><p class="why">${esc(a.why)}</p><div class="rec">${ic(I.check)}推荐：${esc(a.rec)}</div>
     <div class="foot"><span class="h">${esc(a.cost)}</span><span class="act"><button type="button" class="b2 sm" data-no="${a.id}">${esc(a.no)}</button><button type="button" class="b1 sm" data-yes="${a.id}">${esc(a.yes)}${ic(I.arrow)}</button></span></div></div>`).join('');
   if(!open.length)h+=`<div class="allset">${bot(56,'sleepy')}<span>要你定的都回完了，结果记在下面。</span></div>`;
-  h+=closed.map(a=>{const r=S.ans[a.id];return `<div class="done-r fresh-k" data-k="${a.id}"><span class="okc">${ic(I.check)}</span><div><div class="t">已定：${esc(r==='yes'?a.rec:a.no)}</div><div class="d">${esc(r==='yes'?a.did:'记为已定：'+a.no+'。之后不再问')}</div></div><span class="tm num">刚刚</span></div>`;}).join('');
+  if(closed.length)h+=`<div class="sheet rows">`+closed.map(a=>{const r=S.ans[a.id];return `<div class="row" data-k="${a.id}"><span class="ico"><span class="okc">${ic(I.check)}</span></span><div><div class="t">已定：${esc(r==='yes'?a.rec:a.no)}</div><div class="d">${esc(r==='yes'?a.did:'记为已定：'+a.no+'。之后不再问')}</div></div><span class="r tm num">刚刚</span></div>`;}).join('')+`</div>`;
   h+=`</div></div>`;
   /* 4 已替你做完 */
   const ico=k=>k==='auto'?'<i class="dm auto"></i>':k==='cp'?'<i class="dm"></i>':`<span class="fix">${ic(I.check)}</span>`;
-  h+=`<div class="blk"><div class="bh"><h3>已替你做完，不用再看</h3><span class="hint">${D.did.filter(r=>r.undo).length?'代你定的每条都能撤回':''}</span></div><div class="rows">`+
+  h+=`<div class="blk">${head(4,'已替你做完，不用再看',D.did.filter(r=>r.undo).length?'代你定的每条都能撤回':'')}<div class="sheet rows">`+
     D.did.map(r=>`<div class="row"><span class="ico">${ico(r.ico)}</span><div><div class="t">${esc(r.t)}</div><div class="d">${r.ico==='auto'&&r.undo?`${r.d} · <b>撤回</b> ${esc(r.undo)}`:esc(r.d)}</div></div><span class="r">${r.undo?`<button type="button" class="b2 sm" data-toast="示例：会${esc(r.undo)}，先问你一次再动">${ic(I.undo)}&nbsp;撤回</button>`:''}</span></div>`).join('')+`</div></div>`;
   /* 5 放一边的事 */
-  h+=`<div class="blk"><div class="bh"><h3>放一边的事</h3><span class="hint">${D.side.length} 件</span></div><div class="rows">`+
+  h+=`<div class="blk">${head(5,'放一边的事',D.side.length+' 件')}<div class="sheet"><div class="rows">`+
     D.side.map(r=>`<div class="row"><span class="ico"><i class="hol"></i></span><div><div class="t">${esc(r.t)}</div><div class="d">${esc(r.d)}</div></div><span></span></div>`).join('')+
-    `</div><p class="foot-n">这些会出现在下次「新启」的任务推荐里，点一下就能接着交代。</p></div>`;
+    `</div><p class="foot-n">这些会出现在下次「新启」的任务推荐里，点一下就能接着交代。</p></div></div>`;
   /* 6 独立核对 */
-  h+=`<div class="blk" id="ck"><div class="bh"><h3>独立核对</h3><span class="hint ${bad?'bad':'ok-t'}">${bad?`${bad} 处对不上`:`${D.ck.length} 项全对上`}</span></div>
+  h+=`<div class="blk" id="ck">${head(6,'独立核对',bad?`${bad} 处对不上`:`${D.ck.length} 项全对上`,bad?'bad':'ok-t')}
   <p class="ckh num">核对脚本 ${add(D.t1,1)} 从 GitHub 和 T3 的记录独立算出，不读这份报告。</p>
-  <table class="ckt num"><thead><tr><th style="width:20%">项目</th><th style="width:28%">报告写的</th><th>核对脚本算的</th><th style="width:14%">来源</th><th style="width:12%"></th></tr></thead><tbody>`+
-    D.ck.map(r=>{const ok=r[1]===r[2];return `<tr class="${ok?'':'bad'}${r[4]?' has':''}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td class="src">${esc(r[3])}</td><td><span class="st ${ok?'ok':'bad'}">${ic(ok?I.check:I.x)}${ok?'对上':'对不上'}</span></td></tr>${r[4]?`<tr class="bw"><td colspan="5">差在哪：${esc(r[4])}</td></tr>`:''}`;}).join('')+`</tbody></table></div>`;
+  <div class="sheet tbl"><table class="ckt num"><thead><tr><th style="width:20%">项目</th><th style="width:28%">报告写的</th><th>核对脚本算的</th><th style="width:14%">来源</th><th style="width:12%"></th></tr></thead><tbody>`+
+    D.ck.map(r=>{const ok=r[1]===r[2];return `<tr class="${ok?'':'bad'}${r[4]?' has':''}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td class="src">${esc(r[3])}</td><td><span class="st ${ok?'ok':'bad'}">${ic(ok?I.check:I.x)}${ok?'对上':'对不上'}</span></td></tr>${r[4]?`<tr class="bw"><td colspan="5">差在哪：${esc(r[4])}</td></tr>`:''}`;}).join('')+`</tbody></table></div></div>`;
   /* 7 用时与额度 */
-  h+=`<div class="blk" id="time"><div class="bh"><h3>用时与额度</h3><span class="hint num">总用时 ${dur(total)} · ${fmt(D.t0)}–${fmt(D.t1)}</span></div>${gantt(D)}${quota(D)}</div>`;
+  h+=`<div class="blk" id="time">${head(7,'用时与额度',`总用时 ${dur(total)} · ${fmt(D.t0)}–${fmt(D.t1)}`,'num')}<div class="sheet">${gantt(D)}${quota(D)}</div></div>`;
   /* 8 流程对照 */
   const fs=D.flowSum;
-  h+=`<div class="blk" id="flow"><div class="bh"><h3>流程对照</h3><span class="hint ${fs[0]==='ok'?'ok-t':'bad'}">${esc(fs[1])}</span></div>${flow(D)}</div>`;
+  h+=`<div class="blk" id="flow">${head(8,'流程对照',esc(fs[1]),fs[0]==='ok'?'ok-t':'bad')}<div class="sheet">${flow(D)}</div></div>`;
   return h;
 }
 const X=(D,t)=>((mins(D.t0,t))/mins(D.t0,D.t1)*100);
@@ -595,7 +607,7 @@ function gantt(D){
     return `<div class="gr"><span class="nm">${nm}</span><div class="trk">${bars}</div>${tot}</div>`;
   }).join('');
   const total=mins(t0,t1);
-  return `<div class="gt">${ax}${ms}${grid}${body}</div><p class="gnote num">AI 各家加起来 ${sum} 分钟，比总用时 ${total} 分钟${sum>total?'多：并行时两条线各算各的':'少：中间有等你、交接和机器跑检查的时间'}。悬停条看做了什么；斜纹是没做完就停下的。</p>`;
+  return `<div class="gt">${ax}${ms}${grid}${body}</div><p class="gnote num">AI 各家加起来 ${sum} 分钟，${sum>total?'比总用时多：并行时各算各的':'比总用时少：中间有等你和交接'}；斜纹是没做完就停下的。</p>`;
 }
 function quota(D){
   const q=D.quota;
