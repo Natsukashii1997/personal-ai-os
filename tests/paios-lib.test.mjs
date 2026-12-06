@@ -355,3 +355,14 @@ test("paios-dev 第 6 版：独立审查排除所有派过实现的执行方；�
   assert.match(v6, /选了「换个做法」但没写怎么做/);
   assert.match(t, /return \{ r, who, ran: dispatched \}/);
 });
+
+test("审查说明按审查契约 v0.4：只有 P0、P1 判 fix，P2、P3 只作建议", () => {
+  const t = readFileSync(T, "utf8");
+  const a = t.indexOf("const reviewBrief = ");
+  const b = t.indexOf("`;", a);
+  const brief = t.slice(a, b);
+  assert.ok(a >= 0 && b > a, "找不到 reviewBrief");
+  assert.match(brief, /没有 P0、P1 就写 pass/);
+  assert.match(brief, /issues：只列 P0、P1/);
+  assert.match(brief, /P2、P3[^。]*不挡合并/);
+});

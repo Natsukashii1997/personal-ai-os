@@ -100,7 +100,8 @@ const reviewBrief = (prUrl: string, task: string, sha: string) => `你是独立�
 ${task}
 
 只看会出错的地方：做没做到任务和验收标准、逻辑错误、会把已有功能改坏、测试缺了关键情况、碰到这些动作（${HARD_LIST}）、碰到这些要常浩本人定的事（${OWNER_ONLY}）。风格问题不算。
-交回 verdict：没有必须改的问题写 pass，有就写 fix；issues：每条一句中文，写清在哪、错在哪、怎么改（pass 时为空数组）；summary：一句中文结论；hardList：这个 PR 碰到了上面的硬清单动作或要常浩本人定的事就写 true（此时不会返修，直接等常浩），否则写 false。`;
+按严重程度分（审查契约 v0.4）：P0 会出错、丢数据、有安全问题；P1 没做到任务或验收标准、会把已有功能改坏、缺了关键测试。P0、P1 要写出会怎么出错（什么情况下、得到什么错的结果），写不出的按 P2 算。P2、P3 是措辞、写得更准、可选的改进，不挡合并。
+交回 verdict：没有 P0、P1 就写 pass（P2、P3 写成建议放进 summary，不返修），有就写 fix；issues：只列 P0、P1，每条开头标「P0：」或「P1：」，一句中文写清在哪、错在哪、怎么改（pass 时为空数组）；summary：一句中文结论，有 P2、P3 建议就附在后面；hardList：这个 PR 碰到了上面的硬清单动作或要常浩本人定的事就写 true（此时不会返修，直接等常浩），否则写 false。`;
 
 const fixBrief = (task: string, branch: string, prUrl: string, reviewer: string, issues: readonly string[]) => `你在一个独立的 git worktree 里。先 git fetch origin 再 git checkout ${branch}（跟踪 origin/${branch}），在这个分支上按审查意见返修 PR ${prUrl}。没有人会回答你的问题，不要提问。
 
