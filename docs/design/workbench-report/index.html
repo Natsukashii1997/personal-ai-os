@@ -12,13 +12,14 @@
  * 风格参数表（沿用 ③ 过程设计稿开头那张，按实际值；本页只新增「区块标题 20」一档和图表的做法）
  * 1 视觉主题：白底、大留白，内容居中一列；偏报告版式：一块一个重点，能画成图的画成图，其余是文字。参照 Covey。不要：卡片墙、渐变背景、到处胶囊标签。
  * 2 色彩：画布 #FFFFFF；侧栏 #F9F9FA；轻底 #F6F6F7；线 rgba(17,17,22,.08) / .14；字 #141418 / #55555D / #74747C；主操作 = 字色黑；
- *   状态：正常 #1A9B53、注意 #B26A00、停止 / 对不上 #C93A33。执行方颜色只表示「这一段是谁在做」：
+ *   状态：正常 #1A9B53、注意 #B26A00、停止 / 对不上 #C93A33；状态色写成小字时用加深的「小字版」：正常 #15803D、注意 #9A5B00（白底 5.0 / 5.4:1，原色只给图形和大字）；
+ *   浅灰小字压在数字带、暖底、红底上用 #6A6A72（12-07 impeccable 审核：原色 12px 小字只有 3.6–4.4:1，不到 T-02 的 4.5:1）。执行方颜色只表示「这一段是谁在做」：
  *   Claude #D97757、Codex #6B5CF5、Antigravity #3B9AE8、GPT #3C3C44、工作台 #9B9BA3；等你 = 注意色。图里每一行都配真实图标和名字，不只靠颜色认。
  * 3 字体：Inter + 苹方。本页字号：34（结论）/ 20（区块标题、关键数字）/ 16（已完成段摘要，沿用首页）/ 15（条目标题）/ 14（说明）/ 12（时间、标签、图注）；字重 400 / 500 / 600。
  *   侧栏和顶行沿用首页：品牌 19、导航 15、分组名 13。
  * 4 组件：大卡圆角 28、报告框 20（细线 rgba(17,17,22,.12)、白底、内边距 24 / 28）、要你定的卡 20（和 ③ 的确认浮卡同一个组件）、列表卡 16、按钮 12（小号 10）、图上的条 4；主按钮黑底，次按钮白底细线。
  *   记号沿用 ③：确认点 = 黑色菱形，代你定的 = 灰色菱形，里程碑 = 黑底白旗圆点。
- * 5 间距：4 / 8 / 12 / 16 / 24 / 32 / 48 / 64；侧栏 288；顶行 48；内容列 780；报告里区块之间 64。
+ * 5 间距：4 / 8 / 12 / 16 / 24 / 32 / 48 / 64；侧栏 288；顶行 48；内容列 780；报告里区块之间 64；大卡里段的内边距 24 / 32、结论 32 / 32 / 24、数字带 16 / 32（12-07 从刻度外的 28 / 36 收回刻度）。
  * 6 层级：0 画布；1 浮起（要你定的卡：细线 + 三层柔影）；2 弹层（图上的悬停说明：深色 + 柔影）。
  * 7 护栏：一屏一个重点（第一屏是结论，往下依次是要你定的事、图）；彩色只表示执行方和状态；对不上、缺步一律用停止色并配文字。
  *   报告版式（常浩 12-07 两次纠正。①「报告页它没有线的边框，这是不合理的，且报告页内也应该有一些虚线作为简单的分割」；
@@ -84,7 +85,7 @@ button{font:inherit;color:inherit}
 
 /* ================= 产品界面框架（侧栏、顶行、已完成的 ①②③，照首页和 ③ 定稿） ================= */
 .board{--soft:#f6f6f7;--soft-2:#efeff1;--line:rgba(17,17,22,.08);--line-2:rgba(17,17,22,.14);--ink:#141418;--ink-2:#55555d;--ink-3:#74747c;
-  --ok:#1a9b53;--warn:#b26a00;--stop:#c93a33;
+  --ok:#1a9b53;--warn:#b26a00;--stop:#c93a33;--ok-t:#15803d;--warn-t:#9a5b00;
   --sh-1:0 1px 2px rgba(20,20,28,.04),0 10px 28px -8px rgba(20,20,28,.10),0 28px 64px -20px rgba(20,20,28,.10);
   --sh-2:0 2px 6px rgba(20,20,28,.06),0 18px 48px -12px rgba(20,20,28,.20);
   --ease:cubic-bezier(.22,1,.36,1);
@@ -180,29 +181,30 @@ button{font:inherit;color:inherit}
 .board .s4{padding:72px 0 120px;--dash:rgba(17,17,22,.2)}
 .board .rep{position:relative;border:1px solid rgba(17,17,22,.12);border-radius:28px;background:#fff;box-shadow:0 1px 2px rgba(20,20,28,.04),0 16px 40px -24px rgba(20,20,28,.14)}
 .board .rep>.botslot{position:absolute;right:56px;top:-48px}
-.board .sec{padding:28px 36px}
+.board .sec{padding:24px 32px}
+.board .figs,.board .sec.todo,.board .ckt tr.bad,.board .ckt tr.bw{--ink-3:#6a6a72}   /* 浅灰小字压在数字带、暖底、红底上不够 4.5:1，有底色的地方用深一点的灰 */
 .board .sec+.sec,.board .figs+.sec{border-top:1px dashed var(--dash)}
 .board .sh{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:16px}
 .board .sh h3{margin:0;font-size:20px;line-height:1.3;font-weight:600}
 .board .sh .hint{font-size:12px;color:var(--ink-3);white-space:nowrap}
 .board .sh .hint b{font-weight:500}
-.board .ok-t{color:var(--ok)}.board .bad-t{color:var(--stop)}
+.board .ok-t{color:var(--ok-t)}.board .bad-t{color:var(--stop)}
 .board .stag{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c)}
 .board .stag svg.i{width:12px;height:12px;stroke-width:2}
 /* 结论 */
-.board .hero{padding:32px 36px 28px}
+.board .hero{padding:32px 32px 24px}
 .board .rmeta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--ink-3)}
 .board .rmeta>span{display:inline-flex;align-items:center;gap:6px}
 .board .rmeta .r{margin-left:auto;display:inline-flex;align-items:center;gap:12px}
-.board .fs{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:500}
+.board .fs{display:inline-flex;align-items:center;gap:6px;color:var(--ok-t);font-weight:500}
 .board .fs svg.i{width:12px;height:12px;stroke-width:2}
 .board .rmeta a{color:var(--ink-2);font-weight:500;display:inline-flex;align-items:center;gap:3px}
 .board .rmeta a:hover{color:var(--ink)}
 .board .rmeta a svg.i{width:12px;height:12px}
 .board .hero h2{margin:16px 0 0;font-size:34px;line-height:1.25;font-weight:600;letter-spacing:-.02em}
-.board .hero .lead{margin:10px 0 0;max-width:660px;word-break:keep-all;font-size:16px;line-height:1.6;color:var(--ink-2)}
-.board .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:20px 36px;background:var(--soft);border-top:1px dashed var(--dash)}
-.board .fig+.fig{border-left:1px dashed var(--dash);padding-left:20px}
+.board .hero .lead{margin:8px 0 0;max-width:660px;word-break:keep-all;text-wrap:pretty;font-size:16px;line-height:1.6;color:var(--ink-2)}
+.board .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:16px 32px;background:var(--soft);border-top:1px dashed var(--dash)}
+.board .fig+.fig{border-left:1px dashed var(--dash);padding-left:24px}
 .board .fig b{display:block;font-size:20px;font-weight:600;line-height:1.3}
 .board .fig b.bad{color:var(--stop)}
 .board .fig b.w{color:var(--warn)}
@@ -212,9 +214,9 @@ button{font:inherit;color:inherit}
 .board .pr{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:start}
 .board .pr .t{font-size:15px;font-weight:500;line-height:24px}
 .board .pr .m{font-size:12px;color:var(--ink-3)}
-.board .pr .m .add{color:var(--ok)}.board .pr .m .del{color:var(--stop)}
+.board .pr .m .add{color:var(--ok-t)}.board .pr .m .del{color:var(--stop)}
 .board .pr .r{font-size:12px;line-height:24px;white-space:nowrap}
-.board .chg{list-style:none;margin:12px 0 0;padding:0 0 0 44px;display:grid;gap:4px}
+.board .chg{list-style:none;margin:8px 0 0;padding:0 0 0 44px;display:grid;gap:4px}
 .board .chg li{display:flex;align-items:flex-start;gap:8px;font-size:14px;color:var(--ink-2)}
 .board .chg li svg.i{width:14px;height:14px;margin-top:4px;color:var(--ok);stroke-width:2}
 .board .chg li.no svg.i{color:var(--ink-3)}
@@ -238,8 +240,8 @@ button{font:inherit;color:inherit}
 .board .okc svg.i{width:11px;height:11px;stroke-width:2.4}
 .board .none{font-size:14px;color:var(--ink-3)}
 /* 已办 | 搁置：同一段左右两栏，中间竖虚线 */
-.board .two{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}
-.board .two>div+div{border-left:1px dashed var(--dash);padding-left:28px;margin-left:28px}
+.board .two{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+.board .two>div+div{border-left:1px dashed var(--dash);padding-left:24px;margin-left:24px}
 .board .rows{display:grid;gap:16px}
 .board .row{display:grid;grid-template-columns:20px minmax(0,1fr);gap:10px;align-items:start}
 .board .row .ico{height:22px;display:grid;place-items:center}
@@ -262,7 +264,7 @@ button{font:inherit;color:inherit}
 .board .ckt td.src{font-size:12px;color:var(--ink-3);line-height:22px}
 .board .ckt .st{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500}
 .board .ckt .st svg.i{width:12px;height:12px;stroke-width:2}
-.board .ckt .st.ok{color:var(--ok)}
+.board .ckt .st.ok{color:var(--ok-t)}
 .board .ckt .st.bad{color:var(--stop)}
 .board .ckt tr.bad td:nth-child(3){color:var(--stop);font-weight:600}
 .board .ckt tr.bad td{background:#fdf3f2}
@@ -275,10 +277,10 @@ button{font:inherit;color:inherit}
 .board .gt .ax span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
 .board .gt .ax span.l{transform:none}
 .board .gt .ax span.r{transform:translateX(-100%)}
-.board .gt .ms{position:relative;height:22px;margin-left:136px;margin-right:80px}
-.board .gt .ms i{position:absolute;top:4px;transform:translateX(-50%);width:14px;height:14px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;cursor:default}
-.board .gt .ms i svg.i{width:8px;height:8px;stroke-width:2.2}
-.board .gt .grid{position:absolute;top:42px;bottom:0;left:136px;right:80px;pointer-events:none}
+.board .gt .ms{position:relative;height:24px;margin-left:136px;margin-right:80px}
+.board .gt .ms i{position:absolute;top:3px;transform:translateX(-50%);width:18px;height:18px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;cursor:default}
+.board .gt .ms i svg.i{width:10px;height:10px;stroke-width:2}
+.board .gt .grid{position:absolute;top:44px;bottom:0;left:136px;right:80px;pointer-events:none}
 .board .gt .grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
 .board .gt .gr{position:relative;display:grid;grid-template-columns:136px minmax(0,1fr) 80px;align-items:center;height:36px}
 .board .gt .gr .nm{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2);white-space:nowrap}
@@ -293,14 +295,16 @@ button{font:inherit;color:inherit}
 .board .gt .bar.cut{background:repeating-linear-gradient(-45deg,var(--c) 0 3px,color-mix(in srgb,var(--c) 45%,#fff) 3px 6px)}
 .board .gt .mk{position:absolute;top:18px;transform:translate(-50%,-50%)}
 .board .gt .mk .dm{width:10px;height:10px;box-shadow:0 0 0 2px #fff}
-.board .gt .xk{position:absolute;top:18px;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px #fff;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:600;line-height:1;cursor:default}
+.board .gt .xk{position:absolute;top:18px;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:var(--warn-t);box-shadow:0 0 0 2px #fff;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:600;line-height:1;cursor:default}
 .board .gt .xk.bad{background:var(--stop)}
 .board .gnote{margin:12px 0 0;padding-left:136px;font-size:12px;color:var(--ink-3)}
-.board .sub-h{display:flex;align-items:baseline;justify-content:space-between;margin:28px 0 4px}
+.board .sub-h{display:flex;align-items:baseline;justify-content:space-between;margin:32px 0 4px}
 .board .sub-h b{font-size:15px;font-weight:600}
 .board .sub-h .lg{display:flex;gap:16px;font-size:12px;color:var(--ink-3)}
 .board .sub-h .lg span{display:inline-flex;align-items:center;gap:6px}
 .board .sub-h .lg i{width:12px;height:8px;border-radius:2px}
+.board .sub-h .lg i.multi{width:auto;display:inline-flex;gap:1px;border-radius:0}
+.board .sub-h .lg i.multi b{width:4px;height:8px;border-radius:1px}
 .board .qr{display:grid;grid-template-columns:136px minmax(0,1fr) 160px;align-items:center;height:40px}
 .board .qr .nm{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2);white-space:nowrap}
 .board .qm{position:relative;height:8px;border-radius:4px;background:var(--soft-2);overflow:hidden}
@@ -312,7 +316,7 @@ button{font:inherit;color:inherit}
 .board .qr .v{text-align:right;font-size:14px;white-space:nowrap}
 .board .qr .v b{font-weight:500}
 .board .qr .v .muted{margin-left:6px}
-.board .qr .v.w{color:var(--warn);font-weight:500}
+.board .qr .v.w{color:var(--warn-t);font-weight:500}
 /* 流程对照 */
 .board .fl{display:grid;grid-template-columns:56px repeat(6,minmax(0,1fr));row-gap:8px}
 .board .fl .rl{font-size:12px;color:var(--ink-3);line-height:24px}
@@ -332,7 +336,8 @@ button{font:inherit;color:inherit}
 .board .fl .who .chip+.chip{margin-left:-5px}
 .board .fl .who .chip{box-shadow:0 0 0 1px var(--line-2),0 0 0 2px #fff}
 .board .fl .nt2{margin-top:6px;font-size:12px;color:var(--ink-3);line-height:1.45}
-.board .fl .warn .nt2,.board .fl .part .nt2{color:var(--warn)}
+.board .fl .nt2>span{white-space:nowrap}   /* 只在「 · 」两边换行，不把「等了 2 分钟」拆开 */
+.board .fl .warn .nt2,.board .fl .part .nt2{color:var(--warn-t)}
 .board .fl .miss .nt2{color:var(--stop);font-weight:500}
 .board .fl .div{grid-column:1/-1;height:1px;background:var(--line);margin:12px 0 8px}
 .board .fl-n{margin:20px 0 0;font-size:12px;color:var(--ink-3)}
@@ -401,7 +406,8 @@ const chip=(a,z=24)=>a==='sys'?`<span class="chip sys" style="--z:${z}px" title=
 
 /* ---------- 示例数据：和 ③ 过程设计稿同一场工程（工作流 6 步，确认点在拆解后、合并前） ---------- */
 const STEPS=[{n:'拆解',who:['claude']},{n:'方案评审',who:['gpt']},{n:'实现',who:['claude','ag']},{n:'审查',who:['codex']},{n:'合并',who:['sys']},{n:'主干检查',who:['sys']}];
-const ENDS={done:['做完','var(--ok)',I.check],fail:['失败','var(--stop)',I.x],stop:['被打断','var(--warn)',I.stop],time:['到点收工','var(--ink-2)',I.clock]};
+const keepNum=t=>t.replace(/ (?=\d)|(?<=\d) /g,'\u00a0');   // 数字和前后的字之间用不断行空格，不把「第 2」和「轮」拆到两行
+const ENDS={done:['做完','var(--ok-t)',I.check],fail:['失败','var(--stop)',I.x],stop:['被打断','var(--warn-t)',I.stop],time:['到点收工','var(--ink-2)',I.clock]};
 /* 各家之前已用掉的额度（开工前），示例数 */
 const PRE={claude:14,codex:9,ag:91};
 const BASE_SEG={claude:[['20:06','20:14','拆解'],['20:24','20:41','数据与接口',1],['20:34','20:52','界面（从 Antigravity 接手）',2]],gpt:[['20:17','20:23','方案评审']],ag:[['20:24','20:33','界面（做到一半额度用完）']]};
@@ -421,7 +427,7 @@ function scen(end,mode){
       h:'做成了：待处理三处同步，已合并进 main',
       lead:'整体顺利。中途 Antigravity 额度用完，换 Claude 接着做；审查退回 2 条，修完第 2 轮通过；主干检查全过。',
       steps:6,proc:'6 步走完 · 23 条事件 · 1 个异常（额度用完换人）· 审查退回 1 次',
-      pr:{k:'merged',t:'PR #31 待处理三处同步',m:'<span class="add">+612</span> <span class="del">−87</span> · 14 个文件 · 测试 20 条全过',r:`<span class="stag" style="--c:var(--ok)">${ic(I.check)}${fmt('21:16')} 已合并</span>`},
+      pr:{k:'merged',t:'PR #31 待处理三处同步',m:'<span class="add">+612</span> <span class="del">−87</span> · 14 个文件 · 测试 20 条全过',r:`<span class="stag" style="--c:var(--ok-t)">${ic(I.check)}${fmt('21:16')} 已合并</span>`},
       chg:['顶行「待处理」、③ 的确认点、报告里的「待定」读同一份数据','在任何一处回了，另外两处同时消失','托管前预检里的问题也算进同一份待处理'],
       asks:[ASK_STALE,ASK_AG],
       did:(host?[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做'),dg('21:14','合并 PR #31','审查第 2 轮通过，3 项检查全绿','开一个回滚 PR')]:[youRow([CP1,CP2])])
@@ -440,7 +446,7 @@ function scen(end,mode){
       h:'没做成：审查 3 轮没过，PR #31 没合并',
       lead:'卡在同一条：两次确认几乎同时到，还会重复提交。Claude 修了两次，Codex 第 3 轮仍能复现，到了审查 3 轮的上限，停下来等你定。',
       steps:4,proc:'走到第 4 步 · 23 条事件 · 1 个异常（额度用完换人）· 审查退回 3 次',
-      pr:{k:'open',t:'PR #31 待处理三处同步',m:'<span class="add">+655</span> <span class="del">−90</span> · 15 个文件 · 测试 21 条，1 条没过',r:`<span class="stag" style="--c:var(--warn)">${ic(I.git)}开着，没合并</span>`},
+      pr:{k:'open',t:'PR #31 待处理三处同步',m:'<span class="add">+655</span> <span class="del">−90</span> · 15 个文件 · 测试 21 条，1 条没过',r:`<span class="stag" style="--c:var(--warn-t)">${ic(I.git)}开着，没合并</span>`},
       chg:['还没进 main，现在打开工作台看不到变化','PR 里已做完：三处读同一份数据、回了同步消失，只差「同时确认」这一条'],nochg:true,
       asks:[{id:'fail',q:'PR #31 审查 3 轮没过，接下来怎么办？',why:'Codex 给了能复现的步骤：两次确认间隔不到 1 秒时会写两条。Claude 两次都只在页面上防了重复点击，没在服务端去重。',rec:'交 Codex 主修这一条，Claude 复审',yes:'交 Codex 修',no:'先放着',cost:'不定的话 PR 一直开着，三处同步的其他改动也进不了 main',did:'已排进下一步：Codex 修，Claude 复审，再走合并前确认'},ASK_STALE,ASK_AG],
       did:(host?[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做')]:[youRow([CP1],'合并前确认没走到')])
@@ -459,7 +465,7 @@ function scen(end,mode){
       h:'被你停下：做到一半，没开 PR',
       lead:'你 20:47 点了「全部停止」。数据与接口做完了，界面做到约三分之二，进度都推到了分支 paios/31，没丢东西。',
       steps:3,proc:'走到第 3 步（半路停下）· 12 条事件 · 1 个异常（额度用完换人）',
-      pr:{k:'branch',t:'分支 paios/31',m:'7 个提交 · 没开 PR',r:`<span class="stag" style="--c:var(--warn)">${ic(I.stop)}${fmt('20:47')} 停下</span>`},
+      pr:{k:'branch',t:'分支 paios/31',m:'7 个提交 · 没开 PR',r:`<span class="stag" style="--c:var(--warn-t)">${ic(I.stop)}${fmt('20:47')} 停下</span>`},
       chg:['还没进 main，现在打开工作台看不到变化','分支上做完：待处理表和 3 个接口（18 条测试通过）；界面三处做了两处（顶行、确认点）'],nochg:true,
       asks:[{id:'stop',q:'从停下的地方接着做吗？',why:'界面剩报告里「待定」这一处，接着做约 10 分钟，然后进审查。',rec:'从分支 paios/31 接着做',yes:'接着做',no:'不做了',cost:'不定的话分支留着，不会自己动',did:'已排进下一步：Claude 接着做界面，做完进审查'},ASK_STALE,ASK_AG],
       did:(host?[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做')]:[youRow([CP1],'合并前确认没走到')])
@@ -478,7 +484,7 @@ function scen(end,mode){
       h:'到点收工：实现做完，审查做到一半',
       lead:'托管时段到 21:00。PR #31 已开，Codex 审查到一半没出结果，没合并；收工前把进度都存好了。',
       steps:4,proc:'走到第 4 步（半路到点）· 15 条事件 · 1 个异常（额度用完换人）',
-      pr:{k:'open',t:'PR #31 待处理三处同步',m:'<span class="add">+612</span> <span class="del">−87</span> · 14 个文件 · 测试 18 条通过',r:`<span class="stag" style="--c:var(--warn)">${ic(I.git)}开着，审查到一半</span>`},
+      pr:{k:'open',t:'PR #31 待处理三处同步',m:'<span class="add">+612</span> <span class="del">−87</span> · 14 个文件 · 测试 18 条通过',r:`<span class="stag" style="--c:var(--warn-t)">${ic(I.git)}开着，审查到一半</span>`},
       chg:['还没进 main，现在打开工作台看不到变化','PR 里已做完：三处读同一份数据、回了同步消失、预检里的问题也算进去'],nochg:true,
       asks:[{id:'time',q:'今晚接着跑，从审查开始吗？',why:'收工时 Codex 正在审第 1 轮，审查记录留在 PR #31 上，接着审不用重来。',rec:'排进今晚的托管，从审查接着做',yes:'排进今晚',no:'等我在场',cost:'不定的话 PR #31 一直开着，等你下次交代',did:'已排进今晚托管第 1 件：从审查接着做'},ASK_STALE,ASK_AG],
       did:[dg('20:14','按这个拆法往下做','拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤','回到拆解重做'),
@@ -550,7 +556,7 @@ function report(D){
   /* 结论：报告开头，不另起标题，结论句就是标题 */
   let h=`<div class="seglabel">报告</div><article class="rep">${bot(56,open.length?'curious':'sleepy')}
   <header class="hero"><div class="rmeta num">${stag(D.end)}<span>${host?'托管':'在场'} · 分步推进 v1</span><span>${fmt(D.t0)}–${fmt(D.t1)}</span><span class="r"><span class="fs">${ic(I.send)}已发到飞书 ${fmt(D.t1)}</span><a href="#" data-toast="示例：会打开飞书里的这份报告">在飞书打开${ic(I.ext)}</a></span></div>
-  <h2>${esc(D.h)}</h2><p class="lead">${esc(D.lead)}</p></header>
+  <h2>${esc(D.h)}</h2><p class="lead">${keepNum(esc(D.lead))}</p></header>
   <div class="figs num">
     <a href="#flow" class="fig" data-jump="flow"><b class="${D.steps<6?'bad':''}">${D.steps} / 6 步</b><span>走了几步</span></a>
     <a href="#time" class="fig" data-jump="time"><b>${dur(total)}</b><span>总用时</span></a>
@@ -588,7 +594,7 @@ function report(D){
 const X=(D,t)=>((mins(D.t0,t))/mins(D.t0,D.t1)*100);
 function gantt(D){
   const rows=['claude','gpt','ag','codex','you','sys'],t0=D.t0,t1=D.t1,span=mins(t0,t1);
-  const ticks=[];for(let m=0;m<=span;m++){const t=add(t0,m);if(/:(00|15|30|45)$/.test(t)&&m>4&&span-m>4)ticks.push(t);}
+  const ticks=[];for(let m=0;m<=span;m++){const t=add(t0,m);if(/:(00|15|30|45)$/.test(t)&&m/span>=.16&&m/span<=.84)ticks.push(t);}   // 两端已经标了开始、结束，离两端太近的刻度不标，免得挤在一起
   const ax=`<div class="ax num"><span class="l" style="left:0">${fmt(t0)}</span>${ticks.map(t=>`<span style="left:${X(D,t)}%">${fmt(t)}</span>`).join('')}<span class="r" style="left:100%">${fmt(t1)}</span></div>`;
   const grp=[];D.ms.forEach(m=>{const g=grp[grp.length-1];if(g&&X(D,m[0])-X(D,g[0][0])<4)g.push(m);else grp.push([m]);});   // 挨得太近的里程碑合成一个，悬停列出全部
   const ms=`<div class="ms">${grp.map(g=>`<i style="left:${X(D,g[0][0])}%" data-tip="${g.map(([t,n])=>`<b>${fmt(t)}</b> ${esc(n)}`).join('<br>')}">${ic(I.flag)}</i>`).join('')}</div>`;
@@ -616,7 +622,7 @@ function quota(D){
     const pre=PRE[a],use=q[a],left=100-pre-use;
     return `<div class="qr"><span class="nm">${chip(a,20)}${AG[a].n}</span><div class="qm" data-tip="开工前已用 ${pre}% · 这次用 ${use}% · 还剩 ${left}%"><i class="pre" style="width:${pre}%"></i><i class="use" style="--c:${tint(a)};left:${pre}%;width:${use}%"></i></div><span class="v num">${use?`<b>用了 ${use}%</b><span class="muted">剩 ${left}%</span>`:`<span class="muted">没用到 · 剩 ${left}%</span>`}</span></div>`;
   };
-  return `<div class="sub-h"><b>额度</b><span class="lg"><span><i style="background:#d4d4d9"></i>开工前已用</span><span><i style="background:linear-gradient(90deg,${tint('claude')} 0 25%,${tint('codex')} 25% 50%,${tint('ag')} 50% 75%,${tint('gpt')} 75%)"></i>这次用的</span></span></div>${['claude','codex','ag','gpt'].map(row).join('')}`;
+  return `<div class="sub-h"><b>额度</b><span class="lg"><span><i style="background:#d4d4d9"></i>开工前已用</span><span><i class="multi">${['claude','codex','ag','gpt'].map(a=>`<b style="background:${tint(a)}"></b>`).join('')}</i>这次用的</span></span></div>${['claude','codex','ag','gpt'].map(row).join('')}`;
 }
 function flow(D){
   const plan=STEPS.map((s,i)=>`<div class="c plan ${i?'':'first'}"><span class="n">${i+1}</span><span class="nm">${s.n}</span><span class="who">${s.who.map(a=>chip(a,18)).join('')}</span></div>`).join('');
@@ -624,7 +630,7 @@ function flow(D){
     const prev=i?D.flow[i-1][0]:'';const dash=k==='miss';
     const ln=k==='ok'||k==='warn'?'var(--ok)':k==='part'?'var(--warn)':'';
     const mark=k==='ok'?ic(I.check):k==='warn'?'!':k==='part'?'…':ic(I.x);
-    return `<div class="c ${k} ${i?'':'first'} ${dash?'dash':''}" style="${ln&&prev!=='miss'?`--ln:${ln}`:''}"><span class="n">${mark}</span><span class="nt2 num">${esc(n)}</span></div>`;
+    return `<div class="c ${k} ${i?'':'first'} ${dash?'dash':''}" style="${ln&&prev!=='miss'?`--ln:${ln}`:''}"><span class="n">${mark}</span><span class="nt2 num">${esc(n).split(' · ').map(p=>`<span>${p}</span>`).join(' · ')}</span></div>`;
   }).join('');
   return `<div class="fl"><span class="rl">应走</span>${plan}<span class="div"></span><span class="rl">实走</span>${real}</div><p class="fl-n">按这条工作流（分步推进 v1）的步骤清单逐步对；缺的步骤和顺序不对的标红。审查退回后再审算同一步走了几轮。</p>`;
 }
