@@ -943,7 +943,7 @@ const devV5 = workflow(
       const rv = rvx.r;
       reviewedBy = rvx.who;
       if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
-      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}（PR ${prUrl}）`);
+      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl}）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
       if (rv.value.verdict === "fix") {
         if (fixes >= 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
         const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
@@ -1137,7 +1137,7 @@ const dev = workflow(
       const rv = rvx.r;
       reviewedBy = rvx.who;
       if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
-      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}（PR ${prUrl}）`);
+      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl}）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
       if (rv.value.verdict === "fix") {
         if (fixes >= 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
         const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
