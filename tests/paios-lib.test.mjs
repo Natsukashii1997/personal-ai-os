@@ -365,4 +365,9 @@ test("审查说明按审查契约 v0.4：只有 P0、P1 判 fix，P2、P3 只作
   assert.match(brief, /没有 P0、P1 就写 pass/);
   assert.match(brief, /issues：只列 P0、P1/);
   assert.match(brief, /P2、P3[^。]*不挡合并/);
+  assert.match(brief, /验收要求的证据[^。]*也算 P1/);
+  assert.match(brief, /会把已有功能改坏、缺了关键测试/);
+  assert.match(brief, /hardList：[^；]*summary 开头写清/);
+  // 等常浩的停止原因要带上 summary，pass 时 issues 为空也不丢理由
+  assert.equal((t.match(/判定碰到了硬清单或要常浩定的事：\$\{\[\.\.\.rv\.value\.issues, rv\.value\.summary\]\.filter\(Boolean\)/g) || []).length, 2);
 });
