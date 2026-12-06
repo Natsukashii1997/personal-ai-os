@@ -61,12 +61,13 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .si.sub{padding-left:38px;color:var(--ink-2)}
 .si.empty{padding-left:38px;color:var(--ink-3);cursor:default}.si.empty:hover{background:none}
 .si .sd{width:18px;display:grid;place-items:center;flex:none}.si .sd i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(26,155,83,.16)}
-.si .sd i.wait{background:#c9c9cf;box-shadow:none}
+.si .sd i.idle{background:#c9c9cf;box-shadow:none}
+.si .sd i.w{background:var(--warn);box-shadow:0 0 0 3px rgba(178,106,0,.16)}
 .slabel{margin:24px 10px 6px;font-size:13px;color:var(--ink-3);flex:none}
 .sscroll{flex:1;overflow-y:auto;margin:0 -8px;padding:0 8px 8px}
 .side-foot{margin:0;padding:12px 10px 16px;font-size:12px;color:var(--ink-3);flex:none}
 .toprow{position:sticky;top:0;z-index:30;height:48px;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:0 16px 0 24px;background:rgba(255,255,255,.88);backdrop-filter:saturate(1.6) blur(14px)}
-.toprow .l{display:flex;align-items:center;gap:16px;min-width:0}
+.toprow .l{display:flex;align-items:center;gap:16px;min-width:0;flex:1 1 auto}
 .cur{font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:19px;letter-spacing:-.015em}
 .top-r{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
@@ -81,7 +82,8 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 
 /* 工程页 */
 .steps{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3)}
-.steps span{display:inline-flex;align-items:center;gap:6px}
+.steps{flex:none}
+.steps span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .steps i{width:6px;height:6px;border-radius:50%;background:var(--line-2)}
 .steps b{width:16px;height:1px;background:var(--line-2)}
 .steps .on{color:var(--ink);font-weight:500}.steps .on i{background:var(--ink)}
@@ -503,7 +505,7 @@ $('#projBtn').addEventListener('click',e=>{e.stopPropagation();document.querySel
 $('#projList').addEventListener('click',e=>{const o=e.target.closest('.opt');if(!o)return;setProj(o.dataset.id);closeAll();bot.nod&&bot.nod()});
 const _engRow=([n,p,wf,m,st,t],run)=>`<button class="eng">${folder(P[p].c,18)}<span class="nm">${esc(n)}</span><span class="st ${run?'run':''}">${esc(st)}</span><span class="sub">${esc(short(p))} · ${esc(wf)} · ${esc(m)} · ${fmt(t)} 开始</span></button>`;
 // 侧栏：进行中在上，其余按项目文件夹分组
-const runRow=([n,p,wf,m,st,t],cur)=>`<button class="si" ${cur?'aria-current="page"':''} title="${esc(en(P[p].n))} · ${esc(wf)} · ${esc(m)} · ${fmt(t)} 开始"><span class="sd"><i class="${cur?'wait':''}"></i></span><span class="t">${esc(n)}</span><span class="st ${cur?'':'run'}">${esc(st)}</span></button>`;
+const runRow=([n,p,wf,m,st,t],cur)=>`<button class="si" ${cur?'aria-current="page"':''} title="${esc(en(P[p].n))} · ${esc(wf)} · ${esc(m)} · ${fmt(t)} 开始"><span class="sd"><i class="${cur?'idle':''}"></i></span><span class="t">${esc(n)}</span><span class="st ${cur?'':'run'}">${esc(st)}</span></button>`;
 let mine=null;
 function renderRunSide(){$('#runSide').innerHTML=(mine?runRow(mine,1):'')+ENG.run.map(r=>runRow(r,0)).join('')}
 const open=new Set(['personal-ai-os']);
