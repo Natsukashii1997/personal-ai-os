@@ -256,6 +256,8 @@ function assignedReport(input) {
   lines.push(`下一步建议：${waiting ? "先回工作台处理「等你」的事。" : parked ? "看一下放一边的原因，决定重做还是改任务。" : "无需动作。"}`);
   return lines.join("\n");
 }
+// 从文本里取第一个 PR 链接：仓库名只认字母数字和 . _ -，链接紧贴中文或标点也不会多吞
+const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { NO_CI_REPOS, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, validateSteps, nextStep, applyAdjust, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, assignedReport };
+export { prLink, NO_CI_REPOS, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, validateSteps, nextStep, applyAdjust, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, assignedReport };

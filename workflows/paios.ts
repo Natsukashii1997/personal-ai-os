@@ -373,6 +373,8 @@ function assignedReport(input) {
   lines.push(`下一步建议：${waiting ? "先回工作台处理「等你」的事。" : parked ? "看一下放一边的原因，决定重做还是改任务。" : "无需动作。"}`);
   return lines.join("\n");
 }
+// 从文本里取第一个 PR 链接：仓库名只认字母数字和 . _ -，链接紧贴中文或标点也不会多吞
+const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
 // 额度：某家报额度用完，记下恢复时间，到点前不再派给它（store 键 paios/quota/<家>）
@@ -430,7 +432,7 @@ const openPrV4 = (project: string, branch: string, task: string, id: string) =>
     if (found.out.trim().startsWith("https://")) return found.out.trim();
     const body = `${task}\n\n（执行方推了分支但没开出 PR，由 paios-dev 补开；编号 ${id}）\n\n🤖 Generated with Personal AI OS`;
     const r = yield* sh("gh", ["pr", "create", "--repo", yield* repoOf(project), "--head", branch, "--base", "main", "--title", `${task.split("\n")[0].slice(0, 60)}（${id}）`, "--body", body]);
-    return (r.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+    return prLink(r.out);
   });
 const repoOf = (project: string) =>
   Effect.map(sh("git", ["-C", project, "remote", "get-url", "origin"]), (r) => (r.out.trim().match(/github\.com[:/](.+?)(\.git)?$/) ?? ["", ""])[1]);
@@ -468,7 +470,7 @@ const watchMainV4 = (prUrl: string, repo: string, num: string, runId: string) =>
       if (rr.code !== 0) return rr;
       yield* sh("git", ["-C", dir, "push", "-f", "origin", br]);
       const pr = yield* sh("gh", ["pr", "create", "--repo", full, "--head", br, "--base", "main", "--title", `退回 #${num}：合并后主干检查变红`, "--body", `自动退回 ${prUrl}（合并后主干检查失败）。paios-dev ${runId}`]);
-      const url = (pr.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      const url = prLink(pr.out);
       if (!url) return { code: 1, out: pr.out };
       return yield* sh("gh", ["pr", "merge", url, "--squash", "--delete-branch"]);
     }));
@@ -678,7 +680,7 @@ const openPr = (project: string, full: string, branch: string, task: string, id:
     const closes = (task.match(/Closes #(\d+)/) ?? [])[1];
     const body = `${closes ? `Closes #${closes}\n\n` : ""}${task}\n\n（执行方推了分支但没开出 PR，由 paios-dev 补开；编号 ${id}）\n\n🤖 Generated with Personal AI OS`;
     const r = yield* sh("gh", ["pr", "create", "--repo", full, "--head", branch, "--base", "main", "--title", `${task.split("\n")[0].slice(0, 60)}（${id}）`, "--body", body]);
-    const url = (r.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+    const url = prLink(r.out);
     if (url) return { url, err: "" };
     // 创建结果不明：回读一遍再下结论
     const f2 = yield* findBranchPr(full, branch);
@@ -743,7 +745,7 @@ const revertMain = (prUrl: string, full: string, repo: string, num: string, sha:
         sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${repo}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
         (r) => ({ code: r.code, out: r.out.slice(-1500) })));
       if (rv.code !== 0) return yield* failed(`自动退回失败（合并执行器返回 ${rv.code}：${rv.out.slice(-160)}），需要人看`);
-      revertUrl = (rv.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      revertUrl = prLink(rv.out);
       if (!revertUrl) return yield* failed("自动退回失败（合并执行器没有给出退回 PR 地址），需要人看");
     } else {
       const br = `revert/${repo}-${num}`;
@@ -794,7 +796,7 @@ const revertMain = (prUrl: string, full: string, repo: string, num: string, sha:
             if (f1.err) return { code: 1, out: f1.err };
             if (f1.open) return { code: 0, out: f1.open };
             const r = yield* sh("gh", ["pr", "create", "--repo", full, "--head", br, "--base", "main", "--title", `退回 #${num}：合并后主干检查变红`, "--body", `自动退回 ${prUrl}（合并后主干检查失败）。paios-dev ${runId}`]);
-            const url = (r.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+            const url = prLink(r.out);
             if (url) return { code: 0, out: url };
             const f2 = yield* findBranchPr(full, br);
             return f2.open ? { code: 0, out: f2.open } : { code: 1, out: r.out.slice(-150) };
@@ -806,7 +808,7 @@ const revertMain = (prUrl: string, full: string, repo: string, num: string, sha:
           if (r.code !== 0) return yield* failed(`自动退回失败（${nm}：${r.out.slice(-160)}），需要人看`);
           lastOut = r.out;
         }
-        revertUrl = (lastOut.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+        revertUrl = prLink(lastOut);
         if (!revertUrl) return yield* failed("自动退回失败（没拿到退回 PR 地址），需要人看");
       }
       if (ex.state !== "MERGED") {
@@ -943,7 +945,7 @@ const devV5 = workflow(
       const rv = rvx.r;
       reviewedBy = rvx.who;
       if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
-      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl}）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
+      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl} ）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
       if (rv.value.verdict === "fix") {
         if (fixes >= 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
         const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
@@ -1137,7 +1139,7 @@ const dev = workflow(
       const rv = rvx.r;
       reviewedBy = rvx.who;
       if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
-      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl}）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
+      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl} ）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
       if (rv.value.verdict === "fix") {
         if (fixes >= 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
         const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
@@ -1364,7 +1366,7 @@ const nightV3 = workflow(
         return { ...base, status: "merged" as const, prUrl: v.prUrl, reason: v.merged === "已合并" || v.merged === "已被合并" ? "" : v.merged, implementer: v.implementer, reviewer: v.reviewer, endedAt: fin };
       }
       const reason = String(ended.reason ?? ended.outcome);
-      const pr = (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      const pr = prLink(reason);
       return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, endedAt: fin };
     });
     // 两条流水线：每条做完一件就取下一件，一直做到结束时间；可用执行方不到两家时睡到最早恢复的那家（12-02 常浩：额度一恢复就要接着干）
@@ -1539,7 +1541,7 @@ const night = workflow(
         return { ...base, status: "merged" as const, prUrl: v.prUrl, reason: v.merged === "已合并" || v.merged === "已被合并" ? "" : v.merged, implementer: v.implementer, reviewer: v.reviewer, endedAt: fin };
       }
       const reason = String(ended.reason ?? ended.outcome);
-      const pr = (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      const pr = prLink(reason);
       return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, endedAt: fin };
     });
     // 两条流水线：每条做完一件就取下一件，一直做到结束时间；可用执行方不到两家时睡到最早恢复的那家（12-02 常浩：额度一恢复就要接着干）
@@ -1654,7 +1656,7 @@ const night = workflow(
         return { ...base, status: "merged" as const, prUrl: v.prUrl, reason: v.merged === "已合并" || v.merged === "已被合并" ? "" : v.merged, implementer: v.implementer, reviewer: v.reviewer, endedAt: fin };
       }
       const reason = String(ended.reason ?? ended.outcome);
-      const pr = (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+      const pr = prLink(reason);
       return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, endedAt: fin };
     });
     const assignedLane = Effect.gen(function* () {
@@ -2058,7 +2060,7 @@ const taskWf = workflow(
         Object.assign(target, { status: "done", prUrl: val.prUrl, merged: val.merged });
       } else {
         const reason = String(res.reason ?? res.outcome);
-        Object.assign(target, { status: reason.startsWith("等常浩") ? "waiting" : "parked", prUrl: (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0], reason });
+        Object.assign(target, { status: reason.startsWith("等常浩") ? "waiting" : "parked", prUrl: prLink(reason), reason });
         if (target.status === "waiting") blockers.push(`第 ${s.n} 步「${s.title}」：${reason.slice(0, 200)}`);
       }
       // 看进度、决定下一步（只读；失败就按原计划接着做）

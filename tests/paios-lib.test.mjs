@@ -372,11 +372,21 @@ test("审查说明按审查契约 v0.4：只有 P0、P1 判 fix，P2、P3 只作
   const stops = t.match(/`等常浩：审查方（\$\{reviewedBy\}）判定碰到了硬清单或要常浩定的事[^`]*`/g) || [];
   assert.equal(stops.length, 2);
   // 报告按停止原因里第一个 PR 链接取 prUrl：本次 PR 链接必须排在审查方自由文本前面，摘要里引用别的 PR 也不能取错
-  const pick = (reason) => (reason.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) ?? [""])[0];
+  // 用报告实际取链的 L.prLink；摘要里的链接紧贴中文、没有空格也不能取错
   const me = "https://github.com/o/r/pull/34";
   for (const s of stops) {
-    const reason = new Function("reviewedBy", "prUrl", "rv", `return ${s};`)("codex", me, { value: { issues: [], summary: "改了 https://github.com/o/r/pull/26 定过的文案" } });
-    assert.ok(reason.includes("改了"), "停止原因要带上 summary");
-    assert.equal(pick(reason), me);
+    for (const summary of ["改了 https://github.com/o/r/pull/26 定过的文案", "改了https://github.com/o/r/pull/26定过的文案"]) {
+      const reason = new Function("reviewedBy", "prUrl", "rv", `return ${s};`)("codex", me, { value: { issues: [], summary } });
+      assert.ok(reason.includes("改了"), "停止原因要带上 summary");
+      assert.equal(L.prLink(reason), me);
+    }
   }
+  // 读停止原因取链的地方都走 prLink，不再各写一份宽松正则
+  assert.doesNotMatch(t, /github\\\.com\\\/\\S\+/);
+});
+
+test("prLink：取第一个 PR 链接，紧贴全角标点和中文也不多吞", () => {
+  assert.equal(L.prLink("见 https://github.com/a-b/c.d_e/pull/12）：改了https://github.com/x/y/pull/3"), "https://github.com/a-b/c.d_e/pull/12");
+  assert.equal(L.prLink("改了https://github.com/x/y/pull/3定过的"), "https://github.com/x/y/pull/3");
+  assert.equal(L.prLink("没有链接"), "");
 });
