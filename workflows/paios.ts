@@ -26,8 +26,9 @@ type Who = "claude" | "codex" | "antigravity";
 const WHO = Schema.Literals(["claude", "codex", "antigravity"]);
 const IMPL_FALLBACK: Record<Who, Who> = { claude: "antigravity", antigravity: "claude", codex: "claude" };
 const REVIEW_ORDER: Who[] = ["codex", "claude", "antigravity"];
-// 旧体系合并执行器覆盖的仓库（digital-twin hermes/scripts/merge_rules.json 的 act.repos）
-const MERGE_EXECUTOR_REPOS = ["digital-twin", "agent-kit", "my-skills", "github-tidings", "trainee-hub", "niuma-home", "digiworld"];
+// 第 4 版（devV4 / watchMainV4）原样副本专用：还没结束的第 4 版运行按这份旧名单重放，不跟新规则。
+// 第 5 版起按 @paios-lib 的 mergeRoute：所有项目默认交合并执行器（#37，digital-twin#489）
+const MERGE_EXECUTOR_REPOS_V4 = ["digital-twin", "agent-kit", "my-skills", "github-tidings", "trainee-hub", "niuma-home", "digiworld"];
 // 硬清单（常浩 2026-12-02 放开例外后只保留按动作的这几项）
 const HARD_LIST = "删数据、停服、花钱、对外发消息（常浩之外有人会收到的都算）、新建或轮换密钥、把不公开的改成公开、写真实业务数据";
 // 不在硬清单、但全局规则仍要常浩本人定的：遇到也停
@@ -121,6 +122,9 @@ ${task}
 // 没有仓库自带检查的仓库（完整仓库名，小写）。目前只有 postpane；其余仓库检查为「没有」时一律不合并。
 const NO_CI_REPOS = ["natsukashii1997/postpane"];
 const lowerRepo = (r) => String(r || "").toLowerCase();
+// 合并走哪条路（#37，digital-twin#489：常浩 12-07 定所有项目默认交合并执行器）：executor 交 ~/.hermes 的合并执行器，
+// 它判不覆盖的照常停下等常浩；self 只给没有 CI 的仓库（NO_CI_REPOS），由本工作流自己合
+const mergeRoute = (repoFull) => (NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "self" : "executor");
 
 // 额度失败原文里的恢复时间：绝对时刻（ISO、带 reset 的 10 位秒级时间戳），读不出返回 NaN
 function parseResetAt(text) {
@@ -459,7 +463,7 @@ const watchMainV4 = (prUrl: string, repo: string, num: string, runId: string) =>
     }
     if (state !== "red") return "绿";
     const rv = yield* step("revert", { returns: ShOut }, Effect.gen(function* () {
-      if (MERGE_EXECUTOR_REPOS.includes(repo)) {
+      if (MERGE_EXECUTOR_REPOS_V4.includes(repo)) {
         return yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${repo}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]);
       }
       const dir = `${DATA}/revert-${runId}`;
@@ -475,7 +479,7 @@ const watchMainV4 = (prUrl: string, repo: string, num: string, runId: string) =>
       return yield* sh("gh", ["pr", "merge", url, "--squash", "--delete-branch"]);
     }));
     if (rv.code !== 0) return `自动退回失败（${rv.out.slice(-200)}），需要人看`;
-    return MERGE_EXECUTOR_REPOS.includes(repo) ? `已交合并执行器撤回（${rv.out.slice(-160)}）` : "已自动开退回 PR 并合并";
+    return MERGE_EXECUTOR_REPOS_V4.includes(repo) ? `已交合并执行器撤回（${rv.out.slice(-160)}）` : "已自动开退回 PR 并合并";
   });
 
 const DevPayload = Schema.Struct({
@@ -543,7 +547,7 @@ const devV4 = workflow(
 
     const m = prUrl.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/);
     const repo = m ? m[1] : "";
-    if (m && MERGE_EXECUTOR_REPOS.includes(repo)) {
+    if (m && MERGE_EXECUTOR_REPOS_V4.includes(repo)) {
       // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节）
       const res = yield* step("merge-executor", { returns: ShOut },
         Effect.gen(function* () {
@@ -730,7 +734,7 @@ const pollChecks = (prefix: string, full: string, sha: string) =>
     return { verdict: "unknown", last };
   });
 
-// 主干变红后退回：旧体系仓库用合并执行器的 revert（回读它开的退回 PR 是否合入），其余仓库自己分步退回。
+// 主干变红后退回：交合并执行器合的（mergeRoute 为 executor）用它的 revert（回读它开的退回 PR 是否合入），没有 CI 自己合的仓库自己分步退回。
 // 每一步都先看已做过没有，不强推覆盖已有退回分支。返回 { ok, text }
 const ShRes = Schema.Struct({ code: Schema.Number, out: Schema.String });
 const revertMain = (prUrl: string, full: string, repo: string, num: string, sha: string, runId: string, haltDate: string) =>
@@ -740,7 +744,7 @@ const revertMain = (prUrl: string, full: string, repo: string, num: string, sha:
       try { const j = JSON.parse(r.out); return { code: r.code, out: JSON.stringify({ s: j.state, h: j.headRefOid }) }; } catch { return { code: 1, out: r.out.slice(-150) }; }
     });
     let revertUrl = "";
-    if (MERGE_EXECUTOR_REPOS.includes(repo)) {
+    if (mergeRoute(full) === "executor") {
       const rv = yield* step("revert", { returns: ShRes }, Effect.map(
         sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${repo}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
         (r) => ({ code: r.code, out: r.out.slice(-1500) })));
@@ -996,8 +1000,8 @@ const devV5 = workflow(
     // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
     if (!alreadyMerged) {
       const night = p.night !== undefined;
-      if (MERGE_EXECUTOR_REPOS.includes(repo)) {
-        // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节），把受审的提交号传给它；调用前后都回读，已合并就直接接续
+      if (mergeRoute(full) === "executor") {
+        // 所有项目默认交合并执行器（agent-kit《工程流程》第 5 节，digital-twin#489），把受审的提交号传给它；调用前后都回读，已合并就直接接续
         const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
           const before = yield* readPr(prUrl, full, branch);
           if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
@@ -1190,8 +1194,8 @@ const dev = workflow(
     // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
     if (!alreadyMerged) {
       const night = p.night !== undefined;
-      if (MERGE_EXECUTOR_REPOS.includes(repo)) {
-        // 旧体系 7 个仓库照旧交合并执行器（agent-kit《工程流程》第 5 节），把受审的提交号传给它；调用前后都回读，已合并就直接接续
+      if (mergeRoute(full) === "executor") {
+        // 所有项目默认交合并执行器（agent-kit《工程流程》第 5 节，digital-twin#489），把受审的提交号传给它；调用前后都回读，已合并就直接接续
         const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
           const before = yield* readPr(prUrl, full, branch);
           if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
