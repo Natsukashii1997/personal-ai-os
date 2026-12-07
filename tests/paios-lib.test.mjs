@@ -136,7 +136,7 @@ test("mergeRoute：所有项目默认交合并执行器，只有没有 CI 的仓
     assert.equal(L.mergeRoute(repo), "executor", repo);
   assert.equal(L.mergeRoute("Natsukashii1997/postpane"), "self");
   assert.equal(L.mergeRoute("natsukashii1997/POSTPANE"), "self");
-  assert.equal(L.mergeRoute(""), "executor");                     // 认不出仓库也交执行器，由它判不覆盖、停下等常浩
+  assert.equal(L.mergeRoute(""), "executor");                     // 路由函数对未知输入默认交执行器（不会退回自合并）；实际工作流另有仓库地址非空检查，未登记的仓库执行器返回 1、放一边
 });
 
 
