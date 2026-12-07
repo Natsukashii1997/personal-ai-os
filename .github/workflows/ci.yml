@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Natsukashii1997/agent-kit
-          ref: 7892a7c1e55f8c6a82df5eafcb98d97d4a2b4377
+          ref: a4783f886bb8282528a31de0b08c7054ddd6e854
           path: .agent-kit
           persist-credentials: false
       - run: echo .agent-kit/ >> .git/info/exclude && node .agent-kit/git-hooks/check-rules.mjs . && rm -rf .agent-kit
