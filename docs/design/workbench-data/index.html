@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据页</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+ * 风格参数表（DESIGN.md 附录 A）
+ * 1 视觉主题：沿用首页定稿（白底、侧栏 288、顶行 48、黑色主操作）；本页是看数的页面，图是主角，界面退后：不套卡片，区块之间只用留白和一条细线。
+ *   一屏一个重点：第一屏是那句总结（做完几件、合了几个 PR、关了几条待办），往下依次是作息图（本页唯一的定制图）、各家分工与质量、额度。
+ * 2 色彩：画布 #FFFFFF；轻底 #F6F6F7 / #EFEFF1；线 rgba(17,17,22,.08) / .14；字 #141418 / #55555D / #74747C（压在轻底上用 #6A6A72）；
+ *   状态：正常 #1A9B53（小字 #15803D）、注意 #B26A00（小字 #9A5B00）、对不上 #C93A33。
+ *   图的颜色只有三种用途：
+ *   - 执行方（谁做的）：Claude #D97757、Codex #6B5CF5、Antigravity #3B9AE8，和 ③ 定稿同一套，每处都配真实图标和名字。
+ *     validate_palette 三项都过：相邻最小色差 11.0（红绿色弱）、正常视力 15.6。
+ *   - 托管 / 在场：同一色相两档，托管 #3D44A8（深），在场 #8F96DC（浅）；单色相、明度单调，验过。
+ *   - 数量（做完几件、几个 PR、审查几轮）：单色 #45454D，不用彩色。
+ *   要你定 = 黑色菱形（沿用 ③ 的确认点记号），等你回的那段 = 注意色细线（沿用 ③「等你」琥珀）。
+ * 3 字体：Inter + 苹方。字号四档 30（总结）/ 20（区块标题、关键数字）/ 14（正文、表格）/ 12（坐标、图注）；字重 400 / 500 / 600。大数字用比例数字，表格和坐标用等宽数字。
+ * 4 组件：分段切换（圆角 12 / 9，沿用 ② 设置）；按钮圆角 10；图上的柱 4px 圆头、方底，柱宽不超过 24，相邻柱之间留 2px 以上；线 2px，端点 8px 带 2px 白圈；网格线 1px 实线。
+ * 5 间距：4 / 8 / 12 / 16 / 24 / 32 / 48 / 64；内容列最宽 960，左右至少各 48；区块之间 64，区块标题到内容 24。
+ * 6 层级：0 画布；1 弹层（顶行的待处理、运行状态，沿用首页）；2 图上的悬停说明（深底白字 + 柔影）。
+ * 7 护栏：所有数字取自核对脚本那套独立数据（PRD 第 8 节），页头写明；每张图都有对应的表格（右上「表格」切换），悬停只是补充。
+ * 8 窗口：按 1440×900 设计，1280 完整；窄于 1280 整页等比缩小，不重排。
+ * 9 动效：切换近 7 天 / 近 30 天时，旧图先压淡，新图的柱从底线长出来、线从左画到右（.5s，减速收尾）；开了「减少动态效果」直接换。
+ */
+:root{color-scheme:light;
+  --bg:#fff;--soft:#f6f6f7;--soft-2:#efeff1;
+  --line:rgba(17,17,22,.08);--line-2:rgba(17,17,22,.14);
+  --ink:#141418;--ink-2:#55555d;--ink-3:#74747c;--ink-3s:#6a6a72;
+  --ok:#1a9b53;--warn:#b26a00;--stop:#c93a33;--ok-t:#15803d;--warn-t:#9a5b00;
+  --qty:#45454d;--host:#3d44a8;--here:#8f96dc;
+  --claude:#d97757;--codex:#6b5cf5;--ag:#3b9ae8;
+  --sh-2:0 2px 6px rgba(20,20,28,.06),0 18px 48px -12px rgba(20,20,28,.20);
+  --ease:cubic-bezier(.22,1,.36,1)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:400 14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;-webkit-font-smoothing:antialiased;min-width:1280px;overflow-x:hidden}
+::selection{background:#dfe1f6}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:8px}
+.num{font-variant-numeric:tabular-nums}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* 侧栏、顶行：照首页定稿 */
+.app{display:grid;grid-template-columns:288px minmax(0,1fr);min-height:100vh;transition:grid-template-columns .35s var(--ease)}
+.app.collapsed{grid-template-columns:0 minmax(0,1fr)}
+.side{position:sticky;top:0;height:100vh;background:#f9f9fa;overflow:hidden}
+.side-in{width:288px;height:100%;display:flex;flex-direction:column;padding:0 8px}
+.logo{height:50px;margin-top:2px;display:flex;align-items:center;justify-content:space-between;padding:0 4px 0 9px;flex:none}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:19px;letter-spacing:-.015em}
+.icon-btn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink-2);transition:background .15s,color .15s}
+.icon-btn:hover{background:#efeff1;color:var(--ink)}
+.icon-btn[hidden]{display:none}
+.icon-btn svg.i{width:18px;height:18px}
+.snav{margin-top:10px;display:flex;flex-direction:column;gap:3px;flex:none}
+.si{width:100%;height:33px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:9px;font-size:15px;color:var(--ink);text-align:left;transition:background .15s}
+.si:hover{background:#f0f0f2}
+.si[aria-current]{background:#ececef;font-weight:500}
+.si svg.i{width:18px;height:18px;color:var(--ink-2)}
+.si .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.si .st{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.si .st.run{color:var(--ok-t)}
+.si.sub{padding-left:38px;color:var(--ink-2)}
+.si.empty{padding-left:38px;color:var(--ink-3);cursor:default}.si.empty:hover{background:none}
+.si .sd{width:18px;display:grid;place-items:center;flex:none}.si .sd i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(26,155,83,.16)}
+.slabel{margin:24px 10px 6px;font-size:13px;color:var(--ink-3);flex:none}
+.sscroll{flex:1;overflow-y:auto;margin:0 -8px;padding:0 8px 8px}
+.side-foot{margin:0;padding:12px 10px 16px;font-size:12px;color:var(--ink-3);flex:none}
+.demo-l{display:inline;color:var(--ink-2);font-weight:500;text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px;font-size:12px}
+.fd{display:block;flex:none}
+.toprow{position:sticky;top:0;z-index:30;height:48px;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:0 16px 0 24px;background:rgba(255,255,255,.88);backdrop-filter:saturate(1.6) blur(14px)}
+.toprow .l{display:flex;align-items:center;gap:16px;min-width:0;flex:1 1 auto}
+.cur{font-size:15px;font-weight:500;white-space:nowrap}
+.top-r{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.pill{height:32px;display:inline-flex;align-items:center;gap:8px;padding:0 14px;border-radius:999px;background:var(--soft);font-weight:500;transition:background .15s}
+.pill:hover{background:var(--soft-2)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(26,155,83,.16)}
+.sep{width:1px;height:12px;background:var(--line-2)}
+.muted{color:var(--ink-3)}
+.pill .muted{color:var(--ink-3s)}
+.count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--ink);color:#fff;font-size:12px;font-weight:600;display:inline-grid;place-items:center}
+.btn-stop{height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--line-2);color:var(--stop);font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:background .15s,border-color .15s}
+.btn-stop:hover{background:#fdf3f2;border-color:rgba(201,58,51,.35)}
+.pop{position:fixed;z-index:50;width:360px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh-2);padding:8px;opacity:0;transform:translateY(-6px) scale(.98);transform-origin:top;pointer-events:none;transition:opacity .18s,transform .25s var(--ease)}
+.pop.show{opacity:1;transform:none;pointer-events:auto}
+.pop h4{margin:4px 8px 8px;font-size:12px;font-weight:500;color:var(--ink-3)}
+.hr{height:1px;background:var(--line);margin:6px 8px}
+.wait{padding:12px 8px}.wait+.wait{border-top:1px solid var(--line)}
+.wait p{margin:0 0 4px;font-weight:500}
+.wait .sub{font-size:12px;color:var(--ink-3);margin-bottom:8px}
+.wait .act{display:flex;gap:8px}
+.stat{display:grid;grid-template-columns:1fr auto;gap:10px 16px;padding:8px 8px 12px;font-size:14px}
+.stat .k{color:var(--ink-3)}
+.quota{display:grid;grid-template-columns:96px 1fr 40px;gap:8px 12px;align-items:center;padding:4px 8px 8px;font-size:14px}
+.meter{height:6px;border-radius:3px;background:var(--soft-2);overflow:hidden}.meter i{display:block;height:100%;border-radius:3px;background:var(--ink)}
+.quota .num{text-align:right}
+.b2{height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:#fff;font-weight:500;font-size:12px;transition:border-color .15s,background .15s}
+.b2:hover{border-color:rgba(17,17,22,.28)}
+.scrim{position:fixed;inset:0;z-index:60;background:rgba(20,20,28,.28);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .2s}
+.scrim.show{opacity:1;pointer-events:auto}
+.dlg{width:420px;background:#fff;border-radius:20px;box-shadow:var(--sh-2);padding:24px;transform:scale(.97);transition:transform .25s var(--ease)}
+.scrim.show .dlg{transform:none}
+.dlg h4{margin:0 0 8px;font-size:16px;font-weight:600}
+.dlg p{margin:0;color:var(--ink-2)}
+.dlg .act{display:flex;justify-content:flex-end;gap:8px;margin-top:24px}
+.b-danger{height:40px;padding:0 16px;border-radius:12px;background:var(--stop);color:#fff;font-weight:500}
+.b-ghost{height:40px;padding:0 16px;border-radius:12px;border:1px solid var(--line-2);font-weight:500}
+.toast{position:fixed;left:50%;bottom:32px;z-index:70;transform:translate(-50%,16px);opacity:0;background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;transition:opacity .2s,transform .35s var(--ease);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.ex{--z:24px;width:var(--z);height:var(--z);border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--line-2);display:inline-grid;place-items:center;flex:none;overflow:hidden;vertical-align:middle}
+.ex img{width:64%;height:64%;object-fit:contain;display:block}
+
+/* ================= 数据页 ================= */
+.dp{width:min(960px,calc(100% - 96px));margin:0 auto;padding:32px 0 96px}
+.filt{display:flex;align-items:center;gap:16px}
+.seg{display:inline-flex;padding:4px;border-radius:12px;background:var(--soft);gap:4px}
+.seg button{height:32px;padding:0 16px;border-radius:9px;font-weight:500;color:var(--ink-3s);transition:background .2s,color .2s,box-shadow .2s}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-checked=true]{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(20,20,28,.08),0 0 0 1px var(--line)}
+.src{font-size:12px;color:var(--ink-3)}
+.filt .seg.view{margin-left:auto}
+.lead{margin:48px 0 0;font-size:30px;line-height:1.3;font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+.lead b{font-weight:600}
+.lead .u{font-weight:600}
+.delta{margin:12px 0 0;font-size:14px;color:var(--ink-2)}
+.delta .up{color:var(--ok-t);font-weight:500}.delta .dn{color:var(--ink-2);font-weight:500}
+.banner{display:none;margin:24px 0 0;padding:12px 16px;border-radius:12px;background:#fdf9f1;color:var(--ink);font-size:14px;align-items:center;gap:12px}
+.banner svg.i{color:var(--warn-t)}
+.banner .muted{color:var(--ink-3s)}
+.banner .b2{margin-left:auto}
+body.err .banner{display:flex}
+
+.blk{margin-top:64px;padding-top:32px;border-top:1px solid var(--line)}
+.blk.first{margin-top:48px}
+.bh{display:flex;align-items:baseline;gap:12px;margin:0 0 24px}
+.bh h2{margin:0;font-size:20px;line-height:1.3;font-weight:600}
+.bh p{margin:0;font-size:14px;color:var(--ink-3)}
+.sh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 12px}
+.sh h3{margin:0;font-size:14px;font-weight:500}
+.sh .v{font-size:14px;color:var(--ink-2)}
+.sh .v b{font-size:20px;font-weight:600;color:var(--ink);margin-right:4px}
+
+/* 柱图（小多图） */
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:48px}
+.cols{position:relative;height:136px;margin-left:24px}
+.cols .gl{position:absolute;left:0;right:0;height:1px;background:var(--line)}
+.cols .gl.base{background:var(--line-2)}
+.cols .yl{position:absolute;left:-24px;width:16px;text-align:right;font-size:12px;color:var(--ink-3);transform:translateY(-50%)}
+.cols .bars{position:absolute;inset:0;display:flex;align-items:flex-end}
+.cols .bk{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;position:relative;outline-offset:0}
+.cols .bk:focus-visible{outline:2px solid var(--ink);border-radius:4px}
+.cols .bk i{display:block;width:var(--bw,20px);background:var(--qty);border-radius:4px 4px 0 0;transform-origin:bottom;transition:filter .15s}
+.cols .bk:hover i,.cols .bk:focus-visible i{filter:brightness(1.35)}
+.cols .bk .pk{position:absolute;font-size:12px;font-weight:500;color:var(--ink);padding-bottom:4px;line-height:1}
+.xl{display:flex;margin:8px 0 0 24px;font-size:12px;color:var(--ink-3);height:18px}
+.xl span{flex:1;text-align:center;white-space:nowrap}
+.xl span.e{visibility:hidden}
+.xl span.today{color:var(--ink);font-weight:500}
+
+/* 按项目 */
+.ptab{width:100%;border-collapse:collapse;margin-top:40px}
+.tb{width:100%;border-collapse:collapse}
+.ptab th,.tb th{font-size:12px;font-weight:500;color:var(--ink-3);text-align:left;padding:0 0 8px;border-bottom:1px solid var(--line-2)}
+.ptab td,.tb td{height:40px;padding:0;border-bottom:1px solid var(--line);font-size:14px}
+.ptab tr:last-child td,.tb tr:last-child td{border-bottom:0}
+.ptab th.n,.ptab td.n,.tb th.n,.tb td.n{text-align:right;width:120px;font-variant-numeric:tabular-nums}
+.ptab .pn{display:flex;align-items:center;gap:12px}
+.ptab .pn .muted{font-size:12px}
+.ptab td.bar{width:240px;padding-left:24px}
+.ptab td.bar i{display:block;height:6px;border-radius:0 3px 3px 0;background:var(--qty)}
+.ptab tr.oth td{color:var(--ink-2)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.ptab tr.oth td.bar i{background:#b5b5bb}
+
+/* 作息图 */
+.figs{display:flex;gap:48px;margin:0 0 32px}
+.fig{display:flex;flex-direction:column;gap:4px}
+.fig b{font-size:30px;line-height:1.2;font-weight:600}
+.fig b small{font-size:14px;font-weight:500;color:var(--ink-2);margin-left:4px}
+.fig span{font-size:12px;color:var(--ink-3)}
+.lg{display:flex;align-items:center;gap:24px;font-size:12px;color:var(--ink-2);margin:0 0 16px}
+.lg span{display:inline-flex;align-items:center;gap:8px}
+.lg i.sw{width:12px;height:12px;border-radius:3px}
+.lg i.ln{width:16px;height:2px;border-radius:1px}
+.lg i.mk{width:9px;height:9px;transform:rotate(45deg);border-radius:1.5px;background:var(--ink)}
+.dayz{position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);row-gap:var(--rg,12px)}
+.dayz .dl{font-size:12px;color:var(--ink-2);align-self:center;white-space:nowrap}
+.dayz .dl.today{color:var(--ink);font-weight:500}
+.dayz .tr{position:relative;height:var(--rh,16px)}
+.dayz .grid{position:absolute;top:-8px;bottom:-8px;left:96px;right:0;pointer-events:none}
+.dayz .grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+.dayz .seg2{position:absolute;top:0;bottom:0;border-radius:4px;transform-origin:left;transition:filter .15s}
+.dayz .seg2.h{background:var(--host)}
+.dayz .seg2.p{background:var(--here)}
+.dayz .seg2:hover,.dayz .seg2:focus-visible{filter:brightness(1.18)}
+.dayz .ask{position:absolute;top:50%;height:24px;transform:translateY(-50%);display:flex;align-items:center;z-index:2}
+.dayz .ask i{width:9px;height:9px;transform:rotate(45deg);border-radius:1.5px;background:var(--ink);box-shadow:0 0 0 2px #fff;flex:none}
+.dayz .ask s{display:block;height:2px;background:var(--warn);border-radius:1px;text-decoration:none;margin-left:-1px}
+.dayz .ask:focus-visible{outline:2px solid var(--ink);border-radius:4px}
+.dayz .now{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:1px;background:var(--ink)}
+.hx{display:grid;grid-template-columns:96px minmax(0,1fr);margin-top:16px}
+.hx div{position:relative;height:18px;font-size:12px;color:var(--ink-3)}
+.hx span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.hx span:first-child{transform:none}.hx span:last-child{transform:translateX(-100%)}
+.sleep{position:absolute;z-index:3;pointer-events:none}
+.sleep botamon-dot{pointer-events:auto}
+
+/* 协同 | 质量 */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;margin-top:64px}
+.two>section{margin:0}
+.tall{display:flex;gap:2px;height:28px;margin:0 0 24px}
+.tall i{display:flex;align-items:center;padding:0 8px;border-radius:4px;font-style:normal;font-size:12px;font-weight:600;transform-origin:left;white-space:nowrap;overflow:visible}
+.ag{display:flex;align-items:center;gap:12px}
+.ag .k{width:8px;height:8px;border-radius:2px;flex:none}
+.tb td .muted{font-size:12px}
+.qsub+.qsub{margin-top:32px}
+.per{list-style:none;margin:0;padding:0}
+.per li{display:grid;grid-template-columns:minmax(0,1fr) 160px 64px;align-items:center;gap:16px;height:40px;border-top:1px solid var(--line);font-size:14px}
+.per li:first-child{border-top:0}
+.per .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.per .nm .muted{font-size:12px;margin-right:8px}
+.per .thin{display:flex;gap:2px;height:8px}
+.per .thin i{border-radius:4px;transform-origin:left}
+.per .n{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.mtr{height:6px;border-radius:3px;background:var(--soft-2);overflow:hidden}
+.mtr i{display:block;height:100%;border-radius:3px;background:var(--ok);transform-origin:left}
+.miss{list-style:none;margin:12px 0 0;padding:0}
+.miss li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:4px 8px;padding:8px 0;font-size:14px;border-top:1px solid var(--line)}
+.miss li:first-child{border-top:0}
+.miss .mk{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:var(--stop);white-space:nowrap;line-height:22px}
+.miss .mk.w{color:var(--warn-t)}
+.miss .mk svg.i{width:12px;height:12px;stroke-width:2}
+.miss .why{grid-column:2;font-size:12px;color:var(--ink-3)}
+.rb{display:grid;grid-template-columns:88px minmax(0,1fr) 40px;align-items:center;gap:12px;height:28px;font-size:14px}
+.rb .k{color:var(--ink-2)}
+.rb .tk{height:12px}
+.rb .tk i{display:block;height:100%;background:var(--qty);border-radius:0 4px 4px 0;transform-origin:left}
+.rb .n{text-align:right;font-variant-numeric:tabular-nums}
+
+/* 额度：折线 */
+.lgx{display:flex;gap:24px;margin:0 0 16px;font-size:14px}
+.lgx span{display:inline-flex;align-items:center;gap:8px}
+.lgx i{width:16px;height:2px;border-radius:1px}
+.lgx .muted{font-size:12px}
+.lc{position:relative}
+.lc svg{display:block;overflow:visible}
+.lc .ax{font-size:12px;fill:var(--ink-3);font-family:inherit;font-variant-numeric:tabular-nums}
+.lc .el{font-size:12px;fill:var(--ink);font-weight:500;font-family:inherit}
+.lc .xh{stroke:var(--ink-3);stroke-width:1;opacity:0;transition:opacity .1s}
+.lc .ln{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* 悬停说明 */
+.tip{position:fixed;z-index:80;pointer-events:none;background:#1c1c22;color:#fff;border-radius:10px;padding:8px 12px;font-size:12px;line-height:1.5;box-shadow:var(--sh-2);opacity:0;transform:translateY(4px);transition:opacity .12s,transform .12s;max-width:280px}
+.tip.show{opacity:1;transform:none}
+.tip .tv{font-size:14px;font-weight:600}
+.tip .tl{color:#c9c9cf}
+.tip .tr{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.tip .tr i{width:12px;height:2px;border-radius:1px}
+.tip .tr b{margin-left:auto;padding-left:16px;font-weight:600;font-variant-numeric:tabular-nums}
+
+/* 表格视图：每张图都有对应的表 */
+.tview{display:none}
+body.tables .cview{display:none}
+body.tables .tview{display:block}
+.tview .tb td,.tview .tb th{padding-right:16px}
+.tview .tb td.n,.tview .tb th.n{padding-right:0;padding-left:16px}
+.tview .scroll{max-height:440px;overflow-y:auto}
+
+/* 换范围：旧图压淡，新图从底线长出来 */
+.dp .stale{opacity:.4;transition:opacity .15s}
+.grow .cols .bk i{animation:gy .5s var(--ease) backwards}
+.grow .dayz .seg2,.grow .tall i,.grow .per .thin i,.grow .mtr i,.grow .rb .tk i,.grow .ptab td.bar i{animation:gx .5s var(--ease) backwards}
+@keyframes gy{from{transform:scaleY(0)}}
+@keyframes gx{from{transform:scaleX(0)}}
+.grow .lc .ln{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:dr .6s var(--ease) forwards}
+@keyframes dr{to{stroke-dashoffset:0}}
+
+/* 没有数据 */
+.empty{display:none;flex-direction:column;align-items:center;text-align:center;padding:96px 0 64px}
+.empty h2{margin:24px 0 8px;font-size:20px;font-weight:600}
+.empty p{margin:0 0 24px;color:var(--ink-2)}
+.b-pri{height:40px;padding:0 20px;border-radius:12px;background:var(--ink);color:#fff;font-weight:500;display:inline-flex;align-items:center;gap:8px}
+body.none .empty{display:flex}
+body.none .body,body.none .lead,body.none .delta{display:none}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition-duration:0s!important}
+  .grow .lc .ln{stroke-dasharray:none;stroke-dashoffset:0}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+<aside class="side" id="side"><div class="side-in">
+  <div class="logo"><div class="brand"><svg width="26" height="22" viewBox="20 30 160 140" aria-hidden="true"><path fill="#16181d" d="M100 47.2C110.2 47.2 117.2 50.4 122.4 49.4 129.6 47.9 136.4 33.1 147.2 33.1 159.4 33.1 163.8 48.2 164.6 74.6 164.9 82.8 180 95.8 180 118 180 145.6 158 167.2 100 167.2 42 167.2 20 145.6 20 118 20 95.8 35.1 82.8 35.4 74.6 36.2 48.2 40.6 33.1 52.8 33.1 63.6 33.1 70.4 47.9 77.6 49.4 82.8 50.4 89.8 47.2 100 47.2Z"/><rect x="65.5" y="88.5" width="19" height="30" rx="9.5" fill="#ffd966"/><rect x="115.5" y="88.5" width="19" height="30" rx="9.5" fill="#ffd966"/></svg>Personal AI OS</div><button class="icon-btn" id="collapse" aria-label="收起侧栏"><svg class="i" viewBox="0 0 18 18"><rect x="2.5" y="3" width="13" height="12" rx="2.5"/><path d="M7 3v12"/></svg></button></div>
+  <nav class="snav" aria-label="主导航">
+    <button class="si" data-soon="新启"><svg class="i" viewBox="0 0 18 18"><path d="M9 3.5v11M3.5 9h11"/></svg>新启</button>
+    <button class="si" aria-current="page"><svg class="i" viewBox="0 0 18 18"><path d="M3.5 14.5V9M7.5 14.5V4M11.5 14.5V7M15 14.5H2.5"/></svg>数据</button>
+    <button class="si" data-soon="设置页"><svg class="i" viewBox="0 0 18 18"><circle cx="9" cy="9" r="2.3"/><path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2M4.4 4.4l1.4 1.4M12.2 12.2l1.4 1.4M4.4 13.6l1.4-1.4M12.2 5.8l1.4-1.4"/></svg>设置</button>
+  </nav>
+  <div class="slabel">进行中</div>
+  <div id="runSide" style="flex:none"></div>
+  <div class="slabel">项目</div>
+  <div class="sscroll" id="projSide"></div>
+  <p class="side-foot">界面预览，数据为示例。看另外两种情况：<button type="button" class="demo-l" data-state="none">没有数据</button>、<button type="button" class="demo-l" data-state="err">核对数据没读到</button></p>
+</div></aside>
+<div class="mainc">
+<div class="toprow">
+  <div class="l"><button class="icon-btn" id="expand" aria-label="展开侧栏" hidden><svg class="i" viewBox="0 0 18 18"><rect x="2.5" y="3" width="13" height="12" rx="2.5"/><path d="M7 3v12"/></svg></button><span class="cur">数据</span></div>
+  <div class="top-r">
+    <button class="pill" id="statusBtn" aria-haspopup="dialog"><span class="dot"></span>T3 在线<span class="sep"></span><span class="muted">1 个在跑</span><span class="sep"></span><span class="muted">托管未开</span></button>
+    <button class="pill" id="waitBtn" aria-haspopup="dialog">待处理<span class="count num" id="waitCount">2</span></button>
+    <button class="btn-stop" id="stopBtn"><svg class="i" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>全部停止</button>
+  </div>
+</div>
+<main class="dp" id="dp">
+  <div class="filt">
+    <div class="seg" role="radiogroup" aria-label="时间范围" id="range"><button role="radio" aria-checked="true" data-d="7">近 7 天</button><button role="radio" aria-checked="false" data-d="30">近 30 天</button></div>
+    <span class="src" id="src"></span>
+    <div class="seg view" role="radiogroup" aria-label="看图还是看表"><button role="radio" aria-checked="true" data-v="chart">图</button><button role="radio" aria-checked="false" data-v="table">表格</button></div>
+  </div>
+  <div class="banner" role="status"><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.3v.2"/></svg><span>核对数据这次没读到（GitHub 接口超时）。下面是<span id="lastOk"></span>那次算出的数。</span><button class="b2" id="retry">重新读取</button></div>
+  <h1 class="lead" id="lead"></h1>
+  <p class="delta" id="delta"></p>
+
+  <div class="empty" id="empty">
+    <span id="emptySlot"></span>
+    <h2>这段时间还没有做完的工程</h2>
+    <p>做完第一件，这里就会出现做了什么、谁做的、花了多少额度。</p>
+    <button class="b-pri" data-soon="新启"><svg class="i" viewBox="0 0 18 18"><path d="M9 3.5v11M3.5 9h11"/></svg>新启一件</button>
+  </div>
+
+  <div class="body" id="body">
+    <section class="blk first" id="bOut">
+      <div class="bh"><h2>产出</h2><p>按天，按项目</p></div>
+      <div class="cview"><div class="trio" id="trio"></div><table class="ptab" id="ptab"></table></div>
+      <div class="tview" id="tOut"></div>
+    </section>
+
+    <section class="blk" id="bSave">
+      <div class="bh"><h2>省了多少</h2><p>托管时 AI 自己往下走，只有要你定的事才叫你</p></div>
+      <div class="figs" id="figs"></div>
+      <div class="cview" style="position:relative">
+        <div class="lg"><span><i class="sw" style="background:var(--host)"></i>托管</span><span><i class="sw" style="background:var(--here)"></i>在场</span><span><i class="mk"></i>要你定</span><span><i class="ln" style="background:var(--warn)"></i>等你回的时间</span></div>
+        <div class="dayz" id="dayz"></div>
+        <div class="hx" id="hx"></div>
+        <div class="sleep" id="sleep"><botamon-dot id="bot" size="48" shadow="false" interactive state="sleepy" aria-label="煤球怪"></botamon-dot></div>
+      </div>
+      <div class="tview" id="tSave"></div>
+    </section>
+
+    <div class="two">
+      <section class="blk" id="bTeam">
+        <div class="bh"><h2>协同</h2><p>各执行方做了多少步、用时占比</p></div>
+        <div class="sh"><h3>用时占比</h3><span class="v" id="teamTotal"></span></div>
+        <div class="tall" id="tall" role="img"></div>
+        <table class="tb" id="team"></table>
+        <div class="qsub" style="margin-top:32px"><div class="sh"><h3>每件工程谁做了多少</h3><span class="v">最近 5 件</span></div><ul class="per" id="per"></ul></div>
+      </section>
+      <section class="blk" id="bQual">
+        <div class="bh"><h2>质量</h2><p>核对、退回、审查轮数</p></div>
+        <div class="qsub"><div class="sh"><h3>核对一致率</h3><span class="v" id="ckV"></span></div><div class="mtr" id="ckM"><i></i></div><ul class="miss" id="ckL"></ul></div>
+        <div class="qsub"><div class="sh"><h3>退回</h3><span class="v" id="rtV"></span></div><ul class="miss" id="rtL"></ul></div>
+        <div class="qsub"><div class="sh"><h3>审查轮数</h3><span class="v" id="rdV"></span></div><div class="cview" id="rdC"></div><div class="tview" id="rdT"></div></div>
+      </section>
+    </div>
+
+    <section class="blk" id="bCost">
+      <div class="bh"><h2>成本</h2><p>每天用掉的额度，按各家一周的额度算</p></div>
+      <div class="lgx" id="lgx"></div>
+      <div class="cview"><div class="lc" id="lc"></div></div>
+      <div class="tview" id="tCost"></div>
+    </section>
+  </div>
+</main>
+</div>
+</div>
+
+<div class="pop" id="waitPop" role="dialog" aria-label="待处理" style="width:400px"><h4>需要你定的事</h4><div id="waitList"></div></div>
+<div class="pop" id="statusPop" role="dialog" aria-label="运行状态" style="width:340px"><h4>运行状态</h4>
+  <div class="stat"><span class="k">T3 Code</span><span style="display:inline-flex;align-items:center;gap:8px"><span class="dot" style="width:6px;height:6px;box-shadow:none"></span>在线</span><span class="k">正在跑的工程</span><span class="num">1 个</span><span class="k">托管</span><span>未开</span></div>
+  <div class="hr"></div><h4>额度余量</h4>
+  <div class="quota"><span>Claude</span><span class="meter"><i style="width:62%"></i></span><span class="num">62%</span><span>Codex</span><span class="meter"><i style="width:35%"></i></span><span class="num">35%</span><span>Antigravity</span><span class="meter"><i style="width:88%"></i></span><span class="num">88%</span></div>
+</div>
+<div class="scrim" id="stopDlg" role="dialog" aria-modal="true" aria-labelledby="stopT"><div class="dlg"><h4 id="stopT">全部停止？</h4><p>正在跑的 1 个工程会被取消，托管也会关掉。已经提交的分支和 PR 会保留。</p><div class="act"><button class="b-ghost" id="stopNo">先不停</button><button class="b-danger" id="stopYes">全部停止</button></div></div></div>
+<div class="toast" id="toast" role="status"></div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script src="botamon-dot.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- 时间：一律经这几个函数按北京时间显示（G-02） ---------- */
+const TZ='Asia/Shanghai';
+const parts=(d,o)=>Object.fromEntries(new Intl.DateTimeFormat('zh-CN',{timeZone:TZ,...o}).formatToParts(d).map(p=>[p.type,p.value]));
+const hm=d=>{const p=parts(d,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});return`${p.hour}:${p.minute}`};
+const md=d=>{const p=parts(d,{month:'2-digit',day:'2-digit'});return`${p.month}-${p.day}`};
+const wk=d=>parts(d,{weekday:'short'}).weekday;
+const NOW=new Date('2026-12-07T10:40:00+08:00');        // 示例的「现在」，固定住好截图
+const H=36e5,DAY=24*H;
+const day0=new Date('2026-12-07T00:00:00+08:00').getTime(); // 今天 0 点（北京）
+const fmtAgo=iso=>{const m=Math.round((NOW-new Date(iso))/60000);return m<60?m+' 分钟':m<1440?Math.round(m/60)+' 小时':Math.round(m/1440)+' 天'};
+const hrs=h=>(Math.round(h*10)/10).toString().replace(/\.0$/,'');
+const mins=m=>m<60?`${Math.round(m)} 分钟`:`${hrs(m/60)} 小时`;
+
+/* ---------- 侧栏：照首页定稿 ---------- */
+const COLORS={pink:['#df5aae','#efb6dc'],violet:['#9a7bf2','#cdbbf8'],indigo:['#8a86da','#c4c2ef'],blue:['#6c9ad9','#bad1ef'],sky:['#63bde0','#b6e3f3'],teal:['#7fbcaf','#c2e4dc'],green:['#86c662','#ccecb2'],yellow:['#e2b532','#f4d77e'],brown:['#a77a5a','#d6b195'],orange:['#e8845a','#f4b597']};
+const folder=(c,w=18)=>{const[d,l]=COLORS[c];return`<svg class="fd" width="${w}" height="${Math.round(w*.82)}" viewBox="0 0 24 20" aria-hidden="true"><path d="M1.5 4.2A2.7 2.7 0 0 1 4.2 1.5h4.4c.7 0 1.3.3 1.8.8l1.2 1.3h8.2a2.7 2.7 0 0 1 2.7 2.7V8H1.5z" fill="${d}"/><rect x="1.5" y="5.6" width="21" height="12.9" rx="2.7" fill="${l}"/><path d="M4.2 6.2h15.6" stroke="#fff" stroke-opacity=".55" stroke-width=".8" stroke-linecap="round"/></svg>`};
+const PROJ=[['personal-ai-os','Personal AI OS 个人 AI 底座','indigo'],['digiworld','DigiWorld 数码世界','sky'],['postpane','PostPane 驿窗','orange'],['niuma-home','NiumaHome 牛马之家','yellow'],['digital-twin','DigitalTwin 数字分身','violet'],['trainee-hub','TraineeHub 管培生工作台','green'],['carvomoto','CarvoMOTO 汽配出海','brown'],['agent-kit','Agent Kit 协作底座','teal'],['agent-autoloop','Agent Autoloop 执行中台','blue'],['my-skills','My Skills 自建技能','pink']];
+const P=Object.fromEntries(PROJ.map(([id,n,c])=>[id,{n,c}]));
+const en=n=>n.replace(/\s*[一-鿿].*$/,'');   // 侧栏只留英文名（常浩 12-06 定）
+const RUNNING=[['工作台首页设计','personal-ai-os','一次做完','在场','过程 2/3','2026-12-06T17:40:00+08:00']];
+const HIST=[['核对脚本认指派班','personal-ai-os','分步推进','托管','已合并','2026-12-05T10:07:00+08:00'],['工作台开机自启改成交互优先级','personal-ai-os','一次做完','在场','已合并','2026-12-05T08:08:00+08:00'],['两次故意测试：跳过审查要标红','personal-ai-os','一次做完','托管','失败后重试通过','2026-12-04T23:10:00+08:00']];
+const WAIT=[['默认确认点定在「拆解后、合并前」两处？','工作台 PRD','是，两处都停','2026-12-06T17:13:00+08:00'],['L-06 要不要提升为全局坑？','开机自启修复','提升','2026-12-05T10:40:00+08:00']];
+const fmtT=iso=>{const d=new Date(iso);return(md(d)===md(NOW)?'今天 ':md(d)+' ')+hm(d)};
+$('#runSide').innerHTML=RUNNING.map(([n,p,wf,m,st,t])=>`<button class="si" title="${esc(en(P[p].n))} · ${esc(wf)} · ${esc(m)} · ${fmtT(t)} 开始"><span class="sd"><i></i></span><span class="t">${esc(n)}</span><span class="st run">${esc(st)}</span></button>`).join('');
+const open=new Set(['personal-ai-os']);
+function renderProjSide(){$('#projSide').innerHTML=PROJ.map(([id,n,c])=>{const list=HIST.filter(h=>h[1]===id);return`<button class="si" data-p="${id}" aria-expanded="${open.has(id)}">${folder(c,18)}<span class="t">${esc(en(n))}</span></button>`+(open.has(id)?(list.length?list.map(h=>`<button class="si sub" title="${esc(h[2])} · ${esc(h[3])} · ${fmtT(h[5])} 开始"><span class="t">${esc(h[0])}</span><span class="st">${esc(h[4])}</span></button>`).join(''):'<div class="si empty">暂无工程</div>'):'')}).join('')}
+renderProjSide();
+
+/* ---------- 示例数据：先生成一份份工程，所有数都从这份清单算，页上各处对得上 ---------- */
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const R=rng(20261207),rnd=(a,b)=>a+(b-a)*R(),pick=a=>a[Math.floor(R()*a.length)];
+const NAMES=['夜班写早报改成先写临时文件再替换','清掉 T3 留下的旧 worktree','令牌检查补齐解析边界','看板「等你」计数改用快照时间','合并执行器先读全局暂停开关','迁移预览补回归测试','规则模板一键装进项目','早报加独立核对','额度读取改走 T3 接口','飞书通知去重','待处理三处同步','侧栏工程列表按项目分组','报告卡改成一张大卡','过程页轨道细化','开工前预检补齐','订单导出改成按天分文件','管培生周报模板','规则页加搜索','询价单字段对齐','技能清单去重'];
+const PW=[['personal-ai-os',9],['digiworld',4],['postpane',4],['niuma-home',2],['digital-twin',2],['trainee-hub',1],['carvomoto',1],['agent-kit',2],['my-skills',1]];
+const pproj=()=>{let s=PW.reduce((a,b)=>a+b[1],0)*R();for(const[p,w]of PW){if((s-=w)<0)return p}return'personal-ai-os'};
+const QS=['默认确认点定在「拆解后、合并前」两处？','这次改动要不要顺带清掉旧接口？','审查提了 3 条，先合还是先改？','L-06 要不要提升为全局坑？','截图和基线差 2px，按新版算？','两条工作流都适合，用分步推进？'];
+const DAYS=[];   // 最近 60 天（30 天 + 用来比较的前 30 天），i=59 是今天
+for(let i=0;i<60;i++){
+  const t0=day0-(59-i)*DAY,today=i===59,d={t0,here:[],host:null,asks:[],eng:[],todos:0,quota:{claude:0,codex:0,ag:0}};
+  const busy=R()>.06;
+  if(today){d.here.push([t0+9.33*H,+NOW]);d.asks.push({t:t0+10.1*H,w:0,q:'默认确认点定在「拆解后、合并前」两处？',open:true});}
+  else if(busy){
+    const slots=[[9.5,12],[14,18.5],[20,22.8]].filter(()=>R()>.22);
+    for(const[a,b]of slots){const s=t0+rnd(a,a+.8)*H,e=t0+rnd(b-.9,b)*H;d.here.push([s,e]);
+      const n=R()>.45?1:R()>.6?2:0;for(let k=0;k<n;k++)d.asks.push({t:s+R()*(e-s)*.8,w:rnd(3,52),q:pick(QS)});}
+    if(R()>.14){const s=t0+rnd(23,24.6)*H;d.host=[s,Math.min(s+rnd(3.4,7.4)*H,t0+31*H)];}
+  }
+  const hostN=d.host?(R()>.55?2:1):0,hereN=d.here.length?Math.floor(rnd(0,2.4)):0;
+  for(let k=0;k<hostN+hereN;k++){
+    const mode=k<hostN?'托管':'在场',h=mode==='托管'?(d.host[1]-d.host[0])/H/hostN:rnd(1.2,3.4);
+    const cl=rnd(.34,.5),cx=rnd(.16,.3);
+    d.eng.push({name:pick(NAMES),proj:pproj(),mode,prs:R()>.82?1:Math.round(rnd(1,4)),rounds:R()>.7?(R()>.75?3:2):1,back:R()>.9,ck:true,
+      steps:{claude:Math.round(rnd(2,4)),codex:Math.round(rnd(1,2)),ag:Math.round(rnd(1,3))},
+      h:{claude:h*cl,codex:h*cx,ag:h*(1-cl-cx)}});
+  }
+  if(!today)d.todos=Math.max(0,Math.round(rnd(-1,4)));
+  for(const e of d.eng)for(const a in e.h)d.quota[a]+=e.h[a];
+  for(const a in d.quota)d.quota[a]=Math.round(d.quota[a]*({claude:2.6,codex:4.1,ag:1.7}[a])+(d.here.length?rnd(1,3):0));
+  DAYS.push(d);
+}
+// 示例里和侧栏对得上的几件（12-04 晚的故意测试、12-05 两件）
+const at=s=>DAYS[59-Math.round((day0-new Date(s+'T00:00:00+08:00'))/DAY)];
+(()=>{const d4=at('2026-12-04');if(!d4.host)d4.host=[d4.t0+23.2*H,d4.t0+29.6*H];
+  d4.eng.unshift({name:'两次故意测试：跳过审查要标红',proj:'personal-ai-os',mode:'托管',prs:1,rounds:1,back:false,ck:false,why:'报告写走了 6 步，核对从 T3 记录只数出 5 步（故意跳过审查，标红是对的）',steps:{claude:2,codex:0,ag:3},h:{claude:2.4,codex:0,ag:3.2}});
+  const d5=at('2026-12-05');d5.eng.unshift({name:'核对脚本认指派班',proj:'personal-ai-os',mode:'托管',prs:2,rounds:2,back:true,ck:true,backWhy:'审查退回：缺跨天的测试，补上后通过',steps:{claude:3,codex:2,ag:1},h:{claude:2.1,codex:1.2,ag:.8}},
+    {name:'工作台开机自启改成交互优先级',proj:'personal-ai-os',mode:'在场',prs:1,rounds:1,back:false,ck:true,steps:{claude:2,codex:1,ag:0},h:{claude:1.1,codex:.5,ag:0}});})();
+for(const d of DAYS)for(const e of d.eng)if(e.back&&!e.backWhy)e.backWhy=pick(['审查退回：改动超出了这件工程的范围','审查退回：缺测试，补上后通过','合并前检查没过，退回重做一步']);
+
+/* ---------- 汇总 ---------- */
+function sum(range){
+  const sl=DAYS.slice(60-range),prev=DAYS.slice(60-range*2,60-range);
+  const agg=ds=>{const eng=ds.flatMap(d=>d.eng);return{eng:eng.length,pr:eng.reduce((a,e)=>a+e.prs,0),todo:ds.reduce((a,d)=>a+d.todos,0)}};
+  return{days:sl,cur:agg(sl),prev:agg(prev),eng:sl.flatMap(d=>d.eng.map(e=>({...e,day:d.t0})))};
+}
+
+/* ---------- 悬停说明：内容一律 textContent 写入 ---------- */
+const tip=$('#tip');
+function showTip(el,ev){
+  const rows=JSON.parse(el.dataset.tip);tip.replaceChildren();
+  for(const r of rows){const div=document.createElement('div');
+    if(r.v!==undefined){div.className='tr';if(r.c){const i=document.createElement('i');i.style.background=r.c;div.append(i)}const s=document.createElement('span');s.textContent=r.l;const b=document.createElement('b');b.textContent=r.v;div.append(s,b)}
+    else{div.className=r.k||'tl';div.textContent=r.l}
+    tip.append(div)}
+  tip.classList.add('show');place(ev?{x:ev.clientX,y:ev.clientY}:(()=>{const b=el.getBoundingClientRect();return{x:b.left+b.width/2,y:b.top}})());
+}
+function place({x,y}){const w=tip.offsetWidth,h=tip.offsetHeight;let l=x+14,t=y-h-12;if(l+w>innerWidth-8)l=x-w-14;if(t<56)t=y+18;tip.style.left=l+'px';tip.style.top=t+'px'}
+document.addEventListener('pointermove',e=>{const el=e.target.closest('[data-tip]');if(el)showTip(el,e);else tip.classList.remove('show')});
+document.addEventListener('focusin',e=>{const el=e.target.closest('[data-tip]');if(el)showTip(el);else tip.classList.remove('show')});
+document.addEventListener('focusout',()=>tip.classList.remove('show'));
+const T=rows=>esc(JSON.stringify(rows));
+
+/* ---------- 产出：三张小柱图 + 按项目 ---------- */
+const nice=m=>(m=Math.ceil(m*1.2),m<=4?4:m<=6?6:m<=8?8:m<=10?10:Math.ceil(m/10)*10);
+function colsChart(name,vals,days,unit){
+  const mx=nice(Math.max(...vals,1)),n=vals.length,pk=vals.indexOf(Math.max(...vals)),bw=n>10?Math.max(4,Math.min(10,Math.floor(260/n)-4)):20;
+  const avg=vals.reduce((a,b)=>a+b,0)/n;
+  const step=n>10?7:1;
+  return`<div><div class="sh"><h3>${esc(name)}</h3><span class="v">日均 ${hrs(avg)}</span></div>
+  <div class="cols" style="--bw:${bw}px"><span class="gl" style="top:0"></span><span class="yl num" style="top:0">${mx}</span><span class="gl" style="top:50%"></span><span class="yl num" style="top:50%">${mx/2}</span><span class="gl base" style="bottom:0"></span><span class="yl num" style="top:100%">0</span>
+  <div class="bars">${vals.map((v,i)=>`<span class="bk" tabindex="0" data-tip="${T([{l:v+' '+unit,k:'tv'},{l:md(new Date(days[i].t0))+' '+wk(new Date(days[i].t0))}])}"><i style="height:${v/mx*100}%;animation-delay:${i*(n>10?8:30)}ms"></i>${i===pk&&v?`<span class="pk num" style="bottom:${v/mx*100}%">${v}</span>`:''}</span>`).join('')}</div></div>
+  <div class="xl num">${days.map((d,i)=>{const dt=new Date(d.t0),last=i===n-1;return n>10?`<span class="${last||(n-1-i)%step===0?'':'e'}${last?' today':''}">${last?'今天':md(dt)}</span>`:`<span class="${last?'today':''}">${last?'今天':wk(dt).replace('周','')}</span>`}).join('')}</div></div>`;
+}
+function renderOut(S){
+  const v=k=>S.days.map(d=>k==='eng'?d.eng.length:k==='pr'?d.eng.reduce((a,e)=>a+e.prs,0):d.todos);
+  $('#trio').innerHTML=colsChart('完成的工程',v('eng'),S.days,'件')+colsChart('合并的 PR',v('pr'),S.days,'个')+colsChart('关掉的待办',v('todo'),S.days,'条');
+  // 按项目：前 5 个，其余合成「其他」
+  const by={};for(const e of S.eng){const b=by[e.proj]||(by[e.proj]={eng:0,pr:0,todo:0});b.eng++;b.pr+=e.prs}
+  // 待办按项目：示例里按工程数的比例分
+  const tot=S.cur.todo;let left=tot;const ids=Object.keys(by).sort((a,b)=>by[b].eng-by[a].eng||by[b].pr-by[a].pr);
+  ids.forEach((id,i)=>{const t=i===ids.length-1?left:Math.round(tot*by[id].eng/S.cur.eng);by[id].todo=Math.max(0,Math.min(left,t));left-=by[id].todo});
+  const top=ids.slice(0,5),rest=ids.slice(5),mx=Math.max(...ids.map(i=>by[i].eng),1);
+  const oth=rest.reduce((a,i)=>({eng:a.eng+by[i].eng,pr:a.pr+by[i].pr,todo:a.todo+by[i].todo}),{eng:0,pr:0,todo:0});
+  $('#ptab').innerHTML=`<thead><tr><th>项目</th><th style="padding-left:24px"><span class="sr">按工程数</span></th><th class="n">工程</th><th class="n">合并的 PR</th><th class="n">关掉的待办</th></tr></thead><tbody>`+
+    top.map(id=>`<tr><td><span class="pn">${folder(P[id].c,18)}${esc(en(P[id].n))}</span></td><td class="bar"><i style="width:${by[id].eng/mx*100}%"></i></td><td class="n">${by[id].eng}</td><td class="n">${by[id].pr}</td><td class="n">${by[id].todo}</td></tr>`).join('')+
+    (rest.length?`<tr class="oth"><td><span class="pn"><svg class="fd" width="18" height="15" viewBox="0 0 24 20" aria-hidden="true"><rect x="1.5" y="3" width="21" height="15" rx="2.7" fill="none" stroke="#b5b5bb" stroke-width="1.6" stroke-dasharray="3 2.5"/></svg>其他 ${rest.length} 个项目</span></td><td class="bar"><i style="width:${oth.eng/mx*100}%"></i></td><td class="n">${oth.eng}</td><td class="n">${oth.pr}</td><td class="n">${oth.todo}</td></tr>`:'')+'</tbody>';
+  $('#tOut').innerHTML=`<div class="scroll"><table class="tb"><thead><tr><th>日期</th><th class="n">完成的工程</th><th class="n">合并的 PR</th><th class="n">关掉的待办</th></tr></thead><tbody>${S.days.map((d,i)=>`<tr><td>${md(new Date(d.t0))} ${wk(new Date(d.t0))}</td><td class="n">${v('eng')[i]}</td><td class="n">${v('pr')[i]}</td><td class="n">${v('todo')[i]}</td></tr>`).join('')}</tbody></table></div>
+  <table class="ptab">${$('#ptab').innerHTML.replace(/<td class="bar">.*?<\/td>/g,'').replace(/<th style="padding-left:24px">.*?<\/th>/,'')}</table>`;
+}
+
+/* ---------- 省了多少：作息图（横轴从早上 8 点到次日早上 8 点，托管整夜连成一段） ---------- */
+const X0=8,SPAN=24,xp=(t,d)=>((t-d.t0)/H-X0)/SPAN*100;
+function renderSave(S){
+  const hostH=S.days.reduce((a,d)=>a+(d.host?(d.host[1]-d.host[0])/H:0),0);
+  const asks=S.days.flatMap(d=>d.asks).filter(a=>!a.open),avg=asks.reduce((a,b)=>a+b.w,0)/Math.max(1,asks.length);
+  const nAsk=S.days.reduce((a,d)=>a+d.asks.length,0);
+  $('#figs').innerHTML=`<div class="fig"><b>${hrs(hostH)}<small>小时</small></b><span>托管跑的时间，这段时间你不用在场</span></div><div class="fig"><b>${nAsk}<small>次</small></b><span>需要你本人决定</span></div><div class="fig"><b>${Math.round(avg)}<small>分钟</small></b><span>平均多久回</span></div>`;
+  const long=S.days.length>10,rh=long?10:16,rg=long?6:16;
+  const dz=$('#dayz');dz.style.setProperty('--rh',rh+'px');dz.style.setProperty('--rg',rg+'px');
+  const ticks=[8,12,16,20,24,28,32];
+  dz.innerHTML=`<div class="grid">${ticks.map(h=>`<i style="left:${(h-X0)/SPAN*100}%"></i>`).join('')}</div>`+S.days.map((d,i)=>{
+    const dt=new Date(d.t0),last=i===S.days.length-1,lab=last?'今天':`${md(dt)} ${wk(dt)}`;
+    const engs=d.eng.filter(e=>e.mode==='托管').map(e=>e.name);
+    const seg=([a,b],cls,nm,extra)=>`<span class="seg2 ${cls}" tabindex="0" style="left:${xp(a,d)}%;width:${xp(b,d)-xp(a,d)}%;animation-delay:${i*(long?12:40)}ms" data-tip="${T([{l:hrs((b-a)/H)+' 小时',k:'tv'},{l:`${md(dt)} ${nm} ${hm(new Date(a))}–${hm(new Date(b))}`},...(extra||[])])}"></span>`;
+    return`<span class="dl num${last?' today':''}">${lab}</span><div class="tr">`+d.here.map(s=>seg(s,'p','在场')).join('')+(d.host?seg(d.host,'h','托管',engs.length?[{l:'做完 '+engs.join('、')}]:[{l:'这晚没排工程'}]):'')+
+      d.asks.map(a=>`<span class="ask" tabindex="0" style="left:calc(${xp(a.t,d)}% - 4.5px)" data-tip="${T([{l:a.open?'还没回':mins(a.w)+'后回',k:'tv'},{l:`${hm(new Date(a.t))} 要你定：${a.q}`}])}"><i></i>${a.w?'<s></s>':''}</span>`).join('')+
+      (last?`<span class="now" style="left:${xp(+NOW,d)}%" title="现在"></span>`:'')+`</div>`}).join('');
+  // 等待线的宽度按像素算，需要量轨道宽度：先画一遍再补
+  const tw=dz.querySelector('.tr').clientWidth;
+  $$('#dayz .tr').forEach((tr,i)=>{const d=S.days[i];tr.querySelectorAll('.ask').forEach((el,k)=>{const s=el.querySelector('s');if(s)s.style.width=(d.asks[k].w/60/SPAN*tw)+'px'})});
+  $('#hx').innerHTML=`<i></i><div>${ticks.map(h=>`<span class="num" style="left:${(h-X0)/SPAN*100}%">${String(h%24).padStart(2,'0')}:00</span>`).join('')}</div>`;
+  // 煤球怪：睡在最近一晚托管那段的上面
+  const lastHost=[...S.days].reverse().find(d=>d.host),idx=S.days.indexOf(lastHost),sl=$('#sleep');
+  requestAnimationFrame(()=>{const tr=$$('#dayz .tr')[idx],box=sl.parentElement.getBoundingClientRect();if(!tr)return;const r=tr.getBoundingClientRect(),mid=xp((lastHost.host[0]+lastHost.host[1])/2,lastHost);
+    const top=$$('#dayz .tr')[0].getBoundingClientRect().top;sl.style.left=(r.left-box.left+r.width*mid/100-24)+'px';sl.style.top=(top-box.top-50)+'px';});
+  $('#tSave').innerHTML=`<div class="scroll"><table class="tb"><thead><tr><th>日期</th><th class="n">在场</th><th class="n">托管</th><th class="n">要你定</th><th class="n">平均多久回</th></tr></thead><tbody>${S.days.map(d=>{const a=d.asks.filter(x=>!x.open);return`<tr><td>${md(new Date(d.t0))} ${wk(new Date(d.t0))}</td><td class="n">${hrs(d.here.reduce((s,[x,y])=>s+(y-x)/H,0))} 小时</td><td class="n">${d.host?hrs((d.host[1]-d.host[0])/H)+' 小时':'—'}</td><td class="n">${d.asks.length} 次</td><td class="n">${a.length?Math.round(a.reduce((s,x)=>s+x.w,0)/a.length)+' 分钟':'—'}</td></tr>`}).join('')}</tbody></table></div>`;
+}
+
+/* ---------- 协同 ---------- */
+const AG={claude:{n:'Claude',ic:'icons/claude.png',c:'var(--claude)',fg:'#141418'},codex:{n:'Codex',ic:'icons/codex.png',c:'var(--codex)',fg:'#fff'},ag:{n:'Antigravity',ic:'icons/antigravity.png',c:'var(--ag)',fg:'#141418'}};
+const ex=(a,z=24)=>`<span class="ex" style="--z:${z}px"><img src="${AG[a].ic}" alt=""></span>`;
+function renderTeam(S){
+  const st={claude:0,codex:0,ag:0},h={claude:0,codex:0,ag:0};
+  for(const e of S.eng)for(const a in st){st[a]+=e.steps[a];h[a]+=e.h[a]}
+  const tot=Object.values(h).reduce((a,b)=>a+b,0),ks=['claude','codex','ag'];
+  $('#teamTotal').innerHTML=`共 <b class="num">${hrs(tot)}</b>小时`;
+  const pc=ks.map(k=>Math.round(h[k]/tot*100));pc[0]+=100-pc.reduce((a,b)=>a+b,0);
+  $('#tall').setAttribute('aria-label','用时占比：'+ks.map((k,i)=>`${AG[k].n} ${pc[i]}%`).join('，'));
+  $('#tall').innerHTML=ks.map((k,i)=>`<i tabindex="0" style="flex:${h[k]} 0 0;background:${AG[k].c};color:${AG[k].fg}" data-tip="${T([{l:pc[i]+'%',k:'tv'},{l:`${AG[k].n} · ${hrs(h[k])} 小时`}])}">${pc[i]>=8?pc[i]+'%':''}</i>`).join('');
+  $('#per').innerHTML=S.eng.slice(-5).reverse().map(e=>{const t=ks.reduce((a,k)=>a+e.h[k],0);return`<li tabindex="0" data-tip="${T([{l:e.name,k:'tl'},...ks.filter(k=>e.h[k]).map(k=>({l:AG[k].n,v:e.steps[k]+' 步 · '+hrs(e.h[k])+' 小时',c:AG[k].c}))])}"><span class="nm"><span class="muted num">${md(new Date(e.day))}</span>${esc(e.name)}</span><span class="thin">${ks.filter(k=>e.h[k]).map(k=>`<i style="flex:${e.h[k]} 0 0;background:${AG[k].c}"></i>`).join('')}</span><span class="n">${hrs(t)} 小时</span></li>`}).join('');
+  $('#team').innerHTML=`<thead><tr><th>执行方</th><th class="n">做了几步</th><th class="n">用时</th><th class="n">每步平均</th></tr></thead><tbody>${ks.map(k=>`<tr><td><span class="ag"><i class="k" style="background:${AG[k].c}"></i>${ex(k,24)}${AG[k].n}</span></td><td class="n">${st[k]} 步</td><td class="n">${hrs(h[k])} 小时</td><td class="n">${st[k]?mins(h[k]/st[k]*60):'—'}</td></tr>`).join('')}</tbody>`;
+}
+
+/* ---------- 质量 ---------- */
+const IC={x:'<path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/>',back:'<path d="M5.5 4 3 6.5 5.5 9"/><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7"/>'};
+function renderQual(S){
+  const n=S.eng.length,bad=S.eng.filter(e=>!e.ck),ok=n-bad.length,r=n?Math.round(ok/n*100):100;
+  $('#ckV').innerHTML=`<b class="num">${r}%</b>${ok} / ${n} 件对得上`;
+  $('#ckM i').style.width=r+'%';
+  $('#ckL').innerHTML=bad.map(e=>`<li><span class="mk"><svg class="i" viewBox="0 0 16 16">${IC.x}</svg>对不上</span><span>${md(new Date(e.day))} ${esc(e.name)}</span><span class="why">${esc(e.why)}</span></li>`).join('');
+  const back=S.eng.filter(e=>e.back);
+  $('#rtV').innerHTML=`<b class="num">${back.length}</b>次`;
+  $('#rtL').innerHTML=back.slice(-3).reverse().map(e=>`<li><span class="mk w"><svg class="i" viewBox="0 0 16 16">${IC.back}</svg>退回</span><span>${md(new Date(e.day))} ${esc(e.name)}</span><span class="why">${esc(e.backWhy)}</span></li>`).join('')+(back.length>3?`<li><span></span><span class="why">另外 ${back.length-3} 次在表格里</span></li>`:'');
+  const rd=[1,2,3].map(k=>S.eng.filter(e=>k<3?e.rounds===k:e.rounds>=3).length),mx=Math.max(...rd,1);
+  const avg=S.eng.reduce((a,e)=>a+e.rounds,0)/Math.max(1,n);
+  $('#rdV').innerHTML=`平均 <b class="num">${hrs(avg)}</b>轮`;
+  const lab=['1 轮就过','2 轮','3 轮及以上'];
+  $('#rdC').innerHTML=rd.map((v,i)=>`<div class="rb" tabindex="0" data-tip="${T([{l:v+' 件',k:'tv'},{l:lab[i]}])}"><span class="k">${lab[i]}</span><span class="tk"><i style="width:${v/mx*100}%"></i></span><span class="n">${v}</span></div>`).join('');
+  $('#rdT').innerHTML=`<table class="tb"><thead><tr><th>审查轮数</th><th class="n">工程</th></tr></thead><tbody>${rd.map((v,i)=>`<tr><td>${lab[i]}</td><td class="n">${v} 件</td></tr>`).join('')}</tbody></table>`+(back.length?`<table class="tb" style="margin-top:24px"><thead><tr><th>退回的工程</th><th>原因</th></tr></thead><tbody>${back.map(e=>`<tr><td>${md(new Date(e.day))} ${esc(e.name)}</td><td>${esc(e.backWhy)}</td></tr>`).join('')}</tbody></table>`:'');
+}
+
+/* ---------- 成本：三家每天用掉的额度（同一根纵轴，按各家一周额度的百分比） ---------- */
+function renderCost(S){
+  const ks=['claude','codex','ag'],n=S.days.length,el=$('#lc'),W=el.clientWidth||900,Hh=200,pl=36,pr=120,pt=8,pb=28;
+  const all=S.days.flatMap(d=>ks.map(k=>d.quota[k])),mx=Math.max(10,Math.ceil(Math.max(...all)/10)*10);
+  const x=i=>pl+(n===1?0:i/(n-1))*(W-pl-pr),y=v=>pt+(1-v/mx)*(Hh-pt-pb);
+  const sums=ks.map(k=>S.days.reduce((a,d)=>a+d.quota[k],0));
+  $('#lgx').innerHTML=ks.map((k,i)=>`<span><i style="background:${AG[k].c}"></i>${ex(k,20)}${AG[k].n}<span class="muted num">合计 ${sums[i]}%</span></span>`).join('');
+  const yt=[0,mx/2,mx];
+  // 端点标签：撞在一起时按纵向排开，用细线连回端点
+  const ends=ks.map(k=>({k,v:S.days[n-1].quota[k],y:y(S.days[n-1].quota[k])})).sort((a,b)=>a.y-b.y);
+  ends.forEach((e,i)=>e.ly=i?Math.max(e.y,ends[i-1].ly+16):e.y);
+  let svg=`<svg width="${W}" height="${Hh}" role="img" aria-label="三家每天用掉的额度">`+
+    yt.map(v=>`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="${v?'rgba(17,17,22,.08)':'rgba(17,17,22,.14)'}"/><text class="ax" x="${pl-8}" y="${y(v)+4}" text-anchor="end">${v}%</text>`).join('')+
+    S.days.map((d,i)=>{const show=n>10?((n-1-i)%7===0):true;return show?`<text class="ax" x="${x(i)}" y="${Hh-6}" text-anchor="middle">${i===n-1?'今天':n>10?md(new Date(d.t0)):wk(new Date(d.t0)).replace('周','')}</text>`:''}).join('')+
+    ks.map(k=>{const pts=S.days.map((d,i)=>[x(i),y(d.quota[k])]);let len=0;for(let i=1;i<pts.length;i++)len+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);
+      return`<path class="ln" style="--len:${Math.ceil(len)}" stroke="${AG[k].c}" d="M${pts.map(p=>p.map(v=>v.toFixed(1)).join(' ')).join('L')}"/>`}).join('')+
+    ends.map(e=>`<circle cx="${x(n-1)}" cy="${e.y}" r="4" fill="${AG[e.k].c}" stroke="#fff" stroke-width="2"/>${Math.abs(e.ly-e.y)>1?`<line x1="${x(n-1)+6}" y1="${e.y}" x2="${x(n-1)+14}" y2="${e.ly}" stroke="rgba(17,17,22,.24)"/>`:''}<text class="el" x="${x(n-1)+16}" y="${e.ly+4}">${AG[e.k].n} ${e.v}%</text>`).join('')+
+    `<line class="xh" id="xh" x1="0" x2="0" y1="${pt}" y2="${Hh-pb}"/><rect id="hit" x="${pl}" y="0" width="${W-pl-pr}" height="${Hh}" fill="transparent" tabindex="0"/></svg>`;
+  el.innerHTML=svg;
+  const hit=el.querySelector('#hit'),xh=el.querySelector('#xh');
+  const at=i=>{const d=S.days[i];xh.setAttribute('x1',x(i));xh.setAttribute('x2',x(i));xh.style.opacity=1;
+    hit.dataset.tip=JSON.stringify([{l:`${md(new Date(d.t0))} ${wk(new Date(d.t0))}`,k:'tl'},...ks.map(k=>({l:AG[k].n,v:d.quota[k]+'%',c:AG[k].c}))])};
+  hit.addEventListener('pointermove',e=>{const r=hit.getBoundingClientRect(),z=parseFloat(document.documentElement.style.zoom)||1;at(Math.max(0,Math.min(n-1,Math.round((e.clientX/z-r.left)/r.width*(n-1)))))},{capture:true});
+  hit.addEventListener('pointerleave',()=>{xh.style.opacity=0});
+  let ki=n-1;hit.addEventListener('focus',()=>at(ki));hit.addEventListener('blur',()=>{xh.style.opacity=0});
+  hit.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){ki=Math.max(0,Math.min(n-1,ki+(e.key==='ArrowLeft'?-1:1)));at(ki);showTip(hit);e.preventDefault()}});
+  $('#tCost').innerHTML=`<div class="scroll"><table class="tb"><thead><tr><th>日期</th>${ks.map(k=>`<th class="n">${AG[k].n}</th>`).join('')}</tr></thead><tbody>${S.days.map(d=>`<tr><td>${md(new Date(d.t0))} ${wk(new Date(d.t0))}</td>${ks.map(k=>`<td class="n">${d.quota[k]}%</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ---------- 页头 ---------- */
+function renderHead(S,range){
+  const c=S.cur,p=S.prev;
+  $('#lead').innerHTML=`近 ${range} 天做完 <span class="num">${c.eng}</span> 件工程，合并 <span class="num">${c.pr}</span> 个 PR，关掉 <span class="num">${c.todo}</span> 条待办`;
+  const dl=(a,b,u)=>{const d=a-b;return d===0?`持平`:`<span class="${d>0?'up':'dn'}">${d>0?'多':'少'} ${Math.abs(d)} ${u}</span>`};
+  $('#delta').innerHTML=`比前 ${range} 天：工程${dl(c.eng,p.eng,'件')} · PR ${dl(c.pr,p.pr,'个')} · 待办${dl(c.todo,p.todo,'条')}`;
+}
+let RANGE=7;
+function render(anim){
+  const S=sum(RANGE);renderHead(S,RANGE);renderOut(S);renderSave(S);renderTeam(S);renderQual(S);renderCost(S);
+  const dp=$('#dp');if(anim&&!reduce){dp.classList.remove('grow');void dp.offsetWidth;dp.classList.add('grow')}
+}
+const upd=new Date('2026-12-07T10:38:00+08:00');
+$('#src').textContent=`数字由核对脚本从 GitHub 和 T3 的记录独立算出，不取 AI 自己报的 · 更新于今天 ${hm(upd)}`;
+$('#lastOk').textContent=`今天 ${hm(new Date('2026-12-07T06:10:00+08:00'))} `;
+
+/* ---------- 交互 ---------- */
+$('#range').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.getAttribute('aria-checked')==='true')return;
+  $$('#range button').forEach(x=>x.setAttribute('aria-checked',x===b));RANGE=+b.dataset.d;
+  const blocks=$$('#body .blk, #lead, #delta');if(reduce){render(false);return}
+  blocks.forEach(x=>x.classList.add('stale'));setTimeout(()=>{render(true);blocks.forEach(x=>x.classList.remove('stale'))},160)});
+document.querySelector('.seg.view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$$('.seg.view button').forEach(x=>x.setAttribute('aria-checked',x===b));document.body.classList.toggle('tables',b.dataset.v==='table')});
+$$('.seg[role=radiogroup]').forEach(g=>g.addEventListener('keydown',e=>{if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;const bs=[...g.querySelectorAll('button')],i=bs.findIndex(b=>b.getAttribute('aria-checked')==='true'),n=bs[(i+(e.key==='ArrowRight'?1:bs.length-1))%bs.length];n.click();n.focus();e.preventDefault()}));
+$$('[data-state]').forEach(b=>b.addEventListener('click',()=>setState(b.dataset.state)));
+function setState(s){const bot=$('#bot');
+  if(s==='none'){bot.setAttribute('size','88');bot.setAttribute('state','idle');$('#emptySlot').replaceWith(bot)}
+  else if(bot.parentElement.id!=='sleep'){bot.setAttribute('size','48');bot.setAttribute('state','sleepy');bot.insertAdjacentHTML('beforebegin','<span id="emptySlot"></span>');$('#sleep').append(bot)}
+  document.body.classList.toggle('none',s==='none');document.body.classList.toggle('err',s==='err');
+  if(s==='none'){$('#lead').textContent='';$('#delta').textContent=''}else render(false);scrollTo(0,0)}
+$('#retry').addEventListener('click',()=>{document.body.classList.remove('err');toast('已重新读取，数字是刚算出来的')});
+
+const pops=['#waitPop','#statusPop'].map(s=>$(s));
+function closeAll(){pops.forEach(p=>p.classList.remove('show'))}
+function openPop(pop,btn){const was=pop.classList.contains('show');closeAll();if(was)return;const r=btn.getBoundingClientRect(),z=parseFloat(document.documentElement.style.zoom)||1;pop.classList.add('show');const w=pop.offsetWidth;pop.style.top=(r.bottom/z+8)+'px';pop.style.left=(r.right/z-w)+'px'}
+function renderWait(){$('#waitList').innerHTML=WAIT.map(([q,e,rec,t],i)=>`<div class="wait"><p>${esc(q)}</p><div class="sub">${esc(e)} · 推荐：${esc(rec)} · 等了 ${fmtAgo(t)}</div><div class="act"><button class="b2" data-w="${i}">按推荐</button><button class="b2" data-soon="工程页">看上下文</button></div></div>`).join('')||'<div class="wait"><div class="sub">没有要你定的事</div></div>';$('#waitCount').textContent=WAIT.length}
+renderWait();
+$('#waitList').addEventListener('click',e=>{const b=e.target.closest('[data-w]');if(b){WAIT.splice(+b.dataset.w,1);renderWait();toast('已按推荐回复，记为已定');return}if(e.target.closest('[data-soon]'))toast('工程页不在这次数据页设计里')});
+$('#waitBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#waitPop'),e.currentTarget)});
+$('#statusBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#statusPop'),e.currentTarget)});
+pops.forEach(p=>p.addEventListener('click',e=>e.stopPropagation()));
+document.addEventListener('click',closeAll);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAll();$('#stopDlg').classList.remove('show')}});
+$('#stopBtn').addEventListener('click',()=>{closeAll();$('#stopDlg').classList.add('show');setTimeout(()=>$('#stopNo').focus(),50)});
+$('#stopNo').addEventListener('click',()=>$('#stopDlg').classList.remove('show'));
+$('#stopYes').addEventListener('click',()=>{$('#stopDlg').classList.remove('show');toast('演示页不会真的停：正式版这里会取消正在跑的工程并关掉托管')});
+$('#projSide').addEventListener('click',e=>{const f=e.target.closest('[data-p]');if(f){const id=f.dataset.p;open.has(id)?open.delete(id):open.add(id);renderProjSide();return}if(e.target.closest('.sub'))toast('工程页不在这次数据页设计里')});
+$('#runSide').addEventListener('click',()=>toast('工程页不在这次数据页设计里'));
+$$('[data-soon]').forEach(b=>b.addEventListener('click',()=>toast(b.dataset.soon+'不在这次数据页设计里')));
+$('#collapse').addEventListener('click',()=>{$('#app').classList.add('collapsed');$('#expand').hidden=false;setTimeout(()=>render(false),380)});
+$('#expand').addEventListener('click',()=>{$('#app').classList.remove('collapsed');$('#expand').hidden=true;setTimeout(()=>render(false),380)});
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600)}
+
+// 只做电脑版：窄于 1280 整页等比缩小
+function fit(){const w=innerWidth;document.documentElement.style.zoom=w<1280?(w/1280).toFixed(4):''}
+let rt;addEventListener('resize',()=>{fit();clearTimeout(rt);rt=setTimeout(()=>render(false),120)});fit();
+
+// 截图和自查用：?range=30 &view=table &state=none|err
+const u=new URLSearchParams(location.search);
+if(u.get('range')==='30'){RANGE=30;$$('#range button').forEach(x=>x.setAttribute('aria-checked',x.dataset.d==='30'))}
+if(u.get('view')==='table'){document.body.classList.add('tables');$$('.seg.view button').forEach(x=>x.setAttribute('aria-checked',x.dataset.v==='table'))}
+render(true);
+if(u.get('state'))setState(u.get('state'));
+document.fonts&&document.fonts.ready.then(()=>render(false));
+}
+</script>
+</body>
+</html>
