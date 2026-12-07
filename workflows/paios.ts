@@ -746,7 +746,7 @@ const revertMain = (prUrl: string, full: string, repo: string, num: string, sha:
     let revertUrl = "";
     if (mergeRoute(full) === "executor") {
       const rv = yield* step("revert", { returns: ShRes }, Effect.map(
-        sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${repo}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
+        sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${full}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
         (r) => ({ code: r.code, out: r.out.slice(-1500) })));
       if (rv.code !== 0) return yield* failed(`自动退回失败（合并执行器返回 ${rv.code}：${rv.out.slice(-160)}），需要人看`);
       revertUrl = prLink(rv.out);
@@ -1008,7 +1008,7 @@ const devV5 = workflow(
           if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
           const g = yield* lastGate(haltDate, night, p.until);
           if (g) return { code: 9, out: g, merged: false };
-          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
+          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${full}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
           const after = yield* readPr(prUrl, full, branch);
           return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
         }));
@@ -1202,7 +1202,7 @@ const dev = workflow(
           if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
           const g = yield* lastGate(haltDate, night, p.until);
           if (g) return { code: 9, out: g, merged: false };
-          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
+          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${full}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
           const after = yield* readPr(prUrl, full, branch);
           return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
         }));
