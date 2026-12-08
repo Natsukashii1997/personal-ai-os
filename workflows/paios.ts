@@ -1016,7 +1016,7 @@ const devV4 = workflow(
           const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${repo}#${m[2]}@${head.out.trim()}`, "--by", `paios-dev ${run.id}`]);
           return { code: r.code, out: r.out.slice(-1500) };
         }));
-      if (res.code === 3) return yield* stop(`等常浩：合并执行器没按策略合（返回 3：例外、不在覆盖范围、名册不一致或策略没生效；名册不一致先拉齐名册，其余照执行器原话办，例外才要常浩回「合并」）。PR ${prUrl}。执行器原话：${res.out.slice(-300)}`);
+      if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
       if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
       if (res.code === 2) {
         const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });

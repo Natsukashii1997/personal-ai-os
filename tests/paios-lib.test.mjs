@@ -404,3 +404,15 @@ test("prLink：取第一个 PR 链接，紧贴全角标点和中文也不多吞"
   assert.equal(L.prLink("改了https://github.com/x/y/pull/3定过的"), "https://github.com/x/y/pull/3");
   assert.equal(L.prLink("没有链接"), "");
 });
+
+test("执行器返回 3 的停班说明：第 5、7 版照录原话、写明名册不一致先拉齐；第 4 版副本原样（digital-twin#498）", () => {
+  const src = readFileSync(T, "utf8");
+  const v4 = [src.indexOf("const devV4 = workflow("), src.indexOf("const devV5 = workflow(")];
+  assert.ok(v4[0] > 0 && v4[1] > v4[0]);
+  const fresh = [...src.matchAll(/res\.code === 3\) return yield\* stop\(`等常浩：合并执行器没按策略合（返回 3：[^`]*名册不一致先拉齐名册[^`]*执行器原话：/g)].map((m) => m.index);
+  assert.equal(fresh.length, 2);
+  for (const i of fresh) assert.ok(i > v4[1], "新说法只在第 5 版起");
+  const old = [...src.matchAll(/合并执行器判为例外，要常浩回「合并」/g)].map((m) => m.index);
+  assert.equal(old.length, 1);
+  assert.ok(old[0] > v4[0] && old[0] < v4[1], "旧说法只留在第 4 版副本");
+});
