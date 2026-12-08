@@ -129,13 +129,19 @@ test("合并门：只有通过才合并；没有检查再等（哪个仓库都�
   assert.equal(L.mergeGate("pending"), "wait");
 });
 
-test("第 5 版起合并和退回只走合并执行器：自己 gh pr merge 只留在第 4 版原样副本 watchMainV4 里", () => {
+test("第 5 版起合并和退回只走合并执行器：自己合并只留在第 4 版原样副本（watchMainV4 的 gh pr merge、devV4 的 pullRequests.act merge）", () => {
   const src = readFileSync(T, "utf8");
-  const v4 = [src.indexOf("const watchMainV4 = "), src.indexOf("const devV4 = workflow(")];
-  assert.ok(v4[0] > 0 && v4[1] > v4[0]);
-  const hits = [...src.matchAll(/"pr", "merge"/g)].map((m) => m.index);
-  assert.ok(hits.length > 0);
-  for (const i of hits) assert.ok(i > v4[0] && i < v4[1], `第 4 版副本之外出现自己合并：${src.slice(i - 80, i + 40)}`);
+  const watchV4 = [src.indexOf("const watchMainV4 = "), src.indexOf("const devV4 = workflow(")];
+  const devV4 = [watchV4[1], src.indexOf("\n);\n", watchV4[1])];               // devV4 定义到它自己的结尾
+  assert.ok(watchV4[0] > 0 && watchV4[1] > watchV4[0] && devV4[1] > devV4[0]);
+  const inside = (i, [a, b]) => i > a && i < b;
+  const where = (i) => src.slice(i - 80, i + 40);
+  // 两种自己合并的写法：gh pr merge、T3 的 pullRequests.act(..., "merge")；各自只许出现在第 4 版副本里
+  const gh = [...src.matchAll(/"pr", "merge"/g)].map((m) => m.index);
+  const act = [...src.matchAll(/pullRequests\.act\([^)]*"merge"/g)].map((m) => m.index);
+  assert.ok(gh.length > 0 && act.length > 0);
+  for (const i of gh) assert.ok(inside(i, watchV4), `第 4 版副本之外出现 gh pr merge：${where(i)}`);
+  for (const i of act) assert.ok(inside(i, devV4), `第 4 版副本之外出现 pullRequests.act merge：${where(i)}`);
   const now = src.slice(src.indexOf("// 主干变红后退回："));               // 第 5 版起的代码从 revertMain 开始
   assert.ok(now.length < src.length && now.length > 0);
   assert.equal((now.match(/merge_act\.py`, "auto"/g) ?? []).length, 2);   // dev 和 devV5 两处合并
