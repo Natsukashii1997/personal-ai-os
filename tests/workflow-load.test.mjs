@@ -1,0 +1,316 @@
+// 工作流文件要真的能被加载、关键分支要真的被执行过。
+// 来由：PR #43 第二轮复核发现 workflows/paios.ts 同一个块里声明了两次 `const pre`，T3 一加载就报 SyntaxError；
+// 原来那条「去掉类型后语法正确」的测试用的是 node --check，对 .mts 抓不到重复声明——检查方法本身有漏洞（docs/LESSONS.md L-08）。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadWorkflows } from "./helpers/fake-t3.mjs";
+
+const DIR = fileURLToPath(new URL("../workflows/", import.meta.url));
+const FILE = join(DIR, "paios.ts");
+// 以 ES 模块真的导入去掉类型后的文件（和 T3 加载它的方式一样会完整解析），T3、Schema、Effect 等全局用什么都能点能调的占位顶上
+const LOADER = `
+const P = new Proxy(function () {}, { get: (_, k) => (k === "then" || typeof k === "symbol" ? undefined : P), apply: () => P, construct: () => P });
+for (const k of ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "Layer", "Stream", "Data"]) globalThis[k] = P;
+try { await import(process.argv[1]); console.log("loaded"); } catch (e) { console.log(e && e.name + ": " + e.message); process.exit(1); }
+`;
+function importAsModule(path) {
+  const dir = mkdtempSync(join(tmpdir(), "paios-load-"));
+  const target = join(dir, "wf.mts");
+  copyFileSync(path, target);
+  return spawnSync(process.execPath, ["--input-type=module", "-e", LOADER, target], { encoding: "utf8" });
+}
+
+test("workflows/ 下每个 .ts 去掉类型后都能以 ES 模块导入（完整解析加顶层执行）", () => {
+  const files = readdirSync(DIR).filter((f) => f.endsWith(".ts"));
+  assert.ok(files.includes("paios.ts") && files.includes("paios-verify.ts"), files.join(","));
+  for (const f of files) {
+    const r = importAsModule(join(DIR, f));
+    assert.equal(r.status, 0, `${f} 加载失败：${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /loaded/);
+  }
+});
+
+test("反例：同一个块里重复声明会让加载测试变红（node --check 抓不到的那一类）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "paios-load-bad-"));
+  const bad = join(dir, "bad.ts");
+  writeFileSync(bad, 'const { workflow } = T3;\nworkflow("x", { version: 1 }, function* (p: any) {\n  for (let r = 0; r < 2; r++) {\n    const pre = r;\n    const pre = r + 1;\n  }\n});\n');
+  const r = importAsModule(bad);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /SyntaxError: Identifier 'pre' has already been declared/);
+  // 缺运行环境不算解析错误：没有占位的全局会报 ReferenceError，和 SyntaxError 分得开
+  const ref = join(dir, "ref.ts");
+  writeFileSync(ref, "const x: number = notDefinedAnywhere.value;\n");
+  assert.match(importAsModule(ref).stdout, /ReferenceError/);
+});
+
+// ───── 用假的 T3 把 paios-dev 第 7 版真的跑起来 ─────
+const PR = "https://github.com/o/r/pull/7";
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const done = (value) => ({ outcome: "done", value });
+const PASS = { verdict: "pass", issues: [], summary: "通过" };
+const IMPL = { prUrl: PR, summary: "做完了", blocked: "" };
+// 一个假的仓库和 gh：PR 的状态、diff 都能在用例里改
+function world(over = {}) {
+  const w = {
+    pr: { url: PR, state: "OPEN", baseRefName: "main", headRefName: "paios/t1", headRefOid: A, isCrossRepository: false, mergeCommit: null },
+    diff: "", calls: [], briefs: {}, ...over,
+  };
+  w.sh = (cmd, args) => {
+    const a = args.join(" ");
+    w.calls.push(`${cmd} ${a}`);
+    const ok = (out) => ({ code: 0, out });
+    if (cmd === "git" && a.includes("remote get-url")) return ok("https://github.com/o/r.git\n");
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && a.includes("url,state,baseRefName")) return ok(JSON.stringify(w.pr));
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && a.includes("mergeCommit")) return ok(`${"c".repeat(40)}\n`);
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "list") return ok("[]");
+    if (cmd === "gh" && args[0] === "api" && a.includes("/compare/")) return ok(typeof w.diff === "function" ? w.diff(a) : w.diff);
+    if (cmd === "gh" && args[0] === "api" && a.includes("check-runs")) return ok('{"s":"completed","c":"success"}\n');
+    if (cmd === "gh" && args[0] === "api" && a.includes("/status")) return ok('{"state":"success","total":0}');
+    if (cmd === "python3" && a.includes("merge_act.py auto")) { w.pr = { ...w.pr, state: "MERGED", mergeCommit: { oid: "c".repeat(40) } }; return ok("merged"); }
+    return { code: 1, out: `没有桩：${cmd} ${a}` };
+  };
+  w.prWait = async () => ({ state: "open", checks: "passing" });
+  w.agents = (handlers) => async (name, cfg) => {
+    w.briefs[name] = cfg.brief;
+    for (const [prefix, f] of Object.entries(handlers)) if (name.startsWith(prefix)) return done(typeof f === "function" ? f(name, cfg) : f);
+    return { outcome: "failed", reason: `没有脚本：${name}` };
+  };
+  return w;
+}
+const runDev = async (w, handlers, payload = {}, extra = {}) => {
+  const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents(handlers), ...extra });
+  w.store = wf.store;
+  return wf.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1", ...payload });
+};
+
+test("第 7 版真的跑一遍：实现 → 审查通过 → 交合并执行器 → 主干检查通过", async () => {
+  const w = world();
+  const r = await runDev(w, { impl: IMPL, review: PASS });
+  assert.equal(r.outcome, "completed", JSON.stringify(r));
+  assert.equal(r.value.merged, "已合并");
+  assert.equal(r.value.prUrl, PR);
+  assert.ok(w.calls.some((c) => c.includes(`merge_act.py auto o/r#7@${A}`)), "合并执行器收到的是审查通过的那个提交");
+});
+
+test("复核 P2：第 7 版白天（autoloop 为 false）实现方有要选的事就停下问；夜里不问、照做", async () => {
+  const asks = [];
+  let n = 0;
+  const impl = () => ({ ...IMPL, ...(n++ === 0 ? { question: "用哪个库？", recommendation: "用内置模块" } : {}) });
+  let w = world();
+  const day = await runDev(w, { impl, review: PASS }, { autoloop: false }, { ask: (name, cfg) => { asks.push(`${name}：${cfg.title}`); return { choice: "按推荐" }; } });
+  assert.deepEqual(asks, ["ask-impl-0：用哪个库？"]);
+  assert.equal(day.outcome, "completed", JSON.stringify(day));
+  assert.match(w.briefs["impl-q1-0"], /常浩的答复（问：用哪个库？）：按推荐：用内置模块/);
+  assert.match(w.briefs["impl-0"], /把问题写进 question/);
+  // 夜里：同样的实现方结果，不提问，也不重做
+  n = 0;
+  asks.length = 0;
+  w = world();
+  const night = await runDev(w, { impl, review: PASS }, {}, { ask: (name) => { asks.push(name); return { choice: "按推荐" }; } });
+  assert.deepEqual(asks, []);
+  assert.equal(night.outcome, "completed");
+  assert.equal(w.briefs["impl-q1-0"], undefined);
+  assert.doesNotMatch(w.briefs["impl-0"], /把问题写进 question/);
+  // 白天没人答复：等常浩
+  n = 0;
+  const silent = await runDev(world(), { impl, review: PASS }, { autoloop: false }, { ask: () => null });
+  assert.equal(silent.outcome, "stopped");
+  assert.match(silent.reason, /^等常浩：用哪个库？（没人答复/);
+});
+
+test("复核 P1-1：审查通过的是 A，别人先把另一个提交 B 合进去了——不能记成成功", async () => {
+  // 等检查时发现 PR 已被合并，回读 head 是 B（不是受审的 A）
+  let w = world();
+  w.prWait = async () => { w.pr = { ...w.pr, state: "MERGED", headRefOid: B, mergeCommit: { oid: "c".repeat(40) } }; return { state: "merged", checks: "passing" }; };
+  const other = await runDev(w, { impl: IMPL, review: PASS });
+  assert.equal(other.outcome, "stopped", JSON.stringify(other));
+  assert.match(other.reason, /^等常浩：PR 已被合并，但合并时的版本 bbbbbbb 不是审查通过的 aaaaaaa/);
+  // 合并前回读时才发现被合了、合的是 B：同样不算成功
+  w = world();
+  let reads = 0;
+  const sh0 = w.sh;
+  w.sh = (cmd, args) => {
+    if (cmd === "gh" && args.join(" ").includes("url,state,baseRefName") && ++reads === 2) w.pr = { ...w.pr, state: "MERGED", headRefOid: B, mergeCommit: { oid: "c".repeat(40) } };
+    return sh0(cmd, args);
+  };
+  const late = await runDev(w, { impl: IMPL, review: PASS });
+  assert.equal(late.outcome, "stopped", JSON.stringify(late));
+  assert.match(late.reason, /不是审查通过的 aaaaaaa/);
+  // 别人合进去的正好是受审的 A：照常算已被合并
+  w = world();
+  w.prWait = async () => { w.pr = { ...w.pr, state: "MERGED", mergeCommit: { oid: "c".repeat(40) } }; return { state: "merged", checks: "passing" }; };
+  const same = await runDev(w, { impl: IMPL, review: PASS });
+  assert.equal(same.outcome, "completed", JSON.stringify(same));
+  assert.equal(same.value.merged, "已被合并");
+});
+
+const NAV = '<nav class="topbar">数据 设置</nav>';
+const diffNav = (withNav) => ["diff --git a/web/index.html b/web/index.html", "--- a/web/index.html", "+++ b/web/index.html", "@@ -1 +1 @@", ...(withNav ? ['-<nav class="sidebar">数据 设置</nav>', `+${NAV}`] : []), "-.hint { color: #999; }", "+.hint { color: #6b6b6b; }"].join("\n");
+const HARD_NAV = { verdict: "pass", issues: [], summary: "把已定的左侧栏导航改成了顶栏", hardList: true, hardKind: "identity", hardEvidence: [{ file: "web/index.html", line: NAV }] };
+
+test("第 7 版真的跑一遍：主 PR 里动了结构和身份 → 那一处从 PR 里拿掉、记成等常浩确认 → 复核时 diff 里没有了 → 合并，挂起项带回", async () => {
+  const w = world();
+  let fixed = false;
+  w.diff = () => diffNav(!fixed);
+  const item = { what: "web/index.html 的左侧栏改成顶栏导航", why: "横向空间不够", recommend: "先不改" };
+  const r = await runDev(w, {
+    impl: IMPL,
+    "review-0": HARD_NAV,
+    "fix-0": () => { fixed = true; w.pr = { ...w.pr, headRefOid: B }; return { prUrl: PR, summary: "拿掉了", blocked: "", pending: [item] }; },
+    "review-1": PASS,
+  });
+  assert.equal(r.outcome, "completed", JSON.stringify(r));
+  assert.ok(w.calls.some((c) => c.includes(`merge_act.py auto o/r#7@${B}`)));
+  assert.deepEqual(r.value.pending, [item]);
+  assert.match(w.briefs["fix-0-0"], /要挪出这个 PR 的改动：web\/index\.html：<nav class="topbar">/);
+  assert.doesNotMatch(w.briefs["fix-0-0"], /--draft|开新分支/);
+  assert.doesNotMatch(w.briefs["impl-0"], /--draft|开新分支/);
+  // 对账用的 diff 是按受审提交取的
+  assert.ok(w.calls.some((c) => c.includes(`repos/o/r/compare/main...${A}`)) && w.calls.some((c) => c.includes(`repos/o/r/compare/main...${B}`)));
+  // 不再查、不再开、不再转任何别的 PR
+  assert.ok(!w.calls.some((c) => /pr list .*isDraft|pr ready|pr create/.test(c)), w.calls.filter((c) => c.includes(" pr ")).join("\n"));
+});
+
+test("复核 P1-7：命中 B 类但引的行对不上时先让审查方补核，补上了才算数；补核说不成立就照常合并", async () => {
+  // 审查方判了 identity，但引的行和 diff 对不上（抄错了）
+  const wrong = { ...HARD_NAV, hardEvidence: [{ file: "web/index.html", line: "导航改成了顶栏" }] };
+  let w = world({ diff: diffNav(true) });
+  const stopAfterFix = { prUrl: PR, summary: "", blocked: "这一步离了导航改动做不成" };
+  const fixedUp = await runDev(w, { impl: IMPL, "review-0-ev": HARD_NAV, "review-0": wrong, "fix-0": stopAfterFix });
+  assert.ok(w.briefs["review-0-ev-0"], "要有一次补核");
+  assert.match(w.briefs["review-0-ev-0"], /导航改成了顶栏/);
+  assert.match(w.briefs["fix-0-0"], /要挪出这个 PR 的改动/, "补核给出对得上的改动行后按 B 类处理");
+  assert.equal(fixedUp.outcome, "stopped");
+  // 补核后审查方确认不成立：不返修，照常合并
+  w = world({ diff: diffNav(false) });
+  const cleared = await runDev(w, { impl: IMPL, "review-0-ev": { ...PASS, hardList: false }, "review-0": wrong });
+  assert.equal(cleared.outcome, "completed", JSON.stringify(cleared));
+  assert.equal(w.briefs["fix-0-0"], undefined);
+});
+
+test("第三轮 P1-9：步骤停下时它挂起的事不丢——存在 store 里，分步推进照样带进返回值", async () => {
+  const item = { what: "删掉 docs/design/old/ 旧截图目录", why: "", recommend: "先不删" };
+  // 实现方交回一条挂起项，之后审查三轮都不过：这一步放一边，但挂起项已经存下来了
+  const w = world();
+  const r = await runDev(w, { impl: { ...IMPL, pending: [item] }, review: { verdict: "fix", issues: ["P1：少了测试"], summary: "" }, fix: () => { w.pr = { ...w.pr, headRefOid: `${w.pr.headRefOid.slice(1)}c` }; return { prUrl: PR, summary: "", blocked: "" }; } });
+  assert.equal(r.outcome, "stopped");
+  assert.match(r.reason, /^放一边：返修 2 次仍未通过审查/);
+  assert.deepEqual(w.store.get("paios/pending/t1"), [item]);
+  // 返修时新挂起的、审查方提到但没落到改动里的建议，也都在存下来的那一份里
+  const w2 = world({ diff: diffNav(false) });
+  const doc = { verdict: "fix", issues: ["P1：少了测试"], summary: "文档里建议改已定圆角", hardList: true, hardKind: "tune" };
+  const r2 = await runDev(w2, { impl: IMPL, review: doc, fix: () => { w2.pr = { ...w2.pr, headRefOid: `${w2.pr.headRefOid.slice(1)}d` }; return { prUrl: PR, summary: "", blocked: "", pending: [item] }; } });
+  assert.equal(r2.outcome, "stopped");
+  const saved = w2.store.get("paios/pending/t1");
+  assert.ok(saved.some((x) => x.what === item.what) && saved.some((x) => /文档里建议改已定圆角/.test(x.what)), JSON.stringify(saved));
+  // 只有审查方提到的建议（返修方没交回新的挂起项）：也存下来了
+  const w2b = world({ diff: diffNav(false) });
+  const r2b = await runDev(w2b, { impl: IMPL, review: doc, fix: () => { w2b.pr = { ...w2b.pr, headRefOid: `${w2b.pr.headRefOid.slice(1)}e` }; return { prUrl: PR, summary: "", blocked: "" }; } });
+  assert.equal(r2b.outcome, "stopped");
+  assert.ok(w2b.store.get("paios/pending/t1").some((x) => /文档里建议改已定圆角/.test(x.what)), JSON.stringify(w2b.store.get("paios/pending/t1")));
+  // 实现方做了一部分、挂起一处、说这一步离了那一处满足不了验收（blocked）：停下之前挂起项已经存了
+  const w4 = world();
+  const r4 = await runDev(w4, { impl: { ...IMPL, blocked: "任务本身就是删旧目录", pending: [item] } });
+  assert.equal(r4.outcome, "stopped");
+  assert.match(r4.reason, /^等常浩：已做部分的 PR/);
+  assert.deepEqual(w4.store.get("paios/pending/t1"), [item]);
+  // 同一个编号上一次运行留下的挂起项不会被当成这一次的：一开工就清掉（这一次实现失败、什么都没交回）
+  const stale = new Map([["paios/pending/t1", [{ what: "上一次留下的", recommend: "" }]]]);
+  const wf5 = loadWorkflows(FILE, { sh: world().sh, agent: async () => ({ outcome: "failed", reason: "超时" }) }, stale);
+  const r5 = await wf5.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1" });
+  assert.equal(r5.outcome, "stopped", JSON.stringify(r5));
+  assert.deepEqual(stale.get("paios/pending/t1"), []);
+  // 分步推进：第 1 步没做成（paios-dev 停了），它存下来的挂起项照样进任务的返回值；第 2 步做成的随结果带回
+  const w3 = world();
+  let k = 0;
+  const store = new Map([["paios/pending/t1-s1", [item]]]);
+  const wf = loadWorkflows(FILE, {
+    sh: w3.sh, prWait: w3.prWait,
+    agent: w3.agents({
+      plan: { steps: [{ title: "工程页精修", goal: "", acceptance: "工程页精修完成", dependsOn: [] }, { title: "数据页重构", goal: "", acceptance: "数据页重构完成", dependsOn: [] }], questions: [] },
+      prog: { finished: false, summary: "", decisions: [], adjust: false, steps: [] },
+    }),
+    invoke: async () => (++k === 1 ? { outcome: "stopped", reason: "放一边：返修 2 次仍未通过审查，PR 保留 https://github.com/o/r/pull/11" } : { outcome: "completed", value: { prUrl: "https://github.com/o/r/pull/12", merged: "已合并", pending: [{ what: "左侧栏改成顶栏", recommend: "先不改" }] } }),
+  }, store);
+  const t3 = await wf.run("paios-task", { project: "/p", task: "深度优化两个页面", id: "t1" });
+  assert.equal(t3.outcome, "completed", JSON.stringify(t3));
+  assert.deepEqual(t3.value.steps.map((s) => s.status), ["parked", "done"]);
+  assert.deepEqual(t3.value.pending.map((x) => [x.step, x.what]), [[1, item.what], [2, "左侧栏改成顶栏"]]);
+});
+
+test("第三轮 P1-1：只审不合（merge 为 false）时 PR 被别人合掉了，也要核对合进去的是不是受审的版本", async () => {
+  // 审查通过的是 A；回读时发现 PR 已经被合并，合进去的是 B
+  const merged = async (sha) => {
+    const w = world();
+    let reads = 0;
+    const sh0 = w.sh;
+    w.sh = (cmd, args) => {
+      if (cmd === "gh" && args.join(" ").includes("url,state,baseRefName") && ++reads === 2) w.pr = { ...w.pr, state: "MERGED", headRefOid: sha, mergeCommit: { oid: "c".repeat(40) } };
+      return sh0(cmd, args);
+    };
+    return runDev(w, { impl: IMPL, review: PASS }, { merge: false });
+  };
+  const other = await merged(B);
+  assert.equal(other.outcome, "stopped", JSON.stringify(other));
+  assert.match(other.reason, /^等常浩：PR 已被合并，但合并时的版本 bbbbbbb 不是审查通过的 aaaaaaa/);
+  // 合进去的就是受审的 A：照实报告
+  const same = await merged(A);
+  assert.equal(same.outcome, "completed", JSON.stringify(same));
+  assert.match(same.value.merged, /按要求不合并（PR 状态 MERGED/);
+  // 没被合并：照旧
+  const open = await runDev(world(), { impl: IMPL, review: PASS }, { merge: false });
+  assert.equal(open.outcome, "completed");
+  assert.match(open.value.merged, /按要求不合并（PR 状态 OPEN/);
+});
+
+test("第四轮 P1-9：白天实现方同时交回提问和挂起项、没人答复停下时，挂起项和直接改了的已定内容已经存下", async () => {
+  const item = { what: "把侧栏导航从三项改成两项", why: "结构和身份，任务没点名", recommend: "先不改" };
+  const tune = { what: "首页输入框圆角 28 改 24", before: "docs/a.png", after: "docs/b.png", undo: "git revert" };
+  const w = world();
+  const r = await runDev(w, { impl: { ...IMPL, question: "用哪个库？", recommendation: "用内置模块", pending: [item], tuned: [tune] }, review: PASS }, { autoloop: false }, { ask: () => null });
+  assert.equal(r.outcome, "stopped", JSON.stringify(r));
+  assert.match(r.reason, /^等常浩：用哪个库？（没人答复/);
+  const saved = w.store.get("paios/pending/t1");
+  assert.ok(saved.some((x) => x.what === item.what) && saved.some((x) => x.kind === "tuned" && x.what === tune.what), JSON.stringify(saved));
+});
+
+test("第四轮 P1-1：只审不合时回读发现 PR 归属对不上（改了目标分支后被合入）——停下报告，不记成审查通过", async () => {
+  const w = world();
+  let reads = 0;
+  const sh0 = w.sh;
+  w.sh = (cmd, args) => {
+    if (cmd === "gh" && args.join(" ").includes("url,state,baseRefName") && ++reads === 2) w.pr = { ...w.pr, state: "MERGED", baseRefName: "release", headRefOid: B, mergeCommit: { oid: "c".repeat(40) } };
+    return sh0(cmd, args);
+  };
+  const r = await runDev(w, { impl: IMPL, review: PASS }, { merge: false });
+  assert.equal(r.outcome, "stopped", JSON.stringify(r));
+  assert.match(r.reason, /^等常浩：审查通过后回读 PR 对不上/);
+});
+
+test("分步推进真的跑一遍：两步都交给第 7 版做完，挂起项汇总进返回值", async () => {
+  const w = world();
+  let k = 0;
+  const wf = loadWorkflows(FILE, {
+    sh: w.sh, prWait: w.prWait,
+    agent: w.agents({
+      plan: { steps: [{ title: "工程页精修", goal: "", acceptance: "工程页精修完成", dependsOn: [] }, { title: "数据页重构", goal: "", acceptance: "数据页重构完成", dependsOn: [], refs: [1] }], questions: [] },
+      prog: { finished: false, summary: "", decisions: [], adjust: false, steps: [] },
+    }),
+    invoke: async (name, _wf, payload) => {
+      k++;
+      assert.match(payload.task, k === 1 ? /本步：第 1 步「工程页精修」/ : /本步：第 2 步「数据页重构」/);
+      return { outcome: "completed", value: { prUrl: `https://github.com/o/r/pull/${10 + k}`, merged: "已合并", pending: k === 1 ? [{ what: "左侧栏改成顶栏", recommend: "先不改" }] : [] } };
+    },
+  });
+  const r = await wf.run("paios-task", { project: "/p", task: "深度优化两个页面", id: "t1" });
+  assert.equal(r.outcome, "completed", JSON.stringify(r));
+  assert.equal(r.value.outcome, "done");
+  assert.deepEqual(r.value.steps.map((s) => s.status), ["done", "done"]);
+  assert.deepEqual(r.value.pending.map((x) => [x.step, x.what, x.recommend]), [[1, "左侧栏改成顶栏", "先不改"]]);
+});

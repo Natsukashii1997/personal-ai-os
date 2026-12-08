@@ -3,9 +3,11 @@
 //   paios-night      夜班：按队列和「可以交给 AI」的待办取活，同时 2 件，到点或没活结束，出报告、私发飞书
 //   paios-night-tick 每 5 分钟看一次夜班开关，开着且今晚还没开班就开一班
 //   paios-task       分步推进：拆成几步，每步交 paios-dev，做完一步看一眼整体进度（指派模式，接口约定第 5 节）
-// 版本：paios-dev 6（4、5 是原样副本，带 V4 后缀的辅助函数同理；还有旧版运行没结束时不能删）、paios-night 4（3 保留）、paios-review 3、
-//   paios-precheck 3（2 保留、无定时）、paios-task 1、paios-precheck-assigned 1。
-// 纯函数（额度解析、检查归类、PR 归属核对）在 @paios-lib 段，scripts/paios-lib.mjs 有同样一份供测试，改一边必须改另一边。
+// 版本：paios-dev 7（4、5 是原样副本，带 V4 后缀的辅助函数同理；5 只给夜班测试模式用）、paios-night 5（3 保留）、paios-review 3、
+//   paios-precheck 3（2 保留、无定时）、paios-task 2、paios-precheck-assigned 1。
+//   12-08 防空转这一批（dev 7、task 2、night 5）是原地升版，没有留上一版的副本：重新加载前先确认没有还在跑的旧版运行。
+//   夜里要常浩确认的事按 @paios-lib 的确认点分类表（CONFIRM_POINTS）分两类：A 类 AI 代定直接做，B 类只挂起那一处（不执行、不开 PR）、不挡整步（接口约定第 5.7 节）。
+// 纯函数（额度解析、检查归类、PR 归属核对、分步推进的步骤和依赖、预检边界、早报）在 @paios-lib 段，scripts/paios-lib.mjs 有同样一份供测试，改一边必须改另一边。
 import { execFile, spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -116,6 +118,75 @@ ${task}
 碰到这些不要做、写进 blocked：${HARD_LIST}；${OWNER_ONLY}。
 交回 prUrl（${prUrl}）、summary（改了什么、测试结果）、blocked（没有就空字符串）。`;
 
+// 上面三份说明（implBrief、reviewBrief、fixBrief）是旧版 paios-dev（第 4、5 版）用的，文本冻结（tests/night-idle.test.mjs 按哈希核对），
+// 第 7 版用下面自己的：reviewBriefV7、fixBriefV7，实现说明在 implBriefFor 里往旧说明上插一段。三份都从 @paios-lib 的确认点分类表（confirmRules）生成。
+// 要给常浩看的事项：挂起、等他确认的 B 类改动（没有执行、不开任何 PR，what 写清建议怎么改），或直接改了的已定内容（kind 为 tuned，附改前改后截图和撤回办法）
+const PendingItem = Schema.Struct({
+  kind: Schema.optional(Schema.Literals(["hold", "tuned"])), what: Schema.String,
+  why: Schema.optional(Schema.String), recommend: Schema.optional(Schema.String),
+  before: Schema.optional(Schema.String), after: Schema.optional(Schema.String), undo: Schema.optional(Schema.String),
+});
+// hardKind：判 hardList 时写它属于 B 类哪一条（分类表里的代号）；hardEvidence：引主 PR diff 里的改动行。两样都要和分类表、diff 对得上才成立（hardCheck）
+const ReviewV7 = Schema.Struct({
+  verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String,
+  hardList: Schema.optional(Schema.Boolean), hardKind: Schema.optional(Schema.String),
+  hardEvidence: Schema.optional(Schema.Array(Schema.Struct({ file: Schema.String, line: Schema.String }))),
+  hardResolved: Schema.optional(Schema.Literals(["retracted", "misjudged", "still"])),
+});
+// opts.prev / opts.prevSha：上一轮要求改的意见和上一轮受审的提交，有就是返修后的复核轮；opts.hardHits：之前对上了的 hardList 命中（文件：改动行）
+const reviewBriefV7 = (prUrl: string, task: string, sha: string, opts: { prev?: readonly string[]; prevSha?: string; hardHits?: readonly string[] } = {}) => `你是独立审查方，只读：不要改文件、不要提交、不要推送、不要评论、不要合并。没有人会回答你的问题，不要提问。
+
+审查这个 PR：${prUrl}
+受审的版本是 PR 当前 head 提交 ${sha}（完整提交号）。用 gh pr view ${prUrl} --json headRefOid 先确认 head 就是这个提交号，再用 gh pr diff ${prUrl} 读改动，需要时读仓库里的相关文件和 AGENTS.md；head 已经变了就在 summary 里写明，不要审新版本。
+
+原任务：
+${task}
+
+只看会出错的地方：做没做到任务和验收标准、逻辑错误、会把已有功能改坏、测试缺了关键情况。风格问题不算。
+按严重程度分（审查契约 v0.4）：P0 会出错、丢数据、有安全问题；P1 没做到任务或验收标准、会把已有功能改坏、缺了关键测试，验收要求的证据（实测记录、截图、日志等）没给出、确认不了做到了也算 P1。P0、P1 要写出失败路径、违反的约束或风险依据（至少一样），都写不出的按 P2 算。P2、P3 是措辞、写得更准、可选的改进，不挡合并。
+PR 只加或只改文档、截图、调研、审核稿（没有改产品的页面和代码）时：按任务和验收判它交没交齐、写的事实对不对；里面给后续步骤的建议、计划写得不够好算 P2（后续步骤各自还会被审）。
+
+${confirmRules(HARD_LIST)}
+
+审查方怎么用这张清单：
+- 判已定内容一律先对照任务原文和它点名的范围：任务授权内的改动不得判 hardList，也不得因此判 P1。${CONFIRM_SWITCH.tune === "A" ? "锁定界面的数值精修同样不判。" : ""}直接改了已定内容的地方没在 PR 正文留下改前改后截图和撤回办法的，算缺验收证据（P1）。
+- hardList 只在这个 PR 的 diff 里真的有 B 类改动时才写 true：这个 PR 已经做了硬清单动作（或合并后代码、脚本会去做），或产品的页面、代码、配置、文案里真的改了 B 类的东西。文档、审核稿、计划里的「建议」「待确认」「可选改法」都不算——但新增或改动的是会被执行方读取的规则文件（AGENTS.md、AGENTS.override.md、CLAUDE.md、skill、hooks 配置等）的，算真实改动，不是建议；整份文件被重命名、移动也算改动（hardEvidence 的 line 写「rename」）。实现方在 PR 正文「待常浩确认」里写的建议不是改动，不算；为新的视觉方向单独放进预览目录、没有替换现有页面的三版预览页也不算。
+- 写 true 时：hardKind 写它属于 B 类哪一条的代号（清单括号里的）；hardEvidence 逐处写 file（文件路径）和 line（diff 里这次新增或删除的那一行原文，照抄）；summary 开头写清碰到的是哪件事。代号不在 B 类里、或引的行在 diff 里对不上的，流程按不成立处理。hardList 的事只写在这三处，不要再写进 issues；流程会让实现方把那一处从这个 PR 里拿掉、记成等常浩确认的事，其余照常审、照常合并。${(opts.prev ?? []).length ? `
+
+这一轮是返修后的复核（审查契约 v0.4 第 2 轮起）。上一轮受审的提交是 ${opts.prevSha}，要求改的是：
+- ${(opts.prev ?? []).join("\n- ")}
+先逐条核对改对了没有；再用 git diff ${opts.prevSha}..${sha} 看上一轮受审之后的全部改动（不管是谁推的、是不是返修要求的），连同它直接影响的地方，有没有带出新的阻断问题。不重新全面扫描，不重提已经改好的问题；新报的 P1 要再写一句它从哪来（这些新改动带出来的，还是上一轮漏看、真实能走到的），写不出真实路径的构造边界、同一问题换个说法，记成 P2 放进 summary。` : ""}${(opts.hardHits ?? []).length ? `
+
+之前的审查判定过这个 PR 里有 B 类改动，命中的改动行是：
+- ${(opts.hardHits ?? []).join("\n- ")}
+流程会自己核对这些行还在不在 diff 里。你在 hardResolved 里写你的判断：retracted（已经拿掉了）、still（还在，或者换了个写法还在——这时照上面的办法重新写 hardList、hardKind、hardEvidence）、misjudged（你独立核对后认为当时判错了，这些改动本来就不是 B 类，在 summary 里写依据）。` : ""}
+
+交回 verdict：没有 P0、P1 就写 pass（P2、P3 写成建议放进 summary，不返修），有就写 fix；issues：只列 P0、P1，每条开头标「P0：」或「P1：」，一句中文写清在哪、错在哪、怎么改（pass 时为空数组）；summary：一句中文结论，有 P2、P3 建议就附在后面；hardList、hardKind、hardEvidence、hardResolved 照上面写，用不上的不填。`;
+
+// 补核：审查方判了 hardList、代号也在 B 类里，但引的改动行在受审提交的 diff 里对不上（或没引）。让审查方照 diff 重新核一遍
+const evidenceBrief = (prUrl: string, sha: string, rv: any) => `你是独立审查方，只读：不要改文件、不要提交、不要推送、不要评论、不要合并。没有人会回答你的问题，不要提问。
+
+这个 PR：${prUrl}，受审的提交是 ${sha}。上一位审查方判定它里面有必须常浩本人确认的改动（B 类，代号 ${rv.hardKind ?? "没写"}）：${String(rv.summary ?? "").slice(0, 300)}
+它引的证据是：${(rv.hardEvidence ?? []).map((e: any) => `${e.file}：${e.line}`).join("；") || "（没有引）"}
+流程拿这些去对受审提交相对 main 的 diff，没有对上——可能是抄的不是原文，也可能那一处根本不在这个 PR 的改动里（比如只是 PR 正文或文档里的建议）。
+
+请你自己核一遍：用 gh api -H "Accept: application/vnd.github.diff" repos/<仓库>/compare/main...${sha} 读这个提交相对 main 的改动。
+- 这个 PR 的改动里确实有那一处：hardList 写 true，hardKind 写代号，hardEvidence 逐处写 file 和 line（diff 里新增或删除的那一行，照抄原文；整份文件被重命名、移动的，写新路径，line 写「rename」）。
+- 这个 PR 的改动里没有那一处：hardList 写 false，summary 写它实际在哪。
+verdict 写 pass、issues 写空数组（这一次只核这一件事）。`;
+
+// hard：审查方判定主 PR 里有 B 类改动（对上了分类表和 diff）——把那一处从 PR 里拿掉、记成等常浩确认的事，其余继续；拿不掉才写 blocked
+const fixBriefV7 = (task: string, branch: string, prUrl: string, reviewer: string, issues: readonly string[], hard: boolean) => `你在一个独立的 git worktree 里。先 git fetch origin 再 git checkout ${branch}（跟踪 origin/${branch}），在这个分支上按审查意见返修 PR ${prUrl}。没有人会回答你的问题，不要提问。
+
+原任务：
+${task}
+
+审查方（${reviewer}）要求修改：
+- ${issues.join("\n- ")}
+
+${hard ? `审查方判定这个 PR 里有必须常浩本人确认的改动（见上面「要挪出这个 PR 的改动」）：把那一处从这个 PR 里拿掉、改回原样，其余改动保留并做完。不要另开分支或 PR 去放它；在 PR 正文「待常浩确认」一节写清建议怎么改（具体到哪个文件、改成什么）、为什么、你的推荐，并在交回的 pending 里写一条。只有这一步的验收离开这一处就完全满足不了时，才把原因写进 blocked。
+` : ""}改完跑项目全量测试，提交（正文最后一行写「同类：……」），推到同一个分支（同一个 PR；rebase 过就用 --force-with-lease），在 PR 正文补「审查意见处理」逐条写改了什么。必须推送新的提交：没有新提交，流程会按「没改」处理。
+交回 prUrl（${prUrl}）、summary（改了什么、测试结果）、blocked（没有就空字符串）、pending（这一轮新挂起的改动，每条 what、why、recommend；没有就空数组）。`;
 
 // @paios-lib-begin
 // 纯函数：额度解析、检查结论归类、PR 归属核对等。scripts/paios-lib.mjs 里有同样的一份供测试用，两份文本必须一致（tests/paios-lib.test.mjs 会比对）。
@@ -235,8 +306,12 @@ const independentReviewers = (order, touched) => order.filter((x) => !touched.in
 // ───── 分步推进（paios-task）和指派模式夜班的纯函数 ─────
 const MAX_STEPS = 8; // 一件任务最多几步（不含被调整掉的）
 const MAX_ADJUST = 3; // 做完一步后最多调整几次剩余步骤
+const MAX_FIXES = 2; // 一个 PR 审查不通过最多返修几次（这两次不看时间：已开工的一步正常收尾）
+const MAX_FIXES_BLOCKER = 4; // 后面有步骤硬依赖它的那一步，最多可以再加两轮返修；加之前看有没有进展、离收工够不够（extraFixOk）
 // 拆解结果校验：opts.startN 是新步骤的起始序号（1 起），opts.existing 是已有的有效步骤数。
-// raw: [{ title, goal, acceptance, dependsOn: [序号] }]，依赖只能指向序号更小的步骤。返回 { ok, why, steps }
+// raw: [{ title, goal, acceptance, dependsOn: [序号], refs?: [序号], needs? }]。返回 { ok, why, steps }
+// dependsOn 是硬依赖：要用到那一步合并进主干的产物，它没做成这一步就跳过；refs 是参考：只读它的材料，它结束了（不管成没成）就能做。
+// 两种都只能指向序号更小的步骤。key 是这一步的交付标识，拆解时等于序号，调整时由接替它的新步骤沿用
 function validateSteps(raw, opts) {
   const o = opts || {};
   const startN = o.startN || 1;
@@ -255,12 +330,39 @@ function validateSteps(raw, opts) {
     for (const d of deps) {
       if (!Number.isInteger(d) || d < 1 || d >= n) return { ok: false, why: `第 ${n} 步的依赖 ${d} 不是更早的步骤`, steps: [] };
     }
-    steps.push({ n, title, goal: String(s.goal || "").trim(), acceptance, dependsOn: [...new Set(deps)].sort((a, b) => a - b) });
+    const refs = Array.isArray(s.refs) ? s.refs : [];
+    for (const d of refs) {
+      if (!Number.isInteger(d) || d < 1 || d >= n) return { ok: false, why: `第 ${n} 步的参考 ${d} 不是更早的步骤`, steps: [] };
+    }
+    const hard = [...new Set(deps)].sort((a, b) => a - b);
+    steps.push({ n, key: n, title, goal: String(s.goal || "").trim(), acceptance, dependsOn: hard, refs: [...new Set(refs)].filter((d) => !hard.includes(d)).sort((a, b) => a - b), needs: String(s.needs || "").trim() });
   }
   return { ok: true, why: "", steps };
 }
-// 步骤状态：pending 还没做 | done 已合并 | waiting 等常浩 | parked 放一边 | skipped 依赖的步骤没做成而跳过 | replaced 被调整掉
-// 取下一步：依赖了 waiting / parked / skipped 的步骤标成 skipped，其余按序取第一个依赖都 done 的 pending。返回 { steps（新数组）, next }
+// 拆解结果里要让拆解员重拆一次的毛病：步骤不合格、硬依赖说不出要用主干上的什么、问题没写清挡哪几步、什么都没拆出来。返回每条一句的数组，空数组表示没问题
+function planProblems(rawSteps, qs) {
+  const raw = Array.isArray(rawSteps) ? rawSteps : [];
+  const out = [];
+  if (raw.length === 0) {
+    if (!(qs || []).some((x) => x && x.blocksAll)) out.push("没有拆出任何步骤，也没有用 blocksAll 为 true 的问题说明原因");
+    return out;
+  }
+  const v = validateSteps(raw, { startN: 1, existing: 0 });
+  if (!v.ok) out.push(`步骤不合格：${v.why}`);
+  for (const s of v.steps) {
+    if (s.dependsOn.length > 0 && !s.needs) out.push(`第 ${s.n} 步「${s.title}」写了 dependsOn [${s.dependsOn.join(",")}] 却没写 needs：硬依赖要写清它要用到那一步合并进主干的什么产物（文件、接口、表）；只是读那一步的文档、截图、结论当参考的，挪到 refs`);
+  }
+  (qs || []).forEach((x, i) => {
+    if (!x || x.blocksAll) return;
+    const ns = Array.isArray(x.steps) ? x.steps : [];
+    if (ns.length === 0 || ns.some((n) => !Number.isInteger(n) || n < 1 || n > raw.length)) {
+      out.push(`第 ${i + 1} 个问题「${String(x.q || "").slice(0, 40)}」没写清挡哪几步：steps 要写 1 到 ${raw.length} 之间的序号；整件都得等才把 blocksAll 写 true`);
+    }
+  });
+  return out;
+}
+// 步骤状态：pending 还没做 | done 已合并 | waiting 等常浩 | parked 放一边 | skipped 依赖的步骤没做成而跳过（或调整时被去掉）| replaced 被调整掉
+// 取下一步：硬依赖里有 waiting / parked / skipped 的标成 skipped；其余按序取第一个「硬依赖都 done、参考的步骤都已结束」的 pending。返回 { steps（新数组）, next }
 function nextStep(steps) {
   const out = steps.map((s) => ({ ...s }));
   const byN = new Map(out.map((s) => [s.n, s]));
@@ -268,28 +370,280 @@ function nextStep(steps) {
     if (s.status !== "pending") continue;
     const bad = s.dependsOn.map((d) => byN.get(d)).find((d) => d && ["waiting", "parked", "skipped"].includes(d.status));
     if (bad) { s.status = "skipped"; s.reason = `依赖的第 ${bad.n} 步（${bad.title}）没做成`; continue; }
-    if (s.dependsOn.every((d) => (byN.get(d) || {}).status === "done")) return { steps: out, next: s };
+    const hardOk = s.dependsOn.every((d) => (byN.get(d) || {}).status === "done");
+    const refsOk = (s.refs || []).every((d) => (byN.get(d) || { status: "gone" }).status !== "pending");
+    if (hardOk && refsOk) return { steps: out, next: s };
   }
   return { steps: out, next: null };
 }
-// 做完一步后调整剩余步骤：剩下还没做的 pending 全部换成 raw，序号接在已有步骤后面。返回 { ok, why, steps }
-function applyAdjust(steps, raw, adjustsUsed) {
-  if (adjustsUsed >= MAX_ADJUST) return { ok: false, why: `调整次数已用完（上限 ${MAX_ADJUST}）`, steps };
-  const kept = steps.map((s) => (s.status === "pending" ? { ...s, status: "replaced", reason: "被调整掉" } : { ...s }));
-  const live = kept.filter((s) => s.status !== "replaced").length;
-  const v = validateSteps(raw, { startN: kept.length + 1, existing: live });
-  if (!v.ok) return { ok: false, why: v.why, steps };
-  const live2 = new Set(kept.filter((s) => s.status !== "replaced").map((s) => s.n));
-  for (const s of v.steps) {
-    const gone = s.dependsOn.find((d) => !live2.has(d) && d <= kept.length);
-    if (gone) return { ok: false, why: `新步骤 ${s.n} 依赖了已被调整掉的第 ${gone} 步`, steps };
-    live2.add(s.n);
-  }
-  return { ok: true, why: "", steps: [...kept, ...v.steps.map((s) => ({ ...s, status: "pending", prUrl: "", merged: "", reason: "" }))] };
+// 开过工又没做成的步骤（拆解阶段就标成等常浩的不算：它没开过工）
+const failedRun = (s) => (s.status === "waiting" || s.status === "parked") && !String(s.reason || "").startsWith("要常浩先定");
+// 现在还能不能调整剩余步骤：次数用完、或已经有 2 步没做成（熔断，不看原因是哪一类；12-08 同一步重做了 4 遍）就不能。返回原因，空字符串表示可以
+function adjustBlock(steps, adjustsUsed) {
+  if (adjustsUsed >= MAX_ADJUST) return `调整次数已用完（上限 ${MAX_ADJUST}）`;
+  const n = steps.filter(failedRun).length;
+  if (n >= 2) return `已经有 ${n} 步没做成，不再调整计划，照原计划把还能做的做完`;
+  return "";
 }
-// 给 paios-dev 的本步任务说明：总任务 + 已完成步骤摘要 + 本步验收
+// 还没开工的步骤：pending，或因为依赖没做成而跳过、调整时被去掉的（进度员判定不需要了的不算）
+const notStarted = (s) => s.status === "pending" || (s.status === "skipped" && !s.notNeeded);
+// 因为依赖没做成而跳过的步骤（换个不依赖它的做法也许还能做）
+const depSkipped = (s) => s.status === "skipped" && !s.notNeeded && !s.dropped;
+// 做完一步后调整剩余步骤。交付对象是拆解时定下的：每一步的标题和验收就是它的标识，调整改不了。
+// raw 里每个新步骤用 deliverable 写明它接替哪一个还没开工的步骤，只能另写做法（approach）和依赖（dependsOn、refs、needs）；
+// 标题、目标、验收、交付标识 key 一律沿用被接替的那一步，raw 里写的标题、目标、验收都不采用。这样没做成的步骤没法换个名字重做：
+// 新步骤只可能是某个还没开工的交付，派给实现方的目标和验收还是那个交付自己的；做法里照抄已开工步骤的目标或验收的也拒掉。
+// 一个交付只能有一个接替它的新步骤（不能把几个名额都拿去做同一件事）；已经开工的步骤（做完的、等常浩的、放一边的）不能被接替；
+// 新步骤不能硬依赖没做成的步骤；没被接替的交付不会悄悄消失，标成 skipped 并记进 dropped。返回 { ok, why, steps, dropped }
+function applyAdjust(steps, raw, adjustsUsed) {
+  const no = (why) => ({ ok: false, why, steps, dropped: [] });
+  const block = adjustBlock(steps, adjustsUsed);
+  if (block) return no(block);
+  const open = steps.filter(notStarted);
+  const openByN = new Map(open.map((s) => [s.n, s]));
+  const byN = new Map(steps.map((s) => [s.n, s]));
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set();
+  for (const r of list) {
+    const d = r && r.deliverable;
+    if (!openByN.has(d)) {
+      const at = byN.get(d);
+      if (at && at.status !== "replaced") return no(`新步骤要接替的第 ${d} 步「${at.title}」已经开工（${at.status}）：它的交付留在原 PR 上等返修或等常浩，不能另开一步重做`);
+      return no(`新步骤「${String((r && r.title) || "").trim()}」没写清 deliverable（它接替哪一个还没开工的步骤）：只能是 ${open.map((s) => s.n).join("、") || "（没有）"} 之一，调整只能给还没开工的交付换做法，不能新增交付`);
+    }
+    if (seen.has(d)) return no(`有两个新步骤都写了接替第 ${d} 步「${openByN.get(d).title}」：一个交付只能换一个做法，不能拆成几步、也不能把别的事塞进它的名额`);
+    seen.add(d);
+  }
+  const kept = steps.map((s) => {
+    if (!notStarted(s)) return { ...s };
+    if (seen.has(s.n)) return { ...s, status: "replaced", reason: "被调整掉" };
+    return { ...s, status: "skipped", dropped: true, reason: "调整时去掉了这一步的交付" };
+  });
+  const live = kept.filter((s) => s.status !== "replaced").length;
+  // 做法不能是在照抄已开工步骤的目标或验收（拿别的交付的名额去做已经开过工的那件事）
+  const squashText = (s) => String(s || "").replace(/[\s\p{P}\p{S}]/gu, "").toLowerCase();
+  const started = steps.filter((s) => ["done", "waiting", "parked"].includes(s.status));
+  for (const r of list) {
+    const ap = squashText(r.approach);
+    const hit = ap && started.find((s) => [s.goal, s.acceptance].map(squashText).some((x) => x.length >= 6 && ap.includes(x)));
+    if (hit) return no(`新步骤的做法照抄了第 ${hit.n} 步「${hit.title}」的目标或验收：已经开工的步骤留在原 PR 上，不能借别的交付的名额重做`);
+  }
+  // 标题、目标、验收沿用被接替的那一步；进度员给的做法单独放在 approach 里
+  const fixed = list.map((r) => { const o = openByN.get(r.deliverable); return { ...r, title: o.title, goal: o.goal, acceptance: o.acceptance }; });
+  const v = validateSteps(fixed, { startN: kept.length + 1, existing: live });
+  if (!v.ok) return no(v.why);
+  const liveN = new Set(kept.filter((s) => s.status !== "replaced").map((s) => s.n));
+  const out = [];
+  for (let i = 0; i < v.steps.length; i++) {
+    const s = v.steps[i];
+    const gone = [...s.dependsOn, ...s.refs].find((d) => !liveN.has(d) && d <= kept.length);
+    if (gone) return no(`新步骤 ${s.n} 依赖了已被调整掉的第 ${gone} 步`);
+    const dead = s.dependsOn.find((d) => d <= kept.length && ["waiting", "parked", "skipped"].includes(kept[d - 1].status));
+    if (dead) return no(`新步骤 ${s.n} 依赖了没做成的第 ${dead} 步，排上也做不了；只是读它的材料就写进 refs`);
+    liveN.add(s.n);
+    const o = openByN.get(list[i].deliverable);
+    out.push({ ...s, key: o.key ?? o.n, approach: String(list[i].approach || "").trim(), status: "pending", prUrl: "", merged: "", reason: "" });
+  }
+  return { ok: true, why: "", steps: [...kept, ...out], dropped: kept.filter((s) => s.dropped && !byN.get(s.n).dropped).map((s) => s.n) };
+}
+// 要给常浩看的两种事项整理成统一的样子：
+// 挂起项（等常浩确认的 B 类改动，没有执行、不开任何 PR）{ what, why, recommend }——what 写清建议怎么改，具体到文件和改成什么；
+// 直接改了的已定内容（kind 为 tuned：任务授权范围内的、数值精修，已合并）{ kind: "tuned", what, before, after, undo }——before / after 是这一处改前改后截图在仓库里的路径
+const normPending = (list) => (Array.isArray(list) ? list : []).map((x) => {
+  const str = (k) => String((x && x[k]) || "").trim();
+  return x && x.kind === "tuned"
+    ? { kind: "tuned", what: str("what"), before: str("before"), after: str("after"), undo: str("undo") }
+    : { what: str("what"), why: str("why"), recommend: str("recommend") };
+}).filter((x) => x.what);
+// 一步做完后把 paios-dev 的结果记到步骤上。res: { outcome: "completed", value: { prUrl, merged, pending? } } 或 { outcome: 其他, reason }。
+// 没做成时 PR 用 ownPr（按这一步自己的分支查到的），不从停止原因的文字里猜——原因里先出现的可能是它引用的别的 PR；
+// 挂起项用 saved（这一步运行时存下来的那一份）：步骤停下了，它挂起的事也不丢。返回新数组
+function stepResult(steps, n, res, ownPr, saved) {
+  return steps.map((s) => {
+    if (s.n !== n) return { ...s };
+    if (res && res.outcome === "completed") {
+      const v = res.value || {};
+      return { ...s, status: "done", prUrl: v.prUrl, merged: v.merged, pending: normPending(v.pending) };
+    }
+    const reason = String((res && (res.reason ?? res.outcome)) ?? "没有结果");
+    return { ...s, status: reason.startsWith("等常浩") ? "waiting" : "parked", prUrl: String(ownPr || ""), reason, pending: normPending(saved) };
+  });
+}
+// 一件分步任务里所有挂起、等常浩确认的改动：[{ step, what, why, recommend }]（直接改了的已定内容带 kind: "tuned"）
+const taskPending = (steps) => steps.filter((s) => s.status !== "replaced").flatMap((s) => normPending(s.pending).map((x) => ({ step: s.n, ...x })));
+// 第 n 步最多返修几次：后面有还没做的步骤硬依赖它时可以多加两轮（加不加还要过 extraFixOk）
+function fixBudget(steps, n) {
+  return steps.some((s) => s.status === "pending" && s.dependsOn.includes(n)) ? MAX_FIXES_BLOCKER : MAX_FIXES;
+}
+// 步骤状态的摘要：同一个局面只问进度员一次
+const stateSig = (steps) => steps.map((s) => `${s.n}:${s.status}`).join(",");
+// 做完一步后要不要叫进度员：还有没做的步骤；或有因依赖跳过的步骤、且还能调整（看能不能换成不依赖那一步的做法）
+function needProgress(steps, adjustsUsed) {
+  if (steps.some((s) => s.status === "pending")) return true;
+  return steps.some(depSkipped) && adjustBlock(steps, adjustsUsed) === "";
+}
+// 没有能开工的步骤时（包括拆解后一上来就这样）要不要让进度员救一次：有因依赖跳过的步骤、还能调整、而且这个局面还没问过。asked 是上次问时的 stateSig
+function needRescue(steps, adjustsUsed, asked) {
+  return steps.some(depSkipped) && adjustBlock(steps, adjustsUsed) === "" && stateSig(steps) !== asked;
+}
+// 采纳进度员的结论。pg: { finished, adjust, steps }，lastN 是刚做完的那一步（没有刚做的步骤传 0）。返回 { steps, adjusts, notes（没采纳的原因、去掉的交付，记进报告） }
+function applyProgress(steps, pg, adjustsUsed, lastN) {
+  const p = pg || {};
+  const same = () => steps.map((s) => ({ ...s }));
+  const last = steps.find((s) => s.n === lastN);
+  if (p.finished) {
+    // 上一步没做成（或根本没有刚做成的步骤）时说「整件做完了」不可信：照原计划接着做
+    if (!last || last.status !== "done") return { steps: same(), adjusts: adjustsUsed, notes: [`进度员在${last ? `第 ${lastN} 步没做成` : "没有刚做成的步骤"}时判定整件已做完，没有采纳，照原计划接着做`] };
+    return { steps: steps.map((s) => (s.status === "pending" ? { ...s, status: "skipped", notNeeded: true, reason: "进度员判定整件任务已做完，不需要了" } : { ...s })), adjusts: adjustsUsed, notes: [] };
+  }
+  if (p.adjust) {
+    const ad = applyAdjust(steps, p.steps, adjustsUsed);
+    if (!ad.ok) return { steps: same(), adjusts: adjustsUsed, notes: [`进度员想调整剩余步骤，被拒：${ad.why}`] };
+    return { steps: ad.steps, adjusts: adjustsUsed + 1, notes: ad.dropped.map((n) => `进度员调整时去掉了第 ${n} 步「${steps.find((s) => s.n === n).title}」，这一步没有做`) };
+  }
+  return { steps: same(), adjusts: adjustsUsed, notes: [] };
+}
+
+// ───── paios-dev 第 7 版的审查循环 ─────
+// 状态：fixes 已返修次数；hardHits 对上了主 PR diff 的 hardList 命中 [{ file, line }]，整次运行都留着；suggest 审查方提到、但没落到改动里的已定内容建议；
+// lastIssues 上一轮要求改的意见（只在紧跟返修的那一轮有）；prevSha 上一轮受审的提交
+const reviewInit = (maxFixes) => ({ fixes: 0, maxFixes, hardHits: [], suggest: [], lastIssues: [], prevSha: "" });
+// 这一轮怎么审：unchanged 返修没有推任何提交（不用再审，上一轮的意见都还在）| recheck 返修后的复核 | full 完整审查
+function reviewMode(state, sha) {
+  if (state.lastIssues.length === 0) return "full";
+  return sha === state.prevSha ? "unchanged" : "recheck";
+}
+// 返修没有推任何提交时的结论：上一轮的意见原样算没改
+const unchangedReview = (state) => ({ verdict: "fix", issues: [...state.lastIssues], summary: "返修没有推送任何提交，上一轮指出的问题都还在", hardList: state.hardHits.length > 0, unchanged: true });
+// 审查通过后、合并前 head 又变了：新提交做完整审查（不带上一轮意见做局部复核）；判过的 hardList 命中留着，新一轮还要再对账
+const reviewRestart = (state) => ({ ...state, lastIssues: [], prevSha: "" });
+// 一份 diff（受审提交相对 main 的）→ [{ file, isNew, renamed, from, lines: [这次增删的行，去掉 + / - 、压掉多余空白] }]。带引号的路径（中文文件名）按 git 的八进制转义还原；
+// 纯重命名没有增删行，renamed 为 true、from 是原路径
+function parseDiff(text) {
+  const unq = (s) => {
+    if (!/^".*"$/.test(s)) return s;
+    const bytes = [];
+    const body = s.slice(1, -1);
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === "\\" && /^[0-7]{3}$/.test(body.slice(i + 1, i + 4))) { bytes.push(parseInt(body.slice(i + 1, i + 4), 8)); i += 3; continue; }
+      if (body[i] === "\\" && i + 1 < body.length) { i++; bytes.push(...new TextEncoder().encode(body[i] === "n" ? "\n" : body[i] === "t" ? "\t" : body[i])); continue; }
+      bytes.push(...new TextEncoder().encode(body[i]));
+    }
+    return new TextDecoder().decode(new Uint8Array(bytes));
+  };
+  const files = [];
+  let cur = null;
+  for (const raw of String(text || "").split("\n")) {
+    const m = raw.match(/^diff --git ("a\/.*"|a\/.*?) ("b\/.*"|b\/.*)$/);
+    if (m) { cur = { file: unq(m[2]).replace(/^b\//, ""), isNew: false, renamed: false, from: "", lines: [] }; files.push(cur); continue; }
+    if (!cur) continue;
+    if (raw.startsWith("new file mode")) { cur.isNew = true; continue; }
+    if (raw.startsWith("rename from ")) { cur.renamed = true; cur.from = unq(raw.slice("rename from ".length).trim()); continue; }
+    if (raw.startsWith("rename to ") || raw.startsWith("similarity index")) continue;
+    if (raw.startsWith("+++") || raw.startsWith("---")) continue;
+    if (raw.startsWith("+") || raw.startsWith("-")) { const s = raw.slice(1).replace(/\s+/g, " ").trim(); if (s) cur.lines.push(s); }
+  }
+  return files;
+}
+// 会被执行方、工具读取并生效的规则和配置文件（含 AGENTS.override.md、CLAUDE.local.md 这类会被优先读取的覆盖文件）：新增一份也是真实改动，不是「文档里的建议」
+const ruleFile = (path) => /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)(\.[\w-]+)*\.md$/i.test(path) || /(^|\/)\.(claude|codex|agents|cursor|github|t3)\//.test(path) || /(^|\/)(skills|hooks|commands)\//.test(path);
+// 审查结论和确认点分类表、受审提交的 diff 对账。rv.hardKind：审查方判 hardList 时写的 B 类代号；rv.hardEvidence: [{ file, line }]（引的改动行）。
+// files 是 parseDiff 的结果，diffOk 为 false 表示 diff 没读到；sw 是分类开关（不传用 CONFIRM_SWITCH）；verified 表示已经让审查方补核过一次。
+// 返回 { fresh: 这一轮对上了的命中, still: 之前的命中里还在这一版 diff 里的, bogus: 判了 hardList 却不成立, verify: 代号成立但证据没对上，要先补核 }
+// 证据怎么算对上：引的行确实是这次增删的行；或那个文件在这次改动里被重命名了（纯重命名没有增删行，按文件算）。
+// 不成立（bogus）：hardKind 不是现在的 B 类代号（归了 A 类的数值精修、任务授权范围内的改动）；
+// 引的行只出现在新增的普通文档（md、txt）里——那是建议不是改动；但新增的是生效规则文件（AGENTS.md、CLAUDE.md、skill、hooks 配置等）照样算真实改动。
+// 代号成立、证据却没给或对不上：不直接放行，先补核一次（verify）；补核后还对不上才算不成立。
+// diff 没读到时保守处理：审查方给的证据都算数，之前的命中都按还在算
+function hardCheck(rv, state, files, diffOk, sw, verified) {
+  const r = rv || {};
+  const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const sameFile = (a, b) => Boolean(a) && Boolean(b) && (a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`));
+  // ok 对上了真实改动 | doc 只在新增的普通文档里 | miss 没对上
+  const where = (e) => {
+    let doc = false;
+    for (const f of files || []) {
+      if (!sameFile(f.file, e.file) && !sameFile(f.from, e.file)) continue;
+      if (f.renamed) return "ok";
+      if (!f.lines.some((l) => l.includes(e.line))) continue;
+      if (f.isNew && /\.(md|mdx|txt)$/i.test(f.file) && !ruleFile(f.file)) { doc = true; continue; }
+      return "ok";
+    }
+    return doc ? "doc" : "miss";
+  };
+  const stillThere = () => (diffOk ? state.hardHits.filter((h) => where(h) === "ok") : [...state.hardHits]);
+  if (r.unchanged) return { fresh: [], still: [...state.hardHits], bogus: false, verify: false };
+  if (!r.hardList) return { fresh: [], still: stillThere(), bogus: false, verify: false };
+  const kindOk = CONFIRM_POINTS.some((x) => x.id === String(r.hardKind || "").trim() && confirmCls(x, sw) === "B");
+  if (!kindOk) return { fresh: [], still: stillThere(), bogus: true, verify: false };
+  const ev = (Array.isArray(r.hardEvidence) ? r.hardEvidence : []).map((e) => ({ file: String((e && e.file) || "").trim(), line: squash(e && e.line) })).filter((e) => e.file && e.line.length >= 4);
+  if (!diffOk) return { fresh: hardAssume(r).fresh, still: [...state.hardHits], bogus: false, verify: false };
+  const marks = ev.map(where);
+  const fresh = ev.filter((_, i) => marks[i] === "ok");
+  if (fresh.length > 0) return { fresh, still: stillThere(), bogus: false, verify: false };
+  const onlyDocs = ev.length > 0 && marks.every((m) => m === "doc");
+  if (onlyDocs || verified) return { fresh: [], still: stillThere(), bogus: true, verify: false };
+  return { fresh: [], still: stillThere(), bogus: false, verify: true };
+}
+// 补核没做成（审查方失败）或 diff 读不到时的保守结论：审查方说碰着就按碰着算，证据用它给的，没给就用它的总结
+function hardAssume(rv) {
+  const r = rv || {};
+  const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const ev = (Array.isArray(r.hardEvidence) ? r.hardEvidence : []).map((e) => ({ file: String((e && e.file) || "").trim(), line: squash(e && e.line) })).filter((e) => e.file && e.line.length >= 4);
+  return { fresh: ev.length ? ev : [{ file: "（没对上具体改动行）", line: squash(r.summary) || "审查方判定碰到硬清单或已定内容" }], still: [], bogus: false, verify: false };
+}
+// 「已合并」时核对合进去的是不是审查通过的那个提交。passedSha 是最近一次审查通过的提交（没有任何版本通过审查时为空）。返回原因，空字符串表示对得上
+function mergedCheck(mergedSha, passedSha) {
+  if (!passedSha) return "PR 已被合并，但没有任何版本通过审查";
+  if (mergedSha !== passedSha) return `PR 已被合并，但合并时的版本 ${String(mergedSha).slice(0, 7)} 不是审查通过的 ${String(passedSha).slice(0, 7)}`;
+  return "";
+}
+// 审查结论 → 下一步。rv: { verdict, issues, summary, hardList, hardEvidence, hardResolved }，check 是 hardCheck 的结果。返回 { action: pass | fix | stop, hard, owner, issues }
+// 对上了 diff 的 hardList 命中不直接停：先让实现方把那一处从这个 PR 里拿掉、记成等常浩确认的事（算一次返修）。之前命中的行还在这一版 diff 里就一直按「还碰着」算，
+// 只有它没了、或审查方独立核对后写 hardResolved 为 misjudged（撤销误判）才放行；行没了但审查方明说 still（换了个写法还在）也不放行。
+// 返修次数用完仍碰着才整步等常浩（owner）。没对上的 hardList（bogus）不算碰着，照审查方其余的结论走。
+// extraOk：超过 MAX_FIXES 的返修要先过 extraFixOk（有进展、离收工够），不过就停
+function reviewNext(rv, state, extraOk, check) {
+  const r = rv || {};
+  const hc = check || { fresh: [], still: [], bogus: false };
+  const hard = hc.fresh.length > 0 || (hc.still.length > 0 && r.hardResolved !== "misjudged") || (state.hardHits.length > 0 && r.hardResolved === "still");
+  if (!hard && r.verdict !== "fix") return { action: "pass", hard: false, owner: false, issues: [] };
+  const summary = String(r.summary || "").trim();
+  const listed = (Array.isArray(r.issues) ? r.issues : []).map((x) => String(x || "").trim()).filter(Boolean);
+  const cite = (xs) => xs.map((e) => `${e.file}：${e.line}`);
+  let issues;
+  if (r.unchanged) issues = listed;
+  else if (hc.fresh.length > 0) issues = [...listed, ...(summary ? [`碰到硬清单或已定内容：${summary}`] : []), ...cite(hc.fresh).map((x) => `要挪出这个 PR 的改动：${x}`)];
+  else if (hard) issues = [...listed, `之前判定碰到硬清单或已定内容的改动还在这个 PR 的改动里：${cite(hc.still.length ? hc.still : state.hardHits).join("；").slice(0, 400)}`];
+  else issues = listed;
+  if (issues.length === 0) issues = [summary || "审查方判了返修但没写意见，重新自查任务和验收"];
+  if (state.fixes >= state.maxFixes || (state.fixes >= MAX_FIXES && !extraOk)) return { action: "stop", hard, owner: hard, issues };
+  return { action: "fix", hard, owner: false, issues };
+}
+// 一轮审查之后的状态：对上了的命中留下；没对上的 hardList 记成一条「等常浩确认的建议」；要返修就记下这一轮的意见和受审提交
+function reviewAfter(state, sha, rv, nx, check) {
+  const r = rv || {};
+  const hc = check || { fresh: [], still: [], bogus: false };
+  const hits = [...state.hardHits, ...hc.fresh.filter((e) => !state.hardHits.some((h) => h.file === e.file && h.line === e.line))];
+  const note = hc.bogus ? `审查方提到、但没落到这个 PR 改动里的已定内容建议：${[r.summary, ...(Array.isArray(r.issues) ? r.issues : [])].map((x) => String(x || "").trim()).filter(Boolean).join("；").slice(0, 300)}` : "";
+  return { ...state, fixes: state.fixes + (nx.action === "fix" ? 1 : 0), hardHits: hits, suggest: note && !state.suggest.includes(note) ? [...state.suggest, note] : state.suggest, lastIssues: nx.action === "fix" ? nx.issues : state.lastIssues, prevSha: sha };
+}
+// 超过 MAX_FIXES 的返修给不给：上一轮返修要让意见变少（有实质进展）；有当班收工时间时，剩下的时间要够再返修一轮并让后面的步骤开工（按这次运行到目前每轮的平均用时估）
+function extraFixOk(i) {
+  if (!(i.issuesNow < i.issuesPrev)) return { ok: false, why: "上一轮返修没有让意见变少" };
+  if (Number.isFinite(i.untilMs)) {
+    const avg = (i.nowMs - i.startedMs) / (i.fixes + 1);
+    if (i.untilMs - i.nowMs < 2 * avg) return { ok: false, why: "离收工不够再返修一轮并让后面的步骤开工" };
+  }
+  return { ok: true, why: "" };
+}
+
+// 给 paios-dev 的本步任务说明：总任务 + 已完成步骤摘要 + 没合并的参考步骤 + 已挂起等常浩确认的改动 + 本步验收
 function composeStepTask(total, steps, step, answers) {
   const done = steps.filter((s) => s.status === "done");
+  const byN = new Map(steps.map((s) => [s.n, s]));
+  const loose = (step.refs || []).map((d) => byN.get(d)).filter((d) => d && d.status !== "done" && d.status !== "pending" && d.status !== "replaced");
+  const held = taskPending(steps.filter((s) => s.n !== step.n)).filter((x) => x.kind !== "tuned");
   const lines = [
     `## 总任务（分步推进，你只做其中的第 ${step.n} 步）`,
     total,
@@ -297,8 +651,20 @@ function composeStepTask(total, steps, step, answers) {
     "## 已完成的步骤",
     ...(done.length ? done.map((s) => `- 第 ${s.n} 步「${s.title}」：${s.merged || "已合并"}${s.prUrl ? `（${s.prUrl}）` : ""}`) : ["- （还没有）"]),
     "",
+    ...(loose.length ? [
+      "## 没合并的参考步骤（只供参考，不用等它）",
+      ...loose.map((s) => `- 第 ${s.n} 步「${s.title}」没合并${s.reason ? `（${String(s.reason).slice(0, 160)}）` : ""}。${s.prUrl ? `它的产出在 ${s.prUrl} 的分支上，可以用 gh pr diff 读来参考；` : "它没有留下可用的产出；"}审查没通过的结论不要照搬，本步要用的截图、数据、结论缺什么自己补。不要重做那一步，也不要把它的文件带进本步的 PR。`),
+      "",
+    ] : []),
+    ...(held.length ? [
+      "## 已挂起、等常浩确认的改动（按没有它们继续做）",
+      ...held.map((x) => `- 第 ${x.step} 步：${x.what}`),
+      "这些改动还没有生效：不要依赖它们，也不要在本步里重做或顺手做掉。",
+      "",
+    ] : []),
     `## 本步：第 ${step.n} 步「${step.title}」`,
     step.goal ? `目标：${step.goal}` : "",
+    step.approach ? `做法（进度员调整后的；目标和验收没变）：${step.approach}` : "",
     `验收：${step.acceptance}`,
     "",
     "只做这一步，别的步骤另有 PR，不要提前做；PR 正文写明这是第几步、验收怎么满足的。",
@@ -334,17 +700,98 @@ function taskOutcome(steps) {
   if (live.some((s) => s.status === "waiting")) return "waiting-owner";
   return "parked";
 }
-// 指派模式的早报文本。input: { date, startedAt, endedAt（已格式化的字符串）, items, haltReason, ends: [字符串], early: 是否提前做完 }
-// items: [{ id, title, kind: dev | task, status: merged | waiting-owner | parked | skipped, prUrl, reason, steps, decisions, blockers }]
+
+// ───── 夜里要常浩确认的点分两类（常浩 2026-12-08 定，登记在 docs/DECIDED.md）─────
+// 确认点分类表：唯一来源，要调整分类只改这张表和下面的开关。实现、审查、拆解三份说明都从 confirmRules 生成，
+// 审查方判 hardList 时写的 hardKind 也按这张表核对；docs/接口约定.md 第 5.7 节照这里写（tests/night-idle.test.mjs 会比对）。
+// cls：A = AI 代常浩确认，直接做，随 PR 合并，做了的记进「代你定」；B = 必须常浩本人确认，夜里不执行、不合并，只挂起那一处；
+//      switch = 归 A 还是 B 由 CONFIRM_SWITCH 里同名的开关决定。{HARD_LIST} 由工作流里的硬清单填进去
+const CONFIRM_POINTS = [
+  { id: "scope", cls: "A", text: "任务点名即授权：指派任务明确点名要优化、改版的范围（页面、区域、功能）里的已定内容，就是这次授权要改的东西，按任务写的限制改（比如「风格不变」、点名保留的元素照保留），不算碰已定内容" },
+  { id: "tech", cls: "A", text: "技术选择：用哪个库、怎么拆模块、怎么命名、测试怎么写这类有多个合理做法的事" },
+  { id: "replan", cls: "A", text: "拆解调整：一件任务拆成几步、先后顺序、某一步换个做法（不改任务目标）" },
+  { id: "detail", cls: "A", text: "未登记的设计细节：docs/DECIDED.md 里没登记的间距、字阶、对比度、文案措辞、版式微调（沿用已有风格，不是换方向）" },
+  { id: "merge", cls: "A", text: "审查和检查都通过之后的合并（照合并规则交合并执行器，合进 main 后一次 revert 就能恢复）" },
+  { id: "tune", cls: "switch", text: "锁定界面的数值精修：已定界面上的圆角、间距、字号、颜色深浅、线条粗细、对比度微调，整体风格不变" },
+  { id: "hard", cls: "B", text: "硬清单动作：{HARD_LIST}" },
+  { id: "outside", cls: "B", text: "任务范围之外的已定内容，和任务明确说要保留的东西（docs/DECIDED.md 登记的，或 issue、PR 里常浩说过「定了」的）" },
+  { id: "identity", cls: "B", text: "结构和身份：布局和导航结构、煤球怪、执行方配色、交互方式、文案语气——任务没有明确点名要动它们的时候" },
+  { id: "visual", cls: "B", text: "新的视觉方向：整体风格或主视觉换方向（夜里先出三版预览放着等常浩挑，不挡别的）" },
+  { id: "product", cls: "B", text: "产品方向：目标用户、定位、收费方式、核心业务流程" },
+  { id: "owner", cls: "B", text: "只有常浩本人能做的操作：登录、输密码、两步验证、本人验收" },
+  { id: "rules", cls: "B", text: "扩大 AI 权限或缩小常浩控制力的规则、全局配置改动" },
+];
+// 开关：switch 类的确认点现在归哪一类。tune（锁定界面的数值精修）常浩 12-08 定为 A；要改回挂起只改这一处（接口约定第 5.7 节同步改一个字）
+const CONFIRM_SWITCH = { tune: "A" };
+const confirmCls = (p, sw) => (p.cls === "switch" ? ((sw || CONFIRM_SWITCH)[p.id] === "A" ? "A" : "B") : p.cls);
+// 按开关把表分成两张清单 { a: [文字], b: [文字], bIds: [B 类的 id] }。sw 不传用 CONFIRM_SWITCH
+function confirmPoints(hardList, sw) {
+  const text = (x) => x.text.replace("{HARD_LIST}", hardList);
+  const of = (c) => CONFIRM_POINTS.filter((x) => confirmCls(x, sw) === c);
+  return { a: of("A").map(text), b: of("B").map(text), bIds: of("B").map((x) => x.id) };
+}
+// 写进三份说明的那一段（实现、审查、拆解共用）
+function confirmRules(hardList, sw) {
+  const s = sw || CONFIRM_SWITCH;
+  const { a } = confirmPoints(hardList, s);
+  const bs = CONFIRM_POINTS.filter((x) => confirmCls(x, s) === "B");
+  return [
+    "## 要常浩确认的事分两类（夜里没有人答复，照这张清单办）",
+    "A 类——AI 代常浩确认，直接做，随 PR 合并，做了的写进 PR 正文「代常浩定的」：",
+    ...a.map((x) => `- ${x}`),
+    "B 类——必须常浩本人确认，夜里不执行、不合并（括号里是这一条的代号）：",
+    ...bs.map((x) => `- （${x.id}）${x.text.replace("{HARD_LIST}", hardList)}`),
+    "判断一处改动碰没碰已定内容，先对照任务原文：任务点名要改的范围里的改动是授权内的，不是 B 类。",
+    "B 类只挂起那一处改动，不挂起整步：这一步其余部分按安全默认（不动那一处、不执行硬清单动作）照做、照审、照合并；被挂起的那一处不执行、不放进 PR（也不另开 PR），只写清建议怎么改（具体到哪个文件、改成什么）、为什么、推荐，等常浩早上确认后再派一件小任务去改。说不清影响的，按最保守的做法做完其余部分，只挂起那一处。任务说明或「常浩睡前答复」里已经写明可以做的 B 类事项，照写明的做。",
+    s.tune === "A"
+      ? "锁定界面的数值精修现在归 A 类：直接改、随 PR 合并；整体风格跟着变了就不是数值精修，按新的视觉方向办。"
+      : "锁定界面的数值精修现在归 B 类（代号 tune）：不直接改，照 B 类挂起。",
+    "凡是直接改了已定内容的地方（任务授权范围内的、数值精修），每一处都要留下改前改后截图和一句撤回办法（实现方在交回的 tuned 里逐处写 what、before、after、undo）。",
+  ].join("\n");
+}
+
+// ───── 指派模式的早报 ─────
+// 按步骤计数：分步任务按步骤算（不含被调整掉的），一次做完的任务和没拆出步骤的任务算一步
+function stepCounts(items) {
+  const c = { total: 0, done: 0, waiting: 0, parked: 0, skipped: 0, pending: 0 };
+  const add = (k) => { c.total++; c[k]++; };
+  for (const it of items || []) {
+    const live = it.kind === "task" && Array.isArray(it.steps) ? it.steps.filter((s) => s.status !== "replaced") : [];
+    if (live.length) { for (const s of live) add(["done", "waiting", "parked", "skipped"].includes(s.status) ? s.status : "pending"); continue; }
+    add({ merged: "done", "waiting-owner": "waiting", parked: "parked" }[it.status] || "pending");
+  }
+  return c;
+}
+// 早报顶上那句真话。input: { items, early（队列取空且没到点）, leftMinutes（离收工还有几分钟） }
+// 没有一步走完到确认合并 → ⚠ 没有产出；提前收工只有每件都做完才叫「提前做完」，否则写「提前收工，不是都做完了」
+function nightHeadline(input) {
+  const items = input.items || [];
+  if (!items.length) return "";
+  const c = stepCounts(items);
+  const m = Math.max(0, Math.round(Number(input.leftMinutes) || 0));
+  const left = m > 0 ? `离收工还有${m >= 60 ? ` ${Math.floor(m / 60)} 小时` : ""} ${m % 60} 分` : "";
+  const cnt = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ""}。`;
+  if (c.done === 0) return `⚠ 这一晚没有产出：没有一步走完到确认合并（合没合以 PR 和主干为准）。${input.early ? `${left ? `${left}就` : "提前"}收工了，是因为队列里没有能接着做的，不是做完了。` : ""}${cnt}`;
+  if (input.early && items.every((x) => x.status === "merged")) return `提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。${cnt}`;
+  if (input.early) return `提前收工${left ? `（${left}）` : ""}：队列里没有能接着做的了，不是都做完了。${cnt}`;
+  return cnt;
+}
+// 指派模式的早报文本。input: { date, startedAt, endedAt（已格式化的字符串）, items, haltReason, ends: [字符串], early: 队列取空且没到点, leftMinutes }
+// items: [{ id, title, kind: dev | task, status: merged | waiting-owner | parked | skipped, prUrl, reason, steps, decisions, blockers,
+//   pending: [{ step?, what, why, recommend, prUrl }（挂起、等常浩确认的改动）| { step?, kind: "tuned", what, before, after, undo }（直接改了的已定数值精修）] }]
 function assignedReport(input) {
   const i = input;
   const tag = { merged: "做完", "waiting-owner": "等你", parked: "放一边", skipped: "没开始" };
-  const lines = [`夜班报告 ${i.date}（指派模式，${i.startedAt} 到 ${i.endedAt}）`];
-  if (i.early) lines.push("提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。");
+  const head = nightHeadline(i);
+  const title = `夜班报告 ${i.date}（指派模式，${i.startedAt} 到 ${i.endedAt}）`;
+  // 没有产出时这句话放最前面（飞书预览第一眼就看到）
+  const lines = head.startsWith("⚠") ? [head, title] : [title, ...(head ? [head] : [])];
   if (i.haltReason) lines.push(`⚠ 这一班中途停班：${i.haltReason}。停班后没有再合并，请先看主干状态。`);
   if (!i.items.length) lines.push("今晚没有做任何任务：" + (i.ends || []).join("；") + "。");
   const decisions = [];
   const blockers = [];
+  const pend = [];
+  const tuned = [];
   for (const it of i.items) {
     lines.push(`· ${tag[it.status] || it.status}｜${it.title || it.id}${it.prUrl ? ` ${it.prUrl}` : ""}${it.reason ? `｜${String(it.reason).slice(0, 160)}` : ""}`);
     if (it.kind === "task" && Array.isArray(it.steps)) {
@@ -359,13 +806,37 @@ function assignedReport(input) {
     for (const d of it.decisions || []) decisions.push(`${it.title || it.id}：${d}`);
     for (const b of it.blockers || []) blockers.push(`${it.title || it.id}：${b}`);
     if (it.status === "waiting-owner" && it.reason) blockers.push(`${it.title || it.id}：${String(it.reason).slice(0, 160)}`);
+    const raw = Array.isArray(it.pending) ? it.pending.filter((y) => y && String(y.what || "").trim()) : [];
+    for (const x of normPending(raw).map((y, k) => ({ ...y, step: raw[k].step }))) {
+      const head = `${it.title || it.id}${x.step ? ` 第 ${x.step} 步` : ""}：${x.what}`;
+      if (x.kind === "tuned") {
+        tuned.push(`${head}｜${tunedMerged(it, x.step) ? "已合并" : "没确认已合并，以 PR 和主干为准"}｜${x.before && x.after ? `改前 ${x.before}｜改后 ${x.after}` : "⚠ 没附全改前改后截图"}｜撤回：${x.undo || "⚠ 没写撤回办法"}`);
+        continue;
+      }
+      // 挂起项只是文字（没有执行、没有开 PR）：常浩回「改 第 N 项」，白天再派一件小任务去改
+      const no = pend.length + 1;
+      pend.push(`第 ${no} 项｜${head}${x.why ? `｜为什么：${x.why}` : ""}｜推荐：${x.recommend || "没写"}｜回「改 第 ${no} 项」就派一件小任务去改`);
+    }
   }
   lines.push(decisions.length ? "代你定的事：" : "代你定的事：没有。", ...decisions.map((d) => `  · ${d}`));
   lines.push(blockers.length ? "卡在哪：" : "卡在哪：没有。", ...blockers.map((b) => `  · ${b}`));
+  // 直接改了的已定内容（任务授权范围内的、数值精修）：已经合并，附改前改后截图和撤回办法
+  if (tuned.length) lines.push(`代你改的已定内容（${tuned.length} 处，每处标了合没合并）：`, ...tuned.map((b) => `  · ${b}`));
+  // 挂起的 B 类改动：都没有执行（也没有开 PR），等常浩一句话
+  lines.push(pend.length ? `等你确认（${pend.length} 项，都没有执行）：` : "等你确认：没有。", ...pend.map((b) => `  · ${b}`));
   const waiting = i.items.some((x) => x.status === "waiting-owner");
   const parked = i.items.some((x) => x.status === "parked" || x.status === "skipped");
-  lines.push(`下一步建议：${waiting ? "先回工作台处理「等你」的事。" : parked ? "看一下放一边的原因，决定重做还是改任务。" : "无需动作。"}`);
+  const more = pend.length ? `「等你确认」里还有 ${pend.length} 项。` : "";
+  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : "无需动作。"}`);
   return lines.join("\n");
+}
+// 早报里一处「代你改的已定内容」合没合并：分步任务看它所在那一步是否已合并，一次做完的看整件是否已合并
+function tunedMerged(it, step) {
+  if (it && it.kind === "task" && Array.isArray(it.steps) && step) {
+    const s = it.steps.find((y) => y && String(y.n) === String(step));
+    return Boolean(s && s.status === "done");
+  }
+  return Boolean(it && it.status === "merged");
 }
 // 从文本里取第一个 PR 链接：仓库名只认字母数字和 . _ -，链接紧贴中文或标点也不会多吞
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
@@ -479,7 +950,7 @@ const DevPayload = Schema.Struct({
   implementer: Schema.optional(WHO),
   merge: Schema.optional(Schema.Boolean),
 });
-const DevResult = Schema.Struct({ prUrl: Schema.String, verdict: Schema.String, merged: Schema.String, implementer: Schema.String, reviewer: Schema.String });
+const DevResult = Schema.Struct({ prUrl: Schema.String, verdict: Schema.String, merged: Schema.String, implementer: Schema.String, reviewer: Schema.String, pending: Schema.optional(Schema.Array(PendingItem)) });
 
 const devV4 = workflow(
   "paios-dev",
@@ -943,15 +1414,36 @@ const devV5 = workflow(
 );
 
 
-const ImplV6 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, question: Schema.optional(Schema.String), recommendation: Schema.optional(Schema.String) });
+const ImplV7 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, question: Schema.optional(Schema.String), recommendation: Schema.optional(Schema.String), pending: Schema.optional(Schema.Array(PendingItem)), tuned: Schema.optional(Schema.Array(PendingItem)) });
+const FixV7 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, pending: Schema.optional(Schema.Array(PendingItem)) });
 // autoloop=false（白天有人在线）：实现方遇到要选的事不自己定，写进 question / recommendation，由工作流用 ask 停下问常浩
 const implBriefFor = (task: string, id: string, branch: string, auto: boolean) => {
-  const base = implBrief(task, id, branch);
+  // 第 7 版在冻结的旧说明（implBrief）上换掉两段、给交回多加一项。三处锚点必须在旧说明里原样存在（tests/night-idle.test.mjs 会查），取最后一次出现的位置（任务正文在它们前面）
+  const ANCHOR_STOP = "\n## 必须停下的情况\n";
+  const ANCHOR_RETURN = "\n## 交回\n";
+  const ANCHOR_BLOCKED = "blocked：停下的原因，没有就空字符串。";
+  const base0 = implBrief(task, id, branch);
+  const i = base0.lastIndexOf(ANCHOR_STOP);
+  const j = base0.lastIndexOf(ANCHOR_RETURN);
+  if (i < 0 || j < i) return base0;
+  // 旧说明的「必须停下的情况」一节（碰到硬清单或已定内容就整步停）换成确认点分类：B 类只挂起那一处
+  const rules = `
+${confirmRules(HARD_LIST)}
+
+实现方怎么做：
+- A 类的事直接做，PR 正文「代常浩定的」一节一条一句写清定了什么、为什么。任务点名要优化、改版的范围就是授权：范围里的已定内容按任务写的限制改，不用停、不用问。
+- 直接改了已定内容的每一处（任务授权范围内的${CONFIRM_SWITCH.tune === "A" ? "、锁定界面的数值精修" : ""}）：改之前和改之后各截一张那一处的图，存进仓库（放在这一步交付物旁边的 before/、after/ 目录），PR 正文列出来，并在交回的 tuned 里逐处写 what（改了什么，从多少到多少）、before、after（两张图在仓库里的路径）、undo（一句撤回办法）。
+- B 类的事不执行、不放进这个 PR，也不要另开分支或 PR 去放它：这一步其余部分照常做完。每一处在 PR 正文「待常浩确认」一节和交回的 pending 里各写一条：what（建议怎么改（具体到哪个文件、改成什么）；硬清单动作写要执行什么、脚本和步骤放在哪）、why（为什么）、recommend（你的推荐）。新的视觉方向：把三版预览页放进本 PR 的预览目录（不替换现有页面），pending 里写三版各在哪、你推荐哪一版。常浩早上回一句话，白天再派一件小任务去改。
+- blocked 只在这一步的验收离开 B 类那一处就完全满足不了时才写（写了这个 PR 不会被审查和合并）。任务说明不清、前置条件没满足（依赖的 issue 没做完）、做不了的，也写进 blocked。其他要做选择的地方，按你判断最合理的做，在 PR 正文「代常浩定的」一节写清选了什么、为什么。
+`;
+  const head = base0.slice(0, i) + rules + base0.slice(j);
+  const k = head.lastIndexOf(ANCHOR_BLOCKED);
+  const base = k < 0 ? head : head.slice(0, k) + "blocked：停下的原因，没有就空字符串；pending：挂起、等常浩确认的改动（每条 what、why、recommend），没有就空数组；tuned：直接改了的已定内容（每条 what、before、after、undo），没有就空数组。" + head.slice(k + ANCHOR_BLOCKED.length);
   if (auto) return base;
   const old = "其他要做选择的地方，按你判断最合理的做，在 PR 正文「代常浩定的」一节写清选了什么、为什么。";
   return base.replace(old, "其他要做选择的地方（有多个合理做法、会影响结果的）不要自己定：把问题写进 question（一句不懂技术的人看得懂的话）、你的推荐写进 recommendation，blocked 留空，不依赖这个选择的部分先做完；纯技术细节、有合理默认的不算，自己定并在 PR 正文「代常浩定的」一节写明。");
 };
-const DevPayloadV6 = Schema.Struct({
+const DevPayloadV7 = Schema.Struct({
   project: Schema.String,
   task: Schema.String,
   id: Schema.String,
@@ -960,11 +1452,17 @@ const DevPayloadV6 = Schema.Struct({
   until: Schema.optional(Schema.String),
   night: Schema.optional(Schema.String),
   autoloop: Schema.optional(Schema.Boolean), // 缺省 true（实现方自己定并记下）；false 时要选的事用 ask 问常浩
+  fixes: Schema.optional(Schema.Number), // 最多返修几次，缺省 MAX_FIXES；分步推进里卡着别人的步骤传 MAX_FIXES_BLOCKER
+  softUntil: Schema.optional(Schema.String), // 当班收工时间（ISO）：只用来决定给不给超过 MAX_FIXES 的返修，不会打断已经开工的一轮
 });
 
+// 第 7 版（2026-12-08，防空转）：审查判 hardList 不再直接停，先让实现方在原 PR 上撤掉那部分；判过之后审查方不明确确认「已撤掉」或「当时判错了」就不会合并；
+// 返修没推提交按没改算；返修后的那一轮做复核，之后 head 再变就重新完整审查（审查循环的判定都在 @paios-lib 段：reviewMode、reviewNext、reviewAfter、reviewRestart、extraFixOk）。
+// 返修上限可传（fixes），超过 MAX_FIXES 的要有进展、离收工够才给。要常浩确认的事按确认点分类表分两类：A 类直接做；B 类只挂起那一处（不执行、不开任何 PR，
+// 写清建议怎么改），这一步其余部分照常审查合并。挂起项和直接改了的已定内容经返回值的 pending 带回，同时存一份在 paios/pending/<编号>（步骤停下也读得到）
 const dev = workflow(
   "paios-dev",
-  { version: 6, payload: DevPayloadV6, returns: DevResult, concurrency: 4, asks: { decide: "要常浩定的选择" } },
+  { version: 7, payload: DevPayloadV7, returns: DevResult, concurrency: 4, asks: { decide: "要常浩定的选择" } },
   Effect.fn(function* (p, run) {
     const implementer: Who = p.implementer ?? "claude";
     const branch = `paios/${p.id}`;
@@ -975,6 +1473,11 @@ const dev = workflow(
     if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
     const opts = { deadline: p.until, halt: p.night };
+    const startedMs = yield* step("started-at", { returns: Schema.Number }, Effect.sync(() => Date.now()));
+    // 这次运行挂起、等常浩确认的事存在 paios/pending/<编号>：这一步不管怎么结束，分步推进和夜班都读得到。
+    // 同一个编号上一次运行留下的先清掉，免得被当成这一次的
+    const pendStore = store.entry(`paios/pending/${p.id}`, Schema.Array(PendingItem));
+    yield* step("pend-init", { returns: Schema.Void }, pendStore.set([]));
 
     // 1. 实现；额度用完或失败就换下一家。autoloop=false 时实现方把要选的事写进 question，用 ask 停下问常浩，答复写回任务说明后重做（最多问 3 轮）
     const auto = p.autoloop !== false;
@@ -984,7 +1487,7 @@ const dev = workflow(
     const touched: Who[] = []; // 派过实现的执行方（含失败、换家前可能留下提交的）；审查方要排除他们全部
     for (let q = 0; q < 4; q++) {
       im = yield* tryAgents(q === 0 ? "impl" : `impl-q${q}`, [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
-        project: p.project, brief: implBriefFor(task, p.id, branch, auto), returns: ImplV6, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
+        project: p.project, brief: implBriefFor(task, p.id, branch, auto), returns: ImplV7, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
       }), opts);
       for (const x of im.ran ?? []) if (!touched.includes(x)) touched.push(x);
       impl = im.r;
@@ -992,6 +1495,9 @@ const dev = workflow(
       const qn = String(impl.value.question ?? "").trim();
       if (auto || !qn || impl.value.blocked) break;
       const rec = String(impl.value.recommendation ?? "").trim();
+      // 白天问常浩之前，先把这一轮实现方交回的挂起项和直接改了的已定内容存下（没人答复停下时不丢）
+      const early = normPending([...(impl.value.pending ?? []), ...(impl.value.tuned ?? []).map((x: any) => ({ ...x, kind: "tuned" }))]);
+      if (early.length) yield* step(`pend-q${q}`, { returns: Schema.Void }, pendStore.set(early));
       if (q === 3) return yield* stop(`等常浩：问了 3 轮实现方还有要定的事（${qn}，推荐：${rec}）${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
       const ans = yield* ask(`ask-impl-${q}`, { title: qn, choices: ["按推荐", "换个做法"], kind: "decide", data: { question: qn, recommendation: rec, id: p.id, prUrl: impl.value.prUrl }, timeout: "12 hours" });
       if (Option.isNone(ans)) return yield* stop(`等常浩：${qn}（没人答复，推荐：${rec}）${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
@@ -1001,7 +1507,15 @@ const dev = workflow(
     }
     const who: Who = im.who;
     if (!touched.includes(who)) touched.push(who);
-    if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? "等常浩" : "放一边"}：${impl.value.blocked}${impl.value.prUrl ? `（已做部分的 PR ${impl.value.prUrl}）` : ""}`);
+    // 要给常浩看的事项：实现方、返修方交回的挂起项和直接改了的已定内容，加上审查方提到、但没落到改动里的建议。
+    // 每次有变化就存一次（实现方说这一步做不了、要停下之前也先存）
+    const maxFixes = Math.min(MAX_FIXES_BLOCKER, Math.max(1, p.fixes ?? MAX_FIXES));
+    let state = reviewInit(maxFixes);
+    const reported: any[] = [...(impl.value.pending ?? []), ...(impl.value.tuned ?? []).map((x: any) => ({ ...x, kind: "tuned" }))];
+    const allPending = () => normPending([...reported, ...state.suggest.map((what: string) => ({ what, recommend: "只是建议，没有改动；要做就回一句" }))]);
+    const savePending = (name: string) => step(name, { returns: Schema.Void }, Effect.suspend(() => pendStore.set(allPending())));
+    if (reported.length) yield* savePending("pend-impl");
+    if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? `等常浩：已做部分的 PR ${impl.value.prUrl} 。` : "放一边："}${impl.value.blocked}`);
     let prUrl = impl.value.prUrl;
     if (!prUrl) {
       const op = yield* step("open-pr", { returns: OpenPr }, openPr(p.project, full, branch, task, p.id));
@@ -1014,44 +1528,106 @@ const dev = workflow(
     const repo = pu ? pu.short : "";
     const num = pu ? pu.num : "";
 
-    // 2. 审查（绑定受审的完整提交）→ 等检查 → 合并前回读 head。不通过返修（最多 2 次）；审查或检查期间 PR 又被推了新提交，重新审查，算一轮
-    const result = (merged: string, rev: string) => ({ prUrl, verdict, merged, implementer: who, reviewer: rev });
+    // 2. 审查（绑定受审的完整提交）→ 等检查 → 合并前回读 head。不通过返修；审查或检查期间 PR 又被推了新提交，重新完整审查，算一轮
+    //    审查判 hardList 要和确认点分类表、受审提交的 diff 对得上才成立（hardCheck）；成立的也不整步停：先返修，让实现方把那一处从 PR 里拿掉、记成等常浩确认的事，其余继续。
+    //    之前命中的改动行还在 diff 里就不会通过（除非审查方独立核对后撤销误判）；返修次数用完仍碰着才等常浩。返修没有推任何提交：不再派审查，上一轮的意见按没改算
+    const result = (merged: string, rev: string) => {
+      const pending = allPending();
+      return { prUrl, verdict, merged, implementer: who, reviewer: rev, ...(pending.length ? { pending } : {}) };
+    };
     let verdict = "未审";
     let reviewedBy = "";
-    let fixes = 0;
     let approved = "";
+    let passed = ""; // 最近一次审查通过的提交：PR 被别人合掉时，也要拿它核对合进去的是不是受审的版本
     let alreadyMerged = false;
-    for (let r = 0; r < 4 && !approved && !alreadyMerged; r++) {
+    for (let r = 0; r < maxFixes + 3 && !approved && !alreadyMerged; r++) {
       const h0 = yield* step(`head-${r}`, { returns: PrInfo }, readPr(prUrl, full, branch));
       if (!h0.ok) return yield* stop(`放一边：${h0.why}。PR ${prUrl}`);
       if (h0.state !== "OPEN") return yield* stop(`放一边：审查前 PR 已是 ${h0.state}。PR ${prUrl}`);
-      const reviewers = independentReviewers(REVIEW_ORDER, touched);
-      if (reviewers.length === 0) return yield* stop(`放一边：没有独立的审查方（改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${prUrl}`);
-      const rvx = yield* tryAgents(`review-${r}`, reviewers, () => ({
-        project: p.project, brief: reviewBrief(prUrl, task, h0.sha), returns: Review, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
-      }), opts);
-      const rv = rvx.r;
-      reviewedBy = rvx.who;
-      if (rv.outcome === "failed") return yield* stop(`放一边：审查失败（${rv.reason}），PR 保留 ${prUrl}`);
-      if (rv.value.hardList) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl} ）：${[...rv.value.issues, rv.value.summary].filter(Boolean).join("；")}`);
-      if (rv.value.verdict === "fix") {
-        if (fixes >= 2) return yield* stop(`放一边：返修 2 次仍未通过审查，PR 保留 ${prUrl}。最后一轮意见：${rv.value.issues.join("；")}`);
+      const mode = reviewMode(state, h0.sha);
+      let rvv: any;
+      if (mode === "unchanged") {
+        rvv = unchangedReview(state);
+      } else {
+        const reviewers = independentReviewers(REVIEW_ORDER, touched);
+        if (reviewers.length === 0) return yield* stop(`放一边：没有独立的审查方（改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${prUrl}`);
+        const rvx = yield* tryAgents(`review-${r}`, reviewers, () => ({
+          project: p.project, brief: reviewBriefV7(prUrl, task, h0.sha, { ...(mode === "recheck" ? { prev: state.lastIssues, prevSha: state.prevSha } : {}), hardHits: state.hardHits.map((h: any) => `${h.file}：${h.line}`) }), returns: ReviewV7, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
+        }), opts);
+        if (rvx.r.outcome === "failed") return yield* stop(`放一边：审查失败（${rvx.r.reason}），PR 保留 ${prUrl}`);
+        reviewedBy = rvx.who;
+        rvv = rvx.r.value;
+      }
+      // 审查结论和确认点分类表、受审提交的 diff 对账：审查方判了 hardList，或之前有命中要看还在不在，才去读 diff。
+      // diff 按受审的那个提交取（它相对 main 的改动），不取 PR 当时的 head
+      let files: any[] = [];
+      let diffOk = true;
+      if (mode !== "unchanged" && (rvv.hardList || state.hardHits.length > 0)) {
+        const d = yield* step(`harddiff-${r}`, { returns: ShOut }, sh("gh", ["api", "-H", "Accept: application/vnd.github.diff", `repos/${full}/compare/main...${h0.sha}`], 120_000));
+        diffOk = d.code === 0;
+        files = diffOk ? parseDiff(d.out) : [];
+      }
+      let hc = hardCheck(rvv, state, files, diffOk);
+      // 审查方写的 B 类代号成立、证据却没给或对不上：不直接放行，让审查方照 diff 补核一次。补核没做成就保守按碰着算
+      if (hc.verify) {
+        const reviewers2 = independentReviewers(REVIEW_ORDER, touched);
+        const ev = yield* tryAgents(`review-${r}-ev`, reviewers2.length ? reviewers2 : [reviewedBy as Who], () => ({
+          project: p.project, brief: evidenceBrief(prUrl, h0.sha, rvv), returns: ReviewV7, workspace: ws, runtimeMode: "full-access", timeout: "30 minutes",
+        }), opts);
+        if (ev.r.outcome === "done") {
+          rvv = { ...rvv, hardList: ev.r.value.hardList, hardKind: ev.r.value.hardKind ?? rvv.hardKind, hardEvidence: ev.r.value.hardEvidence };
+          hc = hardCheck(rvv, state, files, diffOk, undefined, true);
+        } else {
+          hc = { ...hardAssume(rvv), still: hc.still };
+        }
+      }
+      // 超过 MAX_FIXES 的返修先看有没有进展、离收工够不够（时钟在步骤里读）
+      const draft = reviewNext(rvv, state, true, hc);
+      let extra = true;
+      let extraWhy = "";
+      if (draft.action === "fix" && state.fixes >= MAX_FIXES) {
+        const nowMs = yield* step(`fixgate-${r}`, { returns: Schema.Number }, Effect.sync(() => Date.now()));
+        const g = extraFixOk({ nowMs, untilMs: p.softUntil ? new Date(p.softUntil).getTime() : NaN, startedMs, fixes: state.fixes, issuesNow: draft.issues.length, issuesPrev: state.lastIssues.length });
+        extra = g.ok;
+        extraWhy = g.why;
+      }
+      const nx = reviewNext(rvv, state, extra, hc);
+      const fixesBefore = state.fixes;
+      const hadSuggest = state.suggest.length;
+      state = reviewAfter(state, h0.sha, rvv, nx, hc);
+      if (state.suggest.length !== hadSuggest) yield* savePending(`pend-r${r}`);
+      if (nx.action === "stop") {
+        if (nx.owner) return yield* stop(`等常浩：审查方（${reviewedBy}）判定碰到了硬清单或要常浩定的事（PR ${prUrl} ）：${[...nx.issues, rvv.summary].filter(Boolean).join("；")}（已让实现方撤过，没撤掉）`);
+        return yield* stop(`放一边：返修 ${fixesBefore} 次仍未通过审查，PR 保留 ${prUrl}。${extraWhy ? `${extraWhy}，没有再加返修。` : ""}最后一轮意见：${nx.issues.join("；")}`);
+      }
+      if (nx.action === "fix") {
         const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
-          project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: Impl,
-          brief: fixBrief(task, branch, prUrl, reviewedBy, rv.value.issues),
+          project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: FixV7,
+          brief: fixBriefV7(task, branch, prUrl, reviewedBy, nx.issues, nx.hard),
         }), opts);
         if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
-        fixes++;
+        if ((fx.r.value.pending ?? []).length) {
+          for (const x of fx.r.value.pending ?? []) reported.push(x);
+          yield* savePending(`pend-f${r}`);
+        }
         for (const x of [...(fx.ran ?? []), fx.who]) if (!touched.includes(x)) touched.push(x);
-        if (fx.r.value.blocked) return yield* stop(`等常浩：${fx.r.value.blocked}（PR ${prUrl}）`);
+        if (fx.r.value.blocked) return yield* stop(`等常浩：PR ${prUrl} 。${fx.r.value.blocked}`);
         continue;
       }
-      verdict = `通过（${reviewedBy}）：${rv.value.summary}`;
+      verdict = `通过（${reviewedBy}）：${rvv.summary}`;
+      passed = h0.sha;
 
       // 只审不合：审查通过后立即回读一次就返回，不进检查等待、合并、主干监控、退回；PR 已被外部合并也只如实报告
       if (p.merge === false) {
         const h1 = yield* step(`head-${r}-b`, { returns: PrInfo }, readPr(prUrl, full, branch));
-        if (h1.ok && h1.state === "OPEN" && h1.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; continue; }
+        // 回读归属对不上（改了目标分支、换了来源等）就停下报告，不当成通过
+        if (!h1.ok) return yield* stop(`等常浩：审查通过后回读 PR 对不上（${h1.why}），需要人看。PR ${prUrl}`);
+        if (h1.state === "OPEN" && h1.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; state = reviewRestart(state); continue; }
+        // 只审不合：PR 这时已经被别人合掉的，也要核对合进去的是不是刚审过的这个提交
+        if (h1.state === "MERGED") {
+          const off = mergedCheck(h1.sha, h0.sha);
+          if (off) return yield* stop(`等常浩：${off}，需要人看。PR ${prUrl}`);
+        }
         return result(`按要求不合并（PR 状态 ${h1.state || "读不到"}，head ${h1.sha || "读不到"}）`, reviewedBy);
       }
       // 审查通过后：等检查（检查为「没有」可能是还没登记，多等几轮），再回读 head 和夜班停班状态
@@ -1075,11 +1651,11 @@ const dev = workflow(
       if (!pre.info.ok) return yield* stop(`放一边：${pre.info.why}。PR ${prUrl}`);
       if (pre.info.state === "MERGED") { alreadyMerged = true; break; }
       if (pre.info.state !== "OPEN") return yield* stop(`放一边：PR 已是 ${pre.info.state}`);
-      if (pre.info.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; continue; }
+      if (pre.info.sha !== h0.sha) { verdict = "未审（审查期间 PR 又有新提交，重新审查）"; state = reviewRestart(state); continue; }
       if (pre.halt) return yield* stop(`放一边：夜班已停班（${pre.halt}），不再合并，PR 保留 ${prUrl}`);
       approved = h0.sha;
     }
-    if (!approved && !alreadyMerged) return yield* stop(`放一边：审查和返修用完 4 轮仍没有稳定通过的版本，PR 保留 ${prUrl}`);
+    if (!approved && !alreadyMerged) return yield* stop(`放一边：审查和返修用完 ${maxFixes + 3} 轮仍没有稳定通过的版本，PR 保留 ${prUrl}`);
 
     // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
     if (!alreadyMerged) {
@@ -1109,7 +1685,9 @@ const dev = workflow(
     // 所有接着往下走的路径（执行器回执丢失、等合并、外部已合并）都要先确认：已合并，且合的就是审过的那个提交
     const fin = yield* step("merged-verify-final", { returns: PrInfo }, readPr(prUrl, full, branch));
     if (!fin.ok || fin.state !== "MERGED") return yield* stop(`放一边：合并结果核对不上（${fin.ok ? fin.state : fin.why}），PR ${prUrl}`);
-    if (approved && fin.sha !== approved) return yield* stop(`等常浩：PR 已被合并，但合并时的版本 ${fin.sha.slice(0, 7)} 不是审查通过的 ${approved.slice(0, 7)}，需要人看。PR ${prUrl}`);
+    // 不管是本流程合的还是被别人合的，合进去的必须是审查通过的那个提交（mergedCheck）
+    const wrong = mergedCheck(fin.sha, approved || passed);
+    if (wrong) return yield* stop(`等常浩：${wrong}，需要人看。PR ${prUrl}`);
     // 4. 合并后看主干检查：变红就自动退回；结果不明写停班状态（施工方案第 5 节）
     const watch = yield* watchMain(prUrl, full, repo, num, run.id, haltDate);
     if (watch.kind === "green") return result(alreadyMerged ? "已被合并" : "已合并", reviewedBy);
@@ -1356,7 +1934,7 @@ const nightV3 = workflow(
 
 const night = workflow(
   "paios-night",
-  { version: 4, payload: NightPayload, concurrency: 1 },
+  { version: 5, payload: NightPayload, concurrency: 1 },
   Effect.fn(function* (p, run) {
     yield* title(`夜班 ${p.date}（到 ${bj(new Date(p.until))}）`);
     yield* tags(["paios-night"]);
@@ -1485,7 +2063,8 @@ const night = workflow(
       }
       return { out, end };
     });
-    // 指派模式：只按队列 order 顺序一件一件做（单线，不并行，不读待办）。队列空了就收工；队列项 workflow 为 task 走 paios-task，否则走 paios-dev，任务说明末尾附睡前答复
+    // 指派模式：只按队列 order 顺序一件一件做（单线，不并行，不读待办）。队列空了就收工；队列项 workflow 为 task 走 paios-task，否则走 paios-dev，
+    // 任务说明末尾附睡前答复；挂起、等常浩确认的改动和直接改了的已定内容（pending）随条目写进报告
     const runAssigned = (it: any) => Effect.gen(function* () {
       const gate = yield* step(`gate-${it.id}`, { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, at: Schema.String }) }, Effect.gen(function* () {
         const now = new Date();
@@ -1525,15 +2104,21 @@ const night = workflow(
         const v = ended.value as any;
         const status = ({ done: "merged", "waiting-owner": "waiting-owner", parked: "parked" } as any)[v.outcome];
         const firstPr = (v.steps.find((x: any) => x.prUrl) ?? { prUrl: "" }).prUrl;
-        return { ...base, status, prUrl: firstPr, reason: v.ended, steps: v.steps, decisions: v.decisions, blockers: v.blockers, endedAt: fin };
+        return { ...base, status, prUrl: firstPr, reason: v.ended, steps: v.steps, decisions: v.decisions, blockers: v.blockers, pending: v.pending ?? [], endedAt: fin };
       }
       if (ended.outcome === "completed") {
         const v = ended.value as any;
-        return { ...base, status: "merged" as const, prUrl: v.prUrl, reason: v.merged === "已合并" || v.merged === "已被合并" ? "" : v.merged, implementer: v.implementer, reviewer: v.reviewer, endedAt: fin };
+        // 挂起、等常浩确认的改动和直接改了的已定内容单独放在 pending 里（早报和工作台各列一节），不混进 reason
+        return { ...base, status: "merged" as const, prUrl: v.prUrl, reason: v.merged === "已合并" || v.merged === "已被合并" ? "" : v.merged, pending: v.pending ?? [], implementer: v.implementer, reviewer: v.reviewer, endedAt: fin };
       }
       const reason = String(ended.reason ?? ended.outcome);
       const pr = prLink(reason);
-      return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, endedAt: fin };
+      // 没做成的一次做完的任务：它挂起的事读它运行时存下来的那一份（分步任务没走到返回就停了的没有这一份，是空）
+      const held = yield* step(`pend-${it.id}`, { returns: Schema.Array(PendingItem) }, Effect.gen(function* () {
+        const saved = yield* store.entry(`paios/pending/night-${p.date}-${it.id}`, Schema.Array(PendingItem)).get;
+        return Option.isSome(saved) ? saved.value : [];
+      }));
+      return { ...base, status: reason.startsWith("等常浩") ? ("waiting-owner" as const) : ("parked" as const), prUrl: pr, reason, pending: normPending(held), endedAt: fin };
     });
     const assignedLane = Effect.gen(function* () {
       const out: any[] = [];
@@ -1585,11 +2170,13 @@ const night = workflow(
         skipped: results.filter((r) => r.status === "skipped").length,
       };
       const early = mode === "assigned" && lanes.every((l) => l.end === "队列做完了") && Date.now() < untilMs;
-      const rep = { date: p.date, runId: run.id, startedAt: results[0]?.startedAt ?? new Date().toISOString(), endedAt: new Date().toISOString(), items: results, decisions: [], counts, ...(mode === "assigned" ? { mode, early } : {}) };
+      const leftMinutes = Math.max(0, Math.round((untilMs - Date.now()) / 60_000));
+      // early 只表示「队列取空、时间没到就收工」，不表示都做完了；做没做完看 headline 和按步骤的 stepCounts（counts 仍按任务算）
+      const rep = { date: p.date, runId: run.id, startedAt: results[0]?.startedAt ?? new Date().toISOString(), endedAt: new Date().toISOString(), items: results, decisions: [], counts, ...(mode === "assigned" ? { mode, early, stepCounts: stepCounts(results), headline: nightHeadline({ items: results, early, leftMinutes }) } : {}) };
       mkdirSync(`${DATA}/reports`, { recursive: true });
       writeFileSync(`${DATA}/reports/${p.date}.json`, JSON.stringify(rep, null, 2));
       if (mode === "assigned") {
-        return assignedReport({ date: p.date, startedAt: bj(new Date(rep.startedAt)), endedAt: bj(new Date(rep.endedAt)), items: results, haltReason: Option.isSome(h) ? h.value : "", ends: lanes.map((l) => l.end), early });
+        return assignedReport({ date: p.date, startedAt: bj(new Date(rep.startedAt)), endedAt: bj(new Date(rep.endedAt)), items: results, haltReason: Option.isSome(h) ? h.value : "", ends: lanes.map((l) => l.end), early, leftMinutes });
       }
       const lines = [
         `夜班报告 ${p.date}（${bj(new Date(rep.startedAt))} 到 ${bj(new Date(rep.endedAt))}）`,
@@ -1799,9 +2386,19 @@ workflow(
 
 // ───────────────────────── paios-task（分步推进）─────────────────────────
 // 先由一个只读 agent 拆成有序的几步（每步一个 PR 能做完），然后逐步交给 paios-dev：每步结束后另一个只读 agent 看整体进度、决定下一步。
-// 步骤状态和依赖的纯函数在 @paios-lib 段（validateSteps、nextStep、applyAdjust、composeStepTask）。
+// 步骤状态、依赖、调整、进度的纯函数在 @paios-lib 段（validateSteps、planProblems、nextStep、stepResult、fixBudget、needProgress、needRescue、applyProgress、applyAdjust、composeStepTask）。
+// 第 2 版（2026-12-08，防空转，docs/LESSONS.md L-07）：一步卡住不拖垮整晚——
+// 依赖分两种，由依赖方在拆解时说清：dependsOn 是硬依赖（要用那一步合并进主干的产物，写在 needs 里），refs 只是参考（那一步结束了就做，不等它合并）；
+// 调整剩余步骤只能给还没开工的交付换做法（新步骤用 deliverable 指明接替哪一步，标题、目标、验收沿用那一步，做法另写在 approach 里，一个交付只能接替一次），开过工的步骤留在自己的 PR 上；已经有两步没做成就不再调整；
+// B 类的事不拆成等常浩的步骤：做到那一步时只挂起那一处（不执行、不开 PR），挂起项随每一步的结果带回（没做成的步骤读它存下来的那一份），汇总进返回值的 pending，后面的步骤按没有它们继续做；
+// 卡着别人的步骤可以多加两轮返修（要有进展、离收工够）；拆解不合格先重拆一次；没有能开工的步骤时给进度员一次换做法的机会。
 
-const StepRaw = Schema.Struct({ title: Schema.String, goal: Schema.String, acceptance: Schema.String, dependsOn: Schema.Array(Schema.Number) });
+const StepRaw = Schema.Struct({
+  title: Schema.String, goal: Schema.String, acceptance: Schema.String, dependsOn: Schema.Array(Schema.Number),
+  refs: Schema.optional(Schema.Array(Schema.Number)), needs: Schema.optional(Schema.String), // 参考的步骤；硬依赖要用到主干上的什么产物
+  deliverable: Schema.optional(Schema.Number), // 只在调整时用：这一步接替哪一个还没开工的步骤
+  approach: Schema.optional(Schema.String), // 只在调整时用：换成什么做法（标题、目标、验收都沿用被接替的那一步）
+});
 const PlanOut = Schema.Struct({
   steps: Schema.Array(StepRaw),
   questions: Schema.Array(Schema.Struct({ q: Schema.String, recommendation: Schema.String, blocksAll: Schema.Boolean, steps: Schema.optional(Schema.Array(Schema.Number)) })),
@@ -1814,6 +2411,12 @@ const TaskResult = Schema.Struct({
   decisions: Schema.Array(Schema.String),
   blockers: Schema.Array(Schema.String),
   ended: Schema.String,
+  // 各步挂起、等常浩确认的改动，和直接改了的已定内容（带是第几步）
+  pending: Schema.optional(Schema.Array(Schema.Struct({
+    step: Schema.Number, kind: Schema.optional(Schema.String), what: Schema.String,
+    why: Schema.optional(Schema.String), recommend: Schema.optional(Schema.String),
+    before: Schema.optional(Schema.String), after: Schema.optional(Schema.String), undo: Schema.optional(Schema.String),
+  }))),
 });
 const TaskPayload = Schema.Struct({
   project: Schema.String,
@@ -1825,7 +2428,7 @@ const TaskPayload = Schema.Struct({
   autoloop: Schema.optional(Schema.Boolean), // 缺省 true：要选的事按推荐定并记下；false：停下来问常浩
 });
 
-const planBrief = (task: string) => `你是任务拆解员，只读：不要改文件、不要提交、不要推送、不要评论。没有人会回答你的问题，不要提问。
+const planBrief = (task: string, problems: readonly string[] = []) => `你是任务拆解员，只读：不要改文件、不要提交、不要推送、不要评论。没有人会回答你的问题，不要提问。
 先读仓库根目录的 AGENTS.md（有的话）、docs/DECIDED.md 和与任务相关的文件，再把下面的总任务拆成有序的几步。
 
 ## 总任务
@@ -1833,31 +2436,49 @@ ${task}
 
 ## 拆法
 - 最多 ${MAX_STEPS} 步，每步做完是一个能独立合并的 PR（实现 + 测试），写清这一步的目标 goal 和验收 acceptance（验收要能判对错）。
-- dependsOn 写这一步依赖哪些更早的步骤的序号（从 1 起；没有就空数组）。不依赖的步骤标空数组，这样前面的步骤卡住时可以跳过去做它。
+- 步骤之间的关系分两种，按「后面这一步要不要用到前面那一步合并进主干的东西」来定（序号从 1 起，只能指向更早的步骤）：
+  · dependsOn（硬依赖）：这一步的代码要用到那一步合并进主干的文件、接口、表。必须在 needs 里写清用到的是什么。那一步没做成，这一步夜里会被跳过。
+  · refs（参考）：这一步只是读那一步的文档、截图、调研结论。那一步结束了（哪怕没合并）这一步就照做，自己读它分支上的材料、缺的自己补。
+  写不出 needs 的就不是硬依赖，放进 refs 或者干脆不写；只是「先做那步更顺」不算依赖。
+- 不要把「先出一份审核、调研、截图」拆成所有步骤都硬依赖的第 1 步：改前截图、对照检查并进各个改动步骤自己的验收里；确实需要单独一步的，后面的步骤用 refs 引它。12-08 就是这样一步没过审，后面改页面的步骤全被跳过，整晚没有产出。
 - 一步能做完的任务就只拆一步，不要硬拆。
-- 要做的事碰到这些就不要替常浩定，写进 questions：${HARD_LIST}；${OWNER_ONLY}。每条写 q（一句不懂技术的人看得懂的问题）、recommendation（你推荐怎么定）、blocksAll（整件任务都得等这个答复才能开始写 true）、steps（只挡某几步时写受影响步骤的序号；blocksAll 为 true 时写空数组）。这些步骤夜里会停下等常浩，不会按推荐做。
+- B 类的事不要写进 questions，也不要拆成「等常浩」的步骤：照常拆，步骤的验收按安全默认写（不含 B 类那一处）；做到那一步时实现方不做 B 类那一处、只写清建议怎么改，其余照做照合并。任务点名要优化、改版的范围是授权，不是 B 类。
+- questions 只留给拆不下去的情况：任务说明不清、前置条件没满足，或者整件任务除了 B 类的事没有任何可做的。每条写 q（一句不懂技术的人看得懂的问题）、recommendation（你推荐怎么定）、blocksAll（整件任务都得等这个答复才能开始写 true）、steps（只挡某几步时写受影响步骤的序号；blocksAll 为 true 时写空数组）。被挡的步骤夜里会停下等常浩，不会按推荐做。
 - 任务说明里「常浩睡前答复」「常浩的答复」已经答过的不要再问，照答复拆。
 - 有多个合理做法的技术选择不算问题，你自己定，不要写进 questions。
-- 拆不了（任务说明不清、前置条件没满足）时 steps 返回空数组，把原因写成一条 blocksAll 为 true 的 question。`;
+- 拆不了（任务说明不清、前置条件没满足）时 steps 返回空数组，把原因写成一条 blocksAll 为 true 的 question。
+- deliverable 不用写（只在调整时用）。
 
+${confirmRules(HARD_LIST)}${problems.length ? `
+
+## 上一次拆解不合格，这次必须改掉
+- ${problems.join("\n- ")}` : ""}`;
+
+// lastN 为 0：没有刚做完的步骤（一上来或做到一半，没有能开工的步骤了）
 const progressBrief = (task: string, steps: any[], lastN: number, adjustsLeft: number, stepsLeft: number) => `你是任务进度员，只读：不要改文件、不要提交、不要推送、不要评论。没有人会回答你的问题，不要提问。
-这是一件分步推进的任务。刚做完第 ${lastN} 步，请看一眼整体进度，决定下一步。
+这是一件分步推进的任务。${lastN ? `刚做完第 ${lastN} 步，请看一眼整体进度，决定下一步。` : "现在没有能开工的步骤（剩下的都因为依赖的步骤没做成被跳过了），请看能不能给它们换个不依赖那一步的做法。"}
 
 ## 总任务
 ${task}
 
 ## 各步当前状态
-${steps.filter((s) => s.status !== "replaced").map((s) => `- 第 ${s.n} 步「${s.title}」依赖[${s.dependsOn.join(",")}]：${s.status}${s.prUrl ? ` ${s.prUrl}` : ""}${s.reason ? `（${String(s.reason).slice(0, 200)}）` : ""}｜验收：${s.acceptance}`).join("\n")}
+${steps.filter((s) => s.status !== "replaced").map((s) => `- 第 ${s.n} 步「${s.title}」硬依赖[${s.dependsOn.join(",")}]${(s.refs ?? []).length ? ` 参考[${s.refs.join(",")}]` : ""}：${s.status}${s.prUrl ? ` ${s.prUrl}` : ""}${s.reason ? `（${String(s.reason).slice(0, 200)}）` : ""}｜验收：${s.acceptance}`).join("\n")}
 
+状态：done 已合并；waiting 等常浩；parked 放一边；skipped 因为依赖的步骤没做成而跳过；pending 还没做。
 需要时用 gh pr view 看已合并的 PR、读仓库最新的 main。交回：
-- finished：整件任务已经做完（剩下的步骤都不需要了）写 true。
+- finished：整件任务已经做完（剩下的步骤都不需要了）写 true。刚做的这一步没做成时不要写 true。
 - summary：一两句中文，说现在做到哪了。
 - decisions：这一步过程中代常浩定的事（每条一句，没有就空数组）。
-- adjust：剩下还没做的步骤要不要调整。要调整就写 true，并在 steps 里给出**完整的**新剩余步骤（替换所有还没做的步骤）；不调整写 false，steps 空数组。调整次数还剩 ${adjustsLeft} 次，新步骤最多 ${stepsLeft} 步。新步骤的 dependsOn 用全局序号（已有步骤的序号保持不变，新步骤从 ${steps.length + 1} 起，只能依赖更早的、没被调整掉的步骤）。`;
+- adjust：还没开工的步骤（pending 和 skipped）要不要换做法。要换就写 true，并在 steps 里给出**完整的**新剩余步骤；不换写 false，steps 空数组。调整次数还剩 ${adjustsLeft} 次，新步骤最多 ${stepsLeft} 步。新步骤的 dependsOn、refs 用全局序号（已有步骤的序号保持不变，新步骤从 ${steps.length + 1} 起，只能指向更早的、没被调整掉的步骤），硬依赖照样要写 needs。
+- 调整的规矩（不合规矩的调整会被整个拒掉，照原计划接着做）：
+  · 调整只能给还没开工的步骤换做法，不能新增交付、不能改交付本身：每个新步骤必须在 deliverable 里写它接替的是哪一个 pending 或 skipped 步骤的序号，一个序号只能用一次。新步骤的标题、目标、验收都沿用被接替的那一步（你写的 title、goal、acceptance 不采用，照抄原来的就行），你能改的是 approach（换成什么做法，一两句话）和 dependsOn、refs、needs。做法里不要照抄别的步骤的目标或验收。没被任何新步骤接替的步骤会记成「调整时去掉、没有做」。
+  · 开过工的步骤（done、waiting、parked）不能重做：它留在原 PR 上等返修或等常浩，deliverable 不能写它的序号。
+  · 新步骤不能硬依赖没做成的步骤。有步骤因为硬依赖它被跳过、而不靠它合并也能做的（自己补截图、读它 PR 分支上的材料），可以改成用 refs 引它或干脆不引；离了它做不了的就不要排。
+  · 原计划还能照做时不要调整。`;
 
 const taskWf = workflow(
   "paios-task",
-  { version: 1, payload: TaskPayload, returns: TaskResult, concurrency: 2, asks: { decide: "要常浩定的选择" } },
+  { version: 2, payload: TaskPayload, returns: TaskResult, concurrency: 2, asks: { decide: "要常浩定的选择" } },
   Effect.fn(function* (p, run) {
     const implementer: Who = p.implementer ?? "claude";
     const auto = p.autoloop !== false;
@@ -1867,6 +2488,8 @@ const taskWf = workflow(
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
     const opts = { deadline: p.until, halt: p.night };
     const order: Who[] = [implementer, ...REVIEW_ORDER.filter((x) => x !== implementer)];
+    const full = yield* step("repo-full", { returns: Schema.String }, repoOf(p.project));
+    if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
     const decisions: string[] = [];
     const blockers: string[] = [];
     let task = p.task;
@@ -1874,7 +2497,7 @@ const taskWf = workflow(
     const finish = (ended: string, outcome?: "done" | "waiting-owner" | "parked") => ({
       outcome: outcome ?? (taskOutcome(steps) as "done" | "waiting-owner" | "parked"),
       steps: steps.filter((s) => s.status !== "replaced").map((s) => ({ n: s.n, title: s.title, status: s.status, prUrl: s.prUrl ?? "", merged: s.merged ?? "", reason: s.reason ?? "" })),
-      decisions, blockers, ended,
+      decisions, blockers, ended, pending: taskPending(steps),
     });
 
     // 1. 拆解（只读）。questions 只有硬清单和要常浩本人定的事，夜里不按推荐定：
@@ -1885,6 +2508,7 @@ const taskWf = workflow(
     }), opts);
     if (plan.r.outcome === "failed") return yield* stop(`放一边：拆解失败（${plan.r.reason}）`);
     let qs = plan.r.value.questions;
+    let replanned = false; // 最多重拆一次（plan-2）：白天问完问题后重拆，或拆解不合格时重拆
     if (!auto && qs.length > 0) {
       for (let i = 0; i < Math.min(qs.length, 3); i++) {
         const ans = yield* ask(`ask-plan-${i}`, { title: qs[i].q, choices: ["按推荐", "换个做法"], kind: "decide", data: { question: qs[i].q, recommendation: qs[i].recommendation, id: p.id }, timeout: "12 hours" });
@@ -1899,6 +2523,19 @@ const taskWf = workflow(
       }), opts);
       if (plan.r.outcome === "failed") return yield* stop(`放一边：重新拆解失败（${plan.r.reason}）`);
       qs = plan.r.value.questions;
+      replanned = true;
+    }
+    // 拆解不合格（步骤超限、依赖写错、问题没写清挡哪几步、什么都没拆出来）：把毛病告诉拆解员重拆一次，不直接整件放一边；重拆失败就沿用第一次的结果
+    const problems = planProblems(plan.r.value.steps, qs);
+    if (problems.length > 0 && !replanned) {
+      const again = yield* tryAgents("plan-2", order, () => ({
+        project: p.project, brief: planBrief(task, problems), returns: PlanOut, workspace: ws, runtimeMode: "full-access", timeout: "1 hour",
+      }), opts);
+      if (again.r.outcome === "done") {
+        plan = again;
+        qs = plan.r.value.questions;
+        decisions.push(`拆解不合格（${problems.join("；").slice(0, 160)}），让拆解员重拆了一次`);
+      }
     }
     let raw: any[] = [];
     if (plan.r.value.steps.length > 0) {
@@ -1916,11 +2553,32 @@ const taskWf = workflow(
 
     // 2. 逐步做。每步开始前在同一个 step 里查截止、停班、开关；到点就在两步之间停
     let adjusts = 0;
+    let asked = ""; // 上次叫进度员时的步骤局面：同一个局面只问一次
     let ended = "";
-    for (let k = 0; k < 20; k++) {
+    // 进度员（只读；失败就按原计划接着做）。lastN 为 0 表示没有刚做完的步骤
+    const askProgress = (k: number, lastN: number) => Effect.gen(function* () {
+      const live = steps.filter((x) => x.status !== "replaced").length;
+      const open = steps.filter((x) => x.status === "pending" || (x.status === "skipped" && !x.notNeeded)).length;
+      const pg = yield* tryAgents(`prog-${k}`, order, () => ({
+        project: p.project, brief: progressBrief(task, steps, lastN, adjustBlock(steps, adjusts) ? 0 : MAX_ADJUST - adjusts, MAX_STEPS - live + open), returns: ProgressOut, workspace: ws, runtimeMode: "full-access", timeout: "30 minutes",
+      }), { halt: p.night }); // 已开工那一步的进度复核不受当班截止限制（截止由下一步开工门管），停班键和开关照旧
+      if (pg.r.outcome !== "done") return;
+      for (const d of pg.r.value.decisions) decisions.push(d);
+      const ap = applyProgress(steps, pg.r.value, adjusts, lastN);
+      steps = ap.steps;
+      adjusts = ap.adjusts;
+      for (const n of ap.notes) decisions.push(n);
+    });
+    for (let k = 0; k < 24; k++) {
       const nx = nextStep(steps);
       steps = nx.steps;
-      if (!nx.next) break;
+      if (!nx.next) {
+        // 没有能开工的步骤（拆解后一上来就这样也算）：还有因依赖跳过的步骤、还能调整、这个局面没问过，就让进度员看一次能不能换做法
+        if (!needRescue(steps, adjusts, asked)) break;
+        asked = stateSig(steps);
+        yield* askProgress(k, 0);
+        continue;
+      }
       const s = nx.next;
       const g = yield* step(`tgate-${k}`, { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String }) }, Effect.gen(function* () {
         const why = yield* lastGate(haltDate, p.night !== undefined, p.until);
@@ -1928,32 +2586,23 @@ const taskWf = workflow(
       }));
       if (!g.go) { ended = `第 ${s.n} 步开始前停下：${g.why}`; break; }
       const res = yield* invoke(`step-${s.n}`, dev, {
-        project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, night: p.night, autoloop: auto,
+        project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, night: p.night, autoloop: auto, fixes: fixBudget(steps, s.n), softUntil: p.until,
       }, { key: `dev/${p.id}-s${s.n}/` });
+      // 没做成时，这一步的 PR 按它自己的分支查（停止原因里先出现的链接可能是它引用的别的 PR），查不到就留空；
+      // 它挂起的事读它运行时存下来的那一份（步骤停下也不丢）。做成的随返回值带回
+      const own = res.outcome === "completed" ? { pr: "", pending: [] } : yield* step(`pr-${s.n}`, { returns: Schema.Struct({ pr: Schema.String, pending: Schema.Array(PendingItem) }) }, Effect.gen(function* () {
+        const f = yield* findBranchPr(full, `paios/${p.id}-s${s.n}`);
+        const saved = yield* store.entry(`paios/pending/${p.id}-s${s.n}`, Schema.Array(PendingItem)).get;
+        return { pr: f.open || f.other || "", pending: Option.isSome(saved) ? saved.value : [] };
+      }));
+      steps = stepResult(steps, s.n, res, own.pr, own.pending);
       const target = steps.find((x) => x.n === s.n);
-      if (res.outcome === "completed") {
-        const val = res.value as any;
-        Object.assign(target, { status: "done", prUrl: val.prUrl, merged: val.merged });
-      } else {
-        const reason = String(res.reason ?? res.outcome);
-        Object.assign(target, { status: reason.startsWith("等常浩") ? "waiting" : "parked", prUrl: prLink(reason), reason });
-        if (target.status === "waiting") blockers.push(`第 ${s.n} 步「${s.title}」：${reason.slice(0, 200)}`);
-      }
-      // 看进度、决定下一步（只读；失败就按原计划接着做）
-      if (steps.some((x) => x.status === "pending")) {
-        const live = steps.filter((x) => x.status !== "replaced").length;
-        const pg = yield* tryAgents(`prog-${k}`, order, () => ({
-          project: p.project, brief: progressBrief(task, steps, s.n, MAX_ADJUST - adjusts, MAX_STEPS - live + steps.filter((x) => x.status === "pending").length), returns: ProgressOut, workspace: ws, runtimeMode: "full-access", timeout: "30 minutes",
-        }), { halt: p.night }); // 已开工那一步的进度复核不受当班截止限制（截止由下一步开工门管），停班键和开关照旧
-        if (pg.r.outcome === "done") {
-          for (const d of pg.r.value.decisions) decisions.push(d);
-          if (pg.r.value.finished) {
-            for (const x of steps) if (x.status === "pending") Object.assign(x, { status: "skipped", notNeeded: true, reason: "进度员判定整件任务已做完，不需要了" });
-          } else if (pg.r.value.adjust) {
-            const ad = applyAdjust(steps, pg.r.value.steps, adjusts);
-            if (ad.ok) { steps = ad.steps; adjusts++; } else decisions.push(`进度员想调整剩余步骤，被拒：${ad.why}`);
-          }
-        }
+      if (target.status === "waiting") blockers.push(`第 ${s.n} 步「${s.title}」：${String(target.reason).slice(0, 200)}`);
+      // 先按依赖把做不了的标成跳过，再让进度员看整体进度
+      steps = nextStep(steps).steps;
+      if (needProgress(steps, adjusts)) {
+        asked = stateSig(steps);
+        yield* askProgress(k, s.n);
       }
     }
     return finish(ended);
