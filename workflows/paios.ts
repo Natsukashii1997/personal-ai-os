@@ -763,7 +763,7 @@ function stepCounts(items) {
   return c;
 }
 // 早报顶上那句真话。input: { items, early（队列取空且没到点）, leftMinutes（离收工还有几分钟） }
-// 一个 PR 都没合并 → ⚠ 没有产出；提前收工只有每件都做完才叫「提前做完」，否则写「提前收工，不是都做完了」
+// 没有一步走完到确认合并 → ⚠ 没有产出；提前收工只有每件都做完才叫「提前做完」，否则写「提前收工，不是都做完了」
 function nightHeadline(input) {
   const items = input.items || [];
   if (!items.length) return "";
@@ -771,7 +771,7 @@ function nightHeadline(input) {
   const m = Math.max(0, Math.round(Number(input.leftMinutes) || 0));
   const left = m > 0 ? `离收工还有${m >= 60 ? ` ${Math.floor(m / 60)} 小时` : ""} ${m % 60} 分` : "";
   const cnt = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ""}。`;
-  if (c.done === 0) return `⚠ 这一晚没有产出：一个 PR 都没合并。${input.early ? `${left ? `${left}就` : "提前"}收工了，是因为队列里没有能接着做的，不是做完了。` : ""}${cnt}`;
+  if (c.done === 0) return `⚠ 这一晚没有产出：没有一步走完到确认合并（合没合以 PR 和主干为准）。${input.early ? `${left ? `${left}就` : "提前"}收工了，是因为队列里没有能接着做的，不是做完了。` : ""}${cnt}`;
   if (input.early && items.every((x) => x.status === "merged")) return `提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。${cnt}`;
   if (input.early) return `提前收工${left ? `（${left}）` : ""}：队列里没有能接着做的了，不是都做完了。${cnt}`;
   return cnt;
