@@ -52,7 +52,7 @@ function fixture(sessions, { now = Date.now(), selfUnder } = {}) {
     }
     comm.push(`${wrap} ${s.terminal ? 1 : 100} ${WRAP}`, `${cli} ${wrap} 02-00:00:00 ${CLI}`, `${cli + 1} ${cli} /usr/local/bin/node`);
     args.push(`${wrap} ${WRAP} --pgroup -- ${CLI}`, `${cli} ${CLI} --output-format stream-json --input-format stream-json ${s.noId ? '' : `--resume=${sid}`}`, `${cli + 1} node mcp-server.js`);
-    if (s.shell) { comm.push(`${cli + 2} ${cli + 1} /bin/zsh`); args.push(`${cli + 2} /bin/zsh -c sleep 100`); }
+    if (s.shell) { const sh = s.shell === true ? '/bin/zsh' : s.shell; comm.push(`${cli + 2} ${cli + 1} ${sh}`); args.push(`${cli + 2} ${sh} -c sleep 100`); }
   });
   if (selfUnder !== undefined) {
     const cli = 200 + selfUnder * 10 + 1;
@@ -80,11 +80,17 @@ test('只停「这一轮已结束、超过阈值没动、没有后台活」的�
     { lines: [userMsg, asking], idle: 30 },                                       // 10 等用户回答提问：留
     { lines: [userMsg, ended], idle: 5, deep: true },                             // 11 应用终端里手动起的：不算
     { lines: [J({ type: 'system' }), '{坏行', userMsg, ended], idle: 5 },         // 12 窗口里有读不懂的行：留
+    { raw: ['{坏行在窗口外', J({ type: 'system', note: 'x'.repeat(600 * 1024) }), userMsg, ended, ''].join('\n'), idle: 5 }, // 13 读取窗口以外有坏行：留
+    { lines: [userMsg, ended], idle: 5, subagent: { idle: 5, lines: [ended, '{子代理记录坏行'] } }, // 14 子代理记录有坏行：留
+    { lines: [userMsg, ended], idle: 5, shell: '/usr/local/bin/pwsh' },         // 15 PowerShell 后台命令：留
   ], { now });
   const rows = survey({ ...f, idleHours: 2 });
-  assert.equal(rows.length, 11, '终端里开的会话不该出现在名单里');
+  assert.equal(rows.length, 14, '终端里开的会话不该出现在名单里');
+  assert.match(byId(rows, 15).reason, /终端子进程/);
   assert.equal(byId(rows, 11), undefined, '应用终端里手动起的 claude 不算应用会话');
   assert.match(byId(rows, 12).reason, /看不出/);
+  assert.match(byId(rows, 13).reason, /读不懂的行/, '512KiB 窗口以外的坏行也要拦（启动回执可能就在那里）');
+  assert.match(byId(rows, 14).reason, /读不懂的行/);
   assert.deepEqual(rows.filter((r) => r.stop).map((r) => r.id), [id(0)]);
   assert.match(byId(rows, 1).reason, /没结束/);
   assert.match(byId(rows, 2).reason, /没结束/);
@@ -207,8 +213,31 @@ test('stopOne：核对无误才发停止信号，并等到退出', async () => {
   const row = survey({ ...f, idleHours: 2 })[0];
   const s = stopper(row);
   const r = await stopOne(row, { transcripts: f.transcripts, ...s.deps });
-  assert.deepEqual([r.ok, r.text], [true, '已停']);
-  assert.deepEqual(s.calls, [[row.pid, 'SIGTERM']]);
+  assert.equal(r.ok, true);
+  assert.match(r.text, /^已停（名下 1 个子进程也已退出）$/);
+  assert.deepEqual(s.calls, [[row.pid, 'SIGTERM']], '只给会话主进程发信号，子进程等它自己带走');
+});
+
+test('stopOne：最后一次核对进程身份时用户刚发来消息，紧挨着发信号前的记录复核要拦住', async () => {
+  const f = fixture([{ lines: [userMsg, ended], idle: 5 }]);
+  const row = survey({ ...f, idleHours: 2 })[0];
+  const file = f.transcripts.get(row.id);
+  let n = 0;
+  const s = stopper(row, { procInfo: () => { if (++n === 2) fs.appendFileSync(file, userMsg + '\n'); return { comm: row.comm, args: row.args, startedAt: row.startedAt }; } });
+  const r = await stopOne(row, { transcripts: f.transcripts, ...s.deps });
+  assert.equal(n, 2);
+  assert.equal(r.skipped, true);
+  assert.deepEqual(s.calls, []);
+});
+
+test('stopOne：主进程退了、名下子进程没退，报失败不报已停', async () => {
+  const f = fixture([{ lines: [userMsg, ended], idle: 5 }]);
+  const row = survey({ ...f, idleHours: 2 })[0];
+  let killed = false;
+  const r = await stopOne(row, { transcripts: f.transcripts, ...stopper(row).deps, kill: () => { killed = true; }, isAlive: (pid) => !killed || pid !== row.pid, kidsWaitMs: 5 });
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+  assert.match(r.text, /还有 1 个子进程没退出/);
 });
 
 test('stopOne：判断后几秒内记录有新写入、记录没了、进程换了，都不发信号', async () => {
@@ -278,6 +307,10 @@ case "$1" in
     [ -f "$D/printerr" ] && exit 1
     [ -f "$D/loaded" ] || exit 113
     n=$(num lagleft); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/lagleft"; [ "$n" -eq 1 ] && rm -f "$D/loaded"; fi
+    [ -f "$D/hang" ] && sleep 5
+    if [ -f "$D/running" ]; then printf '\\tstate = running\\n\\truns = 5\\n\\tlast exit code = (never exited)\\n'; exit 0; fi
+    if [ -f "$D/neverrun" ]; then printf '\\tstate = not running\\n\\truns = 0\\n\\tlast exit code = (never exited)\\n'; exit 0; fi
+    if [ -f "$D/unknown" ]; then printf '\\tstate = not running\\n\\truns = 2\\n\\tlast exit code = (never exited)\\n'; exit 0; fi
     if [ -f "$D/signal" ]; then printf '\\truns = 3\\n\\tlast exit code = (never exited)\\n\\tlast terminating signal = Terminated: 15\\n'; exit 0; fi
     printf '\\tstate = not running\\n\\truns = 2\\n\\tlast exit code = 0\\n'; exit 0 ;;
   bootout) [ -f "$D/bootouterr" ] && exit 5; if [ "$(num lag)" -gt 0 ]; then cp "$D/lag" "$D/lagleft"; else rm -f "$D/loaded"; fi; exit 0 ;;
@@ -286,7 +319,7 @@ esac
 exit 0
 `;
 
-function svc(state = {}) {
+function svc(state = {}, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'idle-sessions-svc-'));
   const st = path.join(dir, 'state');
   fs.mkdirSync(st);
@@ -294,7 +327,7 @@ function svc(state = {}) {
   const bin = path.join(dir, 'launchctl');
   fs.writeFileSync(bin, FAKE_LAUNCHCTL, { mode: 0o755 });
   const agents = path.join(dir, 'agents');
-  const env = { ...process.env, FAKE_STATE: st, IDLE_SESSIONS_LAUNCHCTL: bin, IDLE_SESSIONS_LAUNCH_AGENTS_DIR: agents, IDLE_SESSIONS_LOG_DIR: path.join(dir, 'logs'), IDLE_SESSIONS_RETRY_MS: '1' };
+  const env = { ...process.env, ...extraEnv, FAKE_STATE: st, IDLE_SESSIONS_LAUNCHCTL: bin, IDLE_SESSIONS_LAUNCH_AGENTS_DIR: agents, IDLE_SESSIONS_LOG_DIR: path.join(dir, 'logs'), IDLE_SESSIONS_RETRY_MS: '1' };
   const run = (cmd) => spawnSync(process.execPath, [SCRIPT, cmd], { env, encoding: 'utf8' });
   const plist = path.join(agents, `${LABEL}.plist`);
   const calls = () => (fs.existsSync(path.join(st, 'calls.log')) ? fs.readFileSync(path.join(st, 'calls.log'), 'utf8') : '');
@@ -339,6 +372,8 @@ test('install：原来没装上的旧配置，回退时只换回文件、不把�
 });
 
 test('uninstall：最后一次等待里卸完也算成功', () => {
+  // 假 launchctl 在 bootout 之后前 lag 次查询仍报装着、第 lag+1 次才报没有；卸载循环共查 41 次（等 40 次），
+  // lag=40 时只有等满之后那第 41 次能查到「没有」。去掉这最后一次查询，本测试变红（已验证）
   const s = svc({ loaded: '', lag: '40' });
   const r = s.run('uninstall');
   assert.equal(r.status, 0, r.stderr);
@@ -367,6 +402,45 @@ test('uninstall：查询出错或卸不掉时不删配置、不报已卸下', ()
   assert.match(r3.stdout, /已卸下/);
 });
 
+test('install：卸下旧任务后新配置写不进去，原来装着的换回并重新装上；恢复也失败时如实报', () => {
+  const s = svc({}, { IDLE_SESSIONS_TEST_FAULT: 'rename' });
+  fs.mkdirSync(s.agents, { recursive: true });
+  fs.writeFileSync(s.plist, '旧配置');
+  fs.writeFileSync(path.join(s.st, 'loaded'), '');
+  const r = s.run('install');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /写不进去.*已换回原配置并重新装上/);
+  assert.equal(fs.readFileSync(s.plist, 'utf8'), '旧配置');
+  assert.ok(fs.existsSync(path.join(s.st, 'loaded')));
+  assert.deepEqual(fs.readdirSync(s.agents).filter((n) => n.includes('.tmp.')), [], '临时文件要清掉');
+
+  const s2 = svc({}, { IDLE_SESSIONS_TEST_FAULT: 'rename' });
+  const r2 = s2.run('install');
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /保持没装上/);
+  assert.ok(!fs.existsSync(s2.plist));
+  assert.ok(!fs.existsSync(path.join(s2.st, 'loaded')));
+
+  const s3 = svc({ fails: 3 }, { IDLE_SESSIONS_TEST_FAULT: 'restore' });
+  fs.mkdirSync(s3.agents, { recursive: true });
+  fs.writeFileSync(s3.plist, '旧配置');
+  fs.writeFileSync(path.join(s3.st, 'loaded'), '');
+  const r3 = s3.run('install');
+  assert.equal(r3.status, 1);
+  assert.match(r3.stderr, /恢复原配置也失败.*需要人看/);
+});
+
+test('launchctl 卡住时按超时报错，不当成没装、不删配置', () => {
+  const s = svc({ loaded: '', hang: '' }, { IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS: '200' });
+  fs.mkdirSync(s.agents, { recursive: true });
+  fs.writeFileSync(s.plist, 'x');
+  const r = s.run('uninstall');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /查询出错/);
+  assert.ok(fs.existsSync(s.plist));
+  assert.equal(s.run('status').status, 1);
+});
+
 test('status：装着且上次退出码 0 时返回 0；没装返回 1', () => {
   const s = svc({ loaded: '' });
   const a = s.run('status');
@@ -374,6 +448,9 @@ test('status：装着且上次退出码 0 时返回 0；没装返回 1', () => {
   assert.match(a.stdout, /跑过 2 次，上次退出码 0/);
   assert.equal(svc().run('status').status, 1);
   assert.equal(svc({ loaded: '', signal: '' }).run('status').status, 1, '上次被信号中断不能报正常');
+  assert.equal(svc({ loaded: '', running: '' }).run('status').status, 0, '正在跑');
+  assert.equal(svc({ loaded: '', neverrun: '' }).run('status').status, 0, '装上后还没跑过');
+  assert.equal(svc({ loaded: '', unknown: '' }).run('status').status, 1, '跑过、没在跑、却没有退出码：结果不明');
 });
 
 test('命令行：不带 --apply 只列出不动手；参数不对报错', () => {
@@ -382,7 +459,7 @@ test('命令行：不带 --apply 只列出不动手；参数不对报错', () =>
   const a = spawnSync(process.execPath, [SCRIPT], { env, encoding: 'utf8' });
   assert.equal(a.status, 0, a.stderr);
   assert.match(a.stdout, /只列出/);
-  const bad = spawnSync(process.execPath, [SCRIPT, '--idle-hours', '0'], { env, encoding: 'utf8' });
+  const bad = spawnSync(process.execPath, [SCRIPT, '--idle-hours', '0.5'], { env, encoding: 'utf8' });
   assert.equal(bad.status, 1);
-  assert.match(bad.stderr, /正数/);
+  assert.match(bad.stderr, /不能小于 1/, '低于 1 小时会把还在监听的监视器所在会话停掉');
 });

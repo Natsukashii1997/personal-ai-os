@@ -4,16 +4,18 @@
 //   1. 由 Claude 桌面应用拉起：父进程是应用的启动外壳、祖父进程是应用本身（终端里自己开的 claude 不碰），也不是运行本脚本的那个会话；
 //   2. 这一轮已经结束：记录里最后一条消息是 AI 的正常收尾（end_turn）。卡在工具调用中间的会话一停，
 //      正在做的那一步被硬切断、结果不明（2026-12-08 实测，docs/LESSONS.md L-09），所以绝不碰；记录末尾看不懂的也不碰；
-//   3. 记录（含子代理记录）超过 --idle-hours 小时（默认 2）没写入；
+//   3. 记录（含子代理记录）超过 --idle-hours 小时（默认 2，最少 1）没写入；
 //   4. 没有还在跑的后台活：名下没有终端子进程（后台命令、监视器都靠它跑）；记录里启动过的后台子代理、工作流都已收到结束通知；
 //      定时唤醒（/loop）已过点；没建过会话内定时任务（CronCreate）。
-// 停之前再核一次：进程还是原来那个（命令行一字不差），记录的大小和修改时间都没变；否则这次不停。停后等进程退出，不强杀。
+// 停之前核两遍：进程还是原来那个（命令行一字不差、启动时刻对得上），记录的大小和修改时间都没变；否则这次不停。
+// 停后等主进程和名下子进程都退出，不强杀。
 // 用法：
 //   node scripts/idle-sessions.mjs [--idle-hours N]          只列出会停哪些、留哪些和原因，不动手
-//   node scripts/idle-sessions.mjs --apply [--idle-hours N]  真停；有会话停失败时退出码 1
+//   node scripts/idle-sessions.mjs --apply [--idle-hours N]  真停；有会话停失败（含名下子进程没退出）时退出码 1
 //   node scripts/idle-sessions.mjs install|uninstall|status  每 30 分钟自动跑一次 --apply（launchd，cn.personal-ai-os.idle-sessions）
 // 日志：~/Library/Application Support/personal-ai-os/logs/idle-sessions.log
-// 测试用环境变量：IDLE_SESSIONS_PROJECTS_DIR、IDLE_SESSIONS_LAUNCHCTL、IDLE_SESSIONS_LAUNCH_AGENTS_DIR、IDLE_SESSIONS_LOG_DIR、IDLE_SESSIONS_RETRY_MS
+// 测试用环境变量：IDLE_SESSIONS_PROJECTS_DIR、IDLE_SESSIONS_LAUNCHCTL、IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS、IDLE_SESSIONS_LAUNCH_AGENTS_DIR、
+//   IDLE_SESSIONS_LOG_DIR、IDLE_SESSIONS_RETRY_MS、IDLE_SESSIONS_TEST_FAULT
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,7 +28,9 @@ const APP_COMM = /\/Claude\.app\/Contents\/MacOS\/Claude$/;
 const WRAP_COMM = /\/Claude\.app\/Contents\/Helpers\/disclaimer$/;
 const SESSION_COMM = /\/claude\.app\/Contents\/MacOS\/claude$/;
 const SESSION_ID = /--(?:resume|session-id)[= ]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/;
-const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash', 'tcsh', 'csh', 'ksh']);
+const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash', 'tcsh', 'csh', 'ksh', 'pwsh', 'powershell']);
+// 监视器（Monitor）单次最长 30 分钟，WebSocket 方式没有子进程可看；阈值不低于 1 小时，记录 1 小时没动时它必然已经结束
+export const MIN_IDLE_HOURS = 1;
 // 跑在会话进程内部的后台活（后台子代理、工作流）没有子进程可看，只能按记录里「启动 / 结束通知」配对判断。
 // 后台命令和监视器是会话进程底下的真实子进程，以「有没有终端子进程」为准：它们的结束通知并不总会写进记录
 // （2026-12-08 实测：一个会话两条后台测试 14:42、14:55 就跑完了，记录里始终没有结束通知）。
@@ -102,7 +106,7 @@ export function pendingWork(texts, now, since = 0) {
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let rec;
-      try { rec = JSON.parse(line); } catch { continue; }
+      try { rec = JSON.parse(line); } catch { return ['记录里有读不懂的行，判断不了有没有后台活']; } // 读不懂就不停（12-08 查近 7 天 920 个记录文件，0 行读不懂）
       if (rec.type !== 'user' && rec.type !== 'assistant') continue; // 请求副本（api-request-blob）等没有时间戳，会把旧内容再算一遍
       const at = Date.parse(rec.timestamp || '');
       if (Number.isFinite(at) && at < since) continue;
@@ -211,6 +215,7 @@ export function survey({ procs, transcripts, now, idleHours, selfPid = process.p
     return Boolean(wrap && app && WRAP_COMM.test(wrap.comm) && APP_COMM.test(app.comm) && /--input-format stream-json/.test(p.args));
   };
   const hasShell = (pid) => (children.get(pid) || []).some((c) => SHELLS.has(path.basename(c.comm)) || hasShell(c.pid));
+  const descendants = (pid) => (children.get(pid) || []).flatMap((c) => [c.pid, ...descendants(c.pid)]);
   const out = [];
   for (const p of procs) {
     if (!SESSION_COMM.test(p.comm) || !fromApp(p)) continue;
@@ -239,6 +244,7 @@ export function survey({ procs, transcripts, now, idleHours, selfPid = process.p
       continue;
     }
     row.stop = true;
+    row.kids = descendants(p.pid);
     row.reason = `这一轮已结束，${row.idleHours.toFixed(1)} 小时没动`;
   }
   return out;
@@ -265,24 +271,44 @@ function alive(pid) {
 }
 
 // 动手前再核一次：进程还是原来那个、记录一点没变、这一轮仍是结束的；任何一样对不上或读不到就不停。停完等它真退出
-export async function stopOne(row, { transcripts, kill = process.kill, isAlive = alive, procInfo = liveArgs, waitMs = 15000, stepMs = 250 }) {
-  const gone = { ok: false, skipped: true, text: '进程已经换了或不在了，这次不停' };
-  if (!sameProcess(row, procInfo(row.pid))) return gone;
-  const file = transcripts.get(row.id);
+// 记录和判断时一点没变、这一轮仍是结束的；变了返回原因，没变返回 null
+function recordChanged(row, file) {
   try {
-    if (snapshot(file).print !== row.print) return { ok: false, skipped: true, text: '记录刚有新写入，这次不停' };
+    if (snapshot(file).print !== row.print) return '记录刚有新写入，这次不停';
     const tail = readTail(file);
-    if (turnState(tail.text, { truncated: tail.truncated }) !== 'ended') return { ok: false, skipped: true, text: '这一轮又开始了，这次不停' };
+    if (turnState(tail.text, { truncated: tail.truncated }) !== 'ended') return '这一轮又开始了，这次不停';
+    return null;
   } catch {
-    return { ok: false, skipped: true, text: '读不到会话记录，这次不停' };
+    return '读不到会话记录，这次不停';
   }
-  if (!sameProcess(row, procInfo(row.pid))) return gone; // 读文件期间进程可能换了，发信号前最后再核一次
+}
+
+// 动手前：进程身份 → 记录 → 进程身份 → 记录（最后这次紧挨着发信号），任何一次对不上或读不到就不停。
+// 最后一次记录复核到发信号之间仍有极短窗口，没法和应用互斥，见 PR #49「已知剩余风险」。
+// 停完等主进程退出，再等它名下的子进程（插件服务）也退出，内存才算真放出来
+export async function stopOne(row, { transcripts, kill = process.kill, isAlive = alive, procInfo = liveArgs, waitMs = 15000, kidsWaitMs = 5000, stepMs = 250 }) {
+  const gone = { ok: false, skipped: true, text: '进程已经换了或不在了，这次不停' };
+  const file = transcripts.get(row.id);
+  if (!sameProcess(row, procInfo(row.pid))) return gone;
+  let why = recordChanged(row, file);
+  if (why) return { ok: false, skipped: true, text: why };
+  if (!sameProcess(row, procInfo(row.pid))) return gone;
+  why = recordChanged(row, file);
+  if (why) return { ok: false, skipped: true, text: why };
   try { kill(row.pid, 'SIGTERM'); } catch (e) { return { ok: false, text: `发停止信号失败：${e.message}` }; }
-  for (let t = 0; t < waitMs; t += stepMs) {
-    if (!isAlive(row.pid)) return { ok: true, text: '已停' };
-    await new Promise((r) => setTimeout(r, stepMs));
+  const wait = async (ms, done) => {
+    for (let t = 0; t < ms; t += stepMs) {
+      if (done()) return true;
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+    return done();
+  };
+  if (!(await wait(waitMs, () => !isAlive(row.pid)))) return { ok: false, text: `发了停止信号，${waitMs / 1000} 秒内没退出` };
+  const kids = row.kids || [];
+  if (!(await wait(kidsWaitMs, () => kids.every((k) => !isAlive(k))))) {
+    return { ok: false, text: `主进程已停，但名下还有 ${kids.filter((k) => isAlive(k)).length} 个子进程没退出` };
   }
-  return { ok: false, text: `发了停止信号，${waitMs / 1000} 秒内没退出` };
+  return { ok: true, text: kids.length ? `已停（名下 ${kids.length} 个子进程也已退出）` : '已停' };
 }
 
 function readProcs() {
@@ -339,7 +365,8 @@ export function renderPlist({ node, script, logDir }) {
 }
 
 const domain = () => `gui/${process.getuid()}`;
-const launchctl = (...a) => spawnSync(LAUNCHCTL, a, { encoding: 'utf8' });
+// 单次 launchctl 最多等 10 秒；超时时 status 为 null，查询按「出错」处理，装卸按「失败」处理
+const launchctl = (...a) => spawnSync(LAUNCHCTL, a, { encoding: 'utf8', timeout: Number(env.IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS || 10000) });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 0 = 装着，113 = 确认没有这个服务；别的退出码是查询本身出错，不能当成没装
@@ -347,7 +374,7 @@ function serviceState() {
   const r = launchctl('print', `${domain()}/${LABEL}`);
   if (r.status === 0) return { state: 'loaded', out: r.stdout };
   if (r.status === 113) return { state: 'absent', out: '' };
-  throw new Error(`launchctl print 查询出错（退出码 ${r.status}），什么都没动`);
+  throw new Error(`launchctl print 查询出错（${r.error ? r.error.code || r.error.message : `退出码 ${r.status}`}）`);
 }
 
 async function unload() {
@@ -380,19 +407,33 @@ async function install() {
   const backup = fs.existsSync(PLIST) ? fs.readFileSync(PLIST) : null;
   let wasLoaded;
   try { wasLoaded = await unload(); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
-  fs.renameSync(tmp, PLIST);
+  // 旧任务已卸下：从这里起任何一步失败，都要把原样恢复（原来装着就重新装上，原来没装就保持没装）
+  const restore = async (what) => {
+    let note;
+    try {
+      if (backup) { fault('restore'); fs.writeFileSync(PLIST, backup); } else fs.rmSync(PLIST, { force: true });
+      note = backup ? '已换回原配置' : '已删掉新配置';
+    } catch (e) {
+      throw new Error(`${what}；恢复原配置也失败（${e.message}），${PLIST} 现在的内容不可信，任务没装上，需要人看`);
+    }
+    if (!backup || !wasLoaded) throw new Error(`${what}；${note}（原来就没装上，保持没装上）`);
+    const back = await bootstrap(PLIST);
+    throw new Error(`${what}；${note}${back ? '并重新装上' : '，但原配置也没装上，需要人看'}`);
+  };
+  try { fault('rename'); fs.renameSync(tmp, PLIST); } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    return restore(`新配置写不进去（${e.message}）`);
+  }
   if (await bootstrap(PLIST)) {
     console.log(`已装上 ${LABEL}：每 ${INTERVAL_SECONDS / 60} 分钟跑一次，装上时先跑一次；日志 ${path.join(LOG_DIR, 'idle-sessions.log')}`);
     return;
   }
-  if (backup) {
-    fs.writeFileSync(PLIST, backup);
-    if (!wasLoaded) throw new Error('新配置装不上，已换回原配置（原来就没装上，保持没装上）');
-    const back = await bootstrap(PLIST);
-    throw new Error(`新配置装不上，已换回原配置${back ? '并重新装上' : '，但原配置也没装上'}`);
-  }
-  fs.rmSync(PLIST, { force: true });
-  throw new Error('bootstrap 三次都失败，配置文件已删掉');
+  return restore('新配置三次都装不上');
+}
+
+// 只给测试用的故障注入：IDLE_SESSIONS_TEST_FAULT=rename、restore，可用逗号同时给
+function fault(step) {
+  if ((env.IDLE_SESSIONS_TEST_FAULT || '').split(',').includes(step)) throw new Error(`测试注入：${step} 失败`);
 }
 
 async function uninstall() {
@@ -412,9 +453,11 @@ function status() {
     const last = fs.readFileSync(log, 'utf8').trimEnd().split('\n').reverse().find((l) => /^\S.*会话进程/.test(l));
     console.log(`最近一次：${last || '日志里还没有记录'}`);
   }
+  // launchctl print 的文字格式不是稳定接口：只认得出的几种情况算正常，其余一律当结果不明返回 1
   if (/last terminating signal/.test(out)) return 1; // 上次被信号中断
-  if (code === undefined) return field('runs') && field('runs') !== '0' ? 1 : 0; // 跑过却没有退出码：结果不明
-  return /^0\b/.test(code) || /never exited/.test(code) ? 0 : 1;
+  if (field('state') === 'running') return 0;         // 正在跑
+  if (field('runs') === '0') return 0;                // 装上后还没跑过
+  return code !== undefined && /^0$/.test(code.trim()) ? 0 : 1; // 上次正常退出；异常退出或看不出来都算 1
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(SCRIPT)) {
@@ -427,7 +470,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(SCRI
     else if (cmd === 'uninstall') await uninstall();
     else if (cmd === 'status') process.exitCode = status();
     else if (!cmd) {
-      if (!(idleHours > 0)) throw new Error('--idle-hours 要给正数');
+      if (!(idleHours >= MIN_IDLE_HOURS)) throw new Error(`--idle-hours 不能小于 ${MIN_IDLE_HOURS}（监视器单次最长 30 分钟，没有子进程可看，靠这个下限兜住）`);
       const r = await runOnce({ apply: argv.includes('--apply'), idleHours, procs: readProcs(), transcripts: indexTranscripts(PROJECTS_DIR) });
       console.log(r.text);
       if (r.failed) process.exitCode = 1;
