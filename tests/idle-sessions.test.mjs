@@ -287,11 +287,12 @@ test('runOnce：只列出时有候选也一个信号都不发；真停时失败�
   assert.match(bad.text, /1 个没停成/);
 });
 
-test('plist：后台档、每 30 分钟、带 --apply、node 用绝对路径', () => {
+test('plist：后台档、每 30 分钟、带 --apply、node 用绝对路径、装上时不立刻跑', () => {
   const xml = renderPlist({ node: '/n/node', script: '/a & b/idle-sessions.mjs', logDir: '/l' });
   assert.match(xml, new RegExp(`<key>Label</key><string>${LABEL}</string>`));
   assert.match(xml, /<key>ProcessType<\/key><string>Background<\/string>/);
   assert.match(xml, /<key>StartInterval<\/key><integer>1800<\/integer>/);
+  assert.doesNotMatch(xml, /RunAtLoad/, '装没装好还没确认时不能就开始真停');
   assert.match(xml, /<string>\/n\/node<\/string><string>\/a &amp; b\/idle-sessions.mjs<\/string><string>--apply<\/string>/);
   const lint = spawnSync('plutil', ['-lint', '-'], { input: xml, encoding: 'utf8' });
   if (lint.error?.code !== 'ENOENT') assert.equal(lint.status, 0, lint.stdout + lint.stderr);
@@ -314,7 +315,8 @@ case "$1" in
     if [ -f "$D/signal" ]; then printf '\\truns = 3\\n\\tlast exit code = (never exited)\\n\\tlast terminating signal = Terminated: 15\\n'; exit 0; fi
     printf '\\tstate = not running\\n\\truns = 2\\n\\tlast exit code = 0\\n'; exit 0 ;;
   bootout) [ -f "$D/bootouterr" ] && exit 5; if [ "$(num lag)" -gt 0 ]; then cp "$D/lag" "$D/lagleft"; else rm -f "$D/loaded"; fi; exit 0 ;;
-  bootstrap) n=$(num fails); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/fails"; exit 5; fi; touch "$D/loaded"; exit 0 ;;
+  bootstrap) if [ -f "$D/bootstraphang" ]; then rm -f "$D/bootstraphang"; touch "$D/loaded"; [ -f "$D/hangthenprinterr" ] && touch "$D/printerr"; sleep 5; exit 0; fi
+    n=$(num fails); if [ "$n" -gt 0 ]; then echo $((n-1)) > "$D/fails"; exit 5; fi; touch "$D/loaded"; exit 0 ;;
 esac
 exit 0
 `;
@@ -430,8 +432,43 @@ test('install：卸下旧任务后新配置写不进去，原来装着的换回�
   assert.match(r3.stderr, /恢复原配置也失败.*需要人看/);
 });
 
+test('install：装新配置时 launchctl 超时，回查到新任务已装上，先卸掉它再换回原配置并重新装上', () => {
+  const s = svc({ loaded: '', bootstraphang: '' }, { IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS: '1500' });
+  fs.mkdirSync(s.agents, { recursive: true });
+  fs.writeFileSync(s.plist, '旧配置');
+  const r = s.run('install');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /launchctl 超时；已换回原配置并重新装上/);
+  assert.equal(fs.readFileSync(s.plist, 'utf8'), '旧配置');
+  const calls = s.calls().split('\n');
+  const bootouts = calls.map((c, k) => (c.startsWith('bootout') ? k : -1)).filter((k) => k >= 0);
+  const boots = calls.map((c, k) => (c.startsWith('bootstrap') ? k : -1)).filter((k) => k >= 0);
+  assert.equal(bootouts.length, 2, '旧任务卸一次，超时后回查到的新任务再卸一次');
+  assert.equal(boots.length, 2);
+  assert.ok(bootouts[1] > boots[0] && bootouts[1] < boots[1], '新任务卸掉之后才重新装原配置');
+});
+
+test('install：launchctl 超时后连状态都查不清，一个文件都不动，报结果未知', () => {
+  const s = svc({ loaded: '', bootstraphang: '', hangthenprinterr: '' }, { IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS: '1500' });
+  fs.mkdirSync(s.agents, { recursive: true });
+  fs.writeFileSync(s.plist, '旧配置');
+  const r = s.run('install');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /查不清新任务有没有装上.*安装结果未知，需要人工核验/);
+  assert.match(fs.readFileSync(s.plist, 'utf8'), /--apply/, '现场保留：磁盘上还是新配置，不擅自换回');
+});
+
+test('install：launchd 里装着却找不到配置文件时，什么都不动', () => {
+  const s = svc({ loaded: '' });
+  const r = s.run('install');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /找不到它的配置文件.*什么都没动/);
+  assert.doesNotMatch(s.calls(), /bootout|bootstrap/);
+  assert.ok(!fs.existsSync(s.plist));
+});
+
 test('launchctl 卡住时按超时报错，不当成没装、不删配置', () => {
-  const s = svc({ loaded: '', hang: '' }, { IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS: '200' });
+  const s = svc({ loaded: '', hang: '' }, { IDLE_SESSIONS_LAUNCHCTL_TIMEOUT_MS: '1500' });
   fs.mkdirSync(s.agents, { recursive: true });
   fs.writeFileSync(s.plist, 'x');
   const r = s.run('uninstall');
