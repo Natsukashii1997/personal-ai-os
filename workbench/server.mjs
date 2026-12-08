@@ -344,15 +344,12 @@ export function composePrecheckAnswers(rows) {
   return rows.map(r => `问：${r.q}\n答：${r.answer}`).join('\n\n');
 }
 
-// 预检结果的「版本」：这件任务预检键里问题列表和改动边界的哈希（不含 answeredAt，开班写已答标记不会让版本变）
-// 页面展示哪一版，开班就只认这一版；预检期间结果被改写了就不一致，要求重新预检。
-// 边界也算进去：问题没变、边界被改写了，常浩确认的就不是夜班要守的那一份（没有边界的旧记录仍只按问题算，版本号不变）
+// 预检结果的「版本」：这件任务预检键里问题列表的哈希（不含 answeredAt，开班写已答标记不会让版本变）
+// 页面展示哪一版，开班就只认这一版；预检期间结果被改写了就不一致，要求重新预检
 export function precheckVersion(rawValue) {
-  const row = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue) ? rawValue : {};
-  const qs = row.questions;
+  const qs = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue) ? rawValue.questions : undefined;
   if (qs === undefined) return null;
-  const basis = row.boundary === undefined ? JSON.stringify(qs) : JSON.stringify({ questions: qs, boundary: row.boundary });
-  return crypto.createHash('sha1').update(basis).digest('hex').slice(0, 16);
+  return crypto.createHash('sha1').update(JSON.stringify(qs)).digest('hex').slice(0, 16);
 }
 
 // 历次答复和这次的答复合并：同一个问题以这次为准，别的旧答复保留。
@@ -685,8 +682,7 @@ export function createWorkbenchApi(options = {}) {
     }));
   }
 
-  // paios/precheck/<队列编号> = { questions: [{ q, recommendation, drop? }], answeredAt?, boundary? }（docs/接口约定.md 第 5.3 节）
-  // drop：按推荐答这条问题就是「今晚不做这件」，开班时把它移出队列；boundary：改动边界，开班时连同答复一起写进队列项
+  // paios/precheck/<队列编号> = { questions: [{ q, recommendation }], answeredAt? }（docs/接口约定.md 第 5.3 节）
   function extractPrecheck(entries) {
     const out = {};
     for (const e of entries) {
@@ -694,11 +690,10 @@ export function createWorkbenchApi(options = {}) {
       const val = e.value && typeof e.value === 'object' && !Array.isArray(e.value) ? e.value : {};
       const questions = (Array.isArray(val.questions) ? val.questions : [])
         .filter(x => x && typeof x.q === 'string' && x.q.trim())
-        .map(x => ({ q: x.q, recommendation: typeof x.recommendation === 'string' ? x.recommendation : '', ...(x.drop === true ? { drop: true } : {}) }));
+        .map(x => ({ q: x.q, recommendation: typeof x.recommendation === 'string' ? x.recommendation : '' }));
       out[e.key.slice('paios/precheck/'.length)] = {
         questions,
         answeredAt: typeof val.answeredAt === 'string' ? val.answeredAt : null,
-        ...(val.boundary && typeof val.boundary === 'object' && !Array.isArray(val.boundary) ? { boundary: val.boundary } : {}),
       };
     }
     return out;
@@ -1068,42 +1063,29 @@ export function createWorkbenchApi(options = {}) {
       }
 
       // 每件任务：预检列出、还没答过的问题都要有答复；推荐以预检写的为准，不信页面传来的
-      // 开班快照：这一版预检的改动边界、预检运行号、版本号和答复写进同一个队列项，夜班只读队列项（预检键以后被改写也不影响这一班）
       const answerWrites = [];
       const markWrites = [];
       const unanswered = [];
-      const dropped = []; // 按推荐答了「从今晚队列移除」的任务：结构化的「今晚不做」，开班时真的移除
       for (const it of items) {
         const pc = prechecks[it.id];
-        const snapshot = pc.boundary
-          ? { boundary: pc.boundary, precheckRun: pre.runId ? String(pre.runId) : null, precheckVersion: precheckVersion(precheckRaw.get(`paios/precheck/${it.id}`)) }
-          : {};
-        const snapJson = JSON.stringify(snapshot.boundary ?? null);
-        const snapOk = v => !pc.boundary || (JSON.stringify(v?.boundary ?? null) === snapJson && v?.precheckVersion === snapshot.precheckVersion);
-        if (pc.questions.length === 0 || pc.answeredAt) {
-          if (pc.boundary) answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), ...snapshot }, check: snapOk });
-          continue;
-        }
+        if (pc.questions.length === 0 || pc.answeredAt) continue;
         const given = Array.isArray(rawAnswers[it.id]) ? rawAnswers[it.id] : [];
         const rows = [];
-        let drop = false;
         for (const q of pc.questions) {
           const a = given.find(x => x && x.q === q.q);
           let answer = '';
           if (a?.choice === 'recommend') answer = `按推荐：${q.recommendation || '（预检没写推荐，按最合理的做）'}`;
           else if (a?.choice === 'custom' && typeof a.text === 'string' && a.text.trim()) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
           if (!answer) unanswered.push(q.q);
-          if (q.drop && a?.choice === 'recommend') drop = true;
           rows.push({ q: q.q, answer });
         }
-        if (drop && rows.every(r => r.answer)) { dropped.push(it); continue; }
         if (rows.every(r => r.answer)) {
           // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
           const merged = mergePrecheckAnswers(rawByKey.get(it.key)?.answerRows, it.answers, rows);
           const text = composePrecheckAnswers(merged);
           const rowsJson = JSON.stringify(merged);
           // answers 是夜班读的字符串；answerRows 是工作台自己留的结构化问答，下次合并用，不靠拆字符串
-          answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged, ...snapshot }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson && snapOk(v) });
+          answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
           const pk = `paios/precheck/${it.id}`;
           const answeredAt = now().toISOString();
           markWrites.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
@@ -1111,18 +1093,6 @@ export function createWorkbenchApi(options = {}) {
       }
       if (unanswered.length) {
         throw new HttpError(409, 'PRECHECK_UNANSWERED', `还有 ${unanswered.length} 个预检问题没答：${unanswered.slice(0, 2).join('；')}`);
-      }
-
-      // 先执行「今晚不做」：把这些任务移出队列并回读确认。队列因此空了就不开班
-      if (dropped.length) {
-        for (const it of dropped) await deleteStore(it.key);
-        const left = new Set((await listStore('paios/')).map(e => e.key));
-        if (dropped.some(it => left.has(it.key))) {
-          throw new HttpError(502, 'START_UNVERIFIED', '回读发现要移除的任务还在今晚队列里，夜班开关没有打开，请刷新后重试或到 T3 检查');
-        }
-        if (dropped.length === items.length) {
-          throw new HttpError(409, 'QUEUE_ALL_DROPPED', `按你的答复，${dropped.length} 件任务都已从今晚队列移除，没有可做的任务，没有开班`);
-        }
       }
 
       // 分三步写，每步回读确认再往下：答复 → 标「已答」→ 打开开关。任何一步没写成，后面的都不写
@@ -1151,7 +1121,7 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
-      return { autoloop: sw, answered: markWrites.map(w => w.key.slice('paios/precheck/'.length)), dropped: dropped.map(it => it.id), verified: true };
+      return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), verified: true };
     }));
   }
 

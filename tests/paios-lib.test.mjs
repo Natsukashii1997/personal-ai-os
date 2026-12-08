@@ -36,7 +36,7 @@ test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助�
   assert.match(t, /const nightV3 = workflow\(\s*"paios-night",\s*\{ version: 3,/);
   assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 5,/);
   assert.match(t, /const taskWf = workflow\(\s*"paios-task",\s*\{ version: 2,/);
-  assert.match(t, /"paios-precheck-assigned",\s*\{ version: 2,/);
+  assert.match(t, /"paios-precheck-assigned",\s*\{ version: 1,/);
   assert.match(t, /"paios-review",\s*\{ version: 3,/);
   assert.match(t, /"paios-precheck",\s*\{ version: 3,/);
   assert.match(t, /"paios-review",\s*\{ version: 2,/);

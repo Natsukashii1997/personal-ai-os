@@ -81,8 +81,9 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 - 夜里的线程一律 `runtimeMode: "full-access"`，且必须 `workspace: {type: "worktree"}`（Antigravity 的审批卡看不到命令）。
 - 每个步骤都可能被重复执行：对外动作（开 PR、评论、合并、发飞书）一步一件，并先查是否已做过。
 - 同一时间只让一个会话改 T3 设置。开 worktree 前 T3 会 `git fetch`，网络断续时重试即可。
-- 工作流版本：paios-dev 7（5 保留给夜班测试模式）、paios-task 2（分步推进）、paios-night 5（`paios/autoloop.mode` 为 `assigned` 时只按队列 `order` 一件一件做，其余行为同第 3 版）、paios-precheck-assigned 2（指派任务的睡前预检，工作台手动触发）。接口细节见 [docs/接口约定.md](docs/接口约定.md) 第 5 节；纯函数（拆解校验、依赖跳步、调整和熔断、预检边界、队列排序、早报文本）在 `workflows/paios.ts` 的 `@paios-lib` 段，`scripts/paios-lib.mjs` 同一份供测试。
-- 防空转（12-08 这一批版本，来由见 docs/LESSONS.md L-07，细节见接口约定第 5.6 节）：审查判「碰到已定内容」先让实现方在原 PR 上撤掉那部分，审查方确认撤掉才合并，撤不掉才等常浩；开过工的步骤不能换个名字重做；只当参考（refs）的步骤没合并不挡后面；睡前预检列出「不动、要常浩定」的边界，常浩开班时确认的那一份随任务交给夜班；早报按步骤计数，一个 PR 都没合并时第一行就写明。改这几处先跑 `tests/night-idle.test.mjs`（12-08 那一晚的重放）。
+- 工作流版本：paios-dev 7（5 保留给夜班测试模式）、paios-task 2（分步推进）、paios-night 5（`paios/autoloop.mode` 为 `assigned` 时只按队列 `order` 一件一件做，其余行为同第 3 版）、paios-precheck-assigned 1（指派任务的睡前预检，工作台手动触发）。接口细节见 [docs/接口约定.md](docs/接口约定.md) 第 5 节；纯函数（拆解校验、依赖跳步、调整和熔断、预检边界、队列排序、早报文本）在 `workflows/paios.ts` 的 `@paios-lib` 段，`scripts/paios-lib.mjs` 同一份供测试。
+- 无人托管的确认点（常浩 12-08 定，接口约定第 5.7 节）：夜里要他确认的事按 `workflows/paios.ts` 的确认点分类表办——A 类（任务点名要优化的范围、技术选择、未登记的设计细节、锁定界面的数值精修等）AI 直接做并合并；B 类（硬清单、任务范围之外的已定内容、结构和身份、新视觉方向、产品方向、本人操作、扩大权限）只挂起那一处，做成不合并的待合小 PR，其余照做，早报列「等你确认」。要调整分类只改那张表和开关。
+- 防空转（12-08 这一批版本，来由见 docs/LESSONS.md L-07，细节见接口约定第 5.6 节）：审查判的 hardList 要对上分类表和主 PR 的 diff 才成立，成立也先让实现方把那一处挪出去；开过工的步骤不能换个名字重做；只当参考（refs）的步骤没合并不挡后面；早报按步骤计数，一个 PR 都没合并时第一行就写明。改这几处先跑 `tests/night-idle.test.mjs`（12-08 那一晚的重放）。
 - 合并：所有项目默认交合并执行器 `~/.hermes/scripts/merge_act.py auto`（agent-kit《工程流程》第 5 节；常浩 2026-12-07 定，digital-twin#489），执行器返回 3（例外、不在覆盖范围、策略没生效）的停下等常浩，返回 1（如名册里根本没有这个仓库）的放一边、附执行器原话；执行器撤回只认它自己账本里按策略合的 PR，外部手动合并的 PR 主干变红时自动退回会失败并写停班状态，交人处理；只有没有 CI 的仓库（`NO_CI_REPOS`，目前只有 postpane）由工作流自己合，用 `gh pr merge --squash --match-head-commit <审查通过的提交号>`，执行前后回读 PR 状态。走哪条看 `@paios-lib` 的 `mergeRoute`；第 4 版的原样副本仍按旧的 7 个仓库名单（`MERGE_EXECUTOR_REPOS_V4`）重放，不要改。改合并路由这类会改变步骤名的上线：等夜班窗口自然结束、`t3 workflow list` 里没有未结束的 paios-night、paios-dev、paios-task 运行，再合并、拉齐主目录，拉齐前当场再查一次（#38 审查 PAIOS38-P1-01）。审查结果绑定受审的完整提交，合并前 head 变了就重新审查；PR 必须属于当前项目仓库、目标 main、来源 `paios/<编号>`。合并后主干检查分通过 / 失败 / 取消 / 待定 / 读取失败，失败才退回，结果不明不退回但写停班状态。
 
 ## 规则
