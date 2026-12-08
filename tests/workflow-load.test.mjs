@@ -50,17 +50,16 @@ test("反例：同一个块里重复声明会让加载测试变红（node --chec
 
 // ───── 用假的 T3 把 paios-dev 第 7 版真的跑起来 ─────
 const PR = "https://github.com/o/r/pull/7";
-const HOLD = "https://github.com/o/r/pull/8";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const done = (value) => ({ outcome: "done", value });
 const PASS = { verdict: "pass", issues: [], summary: "通过" };
 const IMPL = { prUrl: PR, summary: "做完了", blocked: "" };
-// 一个假的仓库和 gh：PR 的状态、待合小 PR 名单、diff 都能在用例里改
+// 一个假的仓库和 gh：PR 的状态、diff 都能在用例里改
 function world(over = {}) {
   const w = {
     pr: { url: PR, state: "OPEN", baseRefName: "main", headRefName: "paios/t1", headRefOid: A, isCrossRepository: false, mergeCommit: null },
-    holds: [], holdsFail: false, readyFail: false, commits: { [PR]: ["m1"] }, diff: "", calls: [], briefs: {}, ...over,
+    diff: "", calls: [], briefs: {}, ...over,
   };
   w.sh = (cmd, args) => {
     const a = args.join(" ");
@@ -68,11 +67,8 @@ function world(over = {}) {
     const ok = (out) => ({ code: 0, out });
     if (cmd === "git" && a.includes("remote get-url")) return ok("https://github.com/o/r.git\n");
     if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && a.includes("url,state,baseRefName")) return ok(JSON.stringify(w.pr));
-    if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && a.includes("commits")) return w.commits[args[2]] ? ok(JSON.stringify(w.commits[args[2]])) : { code: 1, out: "no" };
     if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && a.includes("mergeCommit")) return ok(`${"c".repeat(40)}\n`);
-    if (cmd === "gh" && args[0] === "pr" && args[1] === "list" && a.includes("isDraft")) return w.holdsFail ? { code: 1, out: "API rate limit" } : ok(JSON.stringify(w.holds));
     if (cmd === "gh" && args[0] === "pr" && args[1] === "list") return ok("[]");
-    if (cmd === "gh" && args[0] === "pr" && args[1] === "ready") return w.readyFail ? { code: 1, out: "denied" } : ok("");
     if (cmd === "gh" && args[0] === "api" && a.includes("/compare/")) return ok(typeof w.diff === "function" ? w.diff(a) : w.diff);
     if (cmd === "gh" && args[0] === "api" && a.includes("check-runs")) return ok('{"s":"completed","c":"success"}\n');
     if (cmd === "gh" && args[0] === "api" && a.includes("/status")) return ok('{"state":"success","total":0}');
@@ -87,8 +83,11 @@ function world(over = {}) {
   };
   return w;
 }
-const runDev = (w, handlers, payload = {}, extra = {}) =>
-  loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents(handlers), ...extra }).run("paios-dev", { project: "/p", task: "精修设置页", id: "t1", ...payload });
+const runDev = async (w, handlers, payload = {}, extra = {}) => {
+  const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents(handlers), ...extra });
+  w.store = wf.store;
+  return wf.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1", ...payload });
+};
 
 test("第 7 版真的跑一遍：实现 → 审查通过 → 交合并执行器 → 主干检查通过", async () => {
   const w = world();
@@ -155,22 +154,27 @@ const NAV = '<nav class="topbar">数据 设置</nav>';
 const diffNav = (withNav) => ["diff --git a/web/index.html b/web/index.html", "--- a/web/index.html", "+++ b/web/index.html", "@@ -1 +1 @@", ...(withNav ? ['-<nav class="sidebar">数据 设置</nav>', `+${NAV}`] : []), "-.hint { color: #999; }", "+.hint { color: #6b6b6b; }"].join("\n");
 const HARD_NAV = { verdict: "pass", issues: [], summary: "把已定的左侧栏导航改成了顶栏", hardList: true, hardKind: "identity", hardEvidence: [{ file: "web/index.html", line: NAV }] };
 
-test("第 7 版真的跑一遍：主 PR 里动了结构和身份 → 那一处挪到待合小 PR → 复核时 diff 里没有了 → 合并，挂起项带回", async () => {
-  const w = world({ commits: { [PR]: ["m1"], [HOLD]: ["h1"] } });
+test("第 7 版真的跑一遍：主 PR 里动了结构和身份 → 那一处从 PR 里拿掉、记成等常浩确认 → 复核时 diff 里没有了 → 合并，挂起项带回", async () => {
+  const w = world();
   let fixed = false;
   w.diff = () => diffNav(!fixed);
+  const item = { what: "web/index.html 的左侧栏改成顶栏导航", why: "横向空间不够", recommend: "先不改" };
   const r = await runDev(w, {
     impl: IMPL,
     "review-0": HARD_NAV,
-    "fix-0": () => { fixed = true; w.pr = { ...w.pr, headRefOid: B }; w.holds = [{ url: HOLD, title: "待常浩确认：左侧栏改成顶栏", headRefName: "paios/t1-hold-1", isDraft: true, baseRefName: "main", isCrossRepository: false }]; return { prUrl: PR, summary: "挪走了", blocked: "", pending: [{ what: "左侧栏改成顶栏", recommend: "先不改", prUrl: HOLD }] }; },
+    "fix-0": () => { fixed = true; w.pr = { ...w.pr, headRefOid: B }; return { prUrl: PR, summary: "拿掉了", blocked: "", pending: [item] }; },
     "review-1": PASS,
   });
   assert.equal(r.outcome, "completed", JSON.stringify(r));
   assert.ok(w.calls.some((c) => c.includes(`merge_act.py auto o/r#7@${B}`)));
-  assert.deepEqual(r.value.pending, [{ what: "左侧栏改成顶栏", why: "", recommend: "先不改", prUrl: HOLD, hold: "ready" }]);
+  assert.deepEqual(r.value.pending, [item]);
   assert.match(w.briefs["fix-0-0"], /要挪出这个 PR 的改动：web\/index\.html：<nav class="topbar">/);
+  assert.doesNotMatch(w.briefs["fix-0-0"], /--draft|开新分支/);
+  assert.doesNotMatch(w.briefs["impl-0"], /--draft|开新分支/);
   // 对账用的 diff 是按受审提交取的
   assert.ok(w.calls.some((c) => c.includes(`repos/o/r/compare/main...${A}`)) && w.calls.some((c) => c.includes(`repos/o/r/compare/main...${B}`)));
+  // 不再查、不再开、不再转任何别的 PR
+  assert.ok(!w.calls.some((c) => /pr list .*isDraft|pr ready|pr create/.test(c)), w.calls.filter((c) => c.includes(" pr ")).join("\n"));
 });
 
 test("复核 P1-7：命中 B 类但引的行对不上时先让审查方补核，补上了才算数；补核说不成立就照常合并", async () => {
@@ -190,29 +194,79 @@ test("复核 P1-7：命中 B 类但引的行对不上时先让审查方补核，
   assert.equal(w.briefs["fix-0-0"], undefined);
 });
 
-test("复核 P1-8、P1-9：待合小 PR 核实过才给合并口令——建在主 PR 上的标出依赖；查询失败不清掉已知链接、标待核；转不成草稿的标待核", async () => {
-  const hold = { url: HOLD, title: "待常浩确认：左侧栏改成顶栏", headRefName: "paios/t1-hold-1", isDraft: true, baseRefName: "main", isCrossRepository: false };
-  const impl = { ...IMPL, pending: [{ what: "左侧栏改成顶栏", recommend: "先不改", prUrl: HOLD }] };
-  const state = async (over) => {
-    const w = world({ holds: [hold], commits: { [PR]: ["m1"], [HOLD]: ["h1"] }, ...over });
-    const r = await runDev(w, { impl, review: PASS });
-    assert.equal(r.outcome, "completed", JSON.stringify(r));
-    return r.value.pending;
+test("第三轮 P1-9：步骤停下时它挂起的事不丢——存在 store 里，分步推进照样带进返回值", async () => {
+  const item = { what: "删掉 docs/design/old/ 旧截图目录", why: "", recommend: "先不删" };
+  // 实现方交回一条挂起项，之后审查三轮都不过：这一步放一边，但挂起项已经存下来了
+  const w = world();
+  const r = await runDev(w, { impl: { ...IMPL, pending: [item] }, review: { verdict: "fix", issues: ["P1：少了测试"], summary: "" }, fix: () => { w.pr = { ...w.pr, headRefOid: `${w.pr.headRefOid.slice(1)}c` }; return { prUrl: PR, summary: "", blocked: "" }; } });
+  assert.equal(r.outcome, "stopped");
+  assert.match(r.reason, /^放一边：返修 2 次仍未通过审查/);
+  assert.deepEqual(w.store.get("paios/pending/t1"), [item]);
+  // 返修时新挂起的、审查方提到但没落到改动里的建议，也都在存下来的那一份里
+  const w2 = world({ diff: diffNav(false) });
+  const doc = { verdict: "fix", issues: ["P1：少了测试"], summary: "文档里建议改已定圆角", hardList: true, hardKind: "tune" };
+  const r2 = await runDev(w2, { impl: IMPL, review: doc, fix: () => { w2.pr = { ...w2.pr, headRefOid: `${w2.pr.headRefOid.slice(1)}d` }; return { prUrl: PR, summary: "", blocked: "", pending: [item] }; } });
+  assert.equal(r2.outcome, "stopped");
+  const saved = w2.store.get("paios/pending/t1");
+  assert.ok(saved.some((x) => x.what === item.what) && saved.some((x) => /文档里建议改已定圆角/.test(x.what)), JSON.stringify(saved));
+  // 只有审查方提到的建议（返修方没交回新的挂起项）：也存下来了
+  const w2b = world({ diff: diffNav(false) });
+  const r2b = await runDev(w2b, { impl: IMPL, review: doc, fix: () => { w2b.pr = { ...w2b.pr, headRefOid: `${w2b.pr.headRefOid.slice(1)}e` }; return { prUrl: PR, summary: "", blocked: "" }; } });
+  assert.equal(r2b.outcome, "stopped");
+  assert.ok(w2b.store.get("paios/pending/t1").some((x) => /文档里建议改已定圆角/.test(x.what)), JSON.stringify(w2b.store.get("paios/pending/t1")));
+  // 实现方做了一部分、挂起一处、说这一步离了那一处满足不了验收（blocked）：停下之前挂起项已经存了
+  const w4 = world();
+  const r4 = await runDev(w4, { impl: { ...IMPL, blocked: "任务本身就是删旧目录", pending: [item] } });
+  assert.equal(r4.outcome, "stopped");
+  assert.match(r4.reason, /^等常浩：已做部分的 PR/);
+  assert.deepEqual(w4.store.get("paios/pending/t1"), [item]);
+  // 同一个编号上一次运行留下的挂起项不会被当成这一次的：一开工就清掉（这一次实现失败、什么都没交回）
+  const stale = new Map([["paios/pending/t1", [{ what: "上一次留下的", recommend: "" }]]]);
+  const wf5 = loadWorkflows(FILE, { sh: world().sh, agent: async () => ({ outcome: "failed", reason: "超时" }) }, stale);
+  const r5 = await wf5.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1" });
+  assert.equal(r5.outcome, "stopped", JSON.stringify(r5));
+  assert.deepEqual(stale.get("paios/pending/t1"), []);
+  // 分步推进：第 1 步没做成（paios-dev 停了），它存下来的挂起项照样进任务的返回值；第 2 步做成的随结果带回
+  const w3 = world();
+  let k = 0;
+  const store = new Map([["paios/pending/t1-s1", [item]]]);
+  const wf = loadWorkflows(FILE, {
+    sh: w3.sh, prWait: w3.prWait,
+    agent: w3.agents({
+      plan: { steps: [{ title: "工程页精修", goal: "", acceptance: "工程页精修完成", dependsOn: [] }, { title: "数据页重构", goal: "", acceptance: "数据页重构完成", dependsOn: [] }], questions: [] },
+      prog: { finished: false, summary: "", decisions: [], adjust: false, steps: [] },
+    }),
+    invoke: async () => (++k === 1 ? { outcome: "stopped", reason: "放一边：返修 2 次仍未通过审查，PR 保留 https://github.com/o/r/pull/11" } : { outcome: "completed", value: { prUrl: "https://github.com/o/r/pull/12", merged: "已合并", pending: [{ what: "左侧栏改成顶栏", recommend: "先不改" }] } }),
+  }, store);
+  const t3 = await wf.run("paios-task", { project: "/p", task: "深度优化两个页面", id: "t1" });
+  assert.equal(t3.outcome, "completed", JSON.stringify(t3));
+  assert.deepEqual(t3.value.steps.map((s) => s.status), ["parked", "done"]);
+  assert.deepEqual(t3.value.pending.map((x) => [x.step, x.what]), [[1, item.what], [2, "左侧栏改成顶栏"]]);
+});
+
+test("第三轮 P1-1：只审不合（merge 为 false）时 PR 被别人合掉了，也要核对合进去的是不是受审的版本", async () => {
+  // 审查通过的是 A；回读时发现 PR 已经被合并，合进去的是 B
+  const merged = async (sha) => {
+    const w = world();
+    let reads = 0;
+    const sh0 = w.sh;
+    w.sh = (cmd, args) => {
+      if (cmd === "gh" && args.join(" ").includes("url,state,baseRefName") && ++reads === 2) w.pr = { ...w.pr, state: "MERGED", headRefOid: sha, mergeCommit: { oid: "c".repeat(40) } };
+      return sh0(cmd, args);
+    };
+    return runDev(w, { impl: IMPL, review: PASS }, { merge: false });
   };
-  // 从 main 单独开的、是草稿、目标 main：可以直接合
-  assert.deepEqual(await state({}), [{ what: "左侧栏改成顶栏", why: "", recommend: "先不改", prUrl: HOLD, hold: "ready" }]);
-  // 建在主 PR 的提交上：标出依赖
-  assert.equal((await state({ commits: { [PR]: ["m1"], [HOLD]: ["m1", "h1"] } }))[0].hold, "stacked");
-  // 查待合 PR 名单失败：链接留着，标待核
-  const failed = await state({ holdsFail: true });
-  assert.deepEqual(failed.map((x) => [x.prUrl, x.hold]), [[HOLD, "unverified"]]);
-  // 不是草稿、又转不成草稿：标待核
-  assert.equal((await state({ holds: [{ ...hold, isDraft: false }], readyFail: true }))[0].hold, "unverified");
-  // 目标分支不是 main、读不到它的提交：标待核
-  assert.equal((await state({ holds: [{ ...hold, baseRefName: "dev" }] }))[0].hold, "unverified");
-  assert.equal((await state({ commits: { [PR]: ["m1"] } }))[0].hold, "unverified");
-  // 名单查到了、实现方写的链接不在里面：链接作废
-  assert.deepEqual((await state({ holds: [] })).map((x) => [x.prUrl, x.hold]), [["", ""]]);
+  const other = await merged(B);
+  assert.equal(other.outcome, "stopped", JSON.stringify(other));
+  assert.match(other.reason, /^等常浩：PR 已被合并，但合并时的版本 bbbbbbb 不是审查通过的 aaaaaaa/);
+  // 合进去的就是受审的 A：照实报告
+  const same = await merged(A);
+  assert.equal(same.outcome, "completed", JSON.stringify(same));
+  assert.match(same.value.merged, /按要求不合并（PR 状态 MERGED/);
+  // 没被合并：照旧
+  const open = await runDev(world(), { impl: IMPL, review: PASS }, { merge: false });
+  assert.equal(open.outcome, "completed");
+  assert.match(open.value.merged, /按要求不合并（PR 状态 OPEN/);
 });
 
 test("分步推进真的跑一遍：两步都交给第 7 版做完，挂起项汇总进返回值", async () => {
@@ -227,12 +281,12 @@ test("分步推进真的跑一遍：两步都交给第 7 版做完，挂起项�
     invoke: async (name, _wf, payload) => {
       k++;
       assert.match(payload.task, k === 1 ? /本步：第 1 步「工程页精修」/ : /本步：第 2 步「数据页重构」/);
-      return { outcome: "completed", value: { prUrl: `https://github.com/o/r/pull/${10 + k}`, merged: "已合并", pending: k === 1 ? [{ what: "左侧栏改成顶栏", prUrl: HOLD, hold: "ready" }] : [] } };
+      return { outcome: "completed", value: { prUrl: `https://github.com/o/r/pull/${10 + k}`, merged: "已合并", pending: k === 1 ? [{ what: "左侧栏改成顶栏", recommend: "先不改" }] : [] } };
     },
   });
   const r = await wf.run("paios-task", { project: "/p", task: "深度优化两个页面", id: "t1" });
   assert.equal(r.outcome, "completed", JSON.stringify(r));
   assert.equal(r.value.outcome, "done");
   assert.deepEqual(r.value.steps.map((s) => s.status), ["done", "done"]);
-  assert.deepEqual(r.value.pending.map((x) => [x.step, x.what, x.hold]), [[1, "左侧栏改成顶栏", "ready"]]);
+  assert.deepEqual(r.value.pending.map((x) => [x.step, x.what, x.recommend]), [[1, "左侧栏改成顶栏", "先不改"]]);
 });

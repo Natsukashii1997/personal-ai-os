@@ -344,8 +344,9 @@ export function composePrecheckAnswers(rows) {
   return rows.map(r => `问：${r.q}\n答：${r.answer}`).join('\n\n');
 }
 
-// 预检结果的「版本」：这件任务预检键里问题列表的哈希（不含 answeredAt，开班写已答标记不会让版本变）
-// 页面展示哪一版，开班就只认这一版；预检期间结果被改写了就不一致，要求重新预检
+// 预检结果的「版本」：这件任务预检键里问题列表的哈希
+// 页面展示哪一版，开班就只认这一版；预检期间结果被改写了就不一致，要求重新预检。
+// 「已答」也按版本记（paios/precheck-answered/<队列编号>/<版本>）：题目换了，版本就换了，旧的已答标记自然不再算数
 export function precheckVersion(rawValue) {
   const qs = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue) ? rawValue.questions : undefined;
   if (qs === undefined) return null;
@@ -682,18 +683,23 @@ export function createWorkbenchApi(options = {}) {
     }));
   }
 
-  // paios/precheck/<队列编号> = { questions: [{ q, recommendation }], answeredAt? }（docs/接口约定.md 第 5.3 节）
+  // paios/precheck/<队列编号> = { questions: [{ q, recommendation }] }（docs/接口约定.md 第 5.3 节），只由预检工作流写。
+  // 「已答」单独存在 paios/precheck-answered/<队列编号>/<版本> = { answeredAt }：只认当前这一版题目名下的那一条。
+  // 以前写在预检键里的 answeredAt（旧数据）照样认
   function extractPrecheck(entries) {
     const out = {};
+    const answered = new Map(entries.filter(e => e && typeof e.key === 'string' && e.key.startsWith('paios/precheck-answered/')).map(e => [e.key, e.value]));
     for (const e of entries) {
       if (!e || typeof e.key !== 'string' || !e.key.startsWith('paios/precheck/')) continue;
       const val = e.value && typeof e.value === 'object' && !Array.isArray(e.value) ? e.value : {};
       const questions = (Array.isArray(val.questions) ? val.questions : [])
         .filter(x => x && typeof x.q === 'string' && x.q.trim())
         .map(x => ({ q: x.q, recommendation: typeof x.recommendation === 'string' ? x.recommendation : '' }));
-      out[e.key.slice('paios/precheck/'.length)] = {
+      const id = e.key.slice('paios/precheck/'.length);
+      const mark = answered.get(`paios/precheck-answered/${id}/${precheckVersion(e.value)}`);
+      out[id] = {
         questions,
-        answeredAt: typeof val.answeredAt === 'string' ? val.answeredAt : null,
+        answeredAt: typeof mark?.answeredAt === 'string' ? mark.answeredAt : typeof val.answeredAt === 'string' ? val.answeredAt : null,
       };
     }
     return out;
@@ -1020,12 +1026,14 @@ export function createWorkbenchApi(options = {}) {
 
       // 睡前预检是可选的（常浩 2026-12-08：不需要开班前演练）：没跑过、没跑完、问题没答，都不挡开班。
       // 夜里要常浩确认的事按确认点分类办（docs/接口约定.md 第 5.7 节）：能代他定的直接做，必须他定的只挂起那一处，早报列「等你确认」。
-      // 页面交来了答复的，先按交来的东西校验，不按预检键现在的样子去筛：队列里要有这件任务、它要有预检记录、
+      // 页面交来了答复的，先照页面的算法把没填的去掉（选了「自己填」却是空白的不算答复，和页面的 isReplyComplete 一样），
+      // 剩下的按交来的东西校验，不按预检键现在的样子去筛：队列里要有这件任务、它要有预检记录、
       // 记录的版本就是页面上看到的那一版、每条答复的题目都在这一版里。有一条对不上就整单拒绝，什么都不写——不会把答复悄悄丢掉。
       // 推荐以预检写的为准，不信页面传来的
       const pre = body?.precheck && typeof body.precheck === 'object' && !Array.isArray(body.precheck) ? body.precheck : {};
       const pageVersions = pre.versions && typeof pre.versions === 'object' && !Array.isArray(pre.versions) ? pre.versions : {};
-      const submitted = id => (Array.isArray(rawAnswers[id]) ? rawAnswers[id] : []).filter(x => x && typeof x.q === 'string');
+      const filled = x => x && typeof x.q === 'string' && (x.choice === 'recommend' || (x.choice === 'custom' && typeof x.text === 'string' && x.text.trim() !== ''));
+      const submitted = id => (Array.isArray(rawAnswers[id]) ? rawAnswers[id] : []).filter(filled);
       const answerWrites = [];
       const toMark = [];
       const itemIds = new Set(items.map(it => it.id));
@@ -1042,19 +1050,19 @@ export function createWorkbenchApi(options = {}) {
           const a = given.find(x => x.q === q.q);
           let answer = '';
           if (a?.choice === 'recommend') answer = `按推荐：${q.recommendation || '（预检没写推荐，按最合理的做）'}`;
-          else if (a?.choice === 'custom' && typeof a.text === 'string' && a.text.trim()) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
+          else if (a) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
           if (answer) rows.push({ q: q.q, answer });
         }
-        if (rows.length === 0) continue; // 交来的都是空的「自己填」：不算答了
         // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
         const merged = mergePrecheckAnswers(rawByKey.get(it.key)?.answerRows, it.answers, rows);
         const text = composePrecheckAnswers(merged);
         const rowsJson = JSON.stringify(merged);
         // answers 是夜班读的字符串；answerRows 是工作台自己留的结构化问答，下次合并用，不靠拆字符串
         answerWrites.push({ key: it.key, pk, version, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
-        // 这件任务的问题都答了（算上以前答过的）才标「已答」；只答了一部分的，下次打开还能接着答
+        // 这件任务的问题都答了（算上以前答过的）才标「已答」；只答了一部分的，下次打开还能接着答。
+        // 标记记在这一版题目名下，不写回预检键
         const answeredQs = new Set(merged.map(r => r.q));
-        if (pc.questions.every(q => answeredQs.has(q.q))) toMark.push({ id: it.id, pk, version });
+        if (pc.questions.every(q => answeredQs.has(q.q))) toMark.push(`paios/precheck-answered/${it.id}/${version}`);
       }
       const staleError = n => new HttpError(409, 'PRECHECK_STALE', `${n} 件任务的预检问题和你答的时候不一样了（预检被更新了，或答复对不上现在的题目）：请点「重新预检」再答，或不带答复直接开班`);
       if (stale) throw staleError(stale);
@@ -1076,20 +1084,10 @@ export function createWorkbenchApi(options = {}) {
         if (moved) throw staleError(moved);
       }
       await writeVerified(answerWrites);
-      // 标「已答」只在预检键还是那一版时做，而且是在刚读到的这一份上补 answeredAt——不拿开头读到的旧内容去盖。
-      // 这中间又被改写了的不标（答复已经写进任务，是他对那道题的决定；新题目下次还会问），记进 unmarked
-      const markWrites = [];
-      const unmarked = [];
-      if (toMark.length) {
-        const cur = await precheckNow();
-        const answeredAt = now().toISOString();
-        for (const m of toMark) {
-          const row = cur.get(m.pk);
-          if (precheckVersion(row) !== m.version) { unmarked.push(m.id); continue; }
-          markWrites.push({ key: m.pk, value: { ...row, answeredAt }, check: v => v?.answeredAt === answeredAt && precheckVersion(v) === m.version });
-        }
-      }
-      await writeVerified(markWrites);
+      // 标「已答」：写的是「这件任务、这一版题目」名下的单独一条，从头到尾不碰预检键。
+      // 这中间另一轮预检写进了新题目也不要紧：新题目是另一个版本，名下没有标记，页面照常会问
+      const answeredAt = now().toISOString();
+      await writeVerified(toMark.map(key => ({ key, value: { answeredAt }, check: v => v?.answeredAt === answeredAt })));
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
@@ -1105,7 +1103,7 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
-      return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), unmarked, verified: true };
+      return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), verified: true };
     }));
   }
 

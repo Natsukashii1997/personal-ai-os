@@ -92,7 +92,7 @@ export function translateStepName(rawName) {
   if (taskStep) return `做第 ${taskStep[1]} 步`;
   if (/^tgate-\d+$/.test(bare)) return '看能否开始下一步';
   if (/^pr-\d+$/.test(bare)) return '查这一步的 PR';
-  if (bare === 'holds' || /^holds-.+$/.test(bare)) return '查挂起等你确认的待合 PR';
+  if (/^pend-.+$/.test(bare)) return '记下挂起等你确认的事';
   if (/^harddiff-\d+$/.test(bare)) return '核对审查意见和改动对不对得上';
   if (/^fixgate-\d+$/.test(bare)) return '看要不要再加一轮返修';
   if (bare === 'started-at') return '记下开工时间';
@@ -209,7 +209,7 @@ export function buildAssignedReportHtml(report, projectNameFor) {
 
   const decisions = [];
   const blockers = [];
-  const pending = []; // 挂起、等常浩确认的改动（待合小 PR，都没有执行）
+  const pending = []; // 挂起、等常浩确认的改动（都没有执行、没有开 PR，只有文字：建议怎么改、为什么、推荐）
   const tuned = [];   // 直接改了的已定内容（已合并，附改前改后截图和撤回办法）
   for (const d of Array.isArray(report.decisions) ? report.decisions : []) {
     decisions.push({ what: d?.what || String(d || ''), why: d?.why || '' });
@@ -222,9 +222,7 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     if (it.status === 'waiting-owner' && it.reason) blockers.push(`${name}：${it.reason}`);
     for (const x of Array.isArray(it.pending) ? it.pending : []) {
       if (!x || !x.what) continue;
-      // 这一处所在的主 PR 合没合：分步任务看那一步，一次做完的看任务本身
-      const mainDone = x.step ? (Array.isArray(it.steps) ? it.steps : []).some(s => s && s.n === x.step && s.status === 'done') : it.status === 'merged';
-      const row = { head: `${name}${x.step ? ` 第 ${x.step} 步` : ''}：${x.what}`, ...x, mainDone };
+      const row = { head: `${name}${x.step ? ` 第 ${x.step} 步` : ''}：${x.what}`, ...x };
       (x.kind === 'tuned' ? tuned : pending).push(row);
     }
 
@@ -260,22 +258,8 @@ export function buildAssignedReportHtml(report, projectNameFor) {
   const advice = hasWaiting
     ? '先在上面「等你」里处理要你定的事。'
     : hasParked ? '看一下放一边的原因，决定重做还是改任务。'
-      : pending.length ? '看一下「等你确认」，要执行的回对应那句话。'
+      : pending.length ? '看一下「等你确认」，要改的回对应那句话。'
         : tuned.length ? '看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。' : '无需动作。';
-  const prNo = url => `#${String(url).split('/').pop()}`;
-  // 只有核实过的待合小 PR 才给合并口令（x.hold：ready 可以直接合 / stacked 建在这一步的主 PR 上 / 其余是没核实）；和早报文字版同一套说法
-  const holdPhraseHtml = x => {
-    if (!x.prUrl) return `还没有待合 PR，回「同意：${escapeHtml(x.what)}」再做`;
-    const link = formatPrLink(x.prUrl);
-    const say = `回「合并 ${escapeHtml(prNo(x.prUrl))}」`;
-    if (x.hold === 'ready') return `待合 PR ${link}（没有合并），${say}就执行`;
-    if (x.hold === 'stacked') {
-      return x.mainDone
-        ? `待合 PR ${link}（建在这一步的主 PR 上，主 PR 已合并），${say}就执行`
-        : `待合 PR ${link} 建在这一步还没合并的主 PR 上，直接合会把主 PR 的改动一起带进去：先处理主 PR，再${say}`;
-    }
-    return `待合 PR ${link} 还没核实（没确认它是只含这一处、不会自动合并的草稿），先别直接合，看一眼再定`;
-  };
   const tunedHtml = tuned.length ? `
     <h4 class="report-subhead">代你改的已定内容（${tuned.length}）</h4>
     <ul class="plain-list">${tuned.map(x => `
@@ -283,12 +267,13 @@ export function buildAssignedReportHtml(report, projectNameFor) {
         <div>${escapeHtml(x.head)}</div>
         <p class="list-item-sub">${x.before && x.after ? `改前 ${escapeHtml(x.before)} · 改后 ${escapeHtml(x.after)}` : '没附全改前改后截图'} · 撤回：${escapeHtml(x.undo || '没写撤回办法')}</p>
       </li>`).join('')}</ul>` : '';
+  // 和早报文字版同一套说法：逐条编号，回「改 第 N 项」就派一件小任务去改
   const pendingHtml = pending.length ? `
     <h4 class="report-subhead">等你确认（${pending.length}）</h4>
-    <ul class="plain-list">${pending.map(x => `
+    <ul class="plain-list">${pending.map((x, i) => `
       <li>
-        <div>${escapeHtml(x.head)}</div>
-        <p class="list-item-sub">推荐：${escapeHtml(x.recommend || '看 PR 说明')} · ${holdPhraseHtml(x)}</p>
+        <div>第 ${i + 1} 项 · ${escapeHtml(x.head)}</div>
+        <p class="list-item-sub">${x.why ? `为什么：${escapeHtml(x.why)} · ` : ''}推荐：${escapeHtml(x.recommend || '没写')} · 回「改 第 ${i + 1} 项」就派一件小任务去改</p>
       </li>`).join('')}</ul>` : '';
 
   return `

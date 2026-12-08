@@ -1248,6 +1248,9 @@ test('放进今晚队列：带 workflow（默认一次做完）和 order（排�
   ]).map(x => x.id), ['z', 'y', 'w', 'x']);
 });
 
+// 「已答」按任务和预检版本单独存（paios/precheck-answered/<编号>/<版本>），不写回预检键
+const answeredMark = (store, id) => store.get(`paios/precheck-answered/${id}/${precheckVersion(store.get(`paios/precheck/${id}`))}`);
+
 // 开班请求里「绑定本次预检」的部分：运行号 pc-ok（要在 runs 里是已完成的预检运行）+ 当前预检键的版本
 const PC_RUN = { runId: 'pc-ok', workflow: 'paios-precheck-assigned', title: '预检', status: 'completed', endedAt: '2026-12-01T16:00:00Z', result: { checked: ['q-aaaa', 'q-bbbb', 'q-cccc'].map(id => ({ id, questions: [] })) } };
 function boundPrecheck(store, extra = {}) {
@@ -1390,7 +1393,9 @@ test('开班：答了的预检问题写进各项 answers、answeredAt，并写 p
     // 其余字段原样保留
     assert.equal(store.get('paios/queue/q-bbbb').workflow, 'task');
     assert.equal(store.get('paios/queue/q-bbbb').order, 2);
-    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(answeredMark(store, 'q-aaaa')?.answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, undefined, '预检键本身不再被开班接口改写');
+    assert.equal(answeredMark(store, 'q-cccc'), undefined, '没答的不标已答');
     assert.equal(store.get('paios/precheck/q-cccc').answeredAt, undefined);
     assert.equal(store.get('paios/precheck/q-aaaa').questions.length, 2);
 
@@ -1660,6 +1665,7 @@ test('开班不要求预检（常浩 12-08：不需要开班前演练）：没�
       assert.equal(res.status, 200, runs[0].status);
       assert.equal(store.get('paios/autoloop').on, true);
       assert.equal(store.get('paios/queue/q-aaaa').answers, '');
+      assert.equal(answeredMark(store, 'q-aaaa'), undefined, '没答、没答完都不标已答');
       assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, undefined);
     });
   }
@@ -1673,6 +1679,7 @@ test('开班不要求预检（常浩 12-08：不需要开班前演练）：没�
     assert.equal(res.status, 200);
     assert.deepEqual(res.json.answered, ['q-aaaa']);
     assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：按推荐：不改');
+    assert.equal(answeredMark(store, 'q-aaaa'), undefined, '没答、没答完都不标已答');
     assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, undefined);
     assert.equal(store.get('paios/autoloop').on, true);
     // 之后把另一个也答了：两条都在，标上「已答」
@@ -1681,7 +1688,8 @@ test('开班不要求预检（常浩 12-08：不需要开班前演练）：没�
       answers: { 'q-aaaa': [{ q: '用哪个库？', choice: 'custom', text: '用 node:test' }] } } });
     assert.equal(more.status, 200);
     assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：按推荐：不改\n\n问：用哪个库？\n答：用 node:test');
-    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(answeredMark(store, 'q-aaaa')?.answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, undefined, '预检键本身不再被开班接口改写');
   });
 });
 
@@ -1725,7 +1733,8 @@ test('开班：结束时间无效或已过，什么都不写；答复没写进�
     const retry = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T06:30', answers } });
     assert.equal(retry.status, 200);
     assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：按推荐：不改');
-    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(answeredMark(store, 'q-aaaa')?.answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, undefined, '预检键本身不再被开班接口改写');
     assert.equal(store.get('paios/autoloop').on, true);
   });
 });
@@ -2290,8 +2299,10 @@ test('当前步骤用中文：分步推进和指派模式的步骤名', () => {
   assert.equal(translateStepName('plan-2-1'), '重新拆解任务');
   assert.equal(translateStepName('prog-1-0'), '看整体进度');
   assert.equal(translateStepName('pr-3'), '查这一步的 PR');
-  assert.equal(translateStepName('holds'), '查挂起等你确认的待合 PR');
-  assert.equal(translateStepName('holds-q-20261208-000934-8b2a5c'), '查挂起等你确认的待合 PR');
+  assert.equal(translateStepName('pend-impl'), '记下挂起等你确认的事');
+  assert.equal(translateStepName('pend-r1'), '记下挂起等你确认的事');
+  assert.equal(translateStepName('pend-f0'), '记下挂起等你确认的事');
+  assert.equal(translateStepName('pend-q-20261208-000934-8b2a5c'), '记下挂起等你确认的事');
   assert.equal(translateStepName('harddiff-1'), '核对审查意见和改动对不对得上');
   assert.equal(translateStepName('review-0-ev-0'), '补核审查意见对不对得上改动');
   assert.equal(agentForStep('review-0-ev-0', [{ name: 'review-0-ev-avail-0', status: 'completed', result: { avail: ['codex'], who: 'codex' } }]), 'codex');
@@ -2324,22 +2335,25 @@ test('总览读不到运行列表时，夜班状态按「不明」返回，指�
   });
 });
 
-// ───── 等你确认：挂起的 B 类改动（待合小 PR）单独列出来（常浩 12-08 定：只挂起那一处，不挡整步）─────
+// ───── 等你确认：挂起的 B 类改动（没执行、不开 PR，只有文字）单独列出来（常浩 12-08 定：只挂起那一处，不挡整步）─────
 
-test('早报：挂起等常浩确认的改动单独列一节，带待合 PR、推荐和回哪句话；下一步建议引用它', () => {
+test('早报：挂起等常浩确认的改动单独列一节——没执行的文字项逐条编号，写建议怎么改、为什么、推荐、回哪句话；下一步建议引用它', () => {
   const projectNameFor = p => p;
-  const hold = 'https://github.com/Natsukashii1997/personal-ai-os/pull/61';
   const report = { date: '2026-12-08', mode: 'assigned', early: true, items: [
-    { id: 'q-aaaa', title: '精修设置页', kind: 'dev', project: '/repo/paios', status: 'merged', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/50', reason: '',
-      pending: [{ what: '圆角从 28 改 24 <b>', why: '和卡片统一', recommend: '改', prUrl: hold, hold: 'ready' }, { step: 2, what: '删旧截图目录', recommend: '先不删', prUrl: '' }] },
-  ], decisions: [], counts: { merged: 1, parked: 0, waitingOwner: 0, skipped: 0 } };
+    { id: 'q-aaaa', title: '精修设置页', kind: 'task', project: '/repo/paios', status: 'merged', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/50', reason: '',
+      steps: [{ n: 1, title: '精修', status: 'done', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/50', reason: '' }], decisions: [], blockers: [],
+      pending: [{ step: 1, what: 'index.html 的左侧栏改成顶栏 <b>', why: '横向空间不够', recommend: '先不改' }, { step: 1, what: '删旧截图目录', recommend: '先不删' }] },
+    { id: 'q-bbbb', title: '修文案', kind: 'dev', project: '/repo/paios', status: 'merged', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/51', reason: '', pending: [{ what: '首页标语换一句', recommend: '换' }] },
+  ], decisions: [], counts: { merged: 2, parked: 0, waitingOwner: 0, skipped: 0 } };
   const html = buildAssignedReportHtml(report, projectNameFor);
-  assert.match(html, /等你确认（2）[\s\S]*精修设置页：圆角从 28 改 24 &lt;b&gt;[\s\S]*推荐：改[\s\S]*#61[\s\S]*回「合并 #61」就执行/);
-  assert.match(html, /精修设置页 第 2 步：删旧截图目录[\s\S]*推荐：先不删[\s\S]*还没有待合 PR/);
-  assert.match(html, /下一步建议[\s\S]*看一下「等你确认」，要执行的回对应那句话/);
+  assert.match(html, /等你确认（3）[\s\S]*第 1 项[\s\S]*精修设置页 第 1 步：index\.html 的左侧栏改成顶栏 &lt;b&gt;[\s\S]*为什么：横向空间不够[\s\S]*推荐：先不改[\s\S]*回「改 第 1 项」就派一件小任务去改/);
+  assert.match(html, /第 2 项[\s\S]*删旧截图目录[\s\S]*回「改 第 2 项」/);
+  assert.match(html, /第 3 项[\s\S]*修文案：首页标语换一句[\s\S]*回「改 第 3 项」/);
+  assert.doesNotMatch(html, /待合 PR|回「合并/);
+  assert.match(html, /下一步建议[\s\S]*看一下「等你确认」，要改的回对应那句话/);
   assert.doesNotMatch(html, /无需动作/);
   // 没有挂起项：不出这一节，照旧
-  const clean = buildAssignedReportHtml({ ...report, items: [{ ...report.items[0], pending: [] }] }, projectNameFor);
+  const clean = buildAssignedReportHtml({ ...report, items: report.items.map(i => ({ ...i, pending: [] })) }, projectNameFor);
   assert.doesNotMatch(clean, /等你确认/);
   assert.match(clean, /无需动作/);
 });
@@ -2391,6 +2405,11 @@ test('复核 P1-10：交了答复就按交来的校验——题目被清空、�
     assert.equal(res.status, 200, JSON.stringify(row));
     assert.deepEqual(res.json.answered, []);
   }
+  // 空白的「自己填」和页面一样先不算答复，再校验版本和题目：只交了一条空白的，等于没交，照旧开班
+  store = fresh(NEW);
+  res = await start(store, { answers: { 'q-aaaa': [{ q: '改不改？', choice: 'custom', text: '   ' }] }, precheck: seen });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.answered, []);
   // 已经标过「已答」的任务又交来答复（版本对得上）：照写，不丢
   store = fresh({ ...OLD, answeredAt: '2026-12-01T10:00:00.000Z' });
   res = await start(store, { answers: { 'q-aaaa': [{ q: '改不改？', choice: 'custom', text: '改' }] }, precheck: seen });
@@ -2399,12 +2418,14 @@ test('复核 P1-10：交了答复就按交来的校验——题目被清空、�
   assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：改');
 });
 
-test('复核 P1-10：校验之后预检又被改写——写答复前发现就整单拒绝；写完答复才发现就不标「已答」，不拿旧的一份去盖新题目', async () => {
+test('复核 P1-10：「已答」按任务和预检版本单独存，开班接口不回写预检题目——最后一次读取之后另一轮预检写入新题，新题不会被盖掉、也不会被当成已答', async () => {
   const q1 = { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' };
   const OLD = { questions: [{ q: '改不改？', recommendation: '不改' }] };
   const NEW = { questions: [{ q: '改不改？', recommendation: '不改' }, { q: '新冒出来的问题', recommendation: '按默认' }] };
   const mk = () => new Map([['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' }], ['paios/queue/q-aaaa', q1], ['paios/precheck/q-aaaa', OLD]]);
   const body = { until: '2026-12-02T06:30', answers: { 'q-aaaa': [{ q: '改不改？', choice: 'recommend' }] }, precheck: { runId: 'pc-ok', versions: { 'q-aaaa': precheckVersion(OLD) } } };
+  const oldKey = `paios/precheck-answered/q-aaaa/${precheckVersion(OLD)}`;
+  const newKey = `paios/precheck-answered/q-aaaa/${precheckVersion(NEW)}`;
 
   // 一、校验通过之后、写答复之前，预检键被重跑的预检改写了：什么都不写
   let store = mk();
@@ -2421,54 +2442,55 @@ test('复核 P1-10：校验之后预检又被改写——写答复前发现就�
     assert.equal(store.get('paios/queue/q-aaaa').answers, '');
     assert.equal(store.get('paios/autoloop').on, false);
     assert.deepEqual(store.get('paios/precheck/q-aaaa'), NEW);
+    assert.equal(store.has(oldKey), false);
   });
 
-  // 二、答复已经写进任务之后预检键才被改写：答复留着（那是他对那道题的决定），但不标「已答」、不覆盖新题目，照常开班
-  store = mk();
-  inner = makeStoreT3({ store, runs: [PC_RUN] });
-  await withServer({ runT3: async args => {
-    const out = await inner(args);
-    if (args[1] === 'store' && args[2] === 'set' && args[3] === 'paios/queue/q-aaaa') store.set('paios/precheck/q-aaaa', NEW);
-    return out;
-  } }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/autoloop/start', { headers: { origin: `http://127.0.0.1:${port}` }, body });
-    assert.equal(res.status, 200, JSON.stringify(res.json));
-    assert.deepEqual(res.json.answered, ['q-aaaa']);
-    assert.deepEqual(res.json.unmarked, ['q-aaaa']);
-    assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：按推荐：不改');
-    assert.deepEqual(store.get('paios/precheck/q-aaaa'), NEW, '新的预检内容原样在，没被旧的一份盖掉，也没被标成已答');
-    assert.equal(store.get('paios/autoloop').on, true);
-  });
+  // 二、Codex 的那条替身：服务端最后一次读预检之后，另一轮预检才把新题写进来（卡在任何一次写之前都一样）。
+  // 开班接口从头到尾不写预检键，所以新题原样在；「已答」记在旧版本名下，新版本没有标记，页面会照常问新题
+  for (const when of [args => args[1] === 'store' && args[2] === 'set' && args[3] === 'paios/queue/q-aaaa', args => args[1] === 'store' && args[2] === 'set' && String(args[3]).startsWith('paios/precheck-answered/')]) {
+    store = mk();
+    inner = makeStoreT3({ store, runs: [PC_RUN] });
+    const sets = [];
+    await withServer({ runT3: async args => {
+      if (args[1] === 'store' && args[2] === 'set') sets.push(args[3]);
+      if (when(args)) store.set('paios/precheck/q-aaaa', NEW); // 赶在这次写之前，另一轮预检写入了新题
+      return inner(args);
+    } }, async ({ port }) => {
+      const origin = { origin: `http://127.0.0.1:${port}` };
+      const res = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body });
+      assert.equal(res.status, 200, JSON.stringify(res.json));
+      assert.deepEqual(res.json.answered, ['q-aaaa']);
+      assert.equal(store.get('paios/queue/q-aaaa').answers, '问：改不改？\n答：按推荐：不改');
+      assert.deepEqual(store.get('paios/precheck/q-aaaa'), NEW, '新题原样在，没被旧的一份盖掉');
+      assert.ok(!sets.some(k => k.startsWith('paios/precheck/')), `开班接口不该写预检键：${sets.join('、')}`);
+      assert.equal(store.get(oldKey)?.answeredAt, '2026-12-01T16:16:08.000Z');
+      assert.equal(store.has(newKey), false);
+      assert.equal(store.get('paios/autoloop').on, true);
+      // 读的时候只认当前版本：新题这一版没答过
+      const ov = await request(port, 'GET', '/api/overview');
+      assert.equal(ov.json.precheck['q-aaaa'].answeredAt, null);
+      assert.equal(ov.json.precheck['q-aaaa'].questions.length, 2);
+    });
+  }
 
-  // 三、中间没人动：照常标「已答」
+  // 三、中间没人动：这一版标成已答，读出来是已答；预检键里没有 answeredAt
   store = mk();
   await withServer({ runT3: makeStoreT3({ store, runs: [PC_RUN] }) }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/autoloop/start', { headers: { origin: `http://127.0.0.1:${port}` }, body });
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const res = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body });
     assert.equal(res.status, 200);
-    assert.deepEqual(res.json.unmarked, []);
-    assert.equal(store.get('paios/precheck/q-aaaa').answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.equal(res.json.unmarked, undefined);
+    assert.equal(store.get(oldKey)?.answeredAt, '2026-12-01T16:16:08.000Z');
+    assert.deepEqual(store.get('paios/precheck/q-aaaa'), OLD);
+    const ov = await request(port, 'GET', '/api/overview');
+    assert.equal(ov.json.precheck['q-aaaa'].answeredAt, '2026-12-01T16:16:08.000Z');
   });
-});
 
-test('复核 P1-8、P1-9：工作台早报里，只有核实过的待合小 PR 才写合并口令；建在没合并的主 PR 上的、没核实的各有说法', () => {
-  const projectNameFor = p => p;
-  const H = n => `https://github.com/Natsukashii1997/personal-ai-os/pull/${n}`;
-  const report = { date: '2026-12-08', mode: 'assigned', early: false, items: [
-    { id: 'q-aaaa', title: '深度优化', kind: 'task', project: '/repo/paios', status: 'parked', prUrl: H(50), reason: '',
-      steps: [{ n: 1, title: '工程页精修', status: 'done', prUrl: H(50), reason: '' }, { n: 2, title: '数据页重构', status: 'parked', prUrl: H(51), reason: '放一边：返修 2 次仍未通过审查' }],
-      decisions: [], blockers: [],
-      pending: [
-        { step: 1, what: '圆角 28→24', recommend: '改', prUrl: H(61), hold: 'ready' },
-        { step: 1, what: '侧栏宽度', recommend: '先不改', prUrl: H(62), hold: 'stacked' },
-        { step: 2, what: '导航改顶栏', recommend: '先不改', prUrl: H(63), hold: 'stacked' },
-        { step: 2, what: '删旧截图', recommend: '先不删', prUrl: H(64), hold: 'unverified' },
-        { step: 1, what: '旧条目没带核实结果', prUrl: H(65) },
-      ] },
-  ], decisions: [], counts: { merged: 0, parked: 1, waitingOwner: 0, skipped: 0 } };
-  const html = buildAssignedReportHtml(report, projectNameFor);
-  assert.match(html, /圆角 28→24[\s\S]*?回「合并 #61」就执行/);
-  assert.match(html, /侧栏宽度[\s\S]*?主 PR 已合并[\s\S]*?回「合并 #62」就执行/);
-  assert.match(html, /导航改顶栏[\s\S]*?建在这一步还没合并的主 PR 上[\s\S]*?先处理主 PR，再回「合并 #63」/);
-  assert.match(html, /删旧截图[\s\S]*?还没核实[\s\S]*?先别直接合/);
-  assert.doesNotMatch(html, /回「合并 #64」|回「合并 #65」/);
+  // 四、以前写在预检键里的 answeredAt（旧数据）照样认
+  store = mk();
+  store.set('paios/precheck/q-aaaa', { ...OLD, answeredAt: '2026-12-01T10:00:00.000Z' });
+  await withServer({ runT3: makeStoreT3({ store, runs: [PC_RUN] }) }, async ({ port }) => {
+    const ov = await request(port, 'GET', '/api/overview');
+    assert.equal(ov.json.precheck['q-aaaa'].answeredAt, '2026-12-01T10:00:00.000Z');
+  });
 });
