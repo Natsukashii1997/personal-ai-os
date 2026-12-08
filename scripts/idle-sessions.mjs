@@ -108,17 +108,16 @@ export function pendingWork(texts, now, since = 0) {
       if (Number.isFinite(at) && at < since) continue;
       const raw = rec.message?.content;
       if (rec.type === 'user') {
-        const texts = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw.filter((x) => x?.type === 'text').map((x) => x.text || '') : [];
-        for (const t of texts) { const m = TASK_END.exec(t.trimStart()); if (m) ended.add(m[1]); }
+        const bodies = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw.filter((x) => x?.type === 'text').map((x) => x.text || '') : [];
+        for (const t of bodies) { const m = TASK_END.exec(t.trimStart()); if (m) ended.add(m[1]); }
       }
       const content = Array.isArray(raw) ? raw : [];
       for (const c of content) {
         if (c?.type === 'tool_use' && c.name === 'CronCreate') cron = true;
         if (c?.type === 'tool_use' && c.name === 'ScheduleWakeup') {
-          const at = Date.parse(rec.timestamp || '') + Number(c.input?.delaySeconds || 0) * 1000;
-          if (c.input?.stop) continue;
-          // 取消（stop）不清掉已安排的唤醒：宁可多留到过点，也不误停
-          wakeAt = Number.isFinite(at) ? Math.max(wakeAt, at) : Infinity;
+          if (c.input?.stop) continue; // 取消（stop）不清掉已安排的唤醒：宁可多留到过点，也不误停
+          const fire = at + Number(c.input?.delaySeconds || 0) * 1000;
+          wakeAt = Number.isFinite(fire) ? Math.max(wakeAt, fire) : Infinity;
         }
         if (c?.type === 'tool_result') {
           const body = typeof c.content === 'string' ? c.content
