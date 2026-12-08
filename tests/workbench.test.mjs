@@ -2298,7 +2298,13 @@ test('早报：指派模式按任务写步骤、PR、代定的事、卡点、下
   };
   const html = buildMorningReportHtml(report, projectNameFor);
   assert.equal(html, buildAssignedReportHtml(report, projectNameFor));
-  assert.match(html, /提前做完/);
+  // 提前收工但有一件在等常浩：不能写「提前做完」（L-07）；每件都做完才写
+  assert.match(html, /提前收工：队列里没有能接着做的了，不是都做完了/);
+  assert.doesNotMatch(html, /提前做完/);
+  assert.match(buildAssignedReportHtml({ ...report, items: [report.items[1]] }, projectNameFor), /提前做完：队列里的任务都做完了/);
+  assert.doesNotMatch(buildAssignedReportHtml({ ...report, early: false }, projectNameFor), /提前/);
+  // 夜班第 5 版起报告自带 headline，照着显示（转义）
+  assert.match(buildAssignedReportHtml({ ...report, headline: '⚠ 这一晚没有产出：一个 PR 都没合并。<b>' }, projectNameFor), /<p class="report-note">⚠ 这一晚没有产出：一个 PR 都没合并。&lt;b&gt;<\/p>/);
   assert.match(html, /工作台加设置页[\s\S]*等你[\s\S]*分步推进/);
   assert.match(html, /拆成 3 步，做完 2 步/);
   assert.match(html, /1\. 拆出设置接口[\s\S]*已合并[\s\S]*#30[\s\S]*2\. 页面骨架[\s\S]*#31[\s\S]*3\. 改配色[\s\S]*等你/);
@@ -2318,6 +2324,7 @@ test('当前步骤用中文：分步推进和指派模式的步骤名', () => {
   assert.equal(translateStepName('plan-0'), '拆解任务');
   assert.equal(translateStepName('plan-2-1'), '重新拆解任务');
   assert.equal(translateStepName('prog-1-0'), '看整体进度');
+  assert.equal(translateStepName('files-3'), '看这一步的 PR 改了哪些文件');
   assert.equal(translateStepName('step-3'), '做第 3 步');
   assert.equal(translateStepName('tgate-2'), '看能否开始下一步');
   assert.equal(translateStepName('ask-impl-0'), '等你回答');

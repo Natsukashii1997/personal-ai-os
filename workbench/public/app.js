@@ -90,6 +90,7 @@ export function translateStepName(rawName) {
   const taskStep = bare.match(/^step-(\d+)$/);
   if (taskStep) return `做第 ${taskStep[1]} 步`;
   if (/^tgate-\d+$/.test(bare)) return '看能否开始下一步';
+  if (/^files-\d+$/.test(bare)) return '看这一步的 PR 改了哪些文件';
   if (/^ask-(impl|plan)-\d+$/.test(bare)) return '等你回答';
   if (/^apick-\d+$/.test(bare)) return '取下一件指派任务';
   if (bare === 'mode') return '读开班模式';
@@ -174,8 +175,20 @@ function mainChecksGap(mc) {
   return `${count} 个仓库的检查记录没读到${names.length ? `（${names.join('、')}${more}）` : ''}，通过率只算了读到的仓库`;
 }
 
+// 早报顶上那句话：夜班第 5 版起报告里自带 headline（有没有产出、是提前做完还是提前收工、按步骤的计数）。
+// 旧报告只有 early（队列取空、时间没到就收工）：每件都做完才写「提前做完」，否则写「提前收工」——early 不等于做完了（docs/LESSONS.md L-07）
+export function assignedHeadline(report) {
+  if (typeof report?.headline === 'string') return report.headline;
+  if (!report?.early) return '';
+  const items = Array.isArray(report.items) ? report.items : [];
+  return items.length > 0 && items.every(i => i?.status === 'merged')
+    ? '提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。'
+    : '提前收工：队列里没有能接着做的了，不是都做完了。';
+}
+
 // 指派模式的早报：按任务写拆了几步、做完几步、每步的 PR、代你定了什么、卡在哪、下一步建议（docs/接口约定.md 第 5.4 节）
 export function buildAssignedReportHtml(report, projectNameFor) {
+  const headline = assignedHeadline(report);
   const items = Array.isArray(report.items) ? report.items : [];
   const tag = {
     merged: { label: '做完', cls: 'status-completed' },
@@ -241,7 +254,7 @@ export function buildAssignedReportHtml(report, projectNameFor) {
       <div><span class="kpi-label">放一边 / 等你</span><span class="kpi-value num ${waitingOrParked > 0 ? 'is-warning' : ''}">${waitingOrParked}</span></div>
       <div><span class="kpi-label">没开始</span><span class="kpi-value num ${skipped > 0 ? 'is-warning' : ''}">${skipped}</span></div>
     </div>
-    ${report.early ? '<p class="report-note">提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。</p>' : ''}
+    ${headline ? `<p class="report-note">${escapeHtml(headline)}</p>` : ''}
 
     <h4 class="report-subhead">每件任务</h4>
     ${items.length ? `<ul class="plain-list">${taskHtml}</ul>` : '<p class="empty-note">今晚没有做任何指派任务。</p>'}

@@ -32,18 +32,18 @@ test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助�
   const t = readFileSync(T, "utf8");
   assert.match(t, /const devV4 = workflow\(\s*"paios-dev",\s*\{ version: 4,/);
   assert.match(t, /const devV5 = workflow\(\s*"paios-dev",\s*\{ version: 5,/);
-  assert.match(t, /const dev = workflow\(\s*"paios-dev",\s*\{ version: 6,/);
+  assert.match(t, /const dev = workflow\(\s*"paios-dev",\s*\{ version: 7,/);
   assert.match(t, /const nightV3 = workflow\(\s*"paios-night",\s*\{ version: 3,/);
-  assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 4,/);
-  assert.match(t, /const taskWf = workflow\(\s*"paios-task",\s*\{ version: 1,/);
-  assert.match(t, /"paios-precheck-assigned",\s*\{ version: 1,/);
+  assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 5,/);
+  assert.match(t, /const taskWf = workflow\(\s*"paios-task",\s*\{ version: 2,/);
+  assert.match(t, /"paios-precheck-assigned",\s*\{ version: 2,/);
   assert.match(t, /"paios-review",\s*\{ version: 3,/);
   assert.match(t, /"paios-precheck",\s*\{ version: 3,/);
   assert.match(t, /"paios-review",\s*\{ version: 2,/);
   assert.match(t, /const ReviewV4 = Schema\.Struct\(\{ verdict: Schema\.Literals\(\["pass", "fix"\]\), issues: Schema\.Array\(Schema\.String\), summary: Schema\.String \}\);/);
   assert.match(t, /brief: reviewBriefV4\(prUrl, p\.task\), returns: ReviewV4,/);
   // 合并请求前同一个 step 里过最后一道门
-  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 4); // dev 5 和 6 各两处
+  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 4); // dev 5 和 7 各两处
   for (const n of ["tryAgentsV4", "watchMainV4", "openPrV4", "quotaUntilV4", "reviewBriefV4"]) assert.match(t, new RegExp(`const ${n} =`));
 });
 
@@ -243,7 +243,7 @@ test("队列排序：order 小的先做，没有 order 的排最后，再按加�
   assert.deepEqual(q, orig);
 });
 
-test("指派模式早报：按任务写，含拆几步、做完几步、各步 PR、代定的事、卡点、提前做完", () => {
+test("指派模式早报：按任务写，含拆几步、做完几步、各步 PR、代定的事、卡点、提前收工", () => {
   const text = L.assignedReport({
     date: "2026-12-03", startedAt: "12-03 23:00", endedAt: "12-04 02:10", haltReason: "", ends: ["队列做完了"], early: true,
     items: [{
@@ -258,7 +258,9 @@ test("指派模式早报：按任务写，含拆几步、做完几步、各步 P
     }],
   });
   assert.match(text, /指派模式/);
-  assert.match(text, /提前做完/);
+  // 队列取空提前收工，但这件任务在等常浩：不能写「提前做完」（L-07，全做完的情形在 tests/night-idle.test.mjs）
+  assert.match(text, /提前收工/);
+  assert.doesNotMatch(text, /提前做完/);
   assert.match(text, /拆成 3 步，做完 2 步/);
   assert.match(text, /pull\/2/);
   assert.doesNotMatch(text, /旧步骤/);
@@ -271,7 +273,7 @@ test("指派模式早报：按任务写，含拆几步、做完几步、各步 P
   assert.match(empty, /代你定的事：没有/);
 });
 
-test("测试模式不变：night 第 4 版去掉指派模式新增的部分后，和第 3 版逐字一致（只差版本号和 dev 的版本）", () => {
+test("测试模式不变：night 第 5 版去掉指派模式新增的部分后，和第 3 版逐字一致（只差版本号和 dev 的版本）", () => {
   const t = readFileSync(T, "utf8");
   const cut = (name, next) => t.slice(t.indexOf(`const ${name} = workflow(`), t.indexOf(next));
   const v3 = cut("nightV3", "const night = workflow(");
@@ -285,10 +287,10 @@ test("测试模式不变：night 第 4 版去掉指派模式新增的部分后�
   drop("    // 模式：assigned（指派）", "    const fails = ");
   drop("    // 指派模式：只按队列 order", "    const lanes = ");
   v4 = v4.replace('    const lanes = mode === "assigned" ? [yield* assignedLane] : yield* Effect.all', "    const lanes = yield* Effect.all");
-  v4 = v4.replace(/      const early = mode === "assigned"[^\n]*\n/, "");
-  v4 = v4.replace(", counts, ...(mode === \"assigned\" ? { mode, early } : {}) };", ", counts };");
+  v4 = v4.replace(/      const early = mode === "assigned"[^\n]*\n      const leftMinutes = [^\n]*\n      \/\/ early 只表示[^\n]*\n/, "");
+  v4 = v4.replace(", counts, ...(mode === \"assigned\" ? { mode, early, stepCounts: stepCounts(results), headline: nightHeadline({ items: results, early, leftMinutes }) } : {}) };", ", counts };");
   drop('      if (mode === "assigned") {', "      const lines = [");
-  v4 = v4.replace("{ version: 4, payload: NightPayload", "{ version: 3, payload: NightPayload").replace("const night = workflow(", "const nightV3 = workflow(");
+  v4 = v4.replace("{ version: 5, payload: NightPayload", "{ version: 3, payload: NightPayload").replace("const night = workflow(", "const nightV3 = workflow(");
   assert.equal(v4.trim(), v3.trim());
 });
 
@@ -346,9 +348,9 @@ test("指派模式修复点：分步的每一步和指派的一次做完都不�
   assert.match(t, /"paios-precheck",\n  \{ version: 2, payload: Tick \}/);
 });
 
-test("paios-dev 第 6 版：独立审查排除所有派过实现的执行方；第 3 轮答复也会交给实现方", () => {
+test("paios-dev 第 7 版：独立审查排除所有派过实现的执行方；第 3 轮答复也会交给实现方", () => {
   const t = readFileSync(T, "utf8");
-  const v6 = t.slice(t.indexOf("{ version: 6, payload: DevPayloadV6"), t.indexOf("// ───────────────────────── paios-review"));
+  const v6 = t.slice(t.indexOf("{ version: 7, payload: DevPayloadV7"), t.indexOf("// ───────────────────────── paios-review"));
   assert.match(v6, /for \(const x of im\.ran \?\? \[\]\)/);
   assert.match(v6, /for \(let q = 0; q < 4; q\+\+\)/);
   assert.match(v6, /if \(q === 3\) return yield\* stop\(`等常浩：问了 3 轮/);
