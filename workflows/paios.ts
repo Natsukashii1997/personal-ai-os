@@ -1392,7 +1392,7 @@ const devV5 = workflow(
       }));
       if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
       if (!res.merged) {
-        if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+        if (res.code === 3) return yield* stop(`等常浩：合并执行器没按策略合（返回 3：例外、不在覆盖范围、名册不一致或策略没生效；名册不一致先拉齐名册，其余照执行器原话办，例外才要常浩回「合并」）。PR ${prUrl}。执行器原话：${res.out.slice(-300)}`);
         if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
         const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
         if (st.state !== "MERGED") {
@@ -1673,7 +1673,7 @@ const dev = workflow(
       }));
       if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
       if (!res.merged) {
-        if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+        if (res.code === 3) return yield* stop(`等常浩：合并执行器没按策略合（返回 3：例外、不在覆盖范围、名册不一致或策略没生效；名册不一致先拉齐名册，其余照执行器原话办，例外才要常浩回「合并」）。PR ${prUrl}。执行器原话：${res.out.slice(-300)}`);
         if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
         const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
         if (st.state !== "MERGED") {
