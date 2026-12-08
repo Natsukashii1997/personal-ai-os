@@ -828,9 +828,10 @@ test("开关两种取值：锁定界面的数值精修归 A 时直接改、审�
   const pending = L.taskPending(steps);
   assert.deepEqual(pending.map((x) => x.kind || "hold"), ["tuned", "tuned", "hold"]);
   const text = L.assignedReport({ date: "d", startedAt: "a", endedAt: "b", haltReason: "", ends: ["队列做完了"], early: true, leftMinutes: 60, items: [{ id: "q-1", title: "深度优化", kind: "task", status: "merged", prUrl: pr(52), reason: "", steps: [{ n: 1, title: "工程页精修", status: "done", prUrl: pr(52), reason: "" }], decisions: [], blockers: [], pending }] });
-  assert.match(text, /代你改的已定内容（2 处，已合并）：/);
-  assert.ok(text.includes(`  · 深度优化 第 1 步：① 输入框圆角 28→24｜改前 docs/design/review/before/s1.png｜改后 docs/design/review/after/s1.png｜撤回：revert ${pr(52)} 里 index.html 第 120 行`));
-  assert.ok(text.includes("  · 深度优化 第 1 步：卡片间距 16→12｜⚠ 没附全改前改后截图｜撤回：⚠ 没写撤回办法"));
+  assert.match(text, /代你改的已定内容（2 处，每处标了合没合并）：/);
+  assert.match(text, /：[^\n]*｜已合并｜改前 /);
+  assert.ok(text.includes(`  · 深度优化 第 1 步：① 输入框圆角 28→24｜已合并｜改前 docs/design/review/before/s1.png｜改后 docs/design/review/after/s1.png｜撤回：revert ${pr(52)} 里 index.html 第 120 行`));
+  assert.ok(text.includes("  · 深度优化 第 1 步：卡片间距 16→12｜已合并｜⚠ 没附全改前改后截图｜撤回：⚠ 没写撤回办法"));
   assert.match(text, /等你确认（1 项，都没有执行）：/);
   // 后面步骤的任务说明里只列挂起的，不列已经改了的
   const two = [...steps, { ...mk([S("甲"), S("乙")])[1], n: 2 }];
@@ -999,19 +1000,35 @@ test("12-08 重放（常浩定稿）：没有开班前提问；审核文档合�
   const text = L.assignedReport({ date: "2026-12-07", startedAt: "a", endedAt: "b", haltReason: "", ends: ["队列做完了"], early: true, leftMinutes: 60, items: [{ ...ITEM_1208, status: "merged", steps: night.live, pending }] });
   assert.match(text, /按步骤算：共 6 步，合并 6/);
   assert.match(text, /提前做完/);
-  assert.match(text, /代你改的已定内容（2 处，已合并）：/);
-  assert.match(text, /① 输入框圆角 28→24｜改前 docs\/design\/review-1208\/before\/s1\.png/);
+  assert.match(text, /代你改的已定内容（2 处，每处标了合没合并）：/);
+  assert.match(text, /：[^\n]*｜已合并｜改前 /);
+  assert.match(text, /① 输入框圆角 28→24｜已合并｜改前 docs\/design\/review-1208\/before\/s1\.png/);
   assert.match(text, /等你确认（1 项，都没有执行）：/);
   assert.ok(text.includes("第 1 项｜把工作台的三个页面做一次深度审核优化 第 5 步：数据页的左侧栏改成顶栏导航"));
   assert.ok(text.includes("回「改 第 1 项」就派一件小任务去改"));
+});
+
+test("第四轮新 P1：早报里代你改的已定内容按所在步骤标合没合并——步骤没合并的写「没合并，没生效」，不写成已合并", () => {
+  const tune = { kind: "tuned", what: "圆角 28 改 24", before: "a.png", after: "b.png", undo: "revert", step: 2 };
+  const base = { date: "2026-12-09", startedAt: "00:00", endedAt: "02:00", ends: [], early: false };
+  const item = (st2) => ({ id: "q1", title: "工作台三页", kind: "task", status: "waiting-owner", reason: "", steps: [{ n: 1, title: "审核", status: "done" }, { n: 2, title: "精修", status: st2 }], pending: [tune] });
+  const notMerged = L.assignedReport({ ...base, items: [item("parked")] });
+  assert.match(notMerged, /圆角 28 改 24｜没合并，没生效｜/);
+  assert.doesNotMatch(notMerged, /圆角 28 改 24｜已合并/);
+  const merged = L.assignedReport({ ...base, items: [item("done")] });
+  assert.match(merged, /圆角 28 改 24｜已合并｜/);
+  // 一次做完的任务看整件
+  assert.equal(L.tunedMerged({ kind: "dev", status: "merged" }), true);
+  assert.equal(L.tunedMerged({ kind: "dev", status: "parked" }), false);
 });
 
 test("确认点分类之后还会整步停下等常浩的出口：只剩这几处", () => {
   const dev = DEV();
   const stops = [...dev.matchAll(/stop\(`(等常浩[^`]{0,40})/g)].map((m) => m[1].slice(0, 12)).sort();
   // 白天提问的三处（夜里不走）、返修方说这一步离了 B 类那一处验收满足不了、
-  // 主 PR 里的 B 类改动返修用完没挪出去、合并执行器判例外、合并的不是受审版本（要合并的和只审不合的各一处）
-  assert.equal(stops.length, 8, stops.join(" | "));
+  // 主 PR 里的 B 类改动返修用完没挪出去、合并执行器判例外、合并的不是受审版本（要合并的和只审不合的各一处）、
+  // 只审不合时回读 PR 归属对不上（改了目标分支等，第四轮 P1-1）
+  assert.equal(stops.length, 9, stops.join(" | "));
   // 再加一处：实现方说这一步离了 B 类那一处验收满足不了（已经开出 PR 的才算等常浩）
   assert.match(dev, /stop\(`\$\{impl\.value\.prUrl \? `等常浩：已做部分的 PR \$\{impl\.value\.prUrl\} 。` : "放一边："\}\$\{impl\.value\.blocked\}`\)/);
   // 拆解说明：B 类不写成问题、不拆成等常浩的步骤

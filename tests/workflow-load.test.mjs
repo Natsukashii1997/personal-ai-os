@@ -269,6 +269,30 @@ test("第三轮 P1-1：只审不合（merge 为 false）时 PR 被别人合掉�
   assert.match(open.value.merged, /按要求不合并（PR 状态 OPEN/);
 });
 
+test("第四轮 P1-9：白天实现方同时交回提问和挂起项、没人答复停下时，挂起项和直接改了的已定内容已经存下", async () => {
+  const item = { what: "把侧栏导航从三项改成两项", why: "结构和身份，任务没点名", recommend: "先不改" };
+  const tune = { what: "首页输入框圆角 28 改 24", before: "docs/a.png", after: "docs/b.png", undo: "git revert" };
+  const w = world();
+  const r = await runDev(w, { impl: { ...IMPL, question: "用哪个库？", recommendation: "用内置模块", pending: [item], tuned: [tune] }, review: PASS }, { autoloop: false }, { ask: () => null });
+  assert.equal(r.outcome, "stopped", JSON.stringify(r));
+  assert.match(r.reason, /^等常浩：用哪个库？（没人答复/);
+  const saved = w.store.get("paios/pending/t1");
+  assert.ok(saved.some((x) => x.what === item.what) && saved.some((x) => x.kind === "tuned" && x.what === tune.what), JSON.stringify(saved));
+});
+
+test("第四轮 P1-1：只审不合时回读发现 PR 归属对不上（改了目标分支后被合入）——停下报告，不记成审查通过", async () => {
+  const w = world();
+  let reads = 0;
+  const sh0 = w.sh;
+  w.sh = (cmd, args) => {
+    if (cmd === "gh" && args.join(" ").includes("url,state,baseRefName") && ++reads === 2) w.pr = { ...w.pr, state: "MERGED", baseRefName: "release", headRefOid: B, mergeCommit: { oid: "c".repeat(40) } };
+    return sh0(cmd, args);
+  };
+  const r = await runDev(w, { impl: IMPL, review: PASS }, { merge: false });
+  assert.equal(r.outcome, "stopped", JSON.stringify(r));
+  assert.match(r.reason, /^等常浩：审查通过后回读 PR 对不上/);
+});
+
 test("分步推进真的跑一遍：两步都交给第 7 版做完，挂起项汇总进返回值", async () => {
   const w = world();
   let k = 0;

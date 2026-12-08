@@ -621,7 +621,7 @@ function assignedReport(input) {
     for (const x of normPending(raw).map((y, k) => ({ ...y, step: raw[k].step }))) {
       const head = `${it.title || it.id}${x.step ? ` 第 ${x.step} 步` : ""}：${x.what}`;
       if (x.kind === "tuned") {
-        tuned.push(`${head}｜${x.before && x.after ? `改前 ${x.before}｜改后 ${x.after}` : "⚠ 没附全改前改后截图"}｜撤回：${x.undo || "⚠ 没写撤回办法"}`);
+        tuned.push(`${head}｜${tunedMerged(it, x.step) ? "已合并" : "没合并，没生效"}｜${x.before && x.after ? `改前 ${x.before}｜改后 ${x.after}` : "⚠ 没附全改前改后截图"}｜撤回：${x.undo || "⚠ 没写撤回办法"}`);
         continue;
       }
       // 挂起项只是文字（没有执行、没有开 PR）：常浩回「改 第 N 项」，白天再派一件小任务去改
@@ -632,7 +632,7 @@ function assignedReport(input) {
   lines.push(decisions.length ? "代你定的事：" : "代你定的事：没有。", ...decisions.map((d) => `  · ${d}`));
   lines.push(blockers.length ? "卡在哪：" : "卡在哪：没有。", ...blockers.map((b) => `  · ${b}`));
   // 直接改了的已定内容（任务授权范围内的、数值精修）：已经合并，附改前改后截图和撤回办法
-  if (tuned.length) lines.push(`代你改的已定内容（${tuned.length} 处，已合并）：`, ...tuned.map((b) => `  · ${b}`));
+  if (tuned.length) lines.push(`代你改的已定内容（${tuned.length} 处，每处标了合没合并）：`, ...tuned.map((b) => `  · ${b}`));
   // 挂起的 B 类改动：都没有执行（也没有开 PR），等常浩一句话
   lines.push(pend.length ? `等你确认（${pend.length} 项，都没有执行）：` : "等你确认：没有。", ...pend.map((b) => `  · ${b}`));
   const waiting = i.items.some((x) => x.status === "waiting-owner");
@@ -641,8 +641,16 @@ function assignedReport(input) {
   lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : "无需动作。"}`);
   return lines.join("\n");
 }
+// 早报里一处「代你改的已定内容」合没合并：分步任务看它所在那一步是否已合并，一次做完的看整件是否已合并
+function tunedMerged(it, step) {
+  if (it && it.kind === "task" && Array.isArray(it.steps) && step) {
+    const s = it.steps.find((y) => y && String(y.n) === String(step));
+    return Boolean(s && s.status === "done");
+  }
+  return Boolean(it && it.status === "merged");
+}
 // 从文本里取第一个 PR 链接：仓库名只认字母数字和 . _ -，链接紧贴中文或标点也不会多吞
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, assignedReport };
+export { prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };

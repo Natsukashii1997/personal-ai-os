@@ -222,7 +222,9 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     if (it.status === 'waiting-owner' && it.reason) blockers.push(`${name}：${it.reason}`);
     for (const x of Array.isArray(it.pending) ? it.pending : []) {
       if (!x || !x.what) continue;
-      const row = { head: `${name}${x.step ? ` 第 ${x.step} 步` : ''}：${x.what}`, ...x };
+      const stepRow = it.kind === 'task' && Array.isArray(it.steps) && x.step ? it.steps.find(y => y && String(y.n) === String(x.step)) : null;
+      const merged = x.step && it.kind === 'task' ? Boolean(stepRow && stepRow.status === 'done') : it.status === 'merged';
+      const row = { head: `${name}${x.step ? ` 第 ${x.step} 步` : ''}：${x.what}`, ...x, merged };
       (x.kind === 'tuned' ? tuned : pending).push(row);
     }
 
@@ -264,7 +266,7 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     <h4 class="report-subhead">代你改的已定内容（${tuned.length}）</h4>
     <ul class="plain-list">${tuned.map(x => `
       <li>
-        <div>${escapeHtml(x.head)}</div>
+        <div>${escapeHtml(x.head)}（${x.merged ? '已合并' : '没合并，没生效'}）</div>
         <p class="list-item-sub">${x.before && x.after ? `改前 ${escapeHtml(x.before)} · 改后 ${escapeHtml(x.after)}` : '没附全改前改后截图'} · 撤回：${escapeHtml(x.undo || '没写撤回办法')}</p>
       </li>`).join('')}</ul>` : '';
   // 和早报文字版同一套说法：逐条编号，回「改 第 N 项」就派一件小任务去改
