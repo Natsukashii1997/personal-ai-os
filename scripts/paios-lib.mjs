@@ -1,12 +1,9 @@
 // workflows/paios.ts 里 @paios-lib 段的同一份纯函数，供 tests/paios-lib.test.mjs 测试（两份文本必须一致，测试会比对）。
 // @paios-lib-begin
 // 纯函数：额度解析、检查结论归类、PR 归属核对等。scripts/paios-lib.mjs 里有同样的一份供测试用，两份文本必须一致（tests/paios-lib.test.mjs 会比对）。
-// 没有仓库自带检查的仓库（完整仓库名，小写）。目前只有 postpane；其余仓库检查为「没有」时一律不合并。
-const NO_CI_REPOS = ["natsukashii1997/postpane"];
+// 合并一律交 ~/.hermes 的合并执行器（常浩 12-07 定所有项目默认走它，12-08 驿窗开 CI 后不再有自己合的仓库）；
+// 检查为「没有」时一律不合并：等检查登记，等不到就放一边。
 const lowerRepo = (r) => String(r || "").toLowerCase();
-// 合并走哪条路（#37，digital-twin#489：常浩 12-07 定所有项目默认交合并执行器）：executor 交 ~/.hermes 的合并执行器，
-// 它判不覆盖的照常停下等常浩；self 只给没有 CI 的仓库（NO_CI_REPOS），由本工作流自己合
-const mergeRoute = (repoFull) => (NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "self" : "executor");
 
 // 额度失败原文里的恢复时间：绝对时刻（ISO、带 reset 的 10 位秒级时间戳），读不出返回 NaN
 function parseResetAt(text) {
@@ -84,19 +81,16 @@ function classifyChecks(input) {
   return runs.every((x) => ["success", "skipped", "neutral"].includes(x.c)) ? "passing" : "unknown";
 }
 // 合并后主干检查的第 i 次（从 0 起）读到的结论 → green | red | unknown（定了）| continue（接着等）
-function mainDecision(state, i, repoFull) {
+function mainDecision(state, i) {
   if (state === "passing") return "green";
   if (state === "failing") return "red";
-  if (state === "none") {
-    if (i < 2) return "continue";
-    return NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "green" : "unknown";
-  }
+  if (state === "none") return i < 2 ? "continue" : "unknown";
   return "continue";
 }
 // 合并前看 PR 检查：merge 可合并 | wait 还没有结论（检查可能还没登记）| stop 失败
-function mergeGate(checks, repoFull) {
+function mergeGate(checks) {
   if (checks === "passing") return "merge";
-  if (checks === "none") return NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "merge" : "wait";
+  if (checks === "none") return "wait";
   if (checks === "failing") return "stop";
   return "wait";
 }
@@ -117,10 +111,6 @@ function prIdentity(info, repoFull, branch) {
   if (i.isCrossRepository) return "PR 来自别的仓库（跨仓库来源）";
   return "";
 }
-// git rev-list --parents -n 1 的输出 → 父提交数
-const parentCount = (line) => Math.max(0, String(line || "").trim().split(/\s+/).filter(Boolean).length - 1);
-// 退回一个合并提交的 git revert 参数：合并提交（多父）要指定主线父提交
-const revertArgs = (sha, parents) => ["revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), sha];
 // 审查方名单：排除所有改过这个 PR 的执行方
 const independentReviewers = (order, touched) => order.filter((x) => !touched.includes(x));
 
@@ -655,4 +645,4 @@ function assignedReport(input) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { prLink, NO_CI_REPOS, lowerRepo, mergeRoute, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, assignedReport };
+export { prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, assignedReport };
