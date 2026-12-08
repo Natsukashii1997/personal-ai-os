@@ -2324,7 +2324,9 @@ test('当前步骤用中文：分步推进和指派模式的步骤名', () => {
   assert.equal(translateStepName('plan-0'), '拆解任务');
   assert.equal(translateStepName('plan-2-1'), '重新拆解任务');
   assert.equal(translateStepName('prog-1-0'), '看整体进度');
-  assert.equal(translateStepName('files-3'), '看这一步的 PR 改了哪些文件');
+  assert.equal(translateStepName('pr-3'), '查这一步的 PR');
+  assert.equal(translateStepName('fixgate-2'), '看要不要再加一轮返修');
+  assert.equal(translateStepName('started-at'), '记下开工时间');
   assert.equal(translateStepName('step-3'), '做第 3 步');
   assert.equal(translateStepName('tgate-2'), '看能否开始下一步');
   assert.equal(translateStepName('ask-impl-0'), '等你回答');
@@ -2350,4 +2352,111 @@ test('总览读不到运行列表时，夜班状态按「不明」返回，指�
     assert.ok(res.json.errors.runs);
     assert.equal(res.json.nightCurrent?.unknown, true);
   });
+});
+
+// ───── PR #43 复审（P1-2、P1-3、P2）：开班时确认的边界就是夜班守的边界；「今晚不做」真的不做；合并后留给常浩的事要看得见 ─────
+
+const BOUNDARY = { free: ['精修间距'], locked: ['① 输入框圆角 28px'], owner: [], stuck: [], total: 1, conflict: false };
+const BQ = { q: '这件任务范围内有 1 处你定过的内容，夜里默认不动：① 输入框圆角 28px。按这个边界做可以吗？', recommendation: '不动这些，只做其余部分' };
+
+test('复审 P1-2：预检的边界算进版本号，被改写后页面上那一版开不了班；开班把边界、预检运行和答复一起写进队列项', async () => {
+  // 问题一样、边界不同：版本号必须不同（以前只按问题算）
+  assert.notEqual(precheckVersion({ questions: [BQ], boundary: BOUNDARY }), precheckVersion({ questions: [BQ], boundary: { ...BOUNDARY, locked: [...BOUNDARY.locked, '③ 轨道线'] } }));
+  // 没有边界的旧记录版本号不变
+  assert.equal(precheckVersion({ questions: [BQ] }), precheckVersion({ questions: [BQ], answeredAt: 'x' }));
+
+  const q1 = { id: 'q-aaaa', project: PAIOS, task: '精修首页', implementer: 'claude', workflow: 'task', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' };
+  const store = new Map([
+    ['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' }],
+    ['paios/queue/q-aaaa', q1],
+    ['paios/precheck/q-aaaa', { questions: [BQ], boundary: BOUNDARY }],
+  ]);
+  await withServer({ runT3: makeStoreT3({ store, runs: [PC_RUN] }) }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const seen = boundPrecheck(store);
+    // 页面展示之后预检又跑了一遍，问题没变、边界多了一条：按页面那一版开班要被拦下，什么都不写
+    store.set('paios/precheck/q-aaaa', { questions: [BQ], boundary: { ...BOUNDARY, locked: [...BOUNDARY.locked, '③ 轨道线'] } });
+    const stale = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: seen, until: '2026-12-02T06:30', answers: { 'q-aaaa': [{ q: BQ.q, choice: 'recommend' }] } } });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.error.code, 'PRECHECK_STALE');
+    assert.equal(store.get('paios/autoloop').on, false);
+    assert.equal(store.get('paios/queue/q-aaaa').boundary, undefined);
+
+    // 按当前这一版答复、开班：队列项里是同一份边界 + 预检运行号 + 版本号 + 答复
+    const bound = boundPrecheck(store);
+    const ok = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: bound, until: '2026-12-02T06:30', answers: { 'q-aaaa': [{ q: BQ.q, choice: 'custom', text: '可以改：③ 轨道线的颜色' }] } } });
+    assert.equal(ok.status, 200);
+    const item = store.get('paios/queue/q-aaaa');
+    assert.deepEqual(item.boundary, store.get('paios/precheck/q-aaaa').boundary);
+    assert.equal(item.precheckRun, 'pc-ok');
+    assert.equal(item.precheckVersion, bound.versions['q-aaaa']);
+    assert.match(item.answers, /可以改：③ 轨道线的颜色/);
+    assert.equal(store.get('paios/autoloop').on, true);
+
+    // 开班之后预检键再被改写：队列项里的那一份不变（夜班读的是它）
+    store.set('paios/precheck/q-aaaa', { questions: [BQ], boundary: { ...BOUNDARY, locked: [] } });
+    assert.deepEqual(store.get('paios/queue/q-aaaa').boundary.locked, ['① 输入框圆角 28px', '③ 轨道线']);
+  });
+});
+
+test('复审 P1-3：边界问题的推荐是「从今晚队列移除」时，按推荐答就真的移除、不派发；队列因此空了就不开班', async () => {
+  const DROP_Q = { q: '⚠ 这件任务照现在的规则夜里大半做不了：3 项主要动作里有 3 项会碰到你定过的内容或要你本人定。要怎么办？', recommendation: '把这件从今晚队列移除，改好范围再排', drop: true };
+  const mkStore = () => new Map([
+    ['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'workbench' }],
+    ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '重做首页', implementer: 'claude', workflow: 'task', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }],
+    ['paios/queue/q-bbbb', { id: 'q-bbbb', project: PAIOS, task: '修错字', implementer: 'claude', workflow: 'dev', order: 2, answers: '', addedAt: '2026-12-01T15:01:00Z' }],
+    ['paios/precheck/q-aaaa', { questions: [DROP_Q], boundary: { free: [], locked: ['输入框'], owner: ['主视觉'], stuck: ['改输入框', '改侧栏', '换主视觉'], total: 3, conflict: true } }],
+    ['paios/precheck/q-bbbb', { questions: [] }],
+  ]);
+
+  // 两件里一件按推荐移除：移除它，另一件照常开班
+  let store = mkStore();
+  await withServer({ runT3: makeStoreT3({ store, runs: [PC_RUN] }) }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const ok = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T06:30', answers: { 'q-aaaa': [{ q: DROP_Q.q, choice: 'recommend' }] } } });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.json.dropped, ['q-aaaa']);
+    assert.equal(store.has('paios/queue/q-aaaa'), false, '按推荐不做的任务已经不在队列里，夜班取不到');
+    assert.equal(store.has('paios/queue/q-bbbb'), true);
+    assert.equal(store.get('paios/autoloop').on, true);
+  });
+
+  // 自己写了放开哪些（换个做法）：不移除，照常开班
+  store = mkStore();
+  await withServer({ runT3: makeStoreT3({ store, runs: [PC_RUN] }) }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const ok = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T06:30', answers: { 'q-aaaa': [{ q: DROP_Q.q, choice: 'custom', text: '可以改：输入框' }] } } });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.json.dropped, []);
+    assert.equal(store.has('paios/queue/q-aaaa'), true);
+  });
+
+  // 只有这一件、按推荐移除：移除后队列空了，开关不打开，并说清原因
+  store = mkStore();
+  store.delete('paios/queue/q-bbbb');
+  store.delete('paios/precheck/q-bbbb');
+  await withServer({ runT3: makeStoreT3({ store, runs: [PC_RUN] }) }, async ({ port }) => {
+    const origin = { origin: `http://127.0.0.1:${port}` };
+    const res = await request(port, 'POST', '/api/autoloop/start', { headers: origin, body: { precheck: boundPrecheck(store), until: '2026-12-02T06:30', answers: { 'q-aaaa': [{ q: DROP_Q.q, choice: 'recommend' }] } } });
+    assert.equal(res.status, 409);
+    assert.equal(res.json.error.code, 'QUEUE_ALL_DROPPED');
+    assert.match(res.json.error.message, /没有开班/);
+    assert.equal(store.has('paios/queue/q-aaaa'), false);
+    assert.equal(store.get('paios/autoloop').on, false);
+  });
+});
+
+test('复审 P2：一次做完的任务合并了、但有留给常浩定的事——工作台的「卡在哪」和下一步建议都显示', () => {
+  const projectNameFor = p => p;
+  const report = { date: '2026-12-08', mode: 'assigned', early: true, items: [
+    { id: 'q-aaaa', title: '精修设置页', kind: 'dev', project: '/repo/paios', status: 'merged', prUrl: 'https://github.com/Natsukashii1997/personal-ai-os/pull/50', reason: '', deferred: '圆角要不要从 28 改 24' },
+  ], decisions: [], counts: { merged: 1, parked: 0, waitingOwner: 0, skipped: 0 } };
+  const html = buildAssignedReportHtml(report, projectNameFor);
+  assert.match(html, /卡在哪[\s\S]*精修设置页：已合并，留给你定：圆角要不要从 28 改 24/);
+  assert.match(html, /下一步建议[\s\S]*看一下「卡在哪」里留给你定的事/);
+  assert.doesNotMatch(html, /没有卡住的地方|无需动作/);
+  // 没有留下的事：照旧
+  const clean = buildAssignedReportHtml({ ...report, items: [{ ...report.items[0], deferred: '' }] }, projectNameFor);
+  assert.match(clean, /没有卡住的地方/);
+  assert.match(clean, /无需动作/);
 });

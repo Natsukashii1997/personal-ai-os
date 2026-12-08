@@ -90,7 +90,9 @@ export function translateStepName(rawName) {
   const taskStep = bare.match(/^step-(\d+)$/);
   if (taskStep) return `做第 ${taskStep[1]} 步`;
   if (/^tgate-\d+$/.test(bare)) return '看能否开始下一步';
-  if (/^files-\d+$/.test(bare)) return '看这一步的 PR 改了哪些文件';
+  if (/^pr-\d+$/.test(bare)) return '查这一步的 PR';
+  if (/^fixgate-\d+$/.test(bare)) return '看要不要再加一轮返修';
+  if (bare === 'started-at') return '记下开工时间';
   if (/^ask-(impl|plan)-\d+$/.test(bare)) return '等你回答';
   if (/^apick-\d+$/.test(bare)) return '取下一件指派任务';
   if (bare === 'mode') return '读开班模式';
@@ -213,6 +215,8 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     for (const d of Array.isArray(it.decisions) ? it.decisions : []) decisions.push({ what: `${name}：${typeof d === 'string' ? d : (d?.what || '')}`, why: typeof d === 'object' ? (d?.why || '') : '' });
     for (const b of Array.isArray(it.blockers) ? it.blockers : []) blockers.push(`${name}：${b}`);
     if (it.status === 'waiting-owner' && it.reason) blockers.push(`${name}：${it.reason}`);
+    // 合并了、但留给常浩定的事（夜班第 5 版起一次做完的任务单独带回）
+    if (it.deferred) blockers.push(`${name}：已合并，留给你定：${it.deferred}`);
 
     let stepsHtml = '';
     if (it.kind === 'task' && Array.isArray(it.steps)) {
@@ -245,7 +249,8 @@ export function buildAssignedReportHtml(report, projectNameFor) {
   const hasParked = items.some(i => i.status === 'parked' || i.status === 'skipped');
   const advice = hasWaiting
     ? '先在上面「等你」里处理要你定的事。'
-    : hasParked ? '看一下放一边的原因，决定重做还是改任务。' : '无需动作。';
+    : hasParked ? '看一下放一边的原因，决定重做还是改任务。'
+      : blockers.length ? '看一下「卡在哪」里留给你定的事。' : '无需动作。';
 
   return `
     <div class="kpi-strip">
@@ -1384,7 +1389,9 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       state.draftUntil = null;
       closeAssignPanel();
       renderTopbar();
-      showBanner(`已开班：今晚按队列顺序做 ${a.items.length} 件指派任务，做到北京时间 ${formatBeijingMonthDayTime(data.autoloop.until)}，做完就收工。`, 'success');
+      // 按推荐答了「从今晚队列移除」的任务已经移除，不算在今晚要做的里面
+      const droppedCount = Array.isArray(data.dropped) ? data.dropped.length : 0;
+      showBanner(`已开班：今晚按队列顺序做 ${a.items.length - droppedCount} 件指派任务，做到北京时间 ${formatBeijingMonthDayTime(data.autoloop.until)}，做完就收工。${droppedCount ? `按你的答复，${droppedCount} 件已从今晚队列移除。` : ''}`, 'success');
       await refreshAll({ silent: true });
     } catch (err) {
       showAssignFeedback(`开班失败：${err.message}`);

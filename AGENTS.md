@@ -82,7 +82,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 - 每个步骤都可能被重复执行：对外动作（开 PR、评论、合并、发飞书）一步一件，并先查是否已做过。
 - 同一时间只让一个会话改 T3 设置。开 worktree 前 T3 会 `git fetch`，网络断续时重试即可。
 - 工作流版本：paios-dev 7（5 保留给夜班测试模式）、paios-task 2（分步推进）、paios-night 5（`paios/autoloop.mode` 为 `assigned` 时只按队列 `order` 一件一件做，其余行为同第 3 版）、paios-precheck-assigned 2（指派任务的睡前预检，工作台手动触发）。接口细节见 [docs/接口约定.md](docs/接口约定.md) 第 5 节；纯函数（拆解校验、依赖跳步、调整和熔断、预检边界、队列排序、早报文本）在 `workflows/paios.ts` 的 `@paios-lib` 段，`scripts/paios-lib.mjs` 同一份供测试。
-- 防空转（12-08 这一批版本，来由见 docs/LESSONS.md L-07，细节见接口约定第 5.6 节）：审查判「碰到已定内容」先让实现方在原 PR 上撤掉那部分，撤不掉才等常浩；没做成的步骤不能换个名字重做；只产出文档和截图的步骤没合并不挡后面；睡前预检把任务对照 DECIDED.md 列出「不动、可做、要常浩定」的边界；早报按步骤计数，一个 PR 都没合并时第一行就写明。改这几处先跑 `tests/night-idle.test.mjs`（12-08 那一晚的重放）。
+- 防空转（12-08 这一批版本，来由见 docs/LESSONS.md L-07，细节见接口约定第 5.6 节）：审查判「碰到已定内容」先让实现方在原 PR 上撤掉那部分，审查方确认撤掉才合并，撤不掉才等常浩；开过工的步骤不能换个名字重做；只当参考（refs）的步骤没合并不挡后面；睡前预检列出「不动、要常浩定」的边界，常浩开班时确认的那一份随任务交给夜班；早报按步骤计数，一个 PR 都没合并时第一行就写明。改这几处先跑 `tests/night-idle.test.mjs`（12-08 那一晚的重放）。
 - 合并：旧体系覆盖的 7 个仓库照旧调合并执行器 `~/.hermes/scripts/merge_act.py auto`（agent-kit《工程流程》第 5 节）；其余仓库用 `pullRequests.wait` 等检查，只有检查为 passing 才合并（检查为 none 只对 `NO_CI_REPOS` 名单里的仓库放行，目前只有 postpane），合并用 `gh pr merge --squash --match-head-commit <审查通过的提交号>`，执行前后回读 PR 状态。审查结果绑定受审的完整提交，合并前 head 变了就重新审查；PR 必须属于当前项目仓库、目标 main、来源 `paios/<编号>`。合并后主干检查分通过 / 失败 / 取消 / 待定 / 读取失败，失败才退回，结果不明不退回但写停班状态。
 
 ## 规则

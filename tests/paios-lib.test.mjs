@@ -210,15 +210,17 @@ test("任务总状态：全部做完 done，有等常浩 waiting-owner，其余 
 test("调整剩余步骤：替换所有没做的，序号接在后面，总步数和调整次数有上限", () => {
   let steps = mk([S("a"), S("b", [1]), S("c", [2])]);
   steps[0].status = "done";
-  const ok = L.applyAdjust(steps, [S("b2", [1]), S("c2", [4])], 0);
+  // 调整时每个新步骤用 deliverable 写明它接替哪一个还没开工的步骤（PR #43 复审 P1-4）
+  const ok = L.applyAdjust(steps, [S("b2", [1], { deliverable: 2 }), S("c2", [4], { deliverable: 3 })], 0);
   assert.equal(ok.ok, true);
   assert.deepEqual(ok.steps.map((x) => `${x.n}:${x.status}`), ["1:done", "2:replaced", "3:replaced", "4:pending", "5:pending"]);
   // 总步数：有效步骤（不含被调整掉的）≤ 8
-  const many = L.applyAdjust(steps, Array.from({ length: 8 }, (_, i) => S(`n${i}`)), 0);
+  const many = L.applyAdjust(steps, Array.from({ length: 8 }, (_, i) => S(`n${i}`, [], { deliverable: 2 })), 0);
   assert.equal(many.ok, false);
-  assert.equal(L.applyAdjust(steps, Array.from({ length: 7 }, (_, i) => S(`n${i}`)), 0).ok, true);
+  assert.match(many.why, /超过上限/);
+  assert.equal(L.applyAdjust(steps, Array.from({ length: 7 }, (_, i) => S(`n${i}`, [], { deliverable: i % 2 ? 2 : 3 })), 0).ok, true);
   assert.match(L.applyAdjust(steps, [S("x")], 3).why, /调整次数已用完/);
-  assert.match(L.applyAdjust(steps, [S("x", [2])], 0).why, /被调整掉/);
+  assert.match(L.applyAdjust(steps, [S("x", [2], { deliverable: 2 })], 0).why, /被调整掉/);
   assert.equal(steps[1].status, "pending"); // 不改原数组
 });
 
@@ -294,10 +296,13 @@ test("测试模式不变：night 第 5 版去掉指派模式新增的部分后�
   assert.equal(v4.trim(), v3.trim());
 });
 
-test("paios-dev 第 6 版：autoloop 缺省 true，false 才问；asks 注册了 decide", () => {
+test("paios-dev 第 7 版：autoloop 缺省 true，false 才问；asks 注册了 decide", () => {
   const t = readFileSync(T, "utf8");
-  assert.match(t, /const auto = p\.autoloop !== false;/);
-  assert.match(t, /asks: \{ decide:/);
+  // 在第 7 版自己的入口里核对（分步推进里也有同样的写法，整份文件里搜会被它顶替）
+  const v7 = t.slice(t.indexOf('const dev = workflow(\n  "paios-dev",'), t.indexOf("// ───────────────────────── paios-night ─────────────────────────"));
+  assert.match(v7, /\{ version: 7, payload: DevPayloadV7, returns: DevResult, concurrency: 4, asks: \{ decide:/);
+  assert.match(v7, /const auto = p\.autoloop !== false;/);
+  assert.match(v7, /yield\* ask\(`ask-impl-\$\{q\}`/);
   // 提示词里要被替换的那句确实存在，否则 autoloop=false 的简报不会生效
   const m = t.match(/const old = "([^"]+)";/);
   assert.ok(m && t.slice(0, t.indexOf("const implBriefFor")).includes(m[1]));
@@ -378,7 +383,8 @@ test("审查说明按审查契约 v0.4：只有 P0、P1 判 fix，P2、P3 只作
   const me = "https://github.com/o/r/pull/34";
   for (const s of stops) {
     for (const summary of ["改了 https://github.com/o/r/pull/26 定过的文案", "改了https://github.com/o/r/pull/26定过的文案"]) {
-      const reason = new Function("reviewedBy", "prUrl", "rv", `return ${s};`)("codex", me, { value: { issues: [], summary } });
+      // 第 5 版的模板读 rv.value，第 7 版的读 rvv、nx（审查结论和 reviewNext 的结果）
+      const reason = new Function("reviewedBy", "prUrl", "rv", "rvv", "nx", `return ${s};`)("codex", me, { value: { issues: [], summary } }, { summary }, { issues: [] });
       assert.ok(reason.includes("改了"), "停止原因要带上 summary");
       assert.equal(L.prLink(reason), me);
     }
