@@ -31,6 +31,8 @@ node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，
 scripts/workbench-service.sh install     # 工作台开机自启（launchd，cn.personal-ai-os.workbench）：在主目录执行，重复执行先卸再装
 scripts/workbench-service.sh status      # 是否装上、在跑、127.0.0.1:4317 通不通；日志 ~/Library/Application Support/personal-ai-os/logs/workbench.log
 scripts/workbench-service.sh uninstall   # 卸下开机自启
+node scripts/idle-sessions.mjs            # Claude 桌面应用里闲置会话：列出会停哪些、留哪些和原因，不动手（--apply 真停，--idle-hours 改阈值，默认 2）
+node scripts/idle-sessions.mjs install    # 每 30 分钟自动释放一次（launchd，cn.personal-ai-os.idle-sessions）：在主目录执行；status 看最近一次，uninstall 卸下；日志 ~/Library/Application Support/personal-ai-os/logs/idle-sessions.log
 ```
 
 ## 结构
@@ -50,6 +52,7 @@ ops/                 launchd 模板（工作台开机自启）
 scripts/
   hooks/             提交、推送前钩子：只转发到 agent-kit 共用实现
   workbench-service.sh  工作台开机自启的安装、卸载、状态
+  idle-sessions.mjs  释放 Claude 桌面应用里闲置会话的进程（只停这一轮已结束、超过阈值没动、没有后台命令的）
   hooks.json         本仓库和共用检查默认值不同的地方（扫描目录、依赖白名单）
   ui-baseline.mjs    网页项目的基线截图：拍基线、对比（配 ui-baseline.spec.mjs）
 tests/               node:test 测试
