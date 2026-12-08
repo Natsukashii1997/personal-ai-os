@@ -355,7 +355,6 @@ export function renderPlist({ node, script, logDir }) {
   <key>ProgramArguments</key>
   <array><string>${esc(node)}</string><string>${esc(script)}</string><string>--apply</string></array>
   <key>StartInterval</key><integer>${INTERVAL_SECONDS}</integer>
-  <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>${log}</string>
   <key>StandardErrorPath</key><string>${log}</string>
@@ -389,14 +388,18 @@ async function unload() {
   throw new Error(`卸载 ${LABEL} 超时：等了一阵仍查得到，配置文件已保留`);
 }
 
+// 'ok'：装上了；'failed'：三次都明确失败；'unknown'：超时了，launchd 可能已经收下，交给调用方回查
 async function bootstrap(plist) {
   for (let i = 0; i < 3; i++) {
-    if (launchctl('bootstrap', domain(), plist).status === 0) return true;
+    const r = launchctl('bootstrap', domain(), plist);
+    if (r.status === 0) return 'ok';
+    if (r.status === null) return 'unknown';
     await sleep(RETRY_MS);
   }
-  return false;
+  return 'failed';
 }
 
+// 装上之后要等到 launchctl print 确认，才算装好；没有「装上就跑」（RunAtLoad），第一次真停在 30 分钟后
 async function install() {
   fs.mkdirSync(LOG_DIR, { recursive: true });
   fs.mkdirSync(AGENTS_DIR, { recursive: true });
@@ -406,9 +409,19 @@ async function install() {
   if (!lint.error && lint.status !== 0) { fs.rmSync(tmp, { force: true }); throw new Error(`生成的 plist 没过 plutil -lint：${lint.stdout}${lint.stderr}`); }
   const backup = fs.existsSync(PLIST) ? fs.readFileSync(PLIST) : null;
   let wasLoaded;
-  try { wasLoaded = await unload(); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
-  // 旧任务已卸下：从这里起任何一步失败，都要把原样恢复（原来装着就重新装上，原来没装就保持没装）
+  try {
+    if (!backup && serviceState().state === 'loaded') throw new Error(`launchd 里装着 ${LABEL}，却找不到它的配置文件 ${PLIST}，状态不明，什么都没动，需要人工核验`);
+    wasLoaded = await unload();
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  // 旧任务已卸下：从这里起任何一步失败，都要先确认新任务没留在 launchd 里，再把原样恢复
+  // （原来装着就重新装上，原来没装就保持没装）；确认不了就一个文件都不动，报结果未知
   const restore = async (what) => {
+    const keep = `配置文件保持现状（${PLIST}），安装结果未知，需要人工核验`;
+    let st;
+    try { st = serviceState().state; } catch { throw new Error(`${what}；查不清新任务有没有装上，${keep}`); }
+    if (st === 'loaded') {
+      try { await unload(); } catch (e) { throw new Error(`${what}；新任务已经装上，卸载没能确认（${e.message}），${keep}`); }
+    }
     let note;
     try {
       if (backup) { fault('restore'); fs.writeFileSync(PLIST, backup); } else fs.rmSync(PLIST, { force: true });
@@ -416,19 +429,24 @@ async function install() {
     } catch (e) {
       throw new Error(`${what}；恢复原配置也失败（${e.message}），${PLIST} 现在的内容不可信，任务没装上，需要人看`);
     }
-    if (!backup || !wasLoaded) throw new Error(`${what}；${note}（原来就没装上，保持没装上）`);
+    if (!wasLoaded) throw new Error(`${what}；${note}（原来就没装上，保持没装上）`);
     const back = await bootstrap(PLIST);
-    throw new Error(`${what}；${note}${back ? '并重新装上' : '，但原配置也没装上，需要人看'}`);
+    const tail = { ok: '并重新装上', failed: '，但原配置也没装上，需要人看', unknown: '，重新装原配置的结果未知，需要人工核验' }[back];
+    throw new Error(`${what}；${note}${tail}`);
   };
   try { fault('rename'); fs.renameSync(tmp, PLIST); } catch (e) {
     fs.rmSync(tmp, { force: true });
     return restore(`新配置写不进去（${e.message}）`);
   }
-  if (await bootstrap(PLIST)) {
-    console.log(`已装上 ${LABEL}：每 ${INTERVAL_SECONDS / 60} 分钟跑一次，装上时先跑一次；日志 ${path.join(LOG_DIR, 'idle-sessions.log')}`);
+  const res = await bootstrap(PLIST);
+  let confirmed = false;
+  if (res === 'ok') { try { confirmed = serviceState().state === 'loaded'; } catch { /* 当成没确认 */ } }
+  if (confirmed) {
+    console.log(`已装上 ${LABEL}：每 ${INTERVAL_SECONDS / 60} 分钟跑一次，第一次在 ${INTERVAL_SECONDS / 60} 分钟后；日志 ${path.join(LOG_DIR, 'idle-sessions.log')}`);
+    console.log(`要马上跑一次：launchctl kickstart ${domain()}/${LABEL}`);
     return;
   }
-  return restore('新配置三次都装不上');
+  return restore({ ok: '新配置装上后查不到', failed: '新配置三次都装不上', unknown: '新配置装的时候 launchctl 超时' }[res]);
 }
 
 // 只给测试用的故障注入：IDLE_SESSIONS_TEST_FAULT=rename、restore，可用逗号同时给
