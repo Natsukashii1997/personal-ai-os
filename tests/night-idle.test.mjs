@@ -1008,12 +1008,12 @@ test("12-08 重放（常浩定稿）：没有开班前提问；审核文档合�
   assert.ok(text.includes("回「改 第 1 项」就派一件小任务去改"));
 });
 
-test("第四轮新 P1：早报里代你改的已定内容按所在步骤标合没合并——步骤没合并的写「没合并，没生效」，不写成已合并", () => {
+test("第四轮新 P1：早报里代你改的已定内容按所在步骤标合没合并——步骤没合并的写「没确认已合并，以 PR 和主干为准」，不写成已合并", () => {
   const tune = { kind: "tuned", what: "圆角 28 改 24", before: "a.png", after: "b.png", undo: "revert", step: 2 };
   const base = { date: "2026-12-09", startedAt: "00:00", endedAt: "02:00", ends: [], early: false };
   const item = (st2) => ({ id: "q1", title: "工作台三页", kind: "task", status: "waiting-owner", reason: "", steps: [{ n: 1, title: "审核", status: "done" }, { n: 2, title: "精修", status: st2 }], pending: [tune] });
   const notMerged = L.assignedReport({ ...base, items: [item("parked")] });
-  assert.match(notMerged, /圆角 28 改 24｜没合并，没生效｜/);
+  assert.match(notMerged, /圆角 28 改 24｜没确认已合并，以 PR 和主干为准｜/);
   assert.doesNotMatch(notMerged, /圆角 28 改 24｜已合并/);
   const merged = L.assignedReport({ ...base, items: [item("done")] });
   assert.match(merged, /圆角 28 改 24｜已合并｜/);

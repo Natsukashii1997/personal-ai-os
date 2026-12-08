@@ -621,7 +621,7 @@ function assignedReport(input) {
     for (const x of normPending(raw).map((y, k) => ({ ...y, step: raw[k].step }))) {
       const head = `${it.title || it.id}${x.step ? ` 第 ${x.step} 步` : ""}：${x.what}`;
       if (x.kind === "tuned") {
-        tuned.push(`${head}｜${tunedMerged(it, x.step) ? "已合并" : "没合并，没生效"}｜${x.before && x.after ? `改前 ${x.before}｜改后 ${x.after}` : "⚠ 没附全改前改后截图"}｜撤回：${x.undo || "⚠ 没写撤回办法"}`);
+        tuned.push(`${head}｜${tunedMerged(it, x.step) ? "已合并" : "没确认已合并，以 PR 和主干为准"}｜${x.before && x.after ? `改前 ${x.before}｜改后 ${x.after}` : "⚠ 没附全改前改后截图"}｜撤回：${x.undo || "⚠ 没写撤回办法"}`);
         continue;
       }
       // 挂起项只是文字（没有执行、没有开 PR）：常浩回「改 第 N 项」，白天再派一件小任务去改

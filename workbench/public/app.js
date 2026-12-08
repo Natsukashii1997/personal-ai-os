@@ -266,7 +266,7 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     <h4 class="report-subhead">代你改的已定内容（${tuned.length}）</h4>
     <ul class="plain-list">${tuned.map(x => `
       <li>
-        <div>${escapeHtml(x.head)}（${x.merged ? '已合并' : '没合并，没生效'}）</div>
+        <div>${escapeHtml(x.head)}（${x.merged ? '已合并' : '没确认已合并，以 PR 和主干为准'}）</div>
         <p class="list-item-sub">${x.before && x.after ? `改前 ${escapeHtml(x.before)} · 改后 ${escapeHtml(x.after)}` : '没附全改前改后截图'} · 撤回：${escapeHtml(x.undo || '没写撤回办法')}</p>
       </li>`).join('')}</ul>` : '';
   // 和早报文字版同一套说法：逐条编号，回「改 第 N 项」就派一件小任务去改
