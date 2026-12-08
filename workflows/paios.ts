@@ -27,7 +27,7 @@ const WHO = Schema.Literals(["claude", "codex", "antigravity"]);
 const IMPL_FALLBACK: Record<Who, Who> = { claude: "antigravity", antigravity: "claude", codex: "claude" };
 const REVIEW_ORDER: Who[] = ["codex", "claude", "antigravity"];
 // 第 4 版（devV4 / watchMainV4）原样副本专用：还没结束的第 4 版运行按这份旧名单重放，不跟新规则。
-// 第 5 版起按 @paios-lib 的 mergeRoute：所有项目默认交合并执行器（#37，digital-twin#489）
+// 第 5 版起所有项目都交合并执行器（#37，digital-twin#489；12-08 起不再有自己合的仓库）
 const MERGE_EXECUTOR_REPOS_V4 = ["digital-twin", "agent-kit", "my-skills", "github-tidings", "trainee-hub", "niuma-home", "digiworld"];
 // 硬清单（常浩 2026-12-02 放开例外后只保留按动作的这几项）
 const HARD_LIST = "删数据、停服、花钱、对外发消息（常浩之外有人会收到的都算）、新建或轮换密钥、把不公开的改成公开、写真实业务数据";
@@ -119,12 +119,9 @@ ${task}
 
 // @paios-lib-begin
 // 纯函数：额度解析、检查结论归类、PR 归属核对等。scripts/paios-lib.mjs 里有同样的一份供测试用，两份文本必须一致（tests/paios-lib.test.mjs 会比对）。
-// 没有仓库自带检查的仓库（完整仓库名，小写）。目前只有 postpane；其余仓库检查为「没有」时一律不合并。
-const NO_CI_REPOS = ["natsukashii1997/postpane"];
+// 合并一律交 ~/.hermes 的合并执行器（常浩 12-07 定所有项目默认走它，12-08 驿窗开 CI 后不再有自己合的仓库）；
+// 检查为「没有」时一律不合并：等检查登记，等不到就放一边。
 const lowerRepo = (r) => String(r || "").toLowerCase();
-// 合并走哪条路（#37，digital-twin#489：常浩 12-07 定所有项目默认交合并执行器）：executor 交 ~/.hermes 的合并执行器，
-// 它判不覆盖的照常停下等常浩；self 只给没有 CI 的仓库（NO_CI_REPOS），由本工作流自己合
-const mergeRoute = (repoFull) => (NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "self" : "executor");
 
 // 额度失败原文里的恢复时间：绝对时刻（ISO、带 reset 的 10 位秒级时间戳），读不出返回 NaN
 function parseResetAt(text) {
@@ -202,19 +199,16 @@ function classifyChecks(input) {
   return runs.every((x) => ["success", "skipped", "neutral"].includes(x.c)) ? "passing" : "unknown";
 }
 // 合并后主干检查的第 i 次（从 0 起）读到的结论 → green | red | unknown（定了）| continue（接着等）
-function mainDecision(state, i, repoFull) {
+function mainDecision(state, i) {
   if (state === "passing") return "green";
   if (state === "failing") return "red";
-  if (state === "none") {
-    if (i < 2) return "continue";
-    return NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "green" : "unknown";
-  }
+  if (state === "none") return i < 2 ? "continue" : "unknown";
   return "continue";
 }
 // 合并前看 PR 检查：merge 可合并 | wait 还没有结论（检查可能还没登记）| stop 失败
-function mergeGate(checks, repoFull) {
+function mergeGate(checks) {
   if (checks === "passing") return "merge";
-  if (checks === "none") return NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "merge" : "wait";
+  if (checks === "none") return "wait";
   if (checks === "failing") return "stop";
   return "wait";
 }
@@ -235,10 +229,6 @@ function prIdentity(info, repoFull, branch) {
   if (i.isCrossRepository) return "PR 来自别的仓库（跨仓库来源）";
   return "";
 }
-// git rev-list --parents -n 1 的输出 → 父提交数
-const parentCount = (line) => Math.max(0, String(line || "").trim().split(/\s+/).filter(Boolean).length - 1);
-// 退回一个合并提交的 git revert 参数：合并提交（多父）要指定主线父提交
-const revertArgs = (sha, parents) => ["revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), sha];
 // 审查方名单：排除所有改过这个 PR 的执行方
 const independentReviewers = (order, touched) => order.filter((x) => !touched.includes(x));
 
@@ -728,108 +718,26 @@ const pollChecks = (prefix: string, full: string, sha: string) =>
       yield* T3.sleep(`${prefix}-wait-${i}`, "5 minutes");
       const c = yield* step(`${prefix}-check-${i}`, { returns: CheckState }, checkCommit(full, sha));
       last = c.state;
-      const d = mainDecision(c.state, i, full);
+      const d = mainDecision(c.state, i);
       if (d !== "continue") return { verdict: d, last };
     }
     return { verdict: "unknown", last };
   });
 
-// 主干变红后退回：交合并执行器合的（mergeRoute 为 executor）用它的 revert（回读它开的退回 PR 是否合入），没有 CI 自己合的仓库自己分步退回。
-// 每一步都先看已做过没有，不强推覆盖已有退回分支。返回 { ok, text }
+// 主干变红后退回：用合并执行器的 revert（回读它开的退回 PR 是否合入）。返回 { ok, text }
 const ShRes = Schema.Struct({ code: Schema.Number, out: Schema.String });
-const revertMain = (prUrl: string, full: string, repo: string, num: string, sha: string, runId: string, haltDate: string) =>
+const revertMain = (full: string, num: string, runId: string, haltDate: string) =>
   Effect.gen(function* () {
     const failed = (text: string) => Effect.map(haltStep("revert-halt", haltDate, text), () => ({ ok: false, text }));
     const prState = (url: string) => Effect.map(sh("gh", ["pr", "view", url, "--json", "state,headRefOid"]), (r) => {
       try { const j = JSON.parse(r.out); return { code: r.code, out: JSON.stringify({ s: j.state, h: j.headRefOid }) }; } catch { return { code: 1, out: r.out.slice(-150) }; }
     });
-    let revertUrl = "";
-    if (mergeRoute(full) === "executor") {
-      const rv = yield* step("revert", { returns: ShRes }, Effect.map(
-        sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${full}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
-        (r) => ({ code: r.code, out: r.out.slice(-1500) })));
-      if (rv.code !== 0) return yield* failed(`自动退回失败（合并执行器返回 ${rv.code}：${rv.out.slice(-160)}），需要人看`);
-      revertUrl = prLink(rv.out);
-      if (!revertUrl) return yield* failed("自动退回失败（合并执行器没有给出退回 PR 地址），需要人看");
-    } else {
-      const br = `revert/${repo}-${num}`;
-      const dir = `${DATA}/revert-${repo}-${num}`;
-      const ex = yield* step("revert-find", { returns: Schema.Struct({ err: Schema.String, url: Schema.String, state: Schema.String }) }, Effect.gen(function* () {
-        const r = yield* sh("gh", ["pr", "list", "--repo", full, "--head", br, "--state", "all", "--limit", "5", "--json", "url,state"]);
-        if (r.code !== 0) return { err: r.out.slice(-150), url: "", state: "" };
-        try { const row = (JSON.parse(r.out || "[]") as any[])[0]; return { err: "", url: row?.url ?? "", state: row?.state ?? "" }; } catch { return { err: "读不懂已有退回 PR 的查询结果", url: "", state: "" }; }
-      }));
-      if (ex.err) return yield* failed(`自动退回失败（查已有退回 PR：${ex.err}），需要人看`);
-      if (ex.state === "CLOSED") return yield* failed(`自动退回失败（已有被关闭的退回 PR ${ex.url}），需要人看`);
-      revertUrl = ex.url;
-      if (!revertUrl) {
-        const stepsList: [string, any][] = [
-          ["revert-prep", Effect.gen(function* () {
-            if (!existsSync(`${dir}/.git`)) {
-              const c = yield* sh("git", ["clone", "--depth", "50", `https://github.com/${full}.git`, dir]);
-              if (c.code !== 0) return c;
-            }
-            yield* sh("git", ["-C", dir, "revert", "--abort"]);
-            let r = yield* sh("git", ["-C", dir, "fetch", "--depth", "50", "origin", "main"]);
-            if (r.code !== 0) return r;
-            r = yield* sh("git", ["-C", dir, "cat-file", "-e", `${sha}^{commit}`]);
-            if (r.code !== 0) return { code: 1, out: `本地没有合并提交 ${sha}（主干已前进太多）` };
-            return yield* sh("git", ["-C", dir, "checkout", "-f", "-B", br, "origin/main"]);
-          })],
-          ["revert-commit", Effect.gen(function* () {
-            const p = yield* sh("git", ["-C", dir, "rev-list", "--parents", "-n", "1", sha]);
-            if (p.code !== 0) return p;
-            const rr = yield* sh("git", ["-C", dir, ...revertArgs(sha, parentCount(p.out))]);
-            if (rr.code !== 0) yield* sh("git", ["-C", dir, "revert", "--abort"]);
-            return rr;
-          })],
-          ["revert-push", Effect.gen(function* () {
-            // 远端已有同名退回分支：内容相同就沿用，不同就不覆盖
-            const ls = yield* sh("git", ["-C", dir, "ls-remote", "--heads", "origin", br]);
-            if (ls.code !== 0) return ls;
-            if (ls.out.trim()) {
-              const f = yield* sh("git", ["-C", dir, "fetch", "origin", br]);
-              if (f.code !== 0) return f;
-              const d = yield* sh("git", ["-C", dir, "diff", "--quiet", "HEAD", "FETCH_HEAD"]);
-              return d.code === 0 ? { code: 0, out: "远端已有内容相同的退回分支，沿用" } : { code: 1, out: `远端已有同名退回分支 ${br}，内容和这次的不同，不覆盖` };
-            }
-            return yield* sh("git", ["-C", dir, "push", "origin", br]);
-          })],
-          ["revert-pr", Effect.gen(function* () {
-            const f1 = yield* findBranchPr(full, br);
-            if (f1.err) return { code: 1, out: f1.err };
-            if (f1.open) return { code: 0, out: f1.open };
-            const r = yield* sh("gh", ["pr", "create", "--repo", full, "--head", br, "--base", "main", "--title", `退回 #${num}：合并后主干检查变红`, "--body", `自动退回 ${prUrl}（合并后主干检查失败）。paios-dev ${runId}`]);
-            const url = prLink(r.out);
-            if (url) return { code: 0, out: url };
-            const f2 = yield* findBranchPr(full, br);
-            return f2.open ? { code: 0, out: f2.open } : { code: 1, out: r.out.slice(-150) };
-          })],
-        ];
-        let lastOut = "";
-        for (const [nm, eff] of stepsList) {
-          const r = yield* step(nm, { returns: ShRes }, Effect.map(eff, (x: any) => ({ code: x.code, out: String(x.out).slice(-600) })));
-          if (r.code !== 0) return yield* failed(`自动退回失败（${nm}：${r.out.slice(-160)}），需要人看`);
-          lastOut = r.out;
-        }
-        revertUrl = prLink(lastOut);
-        if (!revertUrl) return yield* failed("自动退回失败（没拿到退回 PR 地址），需要人看");
-      }
-      if (ex.state !== "MERGED") {
-        const mg = yield* step("revert-merge", { returns: ShRes }, Effect.gen(function* () {
-          const v = yield* prState(revertUrl);
-          if (v.code !== 0) return v;
-          const st = JSON.parse(v.out) as { s: string; h: string };
-          if (st.s === "MERGED") return { code: 0, out: "已合并" };
-          if (st.s !== "OPEN") return { code: 1, out: `退回 PR 状态是 ${st.s}` };
-          const r = yield* sh("gh", ["pr", "merge", revertUrl, "--squash", "--delete-branch", "--match-head-commit", st.h]);
-          const after = yield* prState(revertUrl);
-          if (after.code === 0 && (JSON.parse(after.out) as any).s === "MERGED") return { code: 0, out: "已合并" };
-          return { code: 1, out: r.out.slice(-200) };
-        }));
-        if (mg.code !== 0) return yield* failed(`自动退回失败（合并退回 PR：${mg.out.slice(-160)}），需要人看`);
-      }
-    }
+    const rv = yield* step("revert", { returns: ShRes }, Effect.map(
+      sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "revert", `${full}#${num}`, `合并后主干检查变红（paios-dev ${runId} 自动退回）`]),
+      (r) => ({ code: r.code, out: r.out.slice(-1500) })));
+    if (rv.code !== 0) return yield* failed(`自动退回失败（合并执行器返回 ${rv.code}：${rv.out.slice(-160)}），需要人看`);
+    const revertUrl = prLink(rv.out);
+    if (!revertUrl) return yield* failed("自动退回失败（合并执行器没有给出退回 PR 地址），需要人看");
     // 回读：退回 PR 是否真的合入（合并执行器的 revert 可能只开 PR 不合并，最多等 30 分钟）
     let merged = false;
     for (let k = 0; k < 6 && !merged; k++) {
@@ -881,7 +789,7 @@ const watchMain = (prUrl: string, full: string, repo: string, num: string, runId
       yield* haltStep("main-halt-confirm", haltDate, `${repo}#${num} 主干检查变红，但退回前主干状态不是明确失败（${cf.ok ? (cf.ancestor ? cf.state : "合并提交不在 main 上") : "读取失败"}），没有退回`);
       return { kind: "unknown", text: `主干检查变红，但退回前主干状态不是明确失败（${cf.state}），没有退回，夜班已停班` };
     }
-    const rv = yield* revertMain(prUrl, full, repo, num, sha, runId, haltDate);
+    const rv = yield* revertMain(full, num, runId, haltDate);
     return { kind: rv.ok ? "reverted" : "revert-failed", text: rv.text };
   });
 
@@ -978,11 +886,11 @@ const devV5 = workflow(
         if (Option.isNone(at)) return yield* stop(`放一边：等检查超时，PR 保留 ${prUrl}`);
         if (at.value.state === "merged") { merged = true; break; }
         if (at.value.state !== "open") return yield* stop(`放一边：PR 已是 ${at.value.state}`);
-        gate = mergeGate(at.value.checks, full);
+        gate = mergeGate(at.value.checks);
         if (gate === "stop") return yield* stop(`放一边：检查没通过，PR 保留 ${prUrl}`);
         if (gate === "wait" && k < 3) yield* T3.sleep(`checks-${r}-${k}-pause`, "3 minutes");
       }
-      if (gate === "wait" && !merged) return yield* stop(`放一边：检查一直没有出现或没有结论（仓库不在没有检查的名单里，不合并），PR 保留 ${prUrl}`);
+      if (gate === "wait" && !merged) return yield* stop(`放一边：检查一直没有出现或没有结论（没有检查结论不合并），PR 保留 ${prUrl}`);
       const pre = yield* step(`pre-merge-${r}`, { returns: Schema.Struct({ info: PrInfo, halt: Schema.String }) }, Effect.gen(function* () {
         const info = yield* readPr(prUrl, full, branch);
         const h = yield* haltEntry(haltDate).get;
@@ -1000,44 +908,26 @@ const devV5 = workflow(
     // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
     if (!alreadyMerged) {
       const night = p.night !== undefined;
-      if (mergeRoute(full) === "executor") {
-        // 所有项目默认交合并执行器（agent-kit《工程流程》第 5 节，digital-twin#489），把受审的提交号传给它；调用前后都回读，已合并就直接接续
-        const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
-          const before = yield* readPr(prUrl, full, branch);
-          if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
-          if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
-          const g = yield* lastGate(haltDate, night, p.until);
-          if (g) return { code: 9, out: g, merged: false };
-          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${full}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
-          const after = yield* readPr(prUrl, full, branch);
-          return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
-        }));
-        if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
-        if (!res.merged) {
-          if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
-          if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
-          const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
-          if (st.state !== "MERGED") {
-            const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
-            if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
-          }
+      // 所有项目默认交合并执行器（agent-kit《工程流程》第 5 节，digital-twin#489），把受审的提交号传给它；调用前后都回读，已合并就直接接续
+      const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
+        const before = yield* readPr(prUrl, full, branch);
+        if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
+        if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
+        const g = yield* lastGate(haltDate, night, p.until);
+        if (g) return { code: 9, out: g, merged: false };
+        const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${full}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
+        const after = yield* readPr(prUrl, full, branch);
+        return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
+      }));
+      if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
+      if (!res.merged) {
+        if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+        if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
+        const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
+        if (st.state !== "MERGED") {
+          const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
+          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
         }
-      } else {
-        const mg = yield* step("merge", { returns: ShRes }, Effect.gen(function* () {
-          const before = yield* readPr(prUrl, full, branch);
-          if (!before.ok) return { code: 1, out: before.why };
-          if (before.state === "MERGED") return { code: 0, out: "已合并" };
-          if (before.state !== "OPEN") return { code: 1, out: `PR 状态是 ${before.state}` };
-          if (before.sha !== approved) return { code: 1, out: "PR 的 head 已不是审查通过的提交" };
-          const g = yield* lastGate(haltDate, night, p.until);
-          if (g) return { code: 9, out: g };
-          const r = yield* sh("gh", ["pr", "merge", prUrl, "--squash", "--match-head-commit", approved]);
-          const after = yield* readPr(prUrl, full, branch);
-          if (after.ok && after.state === "MERGED") return { code: 0, out: "已合并" };
-          return { code: 1, out: r.out.slice(-300) };
-        }));
-        if (mg.code === 9) return yield* stop(`放一边：停班未合（${mg.out}），PR 保留 ${prUrl}`);
-        if (mg.code !== 0) return yield* stop(`放一边：合并失败（${mg.out}），PR 保留 ${prUrl}`);
       }
     }
     // 所有接着往下走的路径（执行器回执丢失、等合并、外部已合并）都要先确认：已合并，且合的就是审过的那个提交
@@ -1172,11 +1062,11 @@ const dev = workflow(
         if (Option.isNone(at)) return yield* stop(`放一边：等检查超时，PR 保留 ${prUrl}`);
         if (at.value.state === "merged") { merged = true; break; }
         if (at.value.state !== "open") return yield* stop(`放一边：PR 已是 ${at.value.state}`);
-        gate = mergeGate(at.value.checks, full);
+        gate = mergeGate(at.value.checks);
         if (gate === "stop") return yield* stop(`放一边：检查没通过，PR 保留 ${prUrl}`);
         if (gate === "wait" && k < 3) yield* T3.sleep(`checks-${r}-${k}-pause`, "3 minutes");
       }
-      if (gate === "wait" && !merged) return yield* stop(`放一边：检查一直没有出现或没有结论（仓库不在没有检查的名单里，不合并），PR 保留 ${prUrl}`);
+      if (gate === "wait" && !merged) return yield* stop(`放一边：检查一直没有出现或没有结论（没有检查结论不合并），PR 保留 ${prUrl}`);
       const pre = yield* step(`pre-merge-${r}`, { returns: Schema.Struct({ info: PrInfo, halt: Schema.String }) }, Effect.gen(function* () {
         const info = yield* readPr(prUrl, full, branch);
         const h = yield* haltEntry(haltDate).get;
@@ -1194,44 +1084,26 @@ const dev = workflow(
     // 3. 合并，绑定受审的那个提交；每次执行前后回读状态，已合并视为成功；发合并请求前在同一个 step 里再过一次停班、开关、截止的门
     if (!alreadyMerged) {
       const night = p.night !== undefined;
-      if (mergeRoute(full) === "executor") {
-        // 所有项目默认交合并执行器（agent-kit《工程流程》第 5 节，digital-twin#489），把受审的提交号传给它；调用前后都回读，已合并就直接接续
-        const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
-          const before = yield* readPr(prUrl, full, branch);
-          if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
-          if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
-          const g = yield* lastGate(haltDate, night, p.until);
-          if (g) return { code: 9, out: g, merged: false };
-          const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${full}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
-          const after = yield* readPr(prUrl, full, branch);
-          return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
-        }));
-        if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
-        if (!res.merged) {
-          if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
-          if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
-          const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
-          if (st.state !== "MERGED") {
-            const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
-            if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
-          }
+      // 所有项目默认交合并执行器（agent-kit《工程流程》第 5 节，digital-twin#489），把受审的提交号传给它；调用前后都回读，已合并就直接接续
+      const res = yield* step("merge-executor", { returns: Schema.Struct({ code: Schema.Number, out: Schema.String, merged: Schema.Boolean }) }, Effect.gen(function* () {
+        const before = yield* readPr(prUrl, full, branch);
+        if (before.ok && before.state === "MERGED") return { code: 0, out: "已合并", merged: before.sha === approved };
+        if (!before.ok || before.state !== "OPEN" || before.sha !== approved) return { code: 1, out: before.ok ? `PR 状态 ${before.state}，head ${before.sha} 不是受审提交` : before.why, merged: false };
+        const g = yield* lastGate(haltDate, night, p.until);
+        if (g) return { code: 9, out: g, merged: false };
+        const r = yield* sh("/usr/bin/python3", [`${HOME}/.hermes/scripts/merge_act.py`, "auto", `${full}#${num}@${approved}`, "--by", `paios-dev ${run.id}`]);
+        const after = yield* readPr(prUrl, full, branch);
+        return { code: r.code, out: r.out.slice(-1500), merged: after.ok && after.state === "MERGED" && after.sha === approved };
+      }));
+      if (res.code === 9) return yield* stop(`放一边：停班未合（${res.out}），PR 保留 ${prUrl}`);
+      if (!res.merged) {
+        if (res.code === 3) return yield* stop(`等常浩：合并执行器判为例外，要常浩回「合并」。PR ${prUrl}。${res.out.slice(-300)}`);
+        if (res.code !== 0 && res.code !== 2) return yield* stop(`放一边：合并执行器返回 ${res.code}（${res.out.slice(-300)}），PR 保留 ${prUrl}`);
+        const st = yield* step("merge-verify", { returns: PrInfo }, readPr(prUrl, full, branch));
+        if (st.state !== "MERGED") {
+          const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: "1 hour" });
+          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器 1 小时内没合上（已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
         }
-      } else {
-        const mg = yield* step("merge", { returns: ShRes }, Effect.gen(function* () {
-          const before = yield* readPr(prUrl, full, branch);
-          if (!before.ok) return { code: 1, out: before.why };
-          if (before.state === "MERGED") return { code: 0, out: "已合并" };
-          if (before.state !== "OPEN") return { code: 1, out: `PR 状态是 ${before.state}` };
-          if (before.sha !== approved) return { code: 1, out: "PR 的 head 已不是审查通过的提交" };
-          const g = yield* lastGate(haltDate, night, p.until);
-          if (g) return { code: 9, out: g };
-          const r = yield* sh("gh", ["pr", "merge", prUrl, "--squash", "--match-head-commit", approved]);
-          const after = yield* readPr(prUrl, full, branch);
-          if (after.ok && after.state === "MERGED") return { code: 0, out: "已合并" };
-          return { code: 1, out: r.out.slice(-300) };
-        }));
-        if (mg.code === 9) return yield* stop(`放一边：停班未合（${mg.out}），PR 保留 ${prUrl}`);
-        if (mg.code !== 0) return yield* stop(`放一边：合并失败（${mg.out}），PR 保留 ${prUrl}`);
       }
     }
     // 所有接着往下走的路径（执行器回执丢失、等合并、外部已合并）都要先确认：已合并，且合的就是审过的那个提交

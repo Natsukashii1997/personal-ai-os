@@ -43,7 +43,7 @@ test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助�
   assert.match(t, /const ReviewV4 = Schema\.Struct\(\{ verdict: Schema\.Literals\(\["pass", "fix"\]\), issues: Schema\.Array\(Schema\.String\), summary: Schema\.String \}\);/);
   assert.match(t, /brief: reviewBriefV4\(prUrl, p\.task\), returns: ReviewV4,/);
   // 合并请求前同一个 step 里过最后一道门
-  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 4); // dev 5 和 6 各两处
+  assert.equal((t.match(/const g = yield\* lastGate\(/g) || []).length, 2); // dev 5 和 6 各一处（交合并执行器之前）
   for (const n of ["tryAgentsV4", "watchMainV4", "openPrV4", "quotaUntilV4", "reviewBriefV4"]) assert.match(t, new RegExp(`const ${n} =`));
 });
 
@@ -114,29 +114,32 @@ test("检查归类：全绿、有失败、有取消、空、读取失败、待�
   assert.equal(L.classifyChecks({ ...ok, runs: [R("completed", "weird")] }), "unknown");
 });
 
-test("主干检查决策：只有通过算绿；取消、读取失败、待定接着等，到头记结果不明；没有检查只有名单内的仓库算绿", () => {
-  assert.equal(L.mainDecision("passing", 0, "a/b"), "green");
-  assert.equal(L.mainDecision("failing", 0, "a/b"), "red");
-  for (const s of ["cancelled", "unknown", "pending"]) assert.equal(L.mainDecision(s, 5, "a/b"), "continue");
-  assert.equal(L.mainDecision("none", 1, "a/b"), "continue");
-  assert.equal(L.mainDecision("none", 2, "a/b"), "unknown");
-  assert.equal(L.mainDecision("none", 2, "Natsukashii1997/PostPane"), "green");
+test("主干检查决策：只有通过算绿；取消、读取失败、待定接着等，到头记结果不明；没有检查等两轮后记结果不明，哪个仓库都一样", () => {
+  assert.equal(L.mainDecision("passing", 0), "green");
+  assert.equal(L.mainDecision("failing", 0), "red");
+  for (const s of ["cancelled", "unknown", "pending"]) assert.equal(L.mainDecision(s, 5), "continue");
+  assert.equal(L.mainDecision("none", 1), "continue");
+  assert.equal(L.mainDecision("none", 2), "unknown");
 });
 
-test("合并门：只有通过才合并；没有检查只有名单内的仓库放行，其余再等；失败就停", () => {
-  assert.equal(L.mergeGate("passing", "a/b"), "merge");
-  assert.equal(L.mergeGate("none", "a/b"), "wait");
-  assert.equal(L.mergeGate("none", "natsukashii1997/postpane"), "merge");
-  assert.equal(L.mergeGate("failing", "a/b"), "stop");
-  assert.equal(L.mergeGate("pending", "a/b"), "wait");
+test("合并门：只有通过才合并；没有检查再等（哪个仓库都不放行）；失败就停", () => {
+  assert.equal(L.mergeGate("passing"), "merge");
+  assert.equal(L.mergeGate("none"), "wait");
+  assert.equal(L.mergeGate("failing"), "stop");
+  assert.equal(L.mergeGate("pending"), "wait");
 });
 
-test("mergeRoute：所有项目默认交合并执行器，只有没有 CI 的仓库自己合（#37，digital-twin#489）", () => {
-  for (const repo of ["Natsukashii1997/personal-ai-os", "Natsukashii1997/agent-autoloop", "Natsukashii1997/digital-twin", "Natsukashii1997/brand-new"])
-    assert.equal(L.mergeRoute(repo), "executor", repo);
-  assert.equal(L.mergeRoute("Natsukashii1997/postpane"), "self");
-  assert.equal(L.mergeRoute("natsukashii1997/POSTPANE"), "self");
-  assert.equal(L.mergeRoute(""), "executor");                     // 路由函数对未知输入默认交执行器（不会退回自合并）；实际工作流另有仓库地址非空检查，未登记的仓库执行器返回 1、放一边
+test("第 5 版起合并和退回只走合并执行器：自己 gh pr merge 只留在第 4 版原样副本 watchMainV4 里", () => {
+  const src = readFileSync(T, "utf8");
+  const v4 = [src.indexOf("const watchMainV4 = "), src.indexOf("const devV4 = workflow(")];
+  assert.ok(v4[0] > 0 && v4[1] > v4[0]);
+  const hits = [...src.matchAll(/"pr", "merge"/g)].map((m) => m.index);
+  assert.ok(hits.length > 0);
+  for (const i of hits) assert.ok(i > v4[0] && i < v4[1], `第 4 版副本之外出现自己合并：${src.slice(i - 80, i + 40)}`);
+  const now = src.slice(src.indexOf("// 主干变红后退回："));               // 第 5 版起的代码从 revertMain 开始
+  assert.ok(now.length < src.length && now.length > 0);
+  assert.equal((now.match(/merge_act\.py`, "auto"/g) ?? []).length, 2);   // dev 和 devV5 两处合并
+  assert.equal((now.match(/merge_act\.py`, "revert"/g) ?? []).length, 1); // revertMain 一处退回
 });
 
 
@@ -151,12 +154,6 @@ test("PR 归属核对：仓库、目标分支、来源分支、跨仓库来源",
   assert.deepEqual(L.parsePrUrl(info.url), { full: "Natsukashii1997/trainee-hub", short: "trainee-hub", num: "90" });
 });
 
-test("退回参数：按实际父提交数决定是否加 -m 1", () => {
-  assert.equal(L.parentCount("abc def"), 1);
-  assert.equal(L.parentCount("abc def ghi"), 2);
-  assert.deepEqual(L.revertArgs("abc", 1), ["revert", "--no-edit", "abc"]);
-  assert.deepEqual(L.revertArgs("abc", 2), ["revert", "--no-edit", "-m", "1", "abc"]);
-});
 
 test("审查方排除所有改过这个 PR 的执行方", () => {
   assert.deepEqual(L.independentReviewers(["codex", "claude", "antigravity"], ["claude"]), ["codex", "antigravity"]);
