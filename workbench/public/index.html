@@ -210,11 +210,11 @@
     </section>
   </main>
 
-  <!-- 打开夜班开关：选到几点 → 睡前预检 → 逐条答复 → 开班（docs/接口约定.md 第 5.1 节） -->
+  <!-- 打开夜班开关：选到几点 → 开班；睡前预检可选，不挡开班（docs/接口约定.md 第 5.1 节） -->
   <div id="assign-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assign-modal-title" hidden>
     <div class="modal-dialog modal-dialog-wide">
-      <h2 id="assign-modal-title" class="modal-title">开班前预检</h2>
-      <p class="modal-body">今晚按队列顺序一件一件做你指派的任务，做完就收工。先预检：把预计要你本人定的事列出来，答完再开班。</p>
+      <h2 id="assign-modal-title" class="modal-title">开班</h2>
+      <p class="modal-body">今晚按队列顺序一件一件做你指派的任务，做完就收工。夜里能替你定的直接做；必须你定的只挂起那一处、其余照做，早上看早报「等你确认」。想睡前先定几件，可以点「预检」，答了的会附进任务说明；不点也能开班。</p>
 
       <div class="assign-until-row">
         <label class="field-label" for="assign-until">做到几点（北京时间）</label>
@@ -225,7 +225,7 @@
 
       <div class="assign-precheck-bar">
         <button id="btn-precheck" type="button" class="btn btn-secondary">预检</button>
-        <span id="assign-precheck-status" class="section-meta">还没预检</span>
+        <span id="assign-precheck-status" class="section-meta">可选：想睡前先定几件事就点预检，不点也能开班</span>
       </div>
 
       <div id="assign-questions" class="assign-questions"></div>
@@ -234,7 +234,7 @@
 
       <div class="modal-actions">
         <button id="btn-assign-cancel" type="button" class="btn btn-secondary">先不开</button>
-        <button id="btn-assign-start" type="button" class="btn btn-primary" disabled>开班</button>
+        <button id="btn-assign-start" type="button" class="btn btn-primary">开班</button>
       </div>
     </div>
   </div>

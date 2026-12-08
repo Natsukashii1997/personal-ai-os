@@ -911,7 +911,7 @@ export function createWorkbenchApi(options = {}) {
     });
   }
 
-  // 睡前预检：启动 paios-precheck-assigned（docs/接口约定.md 第 5.5 节），结果写在 paios/precheck/<队列编号>
+  // 睡前预检（可选，不是开班的前提）：启动 paios-precheck-assigned（docs/接口约定.md 第 5.5 节），结果写在 paios/precheck/<队列编号>
   // 本机 T3 对没注册的工作流回 `No workflow named <名字> is registered.`（实测 `t3 workflow start` 对不存在的名字）；只认这一句且名字对得上
   function isWorkflowMissingError(err, name) {
     const text = `${err?.message || ''}\n${err?.stderr || ''}\n${err?.stdout || ''}`;
@@ -919,11 +919,8 @@ export function createWorkbenchApi(options = {}) {
     return Boolean(m) && m[1] === name;
   }
 
-  const UNREGISTERED_TTL_MS = 12 * 60 * 60 * 1000;
   // 指派开班的结束时间至少留这么久：定时检查 5 分钟一次，再留 1 分钟给检查本身和开夜班
   const MIN_ASSIGNED_WINDOW_MS = 6 * 60 * 1000;
-  let unregisteredSeen = null;
-  const idsKey = ids => [...ids].sort().join('+');
 
   async function startPrecheck() {
     const entries = await listStore('paios/');
@@ -945,9 +942,7 @@ export function createWorkbenchApi(options = {}) {
       run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start'));
     } catch (err) {
       if (isWorkflowMissingError(err, PRECHECK_WORKFLOW)) {
-        // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」
-        // 服务端自己看到「没注册」才记下：开班的回退只认这条记录（按队列编号集合），不信页面传来的声明
-        unregisteredSeen = { key: idsKey(ids), at: now().getTime() };
+        // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」（预检是可选的，不影响开班）
         return { available: false, message: '预检还没上线', ids, results: pickPrecheck(entries, ids), versions: pickVersions(entries, ids) };
       }
       throw err;
@@ -1023,52 +1018,18 @@ export function createWorkbenchApi(options = {}) {
       const early = assignedWindowProblem(untilMs, now().getTime(), nightRuns);
       if (early) throw early;
 
-      // 本批队列每一件都要有预检结果（没问题也要有一条空记录）；没有就是没预检过或预检没跑完，不能开班
-      const noResult = items.filter(it => !prechecks[it.id]);
-      if (noResult.length) {
-        throw new HttpError(409, 'PRECHECK_MISSING', `还有 ${noResult.length} 件任务没有预检结果（${noResult.slice(0, 2).map(it => String(it.task).split('\n')[0].slice(0, 20)).join('、')}）：预检没跑完或没跑过，请先点「重新预检」`);
-      }
-
-      // 开班绑定页面展示的那一批预检：运行必须是预检工作流、已成功结束；每件任务预检键现在的版本必须和页面展示的一致。
-      // 没有运行号只允许「预检还没上线」的回退（页面声明），同样要求版本一致。
-      const pre = body?.precheck && typeof body.precheck === 'object' && !Array.isArray(body.precheck) ? body.precheck : null;
-      if (!pre) throw new HttpError(409, 'PRECHECK_REQUIRED', '开班要先预检：请点「预检」，跑完再开班');
-      if (pre.runId) {
-        const runId = String(pre.runId);
-        if (!/^[A-Za-z0-9_:-]{1,128}$/.test(runId)) throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
-        const { stdout } = await runT3(['workflow', 'show', runId, '--json']);
-        const shown = parseJsonOutput(stdout, 't3 workflow show')?.run;
-        if (!shown || shown.workflow !== PRECHECK_WORKFLOW) {
-          throw new HttpError(409, 'PRECHECK_RUN_INVALID', '页面带来的预检运行不是预检工作流的运行，请重新预检');
-        }
-        if (String(shown.status).toLowerCase() !== 'completed') {
-          throw new HttpError(409, 'PRECHECK_NOT_DONE', '这次预检没有成功跑完（还在跑、失败或被取消），不能开班：请点「重新预检」');
-        }
-        // 预检运行的结果 { checked: [{ id, questions }] } 要覆盖当前队列每一件，否则没被这次预检看过的任务可能只是留着旧记录
-        const checked = new Set((Array.isArray(shown.result?.checked) ? shown.result.checked : []).map(c => String(c?.id)));
-        if (items.some(it => !checked.has(it.id))) {
-          throw new HttpError(409, 'PRECHECK_QUEUE_CHANGED', '队列和预检时不一样，请重新预检');
-        }
-      } else {
-        // 没有运行号：只有服务端自己启动预检时确认过「预检工作流没装」、且队列没变，才能按已有结果回退
-        const seen = unregisteredSeen;
-        if (!seen || seen.key !== idsKey(items.map(it => it.id)) || now().getTime() - seen.at > UNREGISTERED_TTL_MS) {
-          throw new HttpError(409, 'PRECHECK_REQUIRED', '开班要先预检：请点「预检」，跑完再开班');
-        }
-      }
+      // 睡前预检是可选的（常浩 2026-12-08：不需要开班前演练）：没跑过、没跑完、问题没答，都不挡开班。
+      // 夜里要常浩确认的事按确认点分类办（docs/接口约定.md 第 5.7 节）：能代他定的直接做，必须他定的只挂起那一处，早报列「等你确认」。
+      // 页面交来了答复的，只写答了的那几条（附进任务说明）；答复对应的必须是预检键现在这一版的问题——版本对不上就拒绝，免得把答复安到别的问题上。
+      // 推荐以预检写的为准，不信页面传来的
+      const pre = body?.precheck && typeof body.precheck === 'object' && !Array.isArray(body.precheck) ? body.precheck : {};
       const pageVersions = pre.versions && typeof pre.versions === 'object' && !Array.isArray(pre.versions) ? pre.versions : {};
-      const stale = items.filter(it => pageVersions[it.id] !== precheckVersion(precheckRaw.get(`paios/precheck/${it.id}`)));
-      if (stale.length) {
-        throw new HttpError(409, 'PRECHECK_STALE', `${stale.length} 件任务的预检结果和页面上看到的不一样（预检期间被更新了）：请点「重新预检」，确认后再开班`);
-      }
-
-      // 每件任务：预检列出、还没答过的问题都要有答复；推荐以预检写的为准，不信页面传来的
       const answerWrites = [];
       const markWrites = [];
-      const unanswered = [];
+      const stale = [];
       for (const it of items) {
         const pc = prechecks[it.id];
-        if (pc.questions.length === 0 || pc.answeredAt) continue;
+        if (!pc || pc.questions.length === 0 || pc.answeredAt) continue;
         const given = Array.isArray(rawAnswers[it.id]) ? rawAnswers[it.id] : [];
         const rows = [];
         for (const q of pc.questions) {
@@ -1076,23 +1037,26 @@ export function createWorkbenchApi(options = {}) {
           let answer = '';
           if (a?.choice === 'recommend') answer = `按推荐：${q.recommendation || '（预检没写推荐，按最合理的做）'}`;
           else if (a?.choice === 'custom' && typeof a.text === 'string' && a.text.trim()) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
-          if (!answer) unanswered.push(q.q);
-          rows.push({ q: q.q, answer });
+          if (answer) rows.push({ q: q.q, answer });
         }
-        if (rows.every(r => r.answer)) {
-          // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
-          const merged = mergePrecheckAnswers(rawByKey.get(it.key)?.answerRows, it.answers, rows);
-          const text = composePrecheckAnswers(merged);
-          const rowsJson = JSON.stringify(merged);
-          // answers 是夜班读的字符串；answerRows 是工作台自己留的结构化问答，下次合并用，不靠拆字符串
-          answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
+        if (rows.length === 0) continue;
+        if (pageVersions[it.id] !== precheckVersion(precheckRaw.get(`paios/precheck/${it.id}`))) { stale.push(it); continue; }
+        // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
+        const merged = mergePrecheckAnswers(rawByKey.get(it.key)?.answerRows, it.answers, rows);
+        const text = composePrecheckAnswers(merged);
+        const rowsJson = JSON.stringify(merged);
+        // answers 是夜班读的字符串；answerRows 是工作台自己留的结构化问答，下次合并用，不靠拆字符串
+        answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
+        // 这件任务的问题都答了（算上以前答过的）才标「已答」；只答了一部分的，下次打开还能接着答
+        const answeredQs = new Set(merged.map(r => r.q));
+        if (pc.questions.every(q => answeredQs.has(q.q))) {
           const pk = `paios/precheck/${it.id}`;
           const answeredAt = now().toISOString();
           markWrites.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
         }
       }
-      if (unanswered.length) {
-        throw new HttpError(409, 'PRECHECK_UNANSWERED', `还有 ${unanswered.length} 个预检问题没答：${unanswered.slice(0, 2).join('；')}`);
+      if (stale.length) {
+        throw new HttpError(409, 'PRECHECK_STALE', `${stale.length} 件任务的预检问题和你答的时候不一样了（预检期间被更新了）：请点「重新预检」再答，或不带答复直接开班`);
       }
 
       // 分三步写，每步回读确认再往下：答复 → 标「已答」→ 打开开关。任何一步没写成，后面的都不写
@@ -1265,11 +1229,12 @@ export function createWorkbenchApi(options = {}) {
       }
       const existingEntries = await listStore('paios/autoloop');
       const existing = extractRawAutoloop(existingEntries);
-      // 指派模式下这里写 on:true 只能是给还生效的开关改结束时间；从关着或已过期打开，必须走开班（先预检）。
+      // 指派模式下这里写 on:true 只能是给还生效的开关改结束时间；从关着或已过期打开，必须走开班流程（/api/autoloop/start，它写 mode、核时间窗口）。
+      // 错误码沿用旧名 ASSIGNED_NEEDS_PRECHECK（页面和测试都认它）；预检本身已经不是开班的前提
       // 页面上次读到的状态可能已经过时（另一页关了开关、跨过了结束时间），以存的值为准：先拦，再查运行列表，写入前再核一次
       const needsPrecheck = () => body.on && existing?.mode === 'assigned' && !extractAutoloop(existingEntries).active;
       if (needsPrecheck()) {
-        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');
+        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式要走开班流程：点夜班开关开班');
       }
       // 关开关不看运行列表、不改结束时间：读不到运行列表时也要关得掉
       if (!body.on) {
@@ -1279,7 +1244,7 @@ export function createWorkbenchApi(options = {}) {
       }
       const nightActive = getActiveNight(await fetchAllRuns());
       if (needsPrecheck()) {
-        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式开班要先预检：点夜班开关走开班流程');
+        throw new HttpError(409, 'ASSIGNED_NEEDS_PRECHECK', '指派模式要走开班流程：点夜班开关开班');
       }
       let until = body.until;
       if (nightActive) {

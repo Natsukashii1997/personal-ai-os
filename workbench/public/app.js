@@ -606,7 +606,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     answerDrafts: new Map(),
     answering: new Set(),
     waitingSig: '',
-    // 开班面板：phase = idle 还没预检 / running 预检中 / done 预检完 / unavailable 预检还没上线 / failed 预检没跑完
+    // 开班面板。预检可选，phase 只管预检那一栏：idle 还没预检 / running 预检中 / done 预检完 / unavailable 预检还没上线 / failed 预检没跑完；都不影响开班
     assign: { open: false, phase: 'idle', runId: null, message: '', items: [], results: {}, replies: {}, busy: false },
     runDetails: new Map(),
     loadingDetails: new Set(),
@@ -730,7 +730,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     return active || (nightMaybeRunning && Boolean(state.autoloop.on));
   }
 
-  // 指派班开着时夜班每轮重读队列，新任务没经过预检会被领走：不让放进今晚队列
+  // 指派班开着时夜班每轮重读队列，班中新加的任务会被直接领走：沿用原来的做法，不让放进今晚队列
   const ENQUEUE_BLOCKED_TEXT = '今晚的指派班还没结束，明天白天再加，或用「现在做」。';
   let enqueueBlockShown = false;
   function updateEnqueueAvailability() {
@@ -1215,7 +1215,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     }
   }
 
-  // ───── 打开夜班开关：选到几点 → 预检 → 逐条答复 → 开班 ─────
+  // ───── 打开夜班开关：选到几点 → 开班。睡前预检是可选的（想先定几件要你定的事就点「预检」），没跑、没答都不挡开班 ─────
   function pendingPrecheckQuestions() {
     const out = [];
     for (const it of state.assign.items) {
@@ -1230,39 +1230,24 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     return Boolean(reply) && (reply.choice === 'recommend' || (reply.choice === 'custom' && String(reply.text || '').trim() !== ''));
   }
 
+  // 预检结果上面那句话。预检只是让你睡前先定几件事：答了的附进任务说明；没答的、没预检结果的都不挡开班，夜里碰到要你定的会挂起来等你
   function assignSummaryText() {
-    const pending = pendingPrecheckQuestions();
-    const left = pending.filter(x => !isReplyComplete(state.assign.replies[x.key])).length;
-    const block = assignBlockReason();
-    if (block) return block;
-    if (pending.length === 0) return '没有要你定的事，可以直接开班。';
-    return `共 ${pending.length} 个要你定的事${left ? `，还剩 ${left} 个没答` : '，都答完了，可以开班'}。`;
-  }
-
-  // 本批队列里没有预检结果的任务：预检没跑完、失败，或是预检后才加进来的；这样的批次不能开班
-  function itemsWithoutPrecheck() {
-    return state.assign.items.filter(it => !state.assign.results[it.id]);
-  }
-
-  // 不能开班时的原因（能开班返回空串）；服务端开班时同样会核对
-  function assignBlockReason() {
     const a = state.assign;
-    if (!a.items.length) return '';
-    if (a.phase === 'failed') return `预检没跑完${a.message ? `（${a.message}）` : ''}，不能开班：请点「重新预检」，跑完再开班。`;
-    if (!['done', 'unavailable'].includes(a.phase)) return '';
-    const missing = itemsWithoutPrecheck();
-    if (!missing.length) return '';
-    return a.phase === 'unavailable'
-      ? `预检还没上线，有 ${missing.length} 件任务也没有以前的预检结果，不能开班：等预检上线后点「重新预检」。`
-      : `有 ${missing.length} 件任务没有预检结果，不能开班：请点「重新预检」。`;
+    const pending = pendingPrecheckQuestions();
+    const left = pending.filter(x => !isReplyComplete(a.replies[x.key])).length;
+    const missing = a.items.filter(it => !a.results[it.id]).length;
+    const parts = [];
+    if (a.phase === 'failed') parts.push(`预检没跑完${a.message ? `（${a.message}）` : ''}，不影响开班。`);
+    if (pending.length === 0) parts.push(missing === a.items.length ? '没有预检结果，可以直接开班。' : '没有要你定的事，可以直接开班。');
+    else parts.push(`共 ${pending.length} 个预计要你定的事${left ? `，还剩 ${left} 个没答` : '，都答完了'}。答了的会附进任务说明；没答的不挡开班，夜里碰到会挂起来等你。`);
+    if (missing && missing < a.items.length) parts.push(`有 ${missing} 件任务没有预检结果，不影响开班。`);
+    return parts.join('');
   }
 
+  // 开班只看队列里有没有任务：预检没跑、没跑完、问题没答都能开（常浩 12-08：不需要开班前演练）
   function canStartAssigned() {
     const a = state.assign;
-    if (a.busy || !a.items.length) return false;
-    if (!['done', 'unavailable'].includes(a.phase)) return false;
-    if (itemsWithoutPrecheck().length) return false;
-    return pendingPrecheckQuestions().every(x => isReplyComplete(a.replies[x.key]));
+    return !a.busy && a.items.length > 0;
   }
 
   function showAssignFeedback(message, type = 'error') {
@@ -1284,11 +1269,11 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
       : '<li class="assign-queue-empty">今晚队列是空的：先在左边写好任务，点「放进今晚队列」，再来开班。</li>';
 
     const statusText = {
-      idle: '还没预检',
-      running: '预检中：正在看每件任务有没有要你定的事…',
+      idle: '可选：想睡前先定几件事就点预检，不点也能开班',
+      running: '预检中：正在看每件任务有没有要你定的事…不用等，可以直接开班',
       done: '预检完成',
-      unavailable: '预检还没上线：只能按已有的预检结果来',
-      failed: `预检没跑完${a.message ? `（${a.message}）` : ''}：请重新预检，跑完才能开班`,
+      unavailable: '预检还没上线：只能看已有的预检结果，不影响开班',
+      failed: `预检没跑完${a.message ? `（${a.message}）` : ''}：不影响开班，想看可以重新预检`,
     }[a.phase] || '';
     els.assignPrecheckStatus.textContent = statusText;
     els.btnPrecheck.disabled = a.busy || a.phase === 'running' || !a.items.length;
@@ -1302,7 +1287,7 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
         const head = `<p class="assign-q-task"><span class="num">${idx + 1}.</span> ${escapeHtml(String(it.task).split('\n')[0])}</p>`;
         if (r && r.answeredAt) return `<div class="assign-q-group">${head}<p class="assign-q-none">已答过，答复写在任务里。</p></div>`;
         if (!r || !Array.isArray(r.questions) || r.questions.length === 0) {
-          return `<div class="assign-q-group">${head}<p class="assign-q-none">${r ? '没有要你定的事。' : '没有预检结果，不能开班。'}</p></div>`;
+          return `<div class="assign-q-group">${head}<p class="assign-q-none">${r ? '没有要你定的事。' : '没有预检结果，不影响开班。'}</p></div>`;
         }
         const qs = r.questions.map((q, i) => {
           const key = `${it.id}#${i}`;
@@ -1322,8 +1307,6 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
         }).join('');
         return `<div class="assign-q-group">${head}<ul class="assign-q-list">${qs}</ul></div>`;
       });
-      const pending = pendingPrecheckQuestions();
-      const left = pending.filter(x => !isReplyComplete(a.replies[x.key])).length;
       els.assignQuestions.innerHTML = `<p class="assign-q-summary">${escapeHtml(assignSummaryText())}</p>${groups.join('')}`;
     }
     updateAssignStartButton();
@@ -1399,14 +1382,16 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
     const a = state.assign;
     if (!canStartAssigned()) return;
     const answers = {};
+    // 只交答了的那几条；没答的不交、不挡开班
     for (const x of pendingPrecheckQuestions()) {
       const reply = a.replies[x.key];
+      if (!isReplyComplete(reply)) continue;
       (answers[x.id] ||= []).push({ q: x.q.q, choice: reply.choice, text: reply.choice === 'custom' ? reply.text.trim() : '' });
     }
     a.busy = true;
     updateAssignStartButton();
     try {
-      // 开班绑定页面上展示的这一批预检：运行号和各任务结果的版本；服务端核对运行成功结束、版本没变
+      // 带上页面展示的预检版本：服务端只在你交了答复时核对答复对应的是不是这一版的问题
       const payload = { answers, precheck: { runId: a.phase === 'done' ? a.runId : null, versions: a.versions || {} } };
       if (els.assignUntil.value) payload.until = els.assignUntil.value;
       const data = await apiFetch('/api/autoloop/start', { method: 'POST', body: JSON.stringify(payload) });
@@ -1577,9 +1562,9 @@ export function initWorkbenchApp({ doc = document, fetchFn = fetch, pollMs = 15_
   els.globalBannerClose.addEventListener('click', hideBanner);
 
   els.autoloopSwitch.addEventListener('click', () => {
-    // 打开：先弹出开班面板（选到几点、预检、答复），开班时才写开关；
+    // 打开：先弹出开班面板（选到几点；预检是可选的），开班时才写开关；
     // 关掉，或夜班正在进行时重新打开（这一班的结束时间已定），照旧直接写开关
-    // 指派模式下打开一律走预检开班（夜班还在做时也不直接恢复开关，新加的任务没预检过）；测试模式照旧
+    // 指派模式下打开一律走开班面板（夜班还在做时也不直接恢复开关）；测试模式照旧
     if (switchShownOn()) { saveAutoloop(false); return; }
     if (state.nightActive && state.autoloop.mode !== 'assigned') { saveAutoloop(true); return; }
     openAssignPanel();
