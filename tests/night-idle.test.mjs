@@ -722,3 +722,17 @@ test("其他：实现方做完能做的、只剩一件要常浩定的事时，PR
   assert.equal(L.stepResult(mk([S("甲")]), 1, { outcome: "stopped", reason: "放一边：检查没通过" }, pr(2))[0].status, "parked");
   assert.equal(L.stepResult(mk([S("甲")]), 1, { outcome: "stopped", reason: "等常浩：x" }, "")[0].status, "waiting");
 });
+
+test("合并（和 #38 叠加）：第 7 版只合审查循环放行的那个提交，走合并执行器（没有 CI 的仓库自己合）时都绑定它", () => {
+  const dev = DEV();
+  // 受审通过的提交只在一处记下：审查循环里 reviewNext 判通过、检查和合并前回读都过了之后
+  assert.equal((dev.match(/approved = /g) || []).length, 2); // 声明 + 循环里那一处
+  inOrder(dev, "let state = reviewInit(maxFixes)", ["const nx = reviewNext(rvv, state, extra)", 'if (nx.action === "stop")', 'if (nx.action === "fix")', "if (pre.info.sha !== h0.sha)", "approved = h0.sha;", 'if (mergeRoute(full) === "executor")']);
+  // 两条合并路都按这个提交合：执行器收到 <仓库全名>#<号>@<受审提交>，自己合的用 --match-head-commit；合之前回读 head 必须还是它
+  const merge = dev.slice(dev.indexOf("    // 3. 合并，绑定受审的那个提交"));
+  assert.match(merge, /merge_act\.py`, "auto", `\$\{full\}#\$\{num\}@\$\{approved\}`/);
+  assert.match(merge, /"pr", "merge", prUrl, "--squash", "--match-head-commit", approved\]/);
+  assert.equal((merge.match(/before\.sha !== approved/g) || []).length, 2);
+  assert.doesNotMatch(dev, /MERGE_EXECUTOR_REPOS/);
+  assert.equal(L.mergeRoute("Natsukashii1997/personal-ai-os"), "executor");
+});

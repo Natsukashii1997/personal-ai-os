@@ -4,6 +4,9 @@
 // 没有仓库自带检查的仓库（完整仓库名，小写）。目前只有 postpane；其余仓库检查为「没有」时一律不合并。
 const NO_CI_REPOS = ["natsukashii1997/postpane"];
 const lowerRepo = (r) => String(r || "").toLowerCase();
+// 合并走哪条路（#37，digital-twin#489：常浩 12-07 定所有项目默认交合并执行器）：executor 交 ~/.hermes 的合并执行器，
+// 它判不覆盖的照常停下等常浩；self 只给没有 CI 的仓库（NO_CI_REPOS），由本工作流自己合
+const mergeRoute = (repoFull) => (NO_CI_REPOS.includes(lowerRepo(repoFull)) ? "self" : "executor");
 
 // 额度失败原文里的恢复时间：绝对时刻（ISO、带 reset 的 10 位秒级时间戳），读不出返回 NaN
 function parseResetAt(text) {
@@ -517,4 +520,4 @@ function assignedReport(input) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { prLink, NO_CI_REPOS, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, precheckProblem, precheckBoundary, boundaryQuestion, boundaryText, stepCounts, nightHeadline, assignedReport };
+export { prLink, NO_CI_REPOS, lowerRepo, mergeRoute, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, parentCount, revertArgs, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, precheckProblem, precheckBoundary, boundaryQuestion, boundaryText, stepCounts, nightHeadline, assignedReport };
