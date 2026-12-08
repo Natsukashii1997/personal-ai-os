@@ -99,3 +99,14 @@
   - 给夜里跑的流程加「卡住时怎么办」的规则时，先问：这条规则的出口是不是另一次同样的尝试。是的话必须有次数上限和「同一原因不再试」。
 - 证据：`~/Library/Application Support/personal-ai-os/reports/2026-12-07.json`、`evidence/2026-12-08-night-acceptance.md`，PR #39～#42；修复前新测试 20 条全红的输出在 `evidence/2026-12-08-night-idle-fix/red-before-fix.txt`。
 - 升级：〔机检〕已升级（2026-12-08）：`tests/night-idle.test.mjs` 用那一晚的拆解、审查结论和进度员行为重放，断言审核那一步只做一遍、改页面的步骤照做照合并、动到结构和身份的那一处挂成待合小 PR、早报如实；各根因和 PR #43 独立复审指出的问题各有回归测试，随 `node --test tests/*.test.mjs` 在推送前和 CI 跑。规则写进 `workflows/paios.ts`（paios-dev 7、paios-task 2、paios-night 5）和接口约定第 5.6、5.7 节。新规则还没在真实夜班里跑过。
+
+## L-08 「语法正确」的测试用 node --check 查 .mts，重复声明查不出来，工作流一加载就挂（2026-12-08）
+
+- 现象：PR #43 里 `workflows/paios.ts` 第 7 版的同一个循环体里声明了两次 `const pre`。仓库里「paios.ts 去掉类型后语法正确」那条测试全程是绿的，全量测试 158 条也是绿的；独立复核时用 ES 模块真的导入，报 `SyntaxError: Identifier 'pre' has already been declared`——T3 加载这份文件会直接失败，四条工作流一条都起不来。
+- 根因：那条测试把文件拷成 `.mts` 跑 `node --check`。Node 对带类型的文件做的 `--check` 不报同一作用域里的重复声明（本机 Node 24 实测），只有真正导入、完整解析时才报。测试的名字说的是「语法正确」，实际查到的比这窄；后来所有改动都拿它当「能加载」的依据。其余测试只测纯函数和用正则读源码，工作流的函数体从来没被执行过，所以也没人撞上。
+- 正确做法：
+  - 「能不能加载」用和真实加载同样的方式验：去掉类型后以 ES 模块导入。`tests/workflow-load.test.mjs` 对 `workflows/` 下每个 `.ts` 都这样导入，并有一条反例证明重复声明会让它变红。
+  - 关键分支要真的被执行过：`tests/helpers/fake-t3.mjs` 是一个假的 T3（step、agent、ask、stop、invoke、store 加回放脚本），把 paios-dev 第 7 版和 paios-task 的主要走向跑一遍。它不是 T3，过了只算「替身通过」。
+  - 给检查起名、写结论时按它实际查到的说：`--check` 过了只能说「--check 过了」，不能说「能加载」。结果一直是绿的检查，先问一句它有没有可能变红——拿一个已知是坏的输入喂它一次。
+- 证据：`evidence/2026-12-08-night-idle-fix/red-round5-load-before-fix.txt`（新测试在修之前的提交上报出这条 SyntaxError）；PR #43 第二轮复核记录。
+- 升级：〔机检〕已升级（2026-12-08）：`tests/workflow-load.test.mjs` 的真实导入和反例两条，随 `node --test tests/*.test.mjs` 在推送前和 CI 跑；旧的 `--check` 用例已删。这一条换个项目也成立（「检查的名字比它实际查的宽」），建议提升为全局坑。

@@ -1,0 +1,90 @@
+// 假的 T3 运行环境：把 workflows/*.ts 去掉类型后真的执行起来，按脚本回放执行方、gh 命令和提问，用来测工作流自己的分支走向。
+// 只模拟工作流用到的那几样（step、agent.try、ask、stop、invoke、store、pullRequests.wait、Effect.gen 等），不是 T3 的实现；
+// 在这里通过只能算「替身通过」，真实 T3 里的重放、并发、超时都没覆盖。
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+
+class Eff {
+  constructor(run) { this.run = run; }
+  *[Symbol.iterator]() { return yield this; }
+}
+const eff = (run) => new Eff(run);
+async function drive(gen) {
+  let r = gen.next();
+  while (!r.done) {
+    let v;
+    let err;
+    let threw = false;
+    try { v = await r.value.run(); } catch (e) { threw = true; err = e; }
+    r = threw ? gen.throw(err) : gen.next(v);
+  }
+  return r.value;
+}
+export class Stop extends Error {
+  constructor(kind, reason) { super(reason); this.kind = kind; this.reason = reason; }
+}
+const some = (value) => ({ _tag: "Some", value });
+const none = { _tag: "None" };
+// 什么都能点、能调、能 new 的占位（Schema、Duration、Schedule 这些只是描述，不参与走向）
+const P = new Proxy(function () {}, { get: (_, k) => (k === "then" || typeof k === "symbol" ? undefined : P), apply: () => P, construct: () => P });
+
+// script: { agent(name, cfg), sh(cmd, args), ask(name, cfg), prWait(name, pr, opts), invoke(name, wf, payload) }；store 是 Map
+export function loadWorkflows(file, script = {}, store = new Map()) {
+  const log = [];
+  const registry = [];
+  const Effect = {
+    gen: (f) => eff(() => drive(f())),
+    fn: (f) => (...a) => eff(() => drive(f(...a))),
+    sync: (f) => eff(async () => f()),
+    suspend: (f) => eff(() => f().run()),
+    map: (e, f) => eff(async () => f(await e.run())),
+    tryPromise: (f) => eff(() => f()),
+    fail: (e) => eff(async () => { throw e; }),
+    all: (list) => eff(async () => { const out = []; for (const e of list) out.push(await e.run()); return out; }),
+  };
+  const Option = { isSome: (o) => Boolean(o) && o._tag === "Some", isNone: (o) => !o || o._tag !== "Some", getOrElse: (o, f) => (o && o._tag === "Some" ? o.value : f()), some, none: () => none };
+  const entry = (key) => ({
+    get get() { return eff(async () => (store.has(key) ? some(store.get(key)) : none)); },
+    set: (v) => eff(async () => { store.set(key, v); }),
+    update: (f) => eff(async () => { store.set(key, f(store.has(key) ? some(store.get(key)) : none)); }),
+    get delete() { return eff(async () => { store.delete(key); }); },
+  });
+  const runWf = async (wf, payload) => {
+    try { return { outcome: "completed", value: await wf.fn(payload, { id: `run-${wf.name}` }).run() }; } catch (e) {
+      if (e instanceof Stop) return { outcome: e.kind, reason: e.reason };
+      throw e;
+    }
+  };
+  const T3 = {
+    workflow: (name, opts, fn) => { const wf = { name, version: opts.version, fn }; registry.push(wf); return wf; },
+    step: (name, _opts, e) => eff(async () => { log.push(`step ${name}`); return e.run(); }),
+    stop: (reason) => eff(async () => { throw new Stop("stopped", reason); }),
+    skip: (reason) => eff(async () => { throw new Stop("skipped", reason); }),
+    title: () => eff(async () => {}),
+    tags: () => eff(async () => {}),
+    agent: { try: (name, cfg) => eff(async () => { log.push(`agent ${name}`); return script.agent(name, cfg); }) },
+    ask: (name, cfg) => eff(async () => { log.push(`ask ${name}`); const a = script.ask ? await script.ask(name, cfg) : null; return a ? some(a) : none; }),
+    invoke: (name, wf, payload) => eff(async () => { log.push(`invoke ${name}`); return script.invoke ? script.invoke(name, wf, payload, runWf) : runWf(wf, payload); }),
+    start: () => eff(async () => ({})),
+    runs: P,
+    store: {
+      entry,
+      entries: (prefix) => eff(async () => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }))),
+      transaction: (e) => e,
+    },
+    pullRequests: { wait: (name, pr, opts) => eff(async () => { log.push(`wait ${name}`); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }) },
+    sleep: (name) => eff(async () => { log.push(`sleep ${name}`); }),
+    every: P, daily: P, Tick: P,
+  };
+  const execFile = (cmd, args, _opts, cb) => {
+    Promise.resolve(script.sh(String(cmd).split("/").pop(), args)).then((r) => {
+      const code = r && typeof r.code === "number" ? r.code : 0;
+      cb(code ? Object.assign(new Error("exit"), { code }) : null, (r && r.out) || "", "");
+    }, (e) => cb(Object.assign(e, { code: 1 }), "", String(e)));
+  };
+  const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "");
+  const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync"];
+  new Function(...names, src)(T3, P, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", () => false, () => {}, () => "", () => {});
+  const find = (name, version) => registry.filter((w) => w.name === name && (version === undefined || w.version === version)).sort((a, b) => b.version - a.version)[0];
+  return { log, store, registry, find, run: (name, payload, version) => runWf(find(name, version), payload) };
+}

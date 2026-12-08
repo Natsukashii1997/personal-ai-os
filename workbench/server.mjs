@@ -183,7 +183,7 @@ function parseStepResult(step) {
 // 旧版本运行用 impl / impl-fallback / review-<轮> / review-<轮>-fallback / fix-<轮>，不走这里。
 export function agentForStep(stepName, steps = []) {
   // paios-task 的拆解（plan、重新拆解 plan-2）和进度员（prog-<k>）也按可用名单换家
-  const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+|fix-\d+|plan|plan-2|prog-\d+)-(\d+)$/) : null;
+  const m = typeof stepName === 'string' ? stepName.match(/^(impl|review-\d+-ev|review-\d+|fix-\d+|plan|plan-2|prog-\d+)-(\d+)$/) : null;
   if (!m) return null;
   let avail = null;
   let exact = null; // 第 5 版起：同序号的 `<棒>-avail-<n>` 步骤结果里直接写了这一次派给谁（who）
@@ -1020,44 +1020,44 @@ export function createWorkbenchApi(options = {}) {
 
       // 睡前预检是可选的（常浩 2026-12-08：不需要开班前演练）：没跑过、没跑完、问题没答，都不挡开班。
       // 夜里要常浩确认的事按确认点分类办（docs/接口约定.md 第 5.7 节）：能代他定的直接做，必须他定的只挂起那一处，早报列「等你确认」。
-      // 页面交来了答复的，只写答了的那几条（附进任务说明）；答复对应的必须是预检键现在这一版的问题——版本对不上就拒绝，免得把答复安到别的问题上。
+      // 页面交来了答复的，先按交来的东西校验，不按预检键现在的样子去筛：队列里要有这件任务、它要有预检记录、
+      // 记录的版本就是页面上看到的那一版、每条答复的题目都在这一版里。有一条对不上就整单拒绝，什么都不写——不会把答复悄悄丢掉。
       // 推荐以预检写的为准，不信页面传来的
       const pre = body?.precheck && typeof body.precheck === 'object' && !Array.isArray(body.precheck) ? body.precheck : {};
       const pageVersions = pre.versions && typeof pre.versions === 'object' && !Array.isArray(pre.versions) ? pre.versions : {};
+      const submitted = id => (Array.isArray(rawAnswers[id]) ? rawAnswers[id] : []).filter(x => x && typeof x.q === 'string');
       const answerWrites = [];
-      const markWrites = [];
-      const stale = [];
+      const toMark = [];
+      const itemIds = new Set(items.map(it => it.id));
+      let stale = Object.keys(rawAnswers).filter(id => !itemIds.has(id) && submitted(id).length > 0).length;
       for (const it of items) {
+        const given = submitted(it.id);
+        if (given.length === 0) continue;
         const pc = prechecks[it.id];
-        if (!pc || pc.questions.length === 0 || pc.answeredAt) continue;
-        const given = Array.isArray(rawAnswers[it.id]) ? rawAnswers[it.id] : [];
+        const pk = `paios/precheck/${it.id}`;
+        const version = precheckVersion(precheckRaw.get(pk));
+        if (!pc || version === null || pageVersions[it.id] !== version || given.some(a => !pc.questions.some(q => q.q === a.q))) { stale += 1; continue; }
         const rows = [];
         for (const q of pc.questions) {
-          const a = given.find(x => x && x.q === q.q);
+          const a = given.find(x => x.q === q.q);
           let answer = '';
           if (a?.choice === 'recommend') answer = `按推荐：${q.recommendation || '（预检没写推荐，按最合理的做）'}`;
           else if (a?.choice === 'custom' && typeof a.text === 'string' && a.text.trim()) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
           if (answer) rows.push({ q: q.q, answer });
         }
-        if (rows.length === 0) continue;
-        if (pageVersions[it.id] !== precheckVersion(precheckRaw.get(`paios/precheck/${it.id}`))) { stale.push(it); continue; }
+        if (rows.length === 0) continue; // 交来的都是空的「自己填」：不算答了
         // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
         const merged = mergePrecheckAnswers(rawByKey.get(it.key)?.answerRows, it.answers, rows);
         const text = composePrecheckAnswers(merged);
         const rowsJson = JSON.stringify(merged);
         // answers 是夜班读的字符串；answerRows 是工作台自己留的结构化问答，下次合并用，不靠拆字符串
-        answerWrites.push({ key: it.key, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
+        answerWrites.push({ key: it.key, pk, version, value: { ...rawByKey.get(it.key), answers: text, answerRows: merged }, check: v => v?.answers === text && JSON.stringify(v?.answerRows) === rowsJson });
         // 这件任务的问题都答了（算上以前答过的）才标「已答」；只答了一部分的，下次打开还能接着答
         const answeredQs = new Set(merged.map(r => r.q));
-        if (pc.questions.every(q => answeredQs.has(q.q))) {
-          const pk = `paios/precheck/${it.id}`;
-          const answeredAt = now().toISOString();
-          markWrites.push({ key: pk, value: { ...precheckRaw.get(pk), answeredAt }, check: v => v?.answeredAt === answeredAt });
-        }
+        if (pc.questions.every(q => answeredQs.has(q.q))) toMark.push({ id: it.id, pk, version });
       }
-      if (stale.length) {
-        throw new HttpError(409, 'PRECHECK_STALE', `${stale.length} 件任务的预检问题和你答的时候不一样了（预检期间被更新了）：请点「重新预检」再答，或不带答复直接开班`);
-      }
+      const staleError = n => new HttpError(409, 'PRECHECK_STALE', `${n} 件任务的预检问题和你答的时候不一样了（预检被更新了，或答复对不上现在的题目）：请点「重新预检」再答，或不带答复直接开班`);
+      if (stale) throw staleError(stale);
 
       // 分三步写，每步回读确认再往下：答复 → 标「已答」→ 打开开关。任何一步没写成，后面的都不写
       const writeVerified = async (list) => {
@@ -1068,7 +1068,27 @@ export function createWorkbenchApi(options = {}) {
           throw new HttpError(502, 'START_UNVERIFIED', '回读发现预检答复没写成功，夜班开关没有打开，请刷新后重试或到 T3 检查');
         }
       };
+      const precheckNow = async () => new Map((await listStore('paios/precheck/')).map(e => [e.key, e.value]));
+      // 写答复之前按这一刻再核一次版本：校验到这里之间预检可能刚被重跑改写，那样的话答复对应的就不是现在的题目了
+      if (answerWrites.length) {
+        const cur = await precheckNow();
+        const moved = answerWrites.filter(w => precheckVersion(cur.get(w.pk)) !== w.version).length;
+        if (moved) throw staleError(moved);
+      }
       await writeVerified(answerWrites);
+      // 标「已答」只在预检键还是那一版时做，而且是在刚读到的这一份上补 answeredAt——不拿开头读到的旧内容去盖。
+      // 这中间又被改写了的不标（答复已经写进任务，是他对那道题的决定；新题目下次还会问），记进 unmarked
+      const markWrites = [];
+      const unmarked = [];
+      if (toMark.length) {
+        const cur = await precheckNow();
+        const answeredAt = now().toISOString();
+        for (const m of toMark) {
+          const row = cur.get(m.pk);
+          if (precheckVersion(row) !== m.version) { unmarked.push(m.id); continue; }
+          markWrites.push({ key: m.pk, value: { ...row, answeredAt }, check: v => v?.answeredAt === answeredAt && precheckVersion(v) === m.version });
+        }
+      }
       await writeVerified(markWrites);
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
@@ -1085,7 +1105,7 @@ export function createWorkbenchApi(options = {}) {
       if (stopGeneration > requestStopGen) {
         throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
       }
-      return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), verified: true };
+      return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), unmarked, verified: true };
     }));
   }
 

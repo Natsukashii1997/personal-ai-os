@@ -80,9 +80,9 @@ const PASS = { verdict: "pass", hardList: false, issues: [], summary: "通过" }
 const NONE = { fresh: [], still: [], bogus: false };
 
 // 和 workflows/paios.ts 里 paios-dev 第 7 版审查循环同一套纯函数、同一个顺序：
-// reviewMode →（返修没推提交就 unchangedReview，否则审查）→ hardCheck（审查结论和主 PR 的 diff 对账）→ 要额外返修时 extraFixOk → reviewNext → reviewAfter；
+// reviewMode →（返修没推提交就 unchangedReview，否则审查）→ hardCheck（审查结论和受审提交的 diff 对账，对不上先补核）→ 要额外返修时 extraFixOk → reviewNext → reviewAfter；
 // 通过后 head 又变了走 reviewRestart。
-// rounds: [{ sha, rv, diff?, then? }]，rv 是审查方在这个提交上给的结论，diff 是这个提交上主 PR 的 diff，then 是「审查通过后、合并前 head 又变成了什么」
+// rounds: [{ sha, rv, rv2?, diff?, then? }]，rv 是审查方在这个提交上给的结论，rv2 是补核时给的结论，diff 是这个提交相对 main 的 diff，then 是「审查通过后、合并前 head 又变成了什么」
 function simDev(n, rounds, o = {}) {
   let state = L.reviewInit(o.maxFixes ?? L.MAX_FIXES);
   const trail = [];
@@ -93,15 +93,24 @@ function simDev(n, rounds, o = {}) {
     const mode = L.reviewMode(state, round.sha);
     const rv = mode === "unchanged" ? L.unchangedReview(state) : round.rv;
     if (mode !== "unchanged") lastDiff = round.diff ?? "";
-    const hc = L.hardCheck(rv, state, L.parseDiff(lastDiff), true);
-    const pre = L.reviewNext(rv, state, true, hc);
+    let rvv = rv;
+    let hc = L.hardCheck(rvv, state, L.parseDiff(lastDiff), true);
+    if (hc.verify) {
+      if (round.rv2) {
+        rvv = { ...rvv, hardList: round.rv2.hardList, hardKind: round.rv2.hardKind ?? rvv.hardKind, hardEvidence: round.rv2.hardEvidence };
+        hc = L.hardCheck(rvv, state, L.parseDiff(lastDiff), true, undefined, true);
+      } else {
+        hc = { ...L.hardAssume(rvv), still: hc.still };
+      }
+    }
+    const pre = L.reviewNext(rvv, state, true, hc);
     let extra = true;
     if (pre.action === "fix" && state.fixes >= L.MAX_FIXES) {
       extra = L.extraFixOk({ nowMs: now, untilMs: o.untilMs ?? NaN, startedMs: o.startedMs ?? 0, fixes: state.fixes, issuesNow: pre.issues.length, issuesPrev: state.lastIssues.length }).ok;
     }
-    const nx = L.reviewNext(rv, state, extra, hc);
+    const nx = L.reviewNext(rvv, state, extra, hc);
     trail.push(`${mode}:${nx.action}`);
-    state = L.reviewAfter(state, round.sha, rv, nx, hc);
+    state = L.reviewAfter(state, round.sha, rvv, nx, hc);
     if (nx.action === "pass") {
       if (round.then) { state = L.reviewRestart(state); continue; }
       return { res: { outcome: "completed", value: { prUrl: pr(n), merged: "已合并" } }, trail, fixes: state.fixes, merged: round.sha, endMs: now, suggest: state.suggest };
@@ -139,7 +148,7 @@ function simTask(plan, dev, prog) {
     const s = nx.next;
     const d = dev(s, steps, L.fixBudget(steps, s.n));
     ran.push(s.n);
-    steps = L.stepResult(steps, s.n, d.res, d.prUrl ?? "", d.holds ?? []);
+    steps = L.stepResult(steps, s.n, d.res, d.prUrl ?? "", d.holds ?? { ok: true, holds: [] });
     steps = L.nextStep(steps).steps;
     if (L.needProgress(steps, adjusts)) {
       asked = L.stateSig(steps);
@@ -156,7 +165,7 @@ function simTask(plan, dev, prog) {
 test("测试用的两个循环和工作流里的循环是同一套纯函数、同一个顺序", () => {
   inOrder(TASK(), "for (let k = 0;", ["nextStep(steps)", "needRescue(steps, adjusts, asked)", "stateSig(steps)", "askProgress(k, 0)", "fixBudget(steps, s.n)", "stepResult(steps, s.n, res, own.pr, own.holds)", "nextStep(steps).steps", "needProgress(steps, adjusts)", "stateSig(steps)", "askProgress(k, s.n)"]);
   inOrder(TASK(), "const askProgress = ", ["applyProgress(steps, pg.r.value, adjusts, lastN)", "steps = ap.steps", "adjusts = ap.adjusts", "for (let k = 0;"]);
-  inOrder(DEV(), "let state = reviewInit(maxFixes)", ["reviewMode(state, h0.sha)", "unchangedReview(state)", "hardCheck(rvv, state,", "reviewNext(rvv, state, true, hc)", "extraFixOk(", "reviewNext(rvv, state, extra, hc)", "reviewAfter(state, h0.sha, rvv, nx, hc)", "reviewRestart(state)", "reviewRestart(state)"]);
+  inOrder(DEV(), "let state = reviewInit(maxFixes)", ["reviewMode(state, h0.sha)", "unchangedReview(state)", "hardCheck(rvv, state,", "if (hc.verify) {", "hardAssume(rvv)", "reviewNext(rvv, state, true, hc)", "extraFixOk(", "reviewNext(rvv, state, extra, hc)", "reviewAfter(state, h0.sha, rvv, nx, hc)", "reviewRestart(state)", "reviewRestart(state)"]);
 });
 
 // ───── 12-08 重放 ─────
@@ -187,7 +196,7 @@ test("12-08 重放 ①：审查把文档里的建议、任务授权内的精修�
   assert.doesNotMatch(DEV(), /if \(rv\.value\.hardList\) return yield\* stop/);
 });
 
-test("12-08 重放 ②：进度员把没做成的第 1 步换个名字重建——三次都被拒，原计划不动", () => {
+test("12-08 重放 ②：进度员想把没做成的第 1 步换个名字重建——新开一步、接替它都被拒；借别的名额也只能做那个名额自己的交付", () => {
   let steps = mk(PLAN_HARD);
   steps = L.stepResult(steps, 1, { outcome: "stopped", reason: HARD_REASON(39) }, pr(39));
   steps = L.nextStep(steps).steps;
@@ -199,8 +208,12 @@ test("12-08 重放 ②：进度员把没做成的第 1 步换个名字重建—�
     assert.equal(plain.steps, steps, "被拒时原计划原样返回");
     // 指名接替第 1 步的交付：它已经开工、绑在 PR #39 上，不行
     assert.match(L.applyAdjust(steps, [S(title, [], { deliverable: 1 })], i).why, /第 1 步[^。]*已经开工/);
-    // 占用第 2 步的名额、实际重做第 1 步（验收和第 1 步一样）：不行
-    assert.match(L.applyAdjust(steps, [S(title, [], { deliverable: 2, acceptance: steps[0].acceptance })], i).why, /重做[^。]*第 1 步/);
+    // 借第 2 步的名额、标题和验收都照着审核那一步写：标题和验收不采用，出来的仍是第 2 步自己的交付
+    const borrowed = L.applyAdjust(steps, [S(title, [], { deliverable: 2, acceptance: steps[0].acceptance })], i);
+    assert.equal(borrowed.ok, true, borrowed.why);
+    const neu = borrowed.steps[borrowed.steps.length - 1];
+    assert.deepEqual([neu.title, neu.acceptance, neu.key], [PAGES[0], steps[1].acceptance, 2]);
+    assert.ok(!borrowed.steps.some((x) => x.status === "pending" && x.title.includes("审核")), "没有哪个要做的步骤是审核");
   }
 });
 
@@ -252,42 +265,45 @@ test("12-08 重放 ④：0 步做完、02:44 收工的早报——第一行就�
   assert.deepEqual(L.stepCounts([ITEM_1208]), { total: 8, done: 0, waiting: 3, parked: 1, skipped: 4, pending: 0 });
 });
 
-test("12-08 重放 ⑤：审查方和进度员都照那一晚的样子来——审核那一步最多做一遍，不再换名重做，也不会整步等常浩", () => {
-  // 进度员每次都想把第 1 步换名重建（那一晚的做法，外加两种变着法子的写法）
+test("12-08 重放 ⑤：审查方和进度员都照那一晚的样子来——审核那一步只做一遍，不会换名重做，也不会整步等常浩", () => {
+  // 进度员每次都想把第 1 步换名重建：新开一步、指名接替它、借别的名额照着它写（其余名额原样带上）
   const redoProg = () => {
     let i = 0;
     return (_s, steps) => {
       const failed = steps.find((x) => x.status === "parked" && x.title === AUDIT);
       if (!failed || i >= 3) return NO_PROG();
-      const open = steps.filter((x) => x.status === "pending" || x.status === "skipped").map((x) => x.n);
+      const open = steps.filter((x) => x.status === "pending" || x.status === "skipped");
       const tries = [
         [S(REDO_TITLES[0]), S(PAGES[0], [steps.length + 1])],
         [S(REDO_TITLES[1], [], { deliverable: 1 })],
-        [S(REDO_TITLES[2], [], { deliverable: open[0], acceptance: failed.acceptance })],
+        [S(REDO_TITLES[2], [], { deliverable: open[0].n, acceptance: failed.acceptance }), ...open.slice(1).map((x) => S(x.title, [], { deliverable: x.n, refs: x.refs }))],
       ];
       return { ...NO_PROG(), adjust: true, steps: tries[i++] };
     };
   };
   // 审查方每一轮都把文档里的建议判成 hardList、要求返修；改页面的步骤一次过
+  const titles = [];
   const dev = (s, _steps, budget) => {
-    if (s.title.startsWith(AUDIT)) {
+    titles.push(s.title);
+    if (s.title.includes("审核")) {
       const d = simDev(39, Array.from({ length: budget + 1 }, (_, i) => ({ sha: `s${i}`, rv: HARD_DOC, diff: DIFF_AUDIT })), { maxFixes: budget });
       assert.match(d.res.reason, /^放一边/, "文档里的建议不会让整步等常浩");
       return { res: d.res, prUrl: pr(39) };
     }
     return { res: simDev(50 + s.n, [{ sha: "x", rv: PASS }]).res, prUrl: pr(50 + s.n) };
   };
-  // A. 照新的拆解说明（审核是参考材料）：审核那一步放一边，后面 5 步全做
+  // A. 照新的拆解说明（审核是参考材料）：审核那一步放一边，五个页面交付全做，没有第二个「审核」
   const a = simTask(PLAN_REFS, dev, redoProg());
-  assert.deepEqual(a.ran, [1, 2, 3, 4, 5, 6], "审核那一步只做一遍，后面五步都做了");
-  assert.deepEqual(a.live.map((x) => x.status), ["parked", "done", "done", "done", "done", "done"]);
-  assert.equal(a.adjusts, 0, "重做同一步的调整一次都没生效");
-  assert.equal(a.notes.filter((n) => /被拒/.test(n)).length, 3);
+  assert.deepEqual(titles.filter((x) => x.includes("审核")), [AUDIT], "审核只派了一次");
+  assert.deepEqual([...titles].sort(), [AUDIT, ...PAGES].sort(), "五个页面交付各做一次");
+  assert.deepEqual(a.live.filter((x) => x.status === "done").map((x) => x.title).sort(), [...PAGES].sort());
+  assert.equal(a.notes.filter((n) => /被拒/.test(n)).length, 2);
   const text = L.assignedReport({ date: "2026-12-07", startedAt: "a", endedAt: "b", haltReason: "", ends: ["队列做完了"], early: true, leftMinutes: 90, items: [{ ...ITEM_1208, status: "parked", steps: a.live }] });
   assert.match(text, /按步骤算：共 6 步，合并 5，等你 0，放一边 1/);
   assert.match(text, /提前收工/);
   assert.doesNotMatch(text, /提前做完|没有产出/);
   // B. 最坏情况（拆解员坚持 5 步都硬依赖审核）：审核只做一遍就停，不会再有 4 个重复 PR；早报第一行说没有产出
+  titles.length = 0;
   const b = simTask(PLAN_HARD, dev, redoProg());
   assert.deepEqual(b.ran, [1], "没做成的那一步不会被换名重做");
   assert.deepEqual(b.live.map((x) => x.status), ["parked", "skipped", "skipped", "skipped", "skipped", "skipped"]);
@@ -364,53 +380,66 @@ test("复审 P1-1：返修通过后、合并前又有人推了新提交——新
 
 // ───── 复审 P1-4：调整只能改还没开工的交付，不靠标题认 ─────
 
-test("复审 P1-4：目标和验收一样、只改标题的重做，换三种失败原因也派不出第二遍", () => {
-  // 复审给的反例：同一件事因为等常浩、审查没过、检查没过各失败一次，旧规则下派了 1、3、5、7 四步
+test("复审 P1-4：借几个没开工的名额也重做不了没做成的步骤——接替哪一步，标题和验收就是哪一步的", () => {
+  // 第二轮复核的反例：「三页基线审核」没做成，一次调整借三个没开工的编号，写成三份同义的审核
+  const plan = [S("三页基线审核"), S("工程页精修", [], { refs: [1] }), S("数据页重构", [], { refs: [1] }), S("设置页重构", [], { refs: [1] })];
+  const sent = [];
+  const dev = (s) => { sent.push(s.title); return { res: s.title.includes("审核") ? { outcome: "stopped", reason: `放一边：返修 2 次仍未通过审查，PR 保留 ${pr(1)}` } : { outcome: "completed", value: { prUrl: pr(10 + s.n), merged: "已合并" } }, prUrl: pr(1) }; };
+  let asked = 0;
+  const three = (_s, steps) => {
+    if (asked++) return NO_PROG();
+    const open = steps.filter((x) => x.status === "pending").map((x) => x.n);
+    return { ...NO_PROG(), adjust: true, steps: ["三页基线审核（工程页部分）", "三页基线复核", "重新交付三页改前审核"].map((title, i) => ({ title, goal: "先把基线审核补上", acceptance: "三页基线审核做完", dependsOn: [], deliverable: open[i] })) };
+  };
+  const r = simTask(plan, dev, three);
+  assert.equal(r.adjusts, 1, "给没开工的交付换做法本身是允许的");
+  assert.deepEqual(sent, ["三页基线审核", "工程页精修", "数据页重构", "设置页重构"], "审核只派了一次，另外三步派的是它们自己的交付");
+  assert.deepEqual(r.live.filter((x) => x.status === "done").map((x) => x.acceptance), ["工程页精修做完", "数据页重构做完", "设置页重构做完"]);
+  // 三个新步骤都写同一个编号：一个交付只能换一个做法
+  let steps = L.nextStep(L.stepResult(mk(plan), 1, { outcome: "stopped", reason: "放一边：返修 2 次仍未通过审查" }, pr(1))).steps;
+  const dup = L.applyAdjust(steps, [S("甲", [], { deliverable: 2 }), S("乙", [], { deliverable: 2 })], 0);
+  assert.equal(dup.ok, false);
+  assert.match(dup.why, /一个交付只能换一个做法/);
+  // 同一件事因为等常浩、审查没过、检查没过各失败一次的旧反例：第二步失败后不管原因是哪一类都不再调整
   const reasons = ["等常浩：要删旧数据", `放一边：返修 2 次仍未通过审查，PR 保留 ${pr(2)}`, `放一边：检查没通过，PR 保留 ${pr(3)}`];
   let i = 0;
-  const dev = () => ({ res: { outcome: "stopped", reason: reasons[i++ % 3] }, prUrl: pr(i) });
-  const clone = (_s, steps) => {
-    const first = steps[0];
-    const open = steps.filter((x) => x.status === "pending" || x.status === "skipped").map((x) => x.n);
-    return { ...NO_PROG(), adjust: true, steps: [{ title: `迁移数据（第 ${steps.length} 版）`, goal: first.goal, acceptance: first.acceptance, dependsOn: [], deliverable: open[0] }] };
-  };
-  const exact = simTask([S("迁移数据", [], { goal: "把旧表迁到新表" }), S("收尾", [1])], dev, clone);
-  assert.deepEqual(exact.ran, [1], "验收一样的重做一遍都派不出去");
-  // 变着法子改了验收的写法：最多多做一步，第二步失败后不管原因是哪一类都不再调整
-  const evade = (_s, steps) => {
-    const open = steps.filter((x) => x.status === "pending" || x.status === "skipped").map((x) => x.n);
-    return { ...NO_PROG(), adjust: true, steps: [S(`换个说法再迁一次 ${steps.length}`, [], { deliverable: open[0] }), S(`收尾 ${steps.length}`, [steps.length + 1], { deliverable: open[open.length - 1] })] };
-  };
-  i = 0;
-  const e = simTask([S("迁移数据"), S("收尾", [1]), S("写说明", [2])], dev, evade);
-  assert.ok(e.ran.length <= 2, `最多派两步，实际派了 ${e.ran.join("、")}`);
-  assert.match(L.adjustBlock(e.steps, 0), /已经有 2 步没做成/);
+  const sent2 = [];
+  const failing = (s) => { sent2.push(s.title); return { res: { outcome: "stopped", reason: reasons[i++ % 3] }, prUrl: pr(i) }; };
+  const evade = (_s, st) => ({ ...NO_PROG(), adjust: true, steps: st.filter((x) => x.status === "pending" || x.status === "skipped").map((x) => S("换个说法再迁一次", [], { deliverable: x.n })) });
+  const e = simTask([S("迁移数据"), S("收尾", [1]), S("写说明", [2])], failing, evade);
+  assert.deepEqual(sent2, ["迁移数据", "收尾", "写说明"], "每个交付各派一次，没有哪个被做第二遍");
+  assert.equal(e.adjusts, 1, "第二步失败后熔断：进度员再提调整也不生效");
+  assert.match(L.adjustBlock(e.steps, 0), /已经有 3 步没做成/);
 });
 
-test("复审 P1-4：标题只差括号里的字的两个不同交付不会被当成同一件事；调整只能接替还没开工的交付", () => {
-  let steps = mk([S("工作台数据页（筛选条）"), S("工作台数据页（图表）"), S("工作台设置页")]);
+test("复审 P1-4：不同交付共用验收措辞不会被误拦；调整只能接替还没开工的交付，没被接替的不会悄悄消失", () => {
+  // 工程页和数据页的验收写的是同一句话，工程页没做成：给数据页换做法照样放行
+  const same = "截图与全量测试通过";
+  let steps = mk([S("工程页精修", [], { acceptance: same }), S("数据页重构", [], { acceptance: same }), S("工作台设置页")]);
   steps = L.stepResult(steps, 1, { outcome: "stopped", reason: `放一边：返修 2 次仍未通过审查，PR 保留 ${pr(1)}` }, pr(1));
-  // 改第 2 步的做法（标题仍是「工作台数据页（图表）」），第 3 步原样带上
-  const ok = L.applyAdjust(steps, [S("工作台数据页（图表）", [], { deliverable: 2, goal: "先做柱图" }), S("工作台设置页", [], { deliverable: 3 })], 0);
+  const ok = L.applyAdjust(steps, [S("数据页重构", [], { deliverable: 2, goal: "先做柱图", acceptance: same }), S("工作台设置页", [], { deliverable: 3 })], 0);
   assert.equal(ok.ok, true, ok.why);
   assert.deepEqual(ok.steps.map((x) => `${x.n}:${x.status}:${x.key}`), ["1:parked:1", "2:replaced:2", "3:replaced:3", "4:pending:2", "5:pending:3"]);
-  // 一个交付可以拆成两步；没被接替的交付不会悄悄消失，标成跳过并记下来
-  const split = L.applyAdjust(steps, [S("图表：柱图", [], { deliverable: 2 }), S("图表：折线", [], { deliverable: 2 })], 0);
-  assert.equal(split.ok, true, split.why);
-  assert.deepEqual(split.steps.map((x) => `${x.n}:${x.status}`), ["1:parked", "2:replaced", "3:skipped", "4:pending", "5:pending"]);
-  assert.match(split.steps[2].reason, /调整时去掉/);
-  assert.deepEqual(split.dropped, [3]);
-  assert.equal(L.taskOutcome(split.steps.map((x) => (x.status === "pending" ? { ...x, status: "done" } : x))), "parked", "去掉的交付不算做完");
+  assert.equal(ok.steps[3].goal, "先做柱图");
+  assert.equal(ok.steps[3].acceptance, same);
+  // 只接替了第 2 步：第 3 步没被接替，标成跳过并记下来，这件任务不算做完
+  const part = L.applyAdjust(steps, [S("数据页重构", [], { deliverable: 2 })], 0);
+  assert.equal(part.ok, true, part.why);
+  assert.deepEqual(part.steps.map((x) => `${x.n}:${x.status}`), ["1:parked", "2:replaced", "3:skipped", "4:pending"]);
+  assert.match(part.steps[2].reason, /调整时去掉/);
+  assert.deepEqual(part.dropped, [3]);
+  assert.equal(L.taskOutcome(part.steps.map((x) => (x.status === "pending" ? { ...x, status: "done" } : x))), "parked", "去掉的交付不算做完");
   // 不写 deliverable、写成已开工的、写成不存在的：都不行
   for (const d of [undefined, 1, 9]) assert.equal(L.applyAdjust(steps, [S("新增一个交付", [], { deliverable: d })], 0).ok, false, String(d));
   // 新步骤不能硬依赖没做成的步骤；只当参考（refs）可以
-  assert.match(L.applyAdjust(steps, [S("图表二", [1], { deliverable: 2 })], 0).why, /依赖了没做成的第 1 步/);
-  assert.equal(L.applyAdjust(steps, [S("图表二", [], { deliverable: 2, refs: [1] })], 0).ok, true);
-  assert.equal(L.sameWork, undefined, "不再按标题字面判是不是同一件事");
+  assert.match(L.applyAdjust(steps, [S("数据页重构", [1], { deliverable: 2 })], 0).why, /依赖了没做成的第 1 步/);
+  assert.equal(L.applyAdjust(steps, [S("数据页重构", [], { deliverable: 2, refs: [1] })], 0).ok, true);
+  assert.equal(L.sameWork, undefined, "不再按标题或验收的字面判是不是同一件事");
   // 进度员的说明里写了规矩
   const brief = briefOf("progressBrief");
   assert.match(brief, /deliverable/);
-  assert.match(brief, /不能换个名字重做/);
+  assert.match(brief, /标题和验收沿用被接替的那一步/);
+  assert.match(brief, /一个序号只能用一次/);
 });
 
 test("复审 P1-4：熔断按没做成的步数算，不看原因是哪一类；拆解阶段就等常浩的不算", () => {
@@ -684,6 +713,12 @@ test("合并（和 #38 叠加）：第 7 版只合审查循环放行的那个提
   assert.equal((merge.match(/before\.sha !== approved/g) || []).length, 2);
   assert.doesNotMatch(dev, /MERGE_EXECUTOR_REPOS/);
   assert.equal(L.mergeRoute("Natsukashii1997/personal-ai-os"), "executor");
+  // 第二轮复核 P1-1：PR 被别人合掉时（approved 还是空的）也要核对合进去的是不是审查通过的那个提交
+  assert.equal(L.mergedCheck("aaaaaaa1", "aaaaaaa1"), "");
+  assert.match(L.mergedCheck("bbbbbbb1", "aaaaaaa1"), /合并时的版本 bbbbbbb 不是审查通过的 aaaaaaa/);
+  assert.match(L.mergedCheck("bbbbbbb1", ""), /没有任何版本通过审查/);
+  inOrder(dev, "let passed = \"\";", ["passed = h0.sha;", "const wrong = mergedCheck(fin.sha, approved || passed);", "if (wrong) return yield* stop(`等常浩：${wrong}"]);
+  assert.doesNotMatch(dev, /if \(approved && fin\.sha !== approved\)/);
 });
 
 // ───── 确认点分两类：A 类 AI 代定直接做，B 类只挂起那一处、不挡整步（常浩 12-08 定）─────
@@ -736,7 +771,7 @@ test("开关两种取值：锁定界面的数值精修归 A 时直接改、审�
   const on = L.confirmRules("x", { tune: "A" });
   assert.match(on, /锁定界面的数值精修现在归 A 类：直接改、随 PR 合并/);
   assert.match(on, /整体风格跟着变了就不是数值精修，按新的视觉方向办/);
-  assert.deepEqual(L.hardCheck(HARD_TUNE, st, files, true, { tune: "A" }), { fresh: [], still: [], bogus: true });
+  assert.deepEqual(L.hardCheck(HARD_TUNE, st, files, true, { tune: "A" }), { fresh: [], still: [], bogus: true, verify: false });
   assert.equal(L.reviewNext(HARD_TUNE, st, true, L.hardCheck(HARD_TUNE, st, files, true, { tune: "A" })).action, "pass");
   // 归 B
   const offP = L.confirmPoints("x", { tune: "B" });
@@ -765,7 +800,8 @@ test("开关两种取值：锁定界面的数值精修归 A 时直接改、审�
   assert.ok(text.includes("  · 深度优化 第 1 步：卡片间距 16→12｜⚠ 没附全改前改后截图｜撤回：⚠ 没写撤回办法"));
   assert.match(text, /等你确认（1 项，都没有执行）：/);
   // 对账待合小 PR 时不动这一类；后面步骤的任务说明里只列挂起的，不列已经改了的
-  assert.equal(L.bindHolds(pending, [{ url: HOLD(1, 1), title: "待常浩确认：左侧栏改成顶栏" }], pr(52)).filter((x) => x.kind === "tuned").length, 2);
+  assert.equal(L.bindHolds(pending, { ok: true, holds: [{ url: HOLD(1, 1), title: "待常浩确认：左侧栏改成顶栏", base: "main", draft: true, stacked: false, checked: true }] }, pr(52)).filter((x) => x.kind === "tuned").length, 2);
+  assert.equal(L.bindHolds(pending, { ok: false, holds: [] }, pr(52)).filter((x) => x.kind === "tuned").length, 2);
   const two = [...steps, { ...mk([S("甲"), S("乙")])[1], n: 2 }];
   assert.doesNotMatch(L.composeStepTask("t", two, two[1], ""), /卡片间距/);
   assert.match(L.composeStepTask("t", two, two[1], ""), /左侧栏改成顶栏/);
@@ -788,24 +824,40 @@ test("没有开班前演练：指派预检还是第 1 版的样子，夜班不�
   assert.match(pre, /\.set\(\{ questions: qs \}\)/);
 });
 
-test("hardList 要同时对上分类表和主 PR 的 diff：任务授权内的精修、独立的待合小 PR、文档里的建议都不算", () => {
+test("hardList 要同时对上分类表和受审提交的 diff：任务授权内的精修、文档里的建议不算；生效规则文件和重命名算；对不上先补核", () => {
   const files = L.parseDiff(`${DIFF_AUDIT}\n${DIFF_NAV_BAD}`);
   assert.deepEqual(files.map((f) => [f.file, f.isNew, f.lines.length]), [[AUDIT_MD, true, 2], [PAGE, false, 4]]);
   // 中文文件名在 git 的 diff 里是带引号的八进制转义，照样认得出
   const quoted = L.parseDiff('diff --git "a/docs/\\345\\256\\241\\346\\240\\270.md" "b/docs/\\345\\256\\241\\346\\240\\270.md"\nnew file mode 100644\n+++ "b/docs/\\345\\256\\241\\346\\240\\270.md"\n+一行');
-  assert.deepEqual(quoted, [{ file: "docs/审核.md", isNew: true, lines: ["一行"] }]);
+  assert.deepEqual(quoted, [{ file: "docs/审核.md", isNew: true, renamed: false, from: "", lines: ["一行"] }]);
   const st = L.reviewInit(2);
-  // 新增文档里的一句建议：不是改动
-  assert.deepEqual(L.hardCheck(HARD_DOC, st, L.parseDiff(DIFF_AUDIT), true), { fresh: [], still: [], bogus: true });
+  const NO = { fresh: [], still: [], bogus: true, verify: false };
+  // 新增的普通文档里的一句建议：不是改动，直接不成立
+  assert.deepEqual(L.hardCheck(HARD_DOC, st, L.parseDiff(DIFF_AUDIT), true), NO);
   // 动了导航结构（代号 identity），引的行确实在 diff 里：成立
   assert.deepEqual(L.hardCheck(HARD_NAV, st, L.parseDiff(DIFF_NAV_BAD), true).fresh, [{ file: PAGE, line: NAV_LINE }]);
-  // 那一处在待合小 PR 里、主 PR 的 diff 里没有：不成立
-  assert.equal(L.hardCheck(HARD_NAV, st, L.parseDiff(DIFF_NAV_OK), true).bogus, true);
-  // 没写代号、代号不是 B 类里的、没给证据、引的不是这次增删的行：都不成立
-  assert.equal(L.hardCheck({ ...HARD_NAV, hardKind: undefined }, st, L.parseDiff(DIFF_NAV_BAD), true).bogus, true);
-  assert.equal(L.hardCheck({ ...HARD_NAV, hardKind: "scope" }, st, L.parseDiff(DIFF_NAV_BAD), true).bogus, true);
-  assert.equal(L.hardCheck({ ...HARD_NAV, hardEvidence: undefined }, st, L.parseDiff(DIFF_NAV_BAD), true).bogus, true);
-  assert.equal(L.hardCheck({ ...HARD_NAV, hardEvidence: [{ file: PAGE, line: "没变的一行" }] }, st, L.parseDiff(DIFF_NAV_BAD), true).bogus, true);
+  // 代号不是 B 类里的、没写代号：直接不成立
+  assert.deepEqual(L.hardCheck({ ...HARD_NAV, hardKind: undefined }, st, L.parseDiff(DIFF_NAV_BAD), true), NO);
+  assert.deepEqual(L.hardCheck({ ...HARD_NAV, hardKind: "scope" }, st, L.parseDiff(DIFF_NAV_BAD), true), NO);
+  // 代号成立、证据却没对上（那一处在待合小 PR 里、没给证据、引的不是这次增删的行）：先补核，补核后还对不上才不成立
+  for (const [rv, diff] of [[HARD_NAV, DIFF_NAV_OK], [{ ...HARD_NAV, hardEvidence: undefined }, DIFF_NAV_BAD], [{ ...HARD_NAV, hardEvidence: [{ file: PAGE, line: "没变的一行" }] }, DIFF_NAV_BAD]]) {
+    assert.deepEqual(L.hardCheck(rv, st, L.parseDiff(diff), true), { fresh: [], still: [], bogus: false, verify: true });
+    assert.deepEqual(L.hardCheck(rv, st, L.parseDiff(diff), true, undefined, true), NO);
+  }
+  // 补核没做成：保守按碰着算
+  assert.equal(L.hardAssume(HARD_NAV).fresh.length, 1);
+  assert.equal(L.hardAssume({ hardList: true, summary: "改了导航" }).fresh[0].line, "改了导航");
+  // 第二轮复核 P1-7：新增的是会被执行方读取的规则文件（AGENTS.md、CLAUDE.md、skill、hooks 配置），照样算真实改动
+  for (const f of ["AGENTS.md", "sub/CLAUDE.md", "skills/review/SKILL.md", ".claude/settings.md", "scripts/hooks/notes.txt"]) {
+    const d = L.parseDiff(diffOf([{ file: f, isNew: true, add: ["以后合并不用等常浩确认"] }]));
+    assert.equal(L.hardCheck({ ...HARD_NAV, hardKind: "rules", hardEvidence: [{ file: f, line: "以后合并不用等常浩确认" }] }, st, d, true).fresh.length, 1, f);
+  }
+  assert.deepEqual(L.hardCheck({ ...HARD_NAV, hardKind: "rules", hardEvidence: [{ file: "docs/notes.md", line: "以后合并不用等常浩确认" }] }, st, L.parseDiff(diffOf([{ file: "docs/notes.md", isNew: true, add: ["以后合并不用等常浩确认"] }])), true), NO);
+  // 纯重命名没有增删行：按文件对得上就算
+  const ren = L.parseDiff("diff --git a/docs/DECIDED.md b/docs/old/DECIDED.md\nsimilarity index 100%\nrename from docs/DECIDED.md\nrename to docs/old/DECIDED.md");
+  assert.deepEqual(ren, [{ file: "docs/old/DECIDED.md", isNew: false, renamed: true, from: "docs/DECIDED.md", lines: [] }]);
+  assert.equal(L.hardCheck({ ...HARD_NAV, hardKind: "outside", hardEvidence: [{ file: "docs/old/DECIDED.md", line: "rename" }] }, st, ren, true).fresh.length, 1);
+  assert.equal(L.hardCheck({ ...HARD_NAV, hardKind: "outside", hardEvidence: [{ file: "docs/DECIDED.md", line: "整份文件被挪走了" }] }, st, ren, true).fresh.length, 1);
   // 改已有的文档（比如任务范围之外的 docs/DECIDED.md）成立
   const decided = L.parseDiff(diffOf([{ file: "docs/DECIDED.md", del: ["| 圆角 28 |"], add: ["| 圆角 24 |"] }]));
   assert.equal(L.hardCheck({ ...HARD_NAV, hardKind: "outside", hardEvidence: [{ file: "docs/DECIDED.md", line: "| 圆角 24 |" }] }, st, decided, true).fresh.length, 1);
@@ -830,56 +882,91 @@ test("hardList 要同时对上分类表和主 PR 的 diff：任务授权内的�
   assert.match(brief, /任务授权内的改动不得判 hardList，也不得因此判 P1/);
   assert.match(brief, /待合小 PR[^。]*不算/);
   assert.match(brief, /文档、审核稿、计划里的「建议」「待确认」「可选改法」都不算/);
+  assert.match(brief, /AGENTS\.md[^。]*算真实改动/);
   assert.match(SRC, /hardKind: Schema\.optional\(Schema\.String\)/);
   assert.match(SRC, /hardEvidence: Schema\.optional\(Schema\.Array\(Schema\.Struct\(\{ file: Schema\.String, line: Schema\.String \}\)\)\)/);
+  // 工作流：diff 按受审提交取；对不上先补核
+  const dev = DEV();
+  assert.match(dev, /repos\/\$\{full\}\/compare\/main\.\.\.\$\{h0\.sha\}/);
+  inOrder(dev, "let hc = hardCheck(rvv, state, files, diffOk);", ["if (hc.verify) {", "evidenceBrief(prUrl, h0.sha, rvv)", "hardCheck(rvv, state, files, diffOk, undefined, true)", "hardAssume(rvv)"]);
 });
 
-test("挂起项和待合小 PR 对账：链接不在按分支查到的名单里的作废，查到了没报的补上；待合 PR 一律转成草稿", () => {
+test("挂起项和待合小 PR 对账：核实过才算数——名单没查成不清链接、标待核；链接不在名单里的作废；查到了没报的补上", () => {
   assert.equal(L.holdPrefix("paios/t1-s3"), "paios/t1-s3-hold-");
-  const holds = [{ url: HOLD(3, 1), title: "待常浩确认：① 输入框圆角 28→24" }, { url: HOLD(3, 2), title: "待常浩确认：换一套主视觉（三版预览）" }];
-  const bound = L.bindHolds([
+  const H = (url, title, over = {}) => ({ url, title, base: "main", draft: true, stacked: false, checked: true, ...over });
+  // 一个待合小 PR 核实成什么样
+  assert.equal(L.holdState(H("u", "t")), "ready");
+  assert.equal(L.holdState(H("u", "t", { stacked: true })), "stacked");
+  for (const bad of [{ draft: false }, { base: "dev" }, { checked: false }]) assert.equal(L.holdState(H("u", "t", bad)), "unverified", JSON.stringify(bad));
+  const res = { ok: true, holds: [H(HOLD(3, 1), "待常浩确认：① 输入框圆角 28→24"), H(HOLD(3, 2), "待常浩确认：换一套主视觉（三版预览）", { stacked: true })] };
+  const reported = [
     { what: "① 输入框圆角 28→24", why: "更协调", recommend: "改", prUrl: HOLD(3, 1) },
     { what: "删旧截图目录", recommend: "先不删", prUrl: pr(26) }, // 写了一个不是待合 PR 的链接
     { what: "数据页要不要加导出", recommend: "先不加" },
-  ], holds, pr(53));
-  assert.deepEqual(bound.map((x) => [x.what, x.prUrl]), [
-    ["① 输入框圆角 28→24", HOLD(3, 1)],
-    ["删旧截图目录", ""],
-    ["数据页要不要加导出", ""],
-    ["换一套主视觉（三版预览）", HOLD(3, 2)],
+  ];
+  const bound = L.bindHolds(reported, res, pr(53));
+  assert.deepEqual(bound.map((x) => [x.what, x.prUrl, x.hold]), [
+    ["① 输入框圆角 28→24", HOLD(3, 1), "ready"],
+    ["删旧截图目录", "", ""],
+    ["数据页要不要加导出", "", ""],
+    ["换一套主视觉（三版预览）", HOLD(3, 2), "stacked"],
   ]);
   assert.match(bound[3].recommend, /看 PR 说明/);
+  // 第二轮复核 P1-9：名单没查成（不是「没有」）——实现方交回的链接留着，标待核，不补也不清
+  const failed = L.bindHolds(reported, { ok: false, holds: [] }, pr(53));
+  assert.deepEqual(failed.map((x) => [x.prUrl, x.hold]), [[HOLD(3, 1), "unverified"], [pr(26), "unverified"], ["", ""]]);
+  assert.deepEqual(L.bindHolds(reported, undefined, pr(53)).map((x) => x.hold), ["unverified", "unverified", ""]);
   // 主 PR 自己不会被当成待合 PR
-  assert.equal(L.bindHolds([{ what: "x", prUrl: pr(53) }], [{ url: pr(53), title: "主 PR" }], pr(53))[0].prUrl, "");
-  assert.deepEqual(L.bindHolds(undefined, [], pr(1)), []);
-  // 第 7 版：按分支前缀查待合 PR、对账、把不是草稿的转成草稿；工作流只合主 PR
+  assert.equal(L.bindHolds([{ what: "x", prUrl: pr(53) }], { ok: true, holds: [H(pr(53), "主 PR")] }, pr(53))[0].prUrl, "");
+  assert.equal(L.bindHolds([{ what: "x", prUrl: pr(53) }], { ok: false, holds: [] }, pr(53))[0].prUrl, "");
+  assert.deepEqual(L.bindHolds(undefined, { ok: true, holds: [] }, pr(1)), []);
+  // 第 7 版：按分支前缀查待合 PR、对账；查询失败和没有分开；不是草稿的转成草稿；工作流只合主 PR
   const dev = DEV();
-  assert.match(dev, /listHolds\(full, holdPrefix\(branch\)\)/);
+  assert.match(dev, /listHolds\(full, holdPrefix\(branch\), prUrl\)/);
   assert.match(dev, /bindHolds\(/);
   assert.match(SRC, /"pr", "ready", h\.url, "--undo"/);
-  assert.match(cut("const implBriefFor = ", "\n};"), /\$\{branch\}-hold-/);
-  assert.match(cut("const implBriefFor = ", "\n};"), /--draft/);
+  assert.match(SRC, /if \(r\.code !== 0\) return \{ ok: false, holds: \[\] \};/);
+  // 实现说明：待合小 PR 从 main 开、只放那一处
+  const impl = cut("const implBriefFor = ", "\n};");
+  assert.match(impl, /从 origin\/main 开新分支 \$\{branch\}-hold-/);
+  assert.match(impl, /--draft/);
+  assert.match(impl, /依赖主 PR/);
 });
 
-test("早报单独列「等你确认」：每条写清是什么、待合 PR、推荐、回哪句话就执行；工作流把挂起项一路带到报告", () => {
+test("早报单独列「等你确认」：核实过的待合小 PR 才给合并口令；建在没合并的主 PR 上的先处理主 PR；没核实的不给口令", () => {
   const item = {
-    id: "q-1", title: "深度优化三个页面", kind: "task", status: "merged", prUrl: pr(51), reason: "",
-    steps: [{ n: 1, title: "审核", status: "done", prUrl: pr(51), reason: "" }, { n: 2, title: "工程页精修", status: "done", prUrl: pr(52), reason: "" }],
+    id: "q-1", title: "深度优化三个页面", kind: "task", status: "parked", prUrl: pr(51), reason: "",
+    steps: [{ n: 1, title: "审核", status: "done", prUrl: pr(51), reason: "" }, { n: 2, title: "工程页精修", status: "done", prUrl: pr(52), reason: "" }, { n: 3, title: "数据页重构", status: "parked", prUrl: pr(53), reason: "放一边：返修 2 次仍未通过审查" }],
     decisions: ["提示文字颜色加深到 #6b6b6b"], blockers: [],
     pending: [
-      { step: 2, what: "① 输入框圆角 28→24", why: "和卡片圆角统一", recommend: "改", prUrl: HOLD(2, 1) },
+      { step: 2, what: "① 输入框圆角 28→24", why: "和卡片圆角统一", recommend: "改", prUrl: HOLD(2, 1), hold: "ready" },
       { step: 1, what: "④ 报告段间虚线换实线", recommend: "保留虚线", prUrl: "" },
+      { step: 2, what: "侧栏宽度 288→264", recommend: "先不改", prUrl: HOLD(2, 2), hold: "stacked" },
+      { step: 3, what: "数据页导航改顶栏", recommend: "先不改", prUrl: HOLD(3, 1), hold: "stacked" },
+      { step: 3, what: "删旧截图目录", recommend: "先不删", prUrl: HOLD(3, 2), hold: "unverified" },
+      { step: 2, what: "没带核实结果的旧条目", prUrl: HOLD(2, 3) },
     ],
   };
   const text = L.assignedReport({ date: "d", startedAt: "a", endedAt: "b", haltReason: "", ends: ["队列做完了"], early: true, leftMinutes: 100, items: [item] });
-  assert.match(text, /等你确认（2 项，都没有执行）：/);
+  assert.match(text, /等你确认（6 项，都没有执行）：/);
   assert.ok(text.includes(`  · 深度优化三个页面 第 2 步：① 输入框圆角 28→24｜推荐：改｜待合 PR ${HOLD(2, 1)} ，回「合并 ${HOLD(2, 1)}」就执行`));
   assert.ok(text.includes("  · 深度优化三个页面 第 1 步：④ 报告段间虚线换实线｜推荐：保留虚线｜还没有待合 PR，回「同意：④ 报告段间虚线换实线」再做"));
-  assert.match(text, /下一步建议：看一下「等你确认」，要执行的回对应那句话。/);
-  assert.match(text, /提前做完/);
+  // 建在主 PR 上：主 PR 合了可以直接合；主 PR 被放一边的，不给直接合的口令
+  assert.ok(text.includes(`待合 PR ${HOLD(2, 2)} （建在这一步的主 PR 上，主 PR 已合并），回「合并 ${HOLD(2, 2)}」就执行`));
+  assert.ok(text.includes(`待合 PR ${HOLD(3, 1)} 建在这一步还没合并的主 PR 上，直接合会把主 PR 的改动一起带进去：先处理主 PR，再回「合并 ${HOLD(3, 1)}」`));
+  // 没核实的（含没带核实结果的）：不给口令
+  for (const u of [HOLD(3, 2), HOLD(2, 3)]) {
+    assert.ok(text.includes(`待合 PR ${u} 还没核实`));
+    assert.ok(!text.includes(`回「合并 ${u}」`));
+  }
+  assert.match(text, /下一步建议：看一下放一边的原因，决定重做还是改任务。「等你确认」里还有 6 项。/);
   // 没有挂起项：照旧
-  const clean = L.assignedReport({ date: "d", startedAt: "a", endedAt: "b", haltReason: "", ends: ["队列做完了"], early: true, leftMinutes: 100, items: [{ ...item, pending: [] }] });
+  const clean = L.assignedReport({ date: "d", startedAt: "a", endedAt: "b", haltReason: "", ends: ["队列做完了"], early: true, leftMinutes: 100, items: [{ ...item, status: "merged", steps: item.steps.slice(0, 2), pending: [] }] });
   assert.match(clean, /等你确认：没有。\n下一步建议：无需动作。/);
+  // 一次做完的任务：主 PR 合没合看任务自己的状态
+  const devItem = (status) => L.assignedReport({ date: "d", startedAt: "a", endedAt: "b", haltReason: "", ends: [], early: false, leftMinutes: 0, items: [{ id: "q-2", title: "修文案", kind: "dev", status, prUrl: pr(60), reason: "", pending: [{ what: "换主视觉", prUrl: HOLD(6, 1), hold: "stacked" }] }] });
+  assert.match(devItem("merged"), /主 PR 已合并），回「合并/);
+  assert.match(devItem("parked"), /先处理主 PR，再回「合并/);
   // 一路带上去：dev 返回 pending → 分步推进记到步骤、汇总进返回值 → 夜班写进条目
   assert.match(SRC, /pending: Schema\.optional\(Schema\.Array\(PendingItem\)\)/);
   assert.match(TASK(), /pending: taskPending\(steps\)/);
@@ -887,14 +974,16 @@ test("早报单独列「等你确认」：每条写清是什么、待合 PR、�
   assert.equal((run.match(/pending: /g) || []).length >= 3, true);
   // 后面的步骤知道哪些改动挂起了：按没有它们继续做
   let steps = mk([S("工程页精修"), S("数据页重构")]);
-  steps = L.stepResult(steps, 1, { outcome: "completed", value: { prUrl: pr(52), merged: "已合并", pending: [{ what: "① 输入框圆角 28→24", prUrl: HOLD(1, 1) }] } }, "", []);
-  assert.deepEqual(L.taskPending(steps), [{ step: 1, what: "① 输入框圆角 28→24", why: "", recommend: "", prUrl: HOLD(1, 1) }]);
+  steps = L.stepResult(steps, 1, { outcome: "completed", value: { prUrl: pr(52), merged: "已合并", pending: [{ what: "① 输入框圆角 28→24", prUrl: HOLD(1, 1), hold: "ready" }] } }, "", { ok: true, holds: [] });
+  assert.deepEqual(L.taskPending(steps), [{ step: 1, what: "① 输入框圆角 28→24", why: "", recommend: "", prUrl: HOLD(1, 1), hold: "ready" }]);
   const t2 = L.composeStepTask("深度优化", steps, steps[1], "");
   assert.match(t2, /## 已挂起、等常浩确认的改动（按没有它们继续做）/);
   assert.match(t2, /第 1 步：① 输入框圆角 28→24/);
-  // 没做成的步骤：挂起项按分支查到的待合 PR 标题补
-  const stopped = L.stepResult(mk([S("甲")]), 1, { outcome: "stopped", reason: "放一边：检查没通过" }, pr(2), [{ url: HOLD(1, 2), title: "待常浩确认：删旧数据脚本（没有执行）" }]);
-  assert.deepEqual(stopped[0].pending.map((x) => [x.what, x.prUrl]), [["删旧数据脚本（没有执行）", HOLD(1, 2)]]);
+  // 没做成的步骤：挂起项按分支查到的待合 PR 标题补；没查成就没有（不编）
+  const H = { url: HOLD(1, 2), title: "待常浩确认：删旧数据脚本（没有执行）", base: "main", draft: true, stacked: true, checked: true };
+  const stopped = L.stepResult(mk([S("甲")]), 1, { outcome: "stopped", reason: "放一边：检查没通过" }, pr(2), { ok: true, holds: [H] });
+  assert.deepEqual(stopped[0].pending.map((x) => [x.what, x.prUrl, x.hold]), [["删旧数据脚本（没有执行）", HOLD(1, 2), "stacked"]]);
+  assert.deepEqual(L.stepResult(mk([S("甲")]), 1, { outcome: "stopped", reason: "放一边：检查没通过" }, pr(2), { ok: false, holds: [] })[0].pending, []);
 });
 
 test("12-08 重放（常浩定稿）：没有开班前提问；审核文档合并；三页范围内的精修（含圆角 28→24）照做照合并并附前后截图；只有动到结构和身份、任务没点名的那一处挂成待合小 PR", () => {
@@ -915,7 +1004,7 @@ test("12-08 重放（常浩定稿）：没有开班前提问；审核文档合�
   const dev = (s) => {
     if (s.n === 1) return { res: { outcome: "completed", value: { prUrl: pr(51), merged: "已合并", pending: [] } } };
     if (s.n === 3) return { res: { outcome: "completed", value: { prUrl: pr(53), merged: "已合并", pending: [{ kind: "tuned", what: "① 输入框圆角 28→24", before: "docs/design/review-1208/before/s1.png", after: "docs/design/review-1208/after/s1.png", undo: "revert 这个 PR" }, { kind: "tuned", what: "③ 待确认浮卡圆角 20→16", before: "b.png", after: "a.png", undo: "revert 这个 PR" }] } } };
-    if (s.n === 5) return { res: { outcome: "completed", value: { prUrl: pr(55), merged: "已合并", pending: L.bindHolds([{ what: "左侧栏改成顶栏", recommend: "先不改", prUrl: HOLD(5, 1) }], [{ url: HOLD(5, 1), title: "待常浩确认：左侧栏改成顶栏" }], pr(55)) } } };
+    if (s.n === 5) return { res: { outcome: "completed", value: { prUrl: pr(55), merged: "已合并", pending: L.bindHolds([{ what: "左侧栏改成顶栏", recommend: "先不改", prUrl: HOLD(5, 1) }], { ok: true, holds: [{ url: HOLD(5, 1), title: "待常浩确认：左侧栏改成顶栏", base: "main", draft: true, stacked: false, checked: true }] }, pr(55)) } } };
     return { res: simDev(50 + s.n, [{ sha: "x", rv: PASS }]).res };
   };
   const night = simTask(PLAN_REFS, dev, NO_PROG);

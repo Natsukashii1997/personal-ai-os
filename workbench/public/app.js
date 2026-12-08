@@ -78,6 +78,7 @@ export function translateStepName(rawName) {
   if (/-\d+-quota$/.test(bare)) return '记下额度用完';
   const v3Impl = bare.match(/^impl-(\d+)$/);
   if (v3Impl) return v3Impl[1] === '0' ? '实现中' : '换家实现';
+  if (/^review-\d+-ev-\d+$/.test(bare)) return '补核审查意见对不对得上改动';
   const v3Review = bare.match(/^review-(\d+)-(\d+)$/);
   if (v3Review) return `第 ${Number(v3Review[1]) + 1} 轮${v3Review[2] === '0' ? '' : '换家'}审查`;
   const v3Fix = bare.match(/^fix-(\d+)-(\d+)$/);
@@ -221,7 +222,9 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     if (it.status === 'waiting-owner' && it.reason) blockers.push(`${name}：${it.reason}`);
     for (const x of Array.isArray(it.pending) ? it.pending : []) {
       if (!x || !x.what) continue;
-      const row = { head: `${name}${x.step ? ` 第 ${x.step} 步` : ''}：${x.what}`, ...x };
+      // 这一处所在的主 PR 合没合：分步任务看那一步，一次做完的看任务本身
+      const mainDone = x.step ? (Array.isArray(it.steps) ? it.steps : []).some(s => s && s.n === x.step && s.status === 'done') : it.status === 'merged';
+      const row = { head: `${name}${x.step ? ` 第 ${x.step} 步` : ''}：${x.what}`, ...x, mainDone };
       (x.kind === 'tuned' ? tuned : pending).push(row);
     }
 
@@ -260,6 +263,19 @@ export function buildAssignedReportHtml(report, projectNameFor) {
       : pending.length ? '看一下「等你确认」，要执行的回对应那句话。'
         : tuned.length ? '看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。' : '无需动作。';
   const prNo = url => `#${String(url).split('/').pop()}`;
+  // 只有核实过的待合小 PR 才给合并口令（x.hold：ready 可以直接合 / stacked 建在这一步的主 PR 上 / 其余是没核实）；和早报文字版同一套说法
+  const holdPhraseHtml = x => {
+    if (!x.prUrl) return `还没有待合 PR，回「同意：${escapeHtml(x.what)}」再做`;
+    const link = formatPrLink(x.prUrl);
+    const say = `回「合并 ${escapeHtml(prNo(x.prUrl))}」`;
+    if (x.hold === 'ready') return `待合 PR ${link}（没有合并），${say}就执行`;
+    if (x.hold === 'stacked') {
+      return x.mainDone
+        ? `待合 PR ${link}（建在这一步的主 PR 上，主 PR 已合并），${say}就执行`
+        : `待合 PR ${link} 建在这一步还没合并的主 PR 上，直接合会把主 PR 的改动一起带进去：先处理主 PR，再${say}`;
+    }
+    return `待合 PR ${link} 还没核实（没确认它是只含这一处、不会自动合并的草稿），先别直接合，看一眼再定`;
+  };
   const tunedHtml = tuned.length ? `
     <h4 class="report-subhead">代你改的已定内容（${tuned.length}）</h4>
     <ul class="plain-list">${tuned.map(x => `
@@ -272,7 +288,7 @@ export function buildAssignedReportHtml(report, projectNameFor) {
     <ul class="plain-list">${pending.map(x => `
       <li>
         <div>${escapeHtml(x.head)}</div>
-        <p class="list-item-sub">推荐：${escapeHtml(x.recommend || '看 PR 说明')} · ${x.prUrl ? `待合 PR ${formatPrLink(x.prUrl)}（没有合并），回「合并 ${escapeHtml(prNo(x.prUrl))}」就执行` : `还没有待合 PR，回「同意：${escapeHtml(x.what)}」再做`}</p>
+        <p class="list-item-sub">推荐：${escapeHtml(x.recommend || '看 PR 说明')} · ${holdPhraseHtml(x)}</p>
       </li>`).join('')}</ul>` : '';
 
   return `

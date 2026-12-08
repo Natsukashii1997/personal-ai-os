@@ -2,10 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, copyFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import * as L from "../scripts/paios-lib.mjs";
 
 const grab = (file) => {
@@ -21,13 +17,8 @@ test("workflows/paios.ts 和 scripts/paios-lib.mjs 里的纯函数文本一致",
   assert.equal(grab("../workflows/paios.ts"), grab("../scripts/paios-lib.mjs"));
 });
 
-test("paios.ts 去掉类型后语法正确（按 .mts 检查）", () => {
-  const dir = mkdtempSync(join(tmpdir(), "paios-syntax-"));
-  copyFileSync(T, join(dir, "paios.mts"));
-  const r = spawnSync(process.execPath, ["--check", join(dir, "paios.mts")], { encoding: "utf8" });
-  assert.equal(r.status, 0, r.stderr);
-});
-
+// 「paios.ts 去掉类型后语法正确」原来用 node --check 查 .mts，抓不到同一个块里的重复声明（PR #43 第二轮复核 P0，docs/LESSONS.md L-08），
+// 已换成 tests/workflow-load.test.mjs：对 workflows/ 下每个 .ts 以 ES 模块真的导入，并用假的 T3 把关键分支跑一遍。
 test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助函数带 V4 后缀", () => {
   const t = readFileSync(T, "utf8");
   assert.match(t, /const devV4 = workflow\(\s*"paios-dev",\s*\{ version: 4,/);
@@ -224,10 +215,13 @@ test("调整剩余步骤：替换所有没做的，序号接在后面，总步�
   assert.equal(ok.ok, true);
   assert.deepEqual(ok.steps.map((x) => `${x.n}:${x.status}`), ["1:done", "2:replaced", "3:replaced", "4:pending", "5:pending"]);
   // 总步数：有效步骤（不含被调整掉的）≤ 8
+  // 一个交付只能换一个做法（PR #43 第二轮复核 P1-4）：调整出来的步数不会比没开工的交付多，总步数上限由拆解时把住
   const many = L.applyAdjust(steps, Array.from({ length: 8 }, (_, i) => S(`n${i}`, [], { deliverable: 2 })), 0);
   assert.equal(many.ok, false);
-  assert.match(many.why, /超过上限/);
-  assert.equal(L.applyAdjust(steps, Array.from({ length: 7 }, (_, i) => S(`n${i}`, [], { deliverable: i % 2 ? 2 : 3 })), 0).ok, true);
+  assert.match(many.why, /一个交付只能换一个做法/);
+  assert.equal(L.applyAdjust(steps, [S("n0", [], { deliverable: 2 }), S("n1", [], { deliverable: 3 })], 0).ok, true);
+  // 标题和验收沿用被接替的那一步
+  assert.deepEqual(ok.steps.slice(3).map((x) => [x.title, x.acceptance]), [["b", "b做完"], ["c", "c做完"]]);
   assert.match(L.applyAdjust(steps, [S("x")], 3).why, /调整次数已用完/);
   assert.match(L.applyAdjust(steps, [S("x", [2], { deliverable: 2 })], 0).why, /被调整掉/);
   assert.equal(steps[1].status, "pending"); // 不改原数组
