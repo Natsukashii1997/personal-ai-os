@@ -300,7 +300,10 @@ textarea{display:block;width:100%;min-height:52px;max-height:220px;resize:none;b
 .toast{position:fixed;left:50%;bottom:32px;z-index:70;transform:translate(-50%,16px);opacity:0;background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;box-shadow:var(--sh-2);transition:opacity .2s,transform .35s var(--ease);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .tip{position:fixed;left:0;top:0;z-index:65;pointer-events:none;max-width:260px;padding:8px 12px;border-radius:8px;background:var(--ink);color:#fff;font-size:12px;line-height:1.5;box-shadow:var(--sh-2);opacity:0;visibility:hidden;transition:opacity .12s,visibility 0s linear .12s}
-.tip.show{opacity:1;visibility:visible;transition:opacity .12s,visibility 0s}
+.tip.show{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .12s,visibility 0s}
+.tip.show[data-place=above]::after,.tip.show[data-place=below]::after{content:"";position:absolute;left:0;right:0;height:10px}
+.tip.show[data-place=above]::after{top:100%}
+.tip.show[data-place=below]::after{bottom:100%}
 .tip b{font-weight:600}
 
 /* ================= 整页流程：步间收起与平滑下滑 ================= */
@@ -1351,6 +1354,9 @@ async function finish(){
 function renderReport(){
   const D=scen('done',RS.mode),keep=scrollY;
   $('#s4live').innerHTML=report(D);
+  if(tipEl&&!tipEl.isConnected)hideTip();
+  if(tipEscFocus&&!tipEscFocus.isConnected)tipEscFocus=null;
+  if(tipEscHover&&!tipEscHover.isConnected)tipEscHover=null;
   scrollTo(0,keep);renderWait();placeBot();
 }
 let io=null;
@@ -1382,37 +1388,101 @@ document.addEventListener('click',e=>{
 });
 ['wheel','touchstart','keydown'].forEach(ty=>addEventListener(ty,()=>{RUN.user=true;},{passive:true}));
 const tr=$('.toprow'),tip=$('#tip');
-let tipEl=null;
+let tipEl=null,tipHideTimer=0,tipEscFocus=null,tipEscHover=null;
+const tipTrigger=n=>{const el=n&&(n.nodeType===1?n:n.parentElement);return el&&el.closest?el.closest('[data-tip]'):null;};
+const inTip=n=>!!(n&&tip.contains(n));
+function cancelHideTip(){if(tipHideTimer){clearTimeout(tipHideTimer);tipHideTimer=0;}}
 function positionTip(x){
   const r=x.getBoundingClientRect(),z=parseFloat(document.documentElement.style.zoom)||1;
-  const vw=innerWidth/z,vh=innerHeight/z,pad=12,gap=10;
+  const vw=innerWidth/z,vh=innerHeight/z,pad=12,gap=8;
   const topSafe=(tr?tr.getBoundingClientRect().bottom/z:48)+8;
   tip.style.left='0px';tip.style.top='0px';
   const tw=tip.offsetWidth,th=tip.offsetHeight;
   let left=(r.left+r.width/2)/z-tw/2;
   left=Math.max(pad,Math.min(vw-pad-tw,left));
   const above=r.top/z-gap-th,below=r.bottom/z+gap;
-  let top;
-  if(above>=topSafe)top=above;
-  else if(below+th<=vh-pad)top=below;
-  else top=Math.max(pad,Math.min(vh-pad-th,above>=pad?above:below));
+  let top,place='above';
+  if(above>=topSafe){top=above;place='above';}
+  else if(below+th<=vh-pad){top=below;place='below';}
+  else if(above>=pad){top=Math.max(pad,Math.min(vh-pad-th,above));place='above';}
+  else{top=Math.max(pad,Math.min(vh-pad-th,below));place='below';}
+  tip.dataset.place=place;
   tip.style.left=Math.round(left)+'px';tip.style.top=Math.round(top)+'px';
 }
 function showTip(x){
+  cancelHideTip();
+  if(tipEl===x&&tip.classList.contains('show'))return;
   if(tipEl&&tipEl!==x)tipEl.removeAttribute('aria-describedby');
   tipEl=x;tip.innerHTML=x.dataset.tip;x.setAttribute('aria-describedby','tip');
   positionTip(x);tip.classList.add('show');
 }
 function hideTip(){
+  cancelHideTip();
   if(tipEl){tipEl.removeAttribute('aria-describedby');tipEl=null;}
   tip.classList.remove('show');
 }
-document.addEventListener('mouseover',e=>{const x=e.target.closest('[data-tip]');if(x){showTip(x);return;}const act=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('[data-tip]');if(act)showTip(act);else hideTip();});
-document.addEventListener('mouseout',e=>{if(!e.relatedTarget||!e.relatedTarget.closest||!e.relatedTarget.closest('[data-tip]')){const act=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('[data-tip]');if(act)showTip(act);else hideTip();}});
-document.addEventListener('focusin',e=>{const x=e.target&&e.target.closest&&e.target.closest('[data-tip]');if(x)showTip(x);});
-document.addEventListener('focusout',e=>{if(!e.relatedTarget||!e.relatedTarget.closest||!e.relatedTarget.closest('[data-tip]'))hideTip();});
-addEventListener('scroll',()=>{tr.classList.toggle('scrolled',scrollY>4);if(tipEl&&document.activeElement===tipEl){const r=tipEl.getBoundingClientRect(),z=parseFloat(document.documentElement.style.zoom)||1,topSafe=tr?tr.getBoundingClientRect().bottom/z:48;if(r.bottom/z>topSafe&&r.top/z<innerHeight/z)positionTip(tipEl);else hideTip();}else hideTip();placeBot();if(RUN.phase!==2)return;const nb=nearBottom();if(RUN.user){RUN.follow=nb;RUN.user=false;}if(nb){RUN.follow=true;RUN.unseen=0;$('#newpill').classList.remove('show');}},{passive:true});
-addEventListener('resize',()=>{if(RUN.phase>=2)drawA($('#s3live'));if(tipEl)positionTip(tipEl);syncSideFade();placeBot();});
+function activeFocusTip(){
+  const act=tipTrigger(document.activeElement);
+  return act&&act!==tipEscFocus?act:null;
+}
+function inTipBridge(cx,cy){
+  if(!tipEl||!tip.classList.contains('show'))return false;
+  const a=tipEl.getBoundingClientRect(),b=tip.getBoundingClientRect();
+  const minX=Math.min(a.left,b.left)-4,maxX=Math.max(a.right,b.right)+4;
+  if(cx<minX||cx>maxX)return false;
+  if(b.bottom<=a.top)return cy>=b.bottom-4&&cy<=a.top+4;
+  if(a.bottom<=b.top)return cy>=a.bottom-4&&cy<=b.top+4;
+  return cy>=Math.min(a.top,b.top)&&cy<=Math.max(a.bottom,b.bottom);
+}
+function leaveTip(cx,cy,allowBridge=true){
+  if(allowBridge&&inTipBridge(cx,cy)){
+    if(!tipHideTimer)tipHideTimer=setTimeout(()=>{
+      tipHideTimer=0;
+      if(tip.matches(':hover')||(tipEl&&tipEl.matches(':hover')))return;
+      const act=activeFocusTip();
+      if(act)showTip(act);else hideTip();
+    },220);
+    return;
+  }
+  const act=activeFocusTip();
+  if(act)showTip(act);else hideTip();
+}
+function dismissTip(){
+  const act=tipTrigger(document.activeElement);
+  if(act)tipEscFocus=act;
+  if(tipEl&&tipEl.matches(':hover'))tipEscHover=tipEl;
+  hideTip();
+}
+document.addEventListener('mouseover',e=>{
+  if(inTip(e.target)){cancelHideTip();return;}
+  const x=tipTrigger(e.target);
+  if(x){
+    if(tipEscHover===x&&tipTrigger(e.relatedTarget)===x)return;
+    tipEscHover=null;
+    showTip(x);
+    return;
+  }
+  if(tipEscHover)tipEscHover=null;
+  if(tipEl)leaveTip(e.clientX,e.clientY);
+});
+document.addEventListener('mouseout',e=>{
+  const rel=e.relatedTarget;
+  if(inTip(rel)||tipTrigger(rel))return;
+  if(tipEscHover&&tipTrigger(e.target)===tipEscHover)tipEscHover=null;
+  if(tipEl)leaveTip(e.clientX,e.clientY,!!rel);
+});
+document.addEventListener('focusin',e=>{
+  const x=tipTrigger(e.target);
+  if(x){if(x===tipEscFocus)return;tipEscFocus=null;tipEscHover=null;showTip(x);}
+});
+document.addEventListener('focusout',e=>{
+  const prev=tipTrigger(e.target);
+  if(prev&&prev===tipEscFocus&&document.hasFocus())tipEscFocus=null;
+  if(tipTrigger(e.relatedTarget))return;
+  if(tipEl&&!tip.matches(':hover')&&!tipEl.matches(':hover'))hideTip();
+});
+addEventListener('scroll',()=>{tr.classList.toggle('scrolled',scrollY>4);if(tipEl&&tipEl.isConnected&&document.activeElement===tipEl&&tipEl!==tipEscFocus){const r=tipEl.getBoundingClientRect(),z=parseFloat(document.documentElement.style.zoom)||1,topSafe=tr?tr.getBoundingClientRect().bottom/z:48;if(r.bottom/z>topSafe&&r.top/z<innerHeight/z)positionTip(tipEl);else hideTip();}else hideTip();placeBot();if(RUN.phase!==2)return;const nb=nearBottom();if(RUN.user){RUN.follow=nb;RUN.user=false;}if(nb){RUN.follow=true;RUN.unseen=0;$('#newpill').classList.remove('show');}},{passive:true});
+addEventListener('resize',()=>{if(RUN.phase>=2)drawA($('#s3live'));if(tipEl&&tipEl.isConnected)positionTip(tipEl);else if(tipEl)hideTip();syncSideFade();placeBot();});
 /* 版面高度一变（字体晚到、段落收起、报告回了一件）煤球怪就跟着挪，不留在旧位置 */
 (function follow(){placeBot();requestAnimationFrame(follow);})();
 
@@ -1457,7 +1527,7 @@ $('#waitBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#waitP
 $('#statusBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#statusPop'),e.currentTarget,'right')});
 pops.forEach(p=>p.addEventListener('click',e=>e.stopPropagation()));
 document.addEventListener('click',closeAll);
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAll();hideTip();$('#stopDlg').classList.remove('show')}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAll();dismissTip();$('#stopDlg').classList.remove('show')}});
 $('#stopBtn').addEventListener('click',()=>{closeAll();$('#stopDlg').classList.add('show');setTimeout(()=>$('#stopNo').focus(),50)});
 $('#stopNo').addEventListener('click',()=>$('#stopDlg').classList.remove('show'));
 $('#stopYes').addEventListener('click',()=>{$('#stopDlg').classList.remove('show');toast('演示页不会真的停：正式版这里会取消正在跑的工程并关掉托管')});
