@@ -131,6 +131,15 @@ test("合并门：只有通过才合并；没有检查只有名单内的仓库�
   assert.equal(L.mergeGate("pending", "a/b"), "wait");
 });
 
+test("mergeRoute：所有项目默认交合并执行器，只有没有 CI 的仓库自己合（#37，digital-twin#489）", () => {
+  for (const repo of ["Natsukashii1997/personal-ai-os", "Natsukashii1997/agent-autoloop", "Natsukashii1997/digital-twin", "Natsukashii1997/brand-new"])
+    assert.equal(L.mergeRoute(repo), "executor", repo);
+  assert.equal(L.mergeRoute("Natsukashii1997/postpane"), "self");
+  assert.equal(L.mergeRoute("natsukashii1997/POSTPANE"), "self");
+  assert.equal(L.mergeRoute(""), "executor");                     // 路由函数对未知输入默认交执行器（不会退回自合并）；实际工作流另有仓库地址非空检查，未登记的仓库执行器返回 1、放一边
+});
+
+
 test("PR 归属核对：仓库、目标分支、来源分支、跨仓库来源", () => {
   const info = { url: "https://github.com/Natsukashii1997/trainee-hub/pull/90", baseRefName: "main", headRefName: "paios/x", isCrossRepository: false };
   assert.equal(L.prIdentity(info, "natsukashii1997/trainee-hub", "paios/x"), "");
