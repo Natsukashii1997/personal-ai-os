@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Personal AI OS — 新建</title>
-<script>(function(d,q){d.dataset.v=q.get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b";d.dataset.i=/^[1-3]$/.test(q.get("i"))?q.get("i"):"1";})(document.documentElement,new URLSearchParams(location.search));</script>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'><circle cx='16' cy='16' r='16' fill='%23141418' shape-rendering='geometricPrecision'/><rect x='9' y='12' width='4' height='7' fill='%23ffd966'/><rect x='19' y='12' width='4' height='7' fill='%23ffd966'/></svg>">
+<script>(function(d,q){d.dataset.v=q.get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b";d.dataset.i=/^[1-3]$/.test(q.get("i"))?q.get("i"):"2";})(document.documentElement,new URLSearchParams(location.search));</script>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23141418'/><g font-family='Inter,-apple-system,Helvetica Neue,Arial,sans-serif' font-weight='700' font-size='12' text-anchor='middle'><text x='16' y='14.6' fill='%23fff'>AI</text><text x='16' y='26' fill='%23ffd966'>OS</text></g></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -259,7 +259,7 @@ html[data-v="b"] .nav-item{color:#46464f}
 html[data-v="b"] .nav-item:hover{color:#141418}
 html[data-v="b"] .side:hover .nav-item[aria-current="page"],html[data-v="b"] .side.open .nav-item[aria-current="page"]{color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.05),0 0 0 1px rgba(20,20,28,.06)}
 html[data-v="b"] .avatar{background:#ffd966;color:#141418}
-/* B 版左上角圆形应用图标（32px，圆心和右上角数字圆同高、和左下角头像同列），?i=1–3 切换三版；悬停展开后图标不动，右边出现产品名 */
+/* B 版左上角应用图标：32px 圆角方块字标（中心和右上角数字圆同高、和左下角头像同列），?i=1–3 切换三版：P 加煤球怪眼 / AI OS 叠排 / ai_ 终端，未选前默认 2；悬停展开后图标不动，右边出现产品名 */
 .app-ico{display:none;width:32px;height:32px;flex:none}
 html[data-v="b"] .brand-mini{left:-8px}
 html[data-v="b"] .brand-mini span{display:none}
@@ -914,7 +914,7 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
 <!-- 左侧悬停展开侧栏：静止 72px（A 版露三枚功能图标，B 版只露左上角应用图标和左下角头像），悬停展开 -->
 <aside class="side" id="side"><div class="side-in">
   <div class="logo">
-    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="app-ico i1" viewBox="0 0 32 32" shape-rendering="crispEdges"><circle cx="16" cy="16" r="16" fill="#141418" shape-rendering="geometricPrecision"/><rect x="9" y="12" width="4" height="7" fill="#ffd966"/><rect x="19" y="12" width="4" height="7" fill="#ffd966"/><rect x="9" y="12" width="2" height="2" fill="#fff4c8"/><rect x="19" y="12" width="2" height="2" fill="#fff4c8"/></svg><svg class="app-ico i2" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#141418"/><path d="M10 11l5 5-5 5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"/><rect x="17" y="19.6" width="6" height="2.4" fill="#ffd966"/></svg><svg class="app-ico i3" viewBox="0 0 32 32" shape-rendering="crispEdges"><circle cx="16" cy="16" r="15.2" fill="#fff" stroke="#141418" stroke-width="1.6" shape-rendering="geometricPrecision"/><path d="M9 9h3v2h8V9h3v3h1v11H8V12h1z" fill="#141418"/><rect x="11" y="15" width="2" height="4" fill="#ffd966"/><rect x="19" y="15" width="2" height="4" fill="#ffd966"/></svg></div>
+    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="app-ico i1" viewBox="0 0 32 32" shape-rendering="crispEdges"><rect width="32" height="32" rx="8" fill="#141418" shape-rendering="geometricPrecision"/><path fill="#fff" d="M9 7h12v2h2v8h-2v2h-8v6H9zM13 11v4h6v-4z"/><rect x="15" y="11" width="2" height="4" fill="#ffd966"/></svg><svg class="app-ico i2" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#141418" shape-rendering="geometricPrecision"/><g font-family="Inter,-apple-system,'Helvetica Neue',Arial,sans-serif" font-weight="600" font-size="11.5" letter-spacing="-.3" text-anchor="middle"><text x="16" y="14.6" fill="#fff">AI</text><text x="16" y="26" fill="#ffd966">OS</text></g></svg><svg class="app-ico i3" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#141418" shape-rendering="geometricPrecision"/><text x="6" y="20.5" fill="#fff" font-family="'SF Mono',Menlo,Consolas,monospace" font-weight="700" font-size="13.5" letter-spacing="-.4">ai</text><rect x="21" y="18.4" width="5.4" height="2.4" fill="#ffd966"/></svg></div>
     <div class="brand-full">Personal AI OS</div>
   </div>
 
