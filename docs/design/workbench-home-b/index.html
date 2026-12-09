@@ -260,12 +260,13 @@ html[data-v="b"] .nav-item{color:#46464f}
 html[data-v="b"] .nav-item:hover{color:#141418}
 html[data-v="b"] .side:hover .nav-item[aria-current="page"],html[data-v="b"] .side.open .nav-item[aria-current="page"]{color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.05),0 0 0 1px rgba(20,20,28,.06)}
 html[data-v="b"] .avatar{background:#ffd966;color:#141418}
-/* B 版左上角字标（收起时）：不加框。上行「NXT」单线圆头，X 左侧三颗圆球融成「>」、右上右下两颗独立圆点（融球用 #nxtGoo 滤镜，定义放在零尺寸 svg 里）；下行大写「AIOS」圆润斜体、字母正常分开（Fredoka 500、字宽 92%、斜 12°，字间距由 textLength 均分）。中心和右上角数字圆同高、和左下角头像同列。悬停展开后字标隐藏，换回原来的「Personal AI OS」 */
+/* B 版左上角字标（收起时）：不加框。上行「NXT」单线圆头，X 左侧三颗圆球融成「>」、右上右下两颗独立圆点（融球用 #nxtGoo 滤镜，定义放在零尺寸 svg 里）；下行大写「AIOS」圆润斜体、字母正常分开（Fredoka 500、字宽 92%、斜 12°，字间距由 textLength 均分）。字迹外沿和右上角数字圆、左下角头像落在同一套留白线上（左 42、上 40）。悬停展开后字标隐藏，换回原来的「Personal AI OS」 */
 .nxt-defs{position:absolute;width:0;height:0;overflow:hidden}
 .app-ico{display:none;width:52px;height:43px;flex:none;overflow:visible}
 html[data-v="b"] .brand-mini{left:-8px}
 html[data-v="b"] .brand-mini span{display:none}
-html[data-v="b"] .app-ico{display:block}
+/* 三个角同一套留白：右上数字圆、左下头像 N 都离画板外沿左右 42px、上下 40px；字标按字迹外沿对到同一条线（字迹左 42、上 40），不按中心对齐；缩到 95% 免得碰到收起侧栏右边 */
+html[data-v="b"] .app-ico{display:block;position:absolute;left:19.34px;top:21.35px;width:49.4px;height:40.58px}
 /* B 版收起时不露三个功能图标，悬停展开后和「进行 / 项目」一起淡入 */
 html[data-v="b"] .snav{transition:opacity .15s ease,visibility 0s linear .15s}
 html[data-v="b"] .side:not(:hover):not(.open) .snav{opacity:0;visibility:hidden;pointer-events:none}
