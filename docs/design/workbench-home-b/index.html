@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Personal AI OS — 新建</title>
-<script>(function(d,q){d.dataset.v=q.get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b";d.dataset.i=/^[1-3]$/.test(q.get("i"))?q.get("i"):"1";})(document.documentElement,new URLSearchParams(location.search));</script>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'><rect x='.5' y='.5' width='43' height='43' rx='11' fill='%23fff' stroke='%23d8d8dc'/><text x='8' y='20' textLength='28' lengthAdjust='spacingAndGlyphs' font-family='Arial Black,sans-serif' font-weight='900' font-size='13' fill='%23141418'>nat</text><text x='8' y='35.5' textLength='28' lengthAdjust='spacingAndGlyphs' font-family='Helvetica Neue,Arial,sans-serif' font-weight='800' font-size='14.5' fill='%23141418'>aios</text></svg>">
+<script>(function(d,q){d.dataset.v=q.get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b";d.dataset.i=/^[1-3]$/.test(q.get("i"))?q.get("i"):"2";})(document.documentElement,new URLSearchParams(location.search));</script>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-3 -3 44 44'><text x='0' y='14' textLength='38' lengthAdjust='spacingAndGlyphs' font-family='Arial Black,sans-serif' font-weight='900' font-size='13' fill='%23141418'>NAT</text><text x='0' y='38' textLength='38' lengthAdjust='spacingAndGlyphs' font-family='Arial Narrow,Arial,sans-serif' font-weight='700' font-size='26' fill='%23141418'>AIOS</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@700&family=JetBrains+Mono:wght@800&family=Fraunces:ital,opsz,wght@1,9..144,900&family=Inter:wght@800&text=natios&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,800&family=Unbounded:wght@700&family=Fraunces:opsz,wght@144,800&text=NATIOS&display=swap" rel="stylesheet">
 <style>
 /*
  * Personal AI OS 统一视觉体系 v3.1 — 锁定方案 A（极净纯白 × Apple 克制精密 × Vercel Geist 工程美学）
@@ -260,13 +260,13 @@ html[data-v="b"] .nav-item{color:#46464f}
 html[data-v="b"] .nav-item:hover{color:#141418}
 html[data-v="b"] .side:hover .nav-item[aria-current="page"],html[data-v="b"] .side.open .nav-item[aria-current="page"]{color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.05),0 0 0 1px rgba(20,20,28,.06)}
 html[data-v="b"] .avatar{background:#ffd966;color:#141418}
-/* B 版左上角字标：44px 白底圆角方块里叠两行「nat / aios」，两行等宽成方块（中心和右上角数字圆同高、和左下角头像同列）；?i=1–3 切换上行「nat」的三种处理：宽体 / 等宽拉开 / 衬线斜体；悬停展开后图标不动，右边出现产品名 */
-.app-ico{display:none;width:44px;height:44px;flex:none;filter:drop-shadow(0 4px 10px rgba(20,20,28,.1))}
+/* B 版左上角字标：不加框，只有两行大写字「NAT / AIOS」，两行等宽、整块接近正方形（中心和右上角数字圆同高、和左下角头像同列）；?i=1–3 切换：同族宽窄（上 80% / 下 62%，同字号）、小宽大窄（上 125% 小号 / 下 62% 大号）、软衬线配窄体，未选前默认 2；悬停展开后只留字标本身，不另写产品名 */
+.app-ico{display:none;width:38px;height:38px;flex:none;overflow:visible}
 html[data-v="b"] .brand-mini{left:-8px}
 html[data-v="b"] .brand-mini span{display:none}
 html[data-v="b"][data-i="1"] .app-ico.i1,html[data-v="b"][data-i="2"] .app-ico.i2,html[data-v="b"][data-i="3"] .app-ico.i3{display:block}
 html[data-v="b"] .side:hover .brand-mini,html[data-v="b"] .side.open .brand-mini{display:flex}
-html[data-v="b"] .brand-full{left:60px;top:16.5px;font-size:15px}
+html[data-v="b"] .brand-full{display:none}
 /* B 版收起时不露三个功能图标，悬停展开后和「进行 / 项目」一起淡入 */
 html[data-v="b"] .snav{transition:opacity .15s ease,visibility 0s linear .15s}
 html[data-v="b"] .side:not(:hover):not(.open) .snav{opacity:0;visibility:hidden;pointer-events:none}
@@ -915,7 +915,7 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
 <!-- 左侧悬停展开侧栏：静止 72px（A 版露三枚功能图标，B 版只露左上角应用图标和左下角头像），悬停展开 -->
 <aside class="side" id="side"><div class="side-in">
   <div class="logo">
-    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="app-ico i1" viewBox="0 0 44 44" role="img" aria-label="nat aios"><rect x=".5" y=".5" width="43" height="43" rx="11" fill="#fff" stroke="rgba(20,20,28,.1)"/><text x="8" y="20" textLength="28" lengthAdjust="spacingAndGlyphs" font-family="Unbounded,'Arial Black',sans-serif" font-weight="700" font-size="13" fill="#141418">nat</text><text x="8" y="35.5" textLength="28" lengthAdjust="spacingAndGlyphs" font-family="Inter,'Helvetica Neue',Arial,sans-serif" font-weight="800" font-size="14.5" fill="#141418">aios</text></svg><svg class="app-ico i2" viewBox="0 0 44 44" role="img" aria-label="nat aios"><rect x=".5" y=".5" width="43" height="43" rx="11" fill="#fff" stroke="rgba(20,20,28,.1)"/><text x="8" y="20" textLength="28" lengthAdjust="spacing" font-family="'JetBrains Mono','SF Mono',Menlo,monospace" font-weight="800" font-size="13.5" fill="#141418">nat</text><text x="8" y="35.5" textLength="28" lengthAdjust="spacingAndGlyphs" font-family="Inter,'Helvetica Neue',Arial,sans-serif" font-weight="800" font-size="14.5" fill="#141418">aios</text></svg><svg class="app-ico i3" viewBox="0 0 44 44" role="img" aria-label="nat aios"><rect x=".5" y=".5" width="43" height="43" rx="11" fill="#fff" stroke="rgba(20,20,28,.1)"/><text x="8" y="20" textLength="28" lengthAdjust="spacing" font-family="Fraunces,'Songti SC',Georgia,serif" font-style="italic" font-weight="900" font-size="15.5" fill="#141418">nat</text><text x="8" y="35.5" textLength="28" lengthAdjust="spacingAndGlyphs" font-family="Inter,'Helvetica Neue',Arial,sans-serif" font-weight="800" font-size="14.5" fill="#141418">aios</text></svg></div>
+    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="app-ico i1" viewBox="0 0 38 38" role="img" aria-label="NAT AIOS"><text x="-1.3" y="18.2" textLength="39.7" lengthAdjust="spacing" fill="#141418" style="font-family:Archivo,'Arial Narrow',sans-serif;font-weight:800;font-stretch:80%;font-size:21.8px">NAT</text><text x="0" y="38" textLength="38" lengthAdjust="spacing" fill="#141418" style="font-family:Archivo,'Arial Narrow',sans-serif;font-weight:800;font-stretch:62%;font-size:21.8px">AIOS</text></svg><svg class="app-ico i2" viewBox="0 0 38 38" role="img" aria-label="NAT AIOS"><text x="-1.3" y="18.7" textLength="39.3" lengthAdjust="spacing" fill="#141418" style="font-family:Archivo,'Arial Narrow',sans-serif;font-weight:800;font-stretch:125%;font-size:14.4px">NAT</text><text x="0" y="38" textLength="38" lengthAdjust="spacing" fill="#141418" style="font-family:Archivo,'Arial Narrow',sans-serif;font-weight:800;font-stretch:62%;font-size:21.8px">AIOS</text></svg><svg class="app-ico i3" viewBox="0 0 38 38" role="img" aria-label="NAT AIOS"><text x="-.3" y="17.6" textLength="38.3" lengthAdjust="spacing" fill="#141418" style="font-family:Fraunces,Georgia,serif;font-weight:800;font-stretch:100%;font-size:17px">NAT</text><text x="0" y="38" textLength="38" lengthAdjust="spacing" fill="#141418" style="font-family:Archivo,'Arial Narrow',sans-serif;font-weight:800;font-stretch:62%;font-size:21.8px">AIOS</text></svg></div>
     <div class="brand-full">Personal AI OS</div>
   </div>
 
