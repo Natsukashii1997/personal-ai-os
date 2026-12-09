@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Personal AI OS — 新建</title>
-<script>document.documentElement.dataset.v=(new URLSearchParams(location.search).get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b");</script>
+<script>(()=>{const m=/^#v-([a-z])(?:-h(\d))?$/.exec(location.hash)||[],q=new URLSearchParams(location.search),d=document.documentElement.dataset;d.v=q.get("v")||m[1]||"b";d.halo=q.get("halo")||m[2]||"1";})();</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='20 30 160 140'><path fill='%2316181d' d='M100 47.2C110.2 47.2 117.2 50.4 122.4 49.4 129.6 47.9 136.4 33.1 147.2 33.1 159.4 33.1 163.8 48.2 164.6 74.6 164.9 82.8 180 95.8 180 118 180 145.6 158 167.2 100 167.2 42 167.2 20 145.6 20 118 20 95.8 35.1 82.8 35.4 74.6 36.2 48.2 40.6 33.1 52.8 33.1 63.6 33.1 70.4 47.9 77.6 49.4 82.8 50.4 89.8 47.2 100 47.2Z'/><rect x='65.5' y='88.5' width='19' height='30' rx='9.5' fill='%23ffd966'/><rect x='115.5' y='88.5' width='19' height='30' rx='9.5' fill='%23ffd966'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -161,13 +161,14 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;str
 .cur:empty{display:none}
 .top-r{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
 
-/* 右上角精工按钮 */
-.tb-btn{height:34px;display:inline-flex;align-items:center;gap:7px;padding:0 13px;border-radius:10px;background:#ffffff;border:1px solid var(--line-2);box-shadow:0 1px 2px rgba(20,20,28,.03);font-size:13.5px;font-weight:500;color:var(--ink);transition:background .15s,border-color .15s,box-shadow .15s,transform .12s}
-.tb-btn:hover{background:var(--surface);border-color:rgba(20,20,28,.22);box-shadow:0 2px 6px -2px rgba(20,20,28,.08)}
+/* 右上角「待处理」：和顶部四步切换同一套——40px 高、灰底胶囊、无描边；数字是黑底白字小圆；打开弹层时变白底浮起 */
+.tb-btn{height:40px;display:inline-flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:28px;background:var(--a-surface);font-family:var(--a-font);font-size:14px;font-weight:500;color:var(--a-text);transition:background .15s,box-shadow .15s,color .15s}
+.tb-btn:hover{background:#e9e9ee;color:var(--a-head)}
+.tb-btn[aria-expanded="true"]{background:#fff;color:var(--a-head);box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
 .tb-btn:active{transform:scale(.98)}
-.tb-btn svg.i{width:15px;height:15px;color:var(--ink-2);transition:color .15s}
-.tb-btn:hover svg.i{color:var(--ink)}
-.count{min-width:19px;height:19px;padding:0 6px;border-radius:999px;background:var(--ink);color:#fff;font-size:11.5px;font-weight:600;display:inline-grid;place-items:center}
+.tb-btn svg.i{width:16px;height:16px;color:var(--a-fine);transition:color .15s}
+.tb-btn:hover svg.i,.tb-btn[aria-expanded="true"] svg.i{color:var(--a-head)}
+.count{min-width:28px;height:28px;padding:0 8px;border-radius:999px;background:#141418;color:#fff;font-size:12.5px;font-weight:600;display:inline-grid;place-items:center}
 .count.bump{animation:bump .4s var(--spring)}
 
 /* ================= 顶部四步切换（对标 Atom Class「学习 / 录音」：灰底胶囊 4px 内距，白色滑块随当前步骤滑动） ================= */
@@ -215,9 +216,7 @@ main{position:relative}
 .cmp-surface:hover{--cmp-spread:1;animation-play-state:paused}
 .cmp-surface.err-shake{animation:shake .34s ease,cmpTurn 24s linear infinite}
 .cmp-in{min-height:calc(156*var(--u) - 4px);padding:calc(14*var(--u) - 2px) calc(11.5*var(--u) - 2px) calc(13*var(--u) - 2px) calc(14.5*var(--u) - 2px);display:flex;flex-direction:column}
-.cmp-hint{align-self:flex-end;margin-right:calc(2.5*var(--u));font-size:12px;line-height:16px;font-weight:300;color:#c0c0c0;opacity:0;visibility:hidden;transition:opacity .2s ease-in-out,visibility .2s linear}
-.cmp-surface:hover .cmp-hint{opacity:1;visibility:visible}
-.field{position:relative}
+.field{position:relative;flex:1}
 #ta{display:block;width:100%;height:48px;min-height:42px;max-height:220px;resize:none;border:0;outline:0;padding:0 8px;background:transparent;font-family:inherit;font-size:17px;line-height:24px;color:var(--a-text);position:relative;z-index:2}
 .ghost{position:absolute;left:8px;right:8px;top:0;z-index:1;font-size:17px;line-height:24px;color:var(--a-muted);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:2px}
 .ghost[hidden]{display:none!important}
@@ -234,8 +233,6 @@ main{position:relative}
 .cmp-add:hover{color:var(--a-yellow)}
 .proj{height:36px;display:inline-flex;align-items:center;gap:6px;padding:0 6px;border-radius:8px;font-size:12px;font-weight:500;line-height:19px;color:var(--a-fine);white-space:nowrap;transition:color .15s}
 .proj:hover{color:var(--a-yellow)}
-.tag{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:500;opacity:0;transform:translateY(3px);transition:opacity .2s,transform .25s var(--ease)}
-.tag.show{opacity:1;transform:none}
 .send{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#d9d9d9;transition:transform .12s,background .15s}
 .send.ready{background:#303030}
 .send:hover{background:var(--a-yellow)}
@@ -273,7 +270,6 @@ html[data-v="b"] .cmp-in{padding:calc(14*var(--u) - 1px) calc(11.5*var(--u) - 1p
 html[data-v="b"] .cmp-surface:hover{border-color:rgba(20,20,28,.2)}
 html[data-v="b"] .cmp-surface:focus-within{border-color:rgba(20,20,28,.26);box-shadow:0 0 0 3px rgba(20,20,28,.045),0 18px 44px -16px rgba(20,20,28,.12)}
 html[data-v="b"] .cmp-surface.err-shake{animation:shake .34s ease;border-color:var(--warn-bd)}
-html[data-v="b"] .cmp-hint{color:#a2a2ac}
 html[data-v="b"] .cmp-add:hover{color:#141418;background:var(--a-surface)}
 html[data-v="b"] .proj:hover{color:#141418;background:var(--a-surface)}
 html[data-v="b"] .send{background:#dcdce2}
@@ -284,6 +280,16 @@ html[data-v="b"] .send:hover{transform:translateY(-1px)}
 html[data-v="b"] .send:active{transform:scale(.94)}
 html[data-v="b"] .chip[aria-pressed=true]{box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
 html[data-v="b"] .composer>pixel-meiqiu{position:absolute;top:-78px;right:56px;z-index:6;transition:transform .45s var(--spring)}
+/* 输入框周边第 2 版「终端框角」：四个墨色直角，平时灰、离框 12px；鼠标移上或输入时变黑并往里收到 6px */
+html[data-v="b"] .cmp-frame{display:none}
+html[data-v="b"][data-halo="2"] .cmp-frame{display:block;position:absolute;inset:-12px;pointer-events:none;z-index:0;transition:inset .28s var(--ease)}
+html[data-v="b"][data-halo="2"] .cmp-frame i{position:absolute;width:18px;height:18px;border:0 solid #9a9aa4;transition:border-color .2s}
+html[data-v="b"][data-halo="2"] .cmp-frame i:nth-child(1){left:0;top:0;border-width:2px 0 0 2px}
+html[data-v="b"][data-halo="2"] .cmp-frame i:nth-child(2){right:0;top:0;border-width:2px 2px 0 0}
+html[data-v="b"][data-halo="2"] .cmp-frame i:nth-child(3){left:0;bottom:0;border-width:0 0 2px 2px}
+html[data-v="b"][data-halo="2"] .cmp-frame i:nth-child(4){right:0;bottom:0;border-width:0 2px 2px 0}
+html[data-v="b"][data-halo="2"] .composer:is(:hover,.focus) .cmp-frame{inset:-6px}
+html[data-v="b"][data-halo="2"] .composer:is(:hover,.focus) .cmp-frame i{border-color:#141418}
 html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 
 /* 三项建议来源 TODO / NEXT / TRIGGER：弹出收回照参考站做——
@@ -960,9 +966,9 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
       <p class="hero-sub">交给多 Agent 协同推进、审查并安全合入</p>
       <div class="entry">
         <div class="composer" id="composer">
+          <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <div class="cmp-surface" id="compBox">
             <div class="cmp-in">
-              <div class="cmp-hint">Enter 发出 · Shift + Enter 换行 · → 采用建议</div>
               <div class="field">
                 <textarea id="ta" rows="2" aria-label="交代任务"></textarea>
                 <div class="ghost" id="ghost" aria-hidden="true"><span id="gtext"></span><span class="caret"></span></div>
@@ -971,7 +977,6 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
                 <div class="cmp-lead">
                   <button type="button" class="cmp-add" id="addBtn" aria-label="添加附件"><svg viewBox="0 0 16 16"><path d="M1 8h14M8 1v14"/></svg></button>
                   <button type="button" class="proj" id="projBtn" aria-haspopup="listbox" aria-expanded="false"><span id="projIcon"></span><span id="projName"></span></button>
-                  <span class="tag" id="tag"></span>
                 </div>
                 <div class="cmp-trail">
                   <div class="chips" id="chips" role="group" aria-label="建议来源"></div>
@@ -1134,7 +1139,7 @@ const folder=(c,w=17)=>{const[d,l]=COLORS[c];return`<svg class="fd" width="${w}"
 const PROJ=[['personal-ai-os','Personal AI OS 个人 AI 底座','indigo'],['digiworld','DigiWorld 数码世界','sky'],['postpane','PostPane 驿窗','orange'],['niuma-home','NiumaHome 牛马之家','yellow'],['digital-twin','DigitalTwin 数字分身','violet'],['trainee-hub','TraineeHub 管培生工作台','green'],['carvomoto','CarvoMOTO 汽配出海','brown'],['agent-kit','Agent Kit 协作底座','teal'],['agent-autoloop','Agent Autoloop 执行中台','blue'],['my-skills','My Skills 自建技能库','pink']];
 const P=Object.fromEntries(PROJ.map(([id,n,c])=>[id,{n,c}]));
 const en=n=>n.replace(/\s*[\u4e00-\u9fff].*$/,'');
-const short=id=>id==='personal-ai-os'?'Personal AI OS':P[id].n;
+const short=id=>en(P[id].n);
 
 const SRC=[
  {name:'TODO',icon:'<path d="M3 4.5 4.3 5.8 6.5 3.5M8.5 4.8H13M3 10.5l1.3 1.3 2.2-2.3M8.5 10.8H13"/>',color:'var(--todo)',bg:'var(--todo-bg)',items:[
@@ -1167,10 +1172,10 @@ const WAIT=[
 /* B 版：像素煤球怪趴在输入框右上沿，跟着输入状态换表情；A 版没有它，ip() 什么也不做 */
 const bot=document.documentElement.dataset.v==='b'?(()=>{const s=document.createElement('script');s.src='pixel-meiqiu.js';document.body.appendChild(s);const b=document.createElement('pixel-meiqiu');Object.entries({id:'bot',size:'104',interactive:'','track-mouse':'','aria-label':'煤球怪'}).forEach(([k,v])=>b.setAttribute(k,v));$('#composer').prepend(b);return b;})():null;
 const ip=(m,...a)=>{if(bot&&typeof bot[m]==='function')bot[m](...a);};
-const ta=$('#ta'),ghost=$('#ghost'),gtext=$('#gtext'),comp=$('#composer'),send=$('#send'),tag=$('#tag'),compBox=$('#compBox');
+const ta=$('#ta'),ghost=$('#ghost'),gtext=$('#gtext'),comp=$('#composer'),send=$('#send'),compBox=$('#compBox');
 let proj='personal-ai-os',active=-1,gen=0,current=null,composing=false;
 
-const setProj=id=>{proj=id;$('#projIcon').innerHTML=folder(P[id].c,16);$('#projName').textContent=P[id].n};
+const setProj=id=>{proj=id;$('#projIcon').innerHTML=folder(P[id].c,16);$('#projName').textContent=en(P[id].n)};
 setProj(proj);
 
 $('#chips').innerHTML=SRC.map((s,i)=>`<button type="button" class="chip" data-k="${i}" aria-pressed="false">${s.name}</button>`).join('');
@@ -1181,7 +1186,6 @@ function renderRecs(){
   r.innerHTML=SRC[active].items.map(([t,p,ref],j)=>`<button class="rec" role="listitem" data-j="${j}"><span class="t">${esc(t)}</span><span class="m">${folder(P[p].c,14)}${esc(short(p))}${ref?`<span class="muted">· ${esc(ref)}</span>`:''}</span><span class="go"><svg class="i" style="width:14px;height:14px" viewBox="0 0 16 16"><path d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"/></svg></span></button>`).join('');
   r.classList.add('show');
 }
-function setTag(){if(active<0){tag.classList.remove('show');return}const s=SRC[active];tag.style.color=s.color;tag.style.background=s.bg;tag.innerHTML=ic(s.icon)+s.name;tag.classList.add('show')}
 
 /* 彻底杜绝重叠：有文字或输入法组合中时，立即终止并隐藏自动打字 */
 function hasText(){return ta.value.length>0||composing;}
@@ -1191,7 +1195,7 @@ chips.forEach(c=>{
   c.addEventListener('click',()=>{
     const k=+c.dataset.k;active=active===k?-1:k;
     chips.forEach(x=>x.setAttribute('aria-pressed',+x.dataset.k===active));
-    renderRecs();setTag();if(active>=0)ip('nod');
+    renderRecs();if(active>=0)ip('nod');
     if(!hasText()&&document.activeElement!==ta)run();
     else if(hasText())stopGhost();
   });
@@ -2543,7 +2547,7 @@ function openPop(pop,btn,align='left',dir='down'){
   pop.style.left=Math.round(Math.max(12,align==='right'?r.right/z-w:r.left/z))+'px';
   pop.style.top=Math.round(dir==='up'?r.top/z-h-8:r.bottom/z+8)+'px';
 }
-$('#projList').innerHTML=PROJ.map(([id,n,c])=>`<button class="opt" role="option" data-id="${id}" aria-selected="${id===proj}">${folder(c,18)}<span>${esc(n)}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
+$('#projList').innerHTML=PROJ.map(([id,n,c])=>`<button class="opt" role="option" data-id="${id}" aria-selected="${id===proj}">${folder(c,18)}<span>${esc(en(n))}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
 $('#projBtn').addEventListener('click',e=>{e.stopPropagation();document.querySelectorAll('#projList .opt').forEach(o=>o.setAttribute('aria-selected',o.dataset.id===proj));openPop($('#projPop'),e.currentTarget,'left','down')});
 $('#projList').addEventListener('click',e=>{const o=e.target.closest('.opt');if(!o)return;setProj(o.dataset.id);closeAll();ip('nod');});
 $('#waitBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#waitPop'),e.currentTarget,'right','down')});

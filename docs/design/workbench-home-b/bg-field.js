@@ -24,6 +24,9 @@
     bond: 'rgb(150,150,162)', bondAlpha: 0.55,
   };
   let cols = 0, rowsN = 0;
+  /* B 版输入框周边（<html data-halo>）：1 字符光晕、2 终端框角（框角是页面里的元素，这里只负责清出留白）、3 扫描环 */
+  const HALO = document.documentElement.dataset.halo || '1';
+  let emph = 0; /* 鼠标在输入框上或正在输入时趋近 1 */
   const SPHERE = 4000, ROWS = 200, COLS = 200;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const home = () => !document.getElementById('s1')?.classList.contains('done');
@@ -88,12 +91,13 @@
     const c = canvas.getBoundingClientRect();
     const box = document.querySelector('#s1 .cmp-surface')?.getBoundingClientRect();
     const title = document.querySelector('#s1 h1')?.getBoundingClientRect();
-    if (!box || !title) return { cx: w / 2, cy: h / 2, left: w / 2, right: w / 2, top: h / 2, bottom: h / 2 };
+    if (!box || !title) return { cx: w / 2, cy: h / 2, left: w / 2, right: w / 2, top: h / 2, bottom: h / 2, cl: w / 2, cr: w / 2, ct: h / 2, cb: h / 2 };
     const k = scaleOf(c), X = (v) => (v - c.left) * k, Y = (v) => (v - c.top) * k;
     return {
       cx: X(box.left + box.width / 2), cy: Y(box.top + box.height / 2),
       left: X(Math.min(box.left, title.left)) - 14, right: X(Math.max(box.right, title.right)) + 14,
       top: Y(Math.min(box.top, title.top)) - 10, bottom: Y(Math.max(box.bottom, title.bottom)) + 14,
+      cl: X(box.left), cr: X(box.right), ct: Y(box.top), cb: Y(box.bottom),
     };
   }
 
@@ -122,6 +126,16 @@
     const cw = LOOK.cellW, ch = LOOK.cellH, sec = now / 1000, ramp = LOOK.ramp, hotRamp = LOOK.hotRamp;
     const tiers = 8, plain = Array.from({ length: tiers + 1 }, () => []), hot = [];
     const ox = cx + pan.x * 0.6, oy = cy + pan.y * 0.6, sx = 1 / (w * 0.5), sy = 1 / (h * 0.62);
+    const comp = document.querySelector('#s1 .composer');
+    emph += ((comp && comp.matches(':hover, .focus') ? 1 : 0) - emph) * 0.18;
+    /* 扫描环：外扩 28px 的圆角矩形周长上，彗星头 5 秒一圈（输入时 2.5 秒），尾巴 220px */
+    const rl = box.cl - 28, rr = box.cr + 28, rt = box.ct - 28, rb = box.cb + 28, rw = rr - rl, rh = rb - rt, per = 2 * (rw + rh);
+    const head = ((sec * per) / (5 - 2.5 * emph)) % per, trail = 220;
+    const along = (x, y) => { /* 一点在外扩矩形周长上的位置（从左上角顺时针量） */
+      const px = Math.max(rl, Math.min(rr, x)), py = Math.max(rt, Math.min(rb, y));
+      const dl = px - rl, dr = rr - px, dt = py - rt, db = rb - py, m = Math.min(dl, dr, dt, db);
+      return m === dt ? dl : m === dr ? rw + dt : m === db ? rw + rh + dr : 2 * rw + rh + db;
+    };
     for (let r = 0; r < rowsN; r++) {
       const y = (r + 0.5) * ch;
       for (let c = 0; c < cols; c++) {
@@ -135,7 +149,21 @@
         for (const g of pulses) { const d = Math.hypot(x - cx, y - cy), band = 1 - Math.abs(d - g.radius) / 90; if (band > 0) v += smooth(band) * g.fade * 0.5 * away; }
         for (const q of ripples) { const d = Math.hypot(x - q.x, y - q.y), band = 1 - Math.abs(d - q.radius) / q.band; if (band > 0) v += smooth(band) * q.strength * 0.7; }
         let heat = 0;
-        if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away); }
+        const dc = Math.hypot(Math.max(box.cl - x, 0, x - box.cr), Math.max(box.ct - y, 0, y - box.cb));
+        if (dc > 0 && dc < 120) {
+          if (HALO === '1') { /* 字符光晕：贴着输入框最密最深，往外 100px 淡开，轻轻呼吸 */
+            const reach = y < box.ct ? 26 : 110; /* 上沿只留一窄条，不压副标题 */
+            const f = Math.max(0, 1 - (dc - 6) / reach) ** 2.2;
+            heat = Math.max(heat, Math.min(0.62, f * (0.34 + 0.1 * Math.sin(sec * 1.3 - dc * 0.06) + 0.26 * emph)));
+          } else if (HALO === '2') { /* 终端框角：四周清出 48px 留白，框角在页面里画 */
+            v *= smooth(Math.max(0, Math.min(1, (dc - 8) / 40)));
+          } else if (HALO === '3' && dc > 14 && dc < 44) { /* 扫描环：一圈淡字符，彗星段换成墨色 */
+            v = Math.max(v * 0.4, 0.36);
+            const back = (head - along(x, y) + per) % per;
+            if (back < trail) heat = Math.max(heat, (1 - back / trail) ** 1.4 * (0.75 + 0.25 * emph));
+          }
+        }
+        if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = Math.max(heat, glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away)); }
         if (heat > 0.06) hot.push(x, y, heat);
         else if (v > 0.14) plain[Math.min(tiers, Math.round(v * tiers))].push(x, y);
       }
