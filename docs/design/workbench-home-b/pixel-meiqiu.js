@@ -38,7 +38,8 @@
   };
 
   class PixelMeiqiu extends HTMLElement {
-    connectedCallback() {
+    /* 只做一次的初始化（建画布、状态、点击）放在 setup；每次挂上页面（包括从首页输入框挪到设置页面板）只重新开始动画和跟随鼠标 */
+    setup() {
       const size = parseInt(this.getAttribute('size') || '104', 10);
       this.cell = size / GRID;
       this.attachShadow({ mode: 'open' }).innerHTML =
@@ -56,9 +57,13 @@
         const r = this.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
         this.look = { x: Math.abs(dx) > 40 ? Math.sign(dx) : 0, y: dy < -60 ? -1 : 0 };
       };
-      addEventListener('pointermove', this.onMove, { passive: true });
       this.addEventListener('click', () => { if (this.hasAttribute('interactive')) this.flash('happy', 900, 2); });
       this.tick = this.tick.bind(this);
+    }
+    connectedCallback() {
+      if (!this.shadowRoot) this.setup();
+      addEventListener('pointermove', this.onMove, { passive: true });
+      cancelAnimationFrame(this.raf);
       this.raf = requestAnimationFrame(this.tick);
     }
     disconnectedCallback() { cancelAnimationFrame(this.raf); removeEventListener('pointermove', this.onMove); }

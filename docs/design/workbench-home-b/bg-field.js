@@ -26,7 +26,12 @@
   let cols = 0, rowsN = 0;
   const SPHERE = 4000, ROWS = 200, COLS = 200;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const home = () => !document.getElementById('s1')?.classList.contains('done');
+  /* 首页和设置页都画背景；过程、报告页有自己的画布，不画 */
+  const home = () => {
+    const s1 = document.getElementById('s1'), s2 = document.getElementById('s2');
+    return !s1?.classList.contains('done') || (!!s2?.classList.contains('show') && !s2.classList.contains('done'));
+  };
+  const onS1 = () => !document.getElementById('s1')?.classList.contains('done');
 
   /* 球面经纬点：越靠两极每行的点越稀 */
   const points = [], rowStart = [], rowStep = [];
@@ -86,8 +91,10 @@
   /* 标题和输入框在画布里的范围（四周留一点余量），点阵在这块区域附近变淡 */
   function contentBox() {
     const c = canvas.getBoundingClientRect();
-    const box = document.querySelector('#s1 .cmp-surface')?.getBoundingClientRect();
-    const title = document.querySelector('#s1 h1')?.getBoundingClientRect();
+    /* 首页看输入框和标题，设置页看主面板和标题区：背景在主面板四周清出 48px 留白 */
+    const s1 = onS1();
+    const box = document.querySelector(s1 ? '#s1 .cmp-surface' : '#s2 .s2b-surface')?.getBoundingClientRect();
+    const title = document.querySelector(s1 ? '#s1 h1' : '#s2 .s2b-head')?.getBoundingClientRect();
     if (!box || !title) return { cx: w / 2, cy: h / 2, left: w / 2, right: w / 2, top: h / 2, bottom: h / 2, cl: w / 2, cr: w / 2, ct: h / 2, cb: h / 2 };
     const k = scaleOf(c), X = (v) => (v - c.left) * k, Y = (v) => (v - c.top) * k;
     return {
@@ -290,7 +297,7 @@
     if (!raf) raf = requestAnimationFrame(frame);
   }
 
-  const BLOCK = '.side, .toprow, .composer, .recs, .pop, button, a, input, textarea, label';
+  const BLOCK = '.side, .toprow, .composer, .recs, .pop, .s2b-head, button, a, input, textarea, label';
   /* 页面整体缩放时，屏幕坐标要换算回画布自己的坐标 */
   const scaleOf = (c) => (c.width ? w / c.width : 1);
   const local = (e) => { const c = canvas.getBoundingClientRect(), k = scaleOf(c); return { x: (e.clientX - c.left) * k, y: (e.clientY - c.top) * k }; };
@@ -318,6 +325,7 @@
   new ResizeObserver(resize).observe(canvas);
   /* 从别的阶段回到首页时重新开画 */
   new MutationObserver(wake).observe(document.getElementById('s1'), { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(wake).observe(document.getElementById('s2'), { attributes: true, attributeFilter: ['class'] });
   nextRing = performance.now() + 2500;
   nextBond = performance.now() + 3500;
   resize();

@@ -195,7 +195,7 @@ main{position:relative}
 
 /* ================= ① 交代（对标 Atom Class 首页：同一套尺寸单位 --u；标题 71.809u/600、副标题 24u/200、输入框 1113u 宽 156u 高） ================= */
 .dot-field{position:fixed;left:16px;top:16px;width:calc(100*var(--vw) - 32px);height:calc(100*var(--vh) - 32px);border-radius:15px;z-index:0;pointer-events:none;display:block}
-.app:has(#s1.done) .dot-field{display:none}
+.app:has(#s1.done):not(:has(#s2.show:not(.done))) .dot-field{display:none}
 .hero{min-height:calc(100*var(--vh) - 32px - 88px);padding-top:calc(max(85px,46.34*var(--vh) - 212.5*var(--u)) - 88px);padding-bottom:65px;font-family:var(--a-font);transform:translateX(-36px);transition:transform .24s var(--rail-ease)}
 .app:has(.side:hover,.side.open) .hero{transform:none}
 .hero .col{width:min(calc(1113*var(--u)),calc(100% - 72px));margin:0 auto}
@@ -271,6 +271,16 @@ html[data-v="b"] .app-ico{display:block;position:absolute;left:19.34px;top:21.35
 html[data-v="b"] .snav{transition:opacity .15s ease,visibility 0s linear .15s}
 html[data-v="b"] .side:not(:hover):not(.open) .snav{opacity:0;visibility:hidden;pointer-events:none}
 html[data-v="b"] .side:is(:hover,.open) .snav{opacity:1;visibility:visible;transition:opacity .2s ease .06s,visibility 0s}
+/* 顶栏各阶段同一套规矩（12-10 常浩：切换页面时四步切换要在同一位置）：高 88px、透明、不加毛玻璃（毛玻璃会让右上角「待处理」跟着顶栏跑）；
+   四步切换和首页一样往下放、往左挪 36px 对正画面中线；页面往下滚时顶栏补白底。B 版不显示字标旁边的任务名，任务原文放到设置页副标题 */
+html[data-v="b"] .toprow{top:16px;height:88px;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom-color:transparent;box-shadow:none}
+/* 各页可用宽度一致：过程、报告页长到出滚动条时，占宽度的滚动条会让右上角数字圆和四步切换左移。body 设了 overflow-x:hidden，
+   scrollbar-gutter 预留不生效（无头 Chrome 实测），所以始终保留滚动条轨道（触控板的浮动滚动条不受影响）；
+   顶栏吸在离窗口顶 16px 处，滚动时四步切换仍停在原处 */
+html[data-v="b"]{overflow-y:scroll}
+html[data-v="b"] .toprow.scrolled{background:#fff;box-shadow:0 1px 0 rgba(20,20,28,.06)}
+html[data-v="b"] .steps{top:clamp(16px,calc(2.7*var(--vh)),30px);transform:translateX(calc(-50% - 36px))}
+html[data-v="b"] .cur{display:none}
 html[data-v="b"] .steps::before{box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
 html[data-v="b"] .hero h1{font-weight:700;white-space:nowrap}
 html[data-v="b"] .hero-sub{font-weight:400}
@@ -340,138 +350,109 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .s2.done{display:none!important}
 .s3.done{display:none!important}
 
-/* ================= ② 设置（Vercel Geist 精密质感：可扩展工作流画廊 + 显眼协作模式双主卡，无 IP） ================= */
-.s2{display:none;padding:24px 0 96px}
-.s2.show{display:block;animation:slideIn .48s var(--ease) both}
-.s2-wrap{width:min(920px,calc(100% - 64px));margin:0 auto}
+/* ================= ② 设置（B 版：居中标题 + 首页输入框同一套部件做的主面板，面板宽度 1113u 和首页输入框一致） =================
+   风格参数表（基础设计规范 P-01）
+   · 间距刻度：4 / 8 / 12 / 16 / 24 / 32 / 48；面板内边距 16、右栏各块 12、标题到面板 48
+   · 字号层级：标题 30/700/1.3；工作流名 18/600/1.4；正文、行名、按钮 14/400·500/1.5；标签、编号 12/400（编号用等宽数字）
+   · 颜色角色：墨 #141418（主文字、选中、主按钮）；二级字 #46464f；三级字 #6b6b74（对白底 5.3:1）；细线 rgba(20,20,28,.09)；轨道 var(--a-surface)；表面 #fff
+   · 圆角档：面板沿用输入框 20u；行、示意图 10px；胶囊 999px
+   · 层级：只有主面板有阴影（沿用输入框）；行和选项靠底色区分，不再加框
+   · 护栏：中文不加字距、不斜体；一屏一个主按钮（开始推进）；状态写齐（悬停、按下、键盘聚焦、选中） */
+.s2{display:none;min-height:calc(100*var(--vh) - 32px - 88px);padding:0 0 48px;font-family:var(--a-font);color:#46464f}
+.s2.show{display:flex;flex-direction:column;justify-content:center;animation:rise .36s var(--ease) both}
+.s2b{width:min(calc(1113*var(--u)),calc(100% - 72px));margin:0 auto;transform:translateX(-36px)}
+.s2b-head{text-align:center;margin-bottom:48px}
+.s2b-head h2{margin:0;font-size:30px;line-height:1.3;font-weight:700;color:#141418}
+.s2b-task{margin:12px 0 0;display:flex;justify-content:center;align-items:baseline;gap:12px;font-size:14px;line-height:1.5;color:#6b6b74}
+.s2b-task q{quotes:"「" "」";min-width:0;max-width:30em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.s2b-edit{flex:none;font-size:14px;line-height:1.5;color:#141418;text-decoration:underline;text-decoration-color:rgba(20,20,28,.3);text-underline-offset:4px;border-radius:4px;transition:text-decoration-color .15s}
+.s2b-edit:hover{text-decoration-color:#141418}
+.s2b-edit:focus-visible,.wfr:focus-visible,.wfl-pin:focus-visible,.mode-opt:focus-visible,.s2b-go:focus-visible{outline:2px solid #141418;outline-offset:2px}
 
-.s2-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 24px}
-.s2-head h2{margin:0;font-size:28px;line-height:1.25;font-weight:600;letter-spacing:0;color:var(--ink)}
-.s2-head-meta{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:var(--ink-3)}
+/* 主面板：外壳、框角、煤球怪探头全部沿用首页输入框（.composer / .cmp-surface / .cmp-frame） */
+.s2b-surface{overflow:hidden}
+.s2b-body{display:grid;grid-template-columns:288px minmax(0,1fr);min-height:368px}
 
-/* 区块标题行 */
-.v-sec+.v-sec{margin-top:32px}
-.v-sech{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
-.v-sech h3{margin:0;font-size:15px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:8px}
-.v-sech .cnt{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;font-weight:400;color:var(--ink-3)}
+/* 左列：工作流列表 */
+.wfl{display:flex;flex-direction:column;gap:12px;padding:16px;border-right:1px solid rgba(20,20,28,.09)}
+.wfl-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px}
+.wfl-title{font-size:14px;font-weight:600;color:#141418}
+.wfl-count{font-size:12px;color:#6b6b74}
+.wfl-search{position:relative;display:block}
+.wfl-search svg.i{position:absolute;left:12px;top:50%;width:14px;height:14px;transform:translateY(-50%);color:#6b6b74;pointer-events:none}
+.wfl-search input{width:100%;height:36px;padding:0 12px 0 32px;border:0;border-radius:999px;background:var(--a-surface);font:inherit;font-size:14px;color:#141418;transition:box-shadow .15s,background .15s}
+.wfl-search input::placeholder{color:#6b6b74}
+.wfl-search input:hover{background:#ececee}
+.wfl-search input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
+.wfl-list{display:flex;flex-direction:column;gap:4px}
+.wfr{position:relative;display:flex;align-items:center;gap:12px;min-height:44px;padding:4px 8px 4px 12px;border-radius:10px;cursor:pointer;transition:background .15s}
+.wfr:hover{background:#f7f7f8}
+.wfr[aria-checked="true"]{background:var(--a-surface)}
+.wfr-txt{flex:1;min-width:0;display:flex;flex-direction:column}
+.wfr-name{font-size:14px;line-height:1.5;font-weight:500;color:#46464f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wfr[aria-checked="true"] .wfr-name{color:#141418;font-weight:600}
+.wfr-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;line-height:1.5;color:#6b6b74}
+.wfl-pin{flex:none;width:28px;height:28px;border-radius:999px;display:grid;place-items:center;color:#6b6b74;opacity:0;transition:opacity .15s,background .15s,color .15s}
+.wfl-pin svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+.wfr:hover .wfl-pin,.wfl-pin:focus-visible,.wfl-pin[aria-pressed="true"]{opacity:1}
+.wfl-pin:hover{background:#fff;color:#141418}
+.wfl-pin[aria-pressed="true"]{color:#141418}
+.wfl-pin[aria-pressed="true"] svg{fill:currentColor}
+.wfl-empty{padding:16px 12px;font-size:14px;line-height:1.5;color:#6b6b74}
+.wfl-empty button{margin-left:4px;color:#141418;text-decoration:underline;text-underline-offset:4px}
 
-/* Vercel 风格工具栏：搜索框 + 标签筛选 + 视图切换 */
-.wf-bar{display:flex;align-items:center;gap:10px;margin-bottom:18px;flex-wrap:wrap}
-.wf-search{position:relative;flex:1 1 240px;min-width:200px}
-.wf-search svg.i{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:15px;height:15px;color:var(--ink-3);pointer-events:none}
-.wf-search input{width:100%;height:36px;padding:0 12px 0 36px;border-radius:8px;border:1px solid #e6e6eb;background:#ffffff;font:inherit;font-size:13.5px;color:var(--ink);box-shadow:0 1px 1px rgba(0,0,0,.02);transition:border-color .15s,box-shadow .15s}
-.wf-search input::placeholder{color:var(--ink-3)}
-.wf-search input:hover{border-color:#d2d2da}
-.wf-search input:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 3px rgba(20,20,28,.06)}
-.wf-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.wf-tag{height:32px;padding:0 12px;border-radius:999px;border:1px solid #e6e6eb;background:#ffffff;font-size:13px;font-weight:500;color:var(--ink-2);transition:background .15s,border-color .15s,color .15s}
-.wf-tag:hover{background:var(--surface);border-color:#d0d0d8;color:var(--ink)}
-.wf-tag[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#ffffff}
-.wf-view{display:inline-flex;padding:3px;border-radius:8px;background:var(--soft);border:1px solid var(--line);gap:2px;flex:none}
-.wf-view button{width:30px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--ink-3s);transition:background .15s,color .15s,box-shadow .15s}
-.wf-view button:hover{color:var(--ink)}
-.wf-view button[aria-pressed="true"]{background:#ffffff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.wf-view svg.i{width:15px;height:15px}
+/* 右列：选中工作流的结构图与说明 */
+.wfd{display:flex;flex-direction:column;gap:12px;padding:16px 24px}
+.wfd-in{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
+.wfd-viz{flex:1 1 96px;min-height:96px;border-radius:10px;background:#f7f7f8;display:grid;place-items:center;padding:12px 24px}
+.wfd-viz svg.diag{width:100%;height:100%;max-width:440px;display:block}
+.wfd-head{display:flex;align-items:baseline;gap:12px}
+.wfd-head h3{margin:0;font-size:18px;line-height:1.4;font-weight:600;color:#141418}
+.wfd-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#6b6b74}
+.wfd-desc{margin:-4px 0 0;font-size:14px;line-height:1.5;color:#46464f}
+.wfd-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;padding-top:12px;border-top:1px solid rgba(20,20,28,.09)}
+.wfd-meta div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.wfd-meta dt{font-size:12px;line-height:1.5;color:#6b6b74}
+.wfd-meta dd{margin:0;display:flex;align-items:center;min-height:21px;font-size:14px;line-height:1.5;color:#141418;white-space:nowrap}
+.wfd-avs{display:inline-flex;align-items:center}
+.wfd-avs .ex+.ex{margin-left:-4px}
+.wfd-avs .ex{box-shadow:0 0 0 2px #fff}
 
-/* 分组标签（常用 / 更多工作流） */
-.wf-grp+.wf-grp{margin-top:22px}
-.wf-grpl{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;font-weight:500;color:var(--ink-3s)}
-.wf-grpl::after{content:"";flex:1;height:1px;background:var(--line)}
-
-/* 工作流网格与 Vercel 精密卡片（Level 1 hairline + Level 2 stacked hover） */
-.wf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.wf-grid.more{grid-template-columns:repeat(2,minmax(0,1fr))}
-.wf-grid.list{grid-template-columns:1fr;gap:8px}
-.wf-card{position:relative;display:flex;flex-direction:column;text-align:left;border-radius:12px;background:#ffffff;border:1px solid #e8e8ee;box-shadow:0 1px 2px rgba(20,20,28,.024);overflow:hidden;cursor:pointer;transition:border-color .18s,box-shadow .18s,transform .14s}
-.wf-card:hover{border-color:#d0d0d8;box-shadow:0 2px 3px rgba(0,0,0,.03),0 8px 16px -8px rgba(0,0,0,.08)}
-.wf-card[aria-checked="true"]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink),0 4px 12px -4px rgba(20,20,28,.10)}
-
-/* 卡片顶部：每条工作流专属架构视觉图画布（微点阵 + 矢量拓扑） */
-.wf-viz{position:relative;height:112px;background-color:#fafafa;background-image:radial-gradient(rgba(20,20,28,.085) 1px,transparent 0);background-size:14px 14px;border-bottom:1px solid #eeeeee;display:flex;align-items:center;justify-content:center;padding:12px 18px;overflow:hidden}
-.wf-card[aria-checked="true"] .wf-viz{background-color:#f7f7f9}
-.wf-viz svg.diag{width:100%;height:100%;max-width:410px;display:block}
-.wf-pin{position:absolute;right:10px;top:10px;z-index:2;width:26px;height:26px;border-radius:7px;background:rgba(255,255,255,.88);border:1px solid #e6e6eb;display:grid;place-items:center;color:var(--ink-3);transition:background .15s,color .15s,border-color .15s}
-.wf-pin:hover{background:#ffffff;color:var(--ink);border-color:#cfcfd8}
-.wf-pin[aria-pressed="true"]{color:#b26a00;background:#fffbf0;border-color:rgba(178,106,0,.28)}
-.wf-pin svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.wf-pin[aria-pressed="true"] svg{fill:currentColor}
-
-/* 卡片主体 */
-.wf-body{padding:16px 18px 14px;display:flex;flex-direction:column;gap:8px;flex:1}
-.wf-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.wf-title-row{display:flex;align-items:center;gap:8px;min-width:0}
-.wf-name{font-size:15px;font-weight:600;color:var(--ink);white-space:nowrap}
-.wf-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--ink-3);padding:1px 6px;border-radius:5px;background:var(--surface);border:1px solid var(--line)}
-.wf-chk{width:18px;height:18px;border-radius:50%;border:1.5px solid #d2d2da;display:grid;place-items:center;flex:none;transition:background .16s,border-color .16s}
-.wf-chk svg{width:10px;height:10px;stroke:#ffffff;stroke-width:2.5;fill:none;opacity:0;transform:scale(.6);transition:opacity .15s,transform .2s var(--spring)}
-.wf-card[aria-checked="true"] .wf-chk,.mode-card[aria-checked="true"] .wf-chk{background:var(--ink);border-color:var(--ink)}
-.wf-card[aria-checked="true"] .wf-chk svg,.mode-card[aria-checked="true"] .wf-chk svg{opacity:1;transform:scale(1)}
-.wf-desc{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2)}
-.wf-meta{margin-top:auto;padding-top:10px;border-top:1px solid #f0f0f3;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:var(--ink-3s)}
-.wf-avs{display:inline-flex;align-items:center}
-.wf-avs .ex+.ex{margin-left:-5px}
-.wf-avs .ex{box-shadow:0 0 0 1px #e2e2e8,0 0 0 2px #ffffff}
-.wf-chips{display:inline-flex;align-items:center;gap:10px}
-.wf-chips span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-.wf-chips .dm{width:7px;height:7px}
-.wf-tagpill{padding:1px 7px;border-radius:999px;background:var(--soft);color:var(--ink-2);font-size:11.5px;font-weight:500}
-
-/* 紧凑列表视图（点击列表切换按钮时，右端勾选对齐） */
-.wf-grid.list .wf-card{flex-direction:row;align-items:center}
-.wf-grid.list .wf-viz{width:176px;height:74px;flex:none;border-bottom:0;border-right:1px solid #eeeeee;padding:8px 12px}
-.wf-grid.list .wf-pin{left:6px;right:auto;top:6px;width:22px;height:22px}
-.wf-grid.list .wf-body{flex-direction:row;align-items:center;justify-content:space-between;padding:12px 18px;gap:16px}
-.wf-grid.list .wf-main-txt{flex:1;min-width:0}
-.wf-grid.list .wf-top{justify-content:flex-start}
-.wf-grid.list .wf-top .wf-chk{position:absolute;right:18px;top:50%;transform:translateY(-50%)}
-.wf-grid.list .wf-meta{border-top:0;padding-top:0;margin-top:0;flex:none;gap:14px;padding-right:34px}
-
-.wf-empty{padding:36px 20px;border-radius:12px;border:1px dashed #dcdce2;background:#fafafa;text-align:center;font-size:13.5px;color:var(--ink-3)}
-.wf-empty button{margin-left:8px;color:var(--ink);font-weight:500;text-decoration:underline;text-underline-offset:3px}
-
-/* 协作模式：显眼、高级的 Vercel 双主卡（在场 vs 托管） */
-.mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.mode-card{position:relative;display:flex;flex-direction:column;gap:14px;padding:22px 24px;border-radius:14px;background:#ffffff;border:1px solid #eaeaea;box-shadow:0 1px 1px rgba(0,0,0,.02),0 2px 4px rgba(0,0,0,.025);text-align:left;cursor:pointer;transition:border-color .18s,box-shadow .18s,background .18s,transform .12s}
-.mode-card:hover{border-color:#cfcfd8;box-shadow:0 2px 4px rgba(0,0,0,.03),0 10px 20px -10px rgba(0,0,0,.08)}
-.mode-card:active{transform:scale(.995)}
-.mode-card[aria-checked="true"]{border-color:var(--ink);background:#ffffff;box-shadow:0 0 0 1px var(--ink),0 8px 24px -10px rgba(20,20,28,.14)}
-.mode-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.mode-id{display:flex;align-items:center;gap:12px}
-.mode-ico{width:38px;height:38px;border-radius:10px;background:#fafafa;border:1px solid #e6e6eb;display:grid;place-items:center;color:var(--ink-2);transition:background .18s,border-color .18s,color .18s;flex:none}
-.mode-ico svg.i{width:18px;height:18px;stroke-width:1.7}
-.mode-card[aria-checked="true"] .mode-ico{background:var(--ink);border-color:var(--ink);color:#ffffff}
-.mode-title{font-size:16px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:8px}
-.mode-pill{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:500;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--ink-2)}
-.mode-card[aria-checked="true"] .mode-pill{background:#ededf2;color:var(--ink)}
-.mode-sub{font-size:13px;color:var(--ink-3);margin-top:2px}
-.mode-pts{list-style:none;margin:0;padding:14px 0 0;border-top:1px solid #f0f0f3;display:grid;gap:7px}
-.mode-pts li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
-.mode-pts li svg.i{width:14px;height:14px;color:var(--ink-3);stroke-width:2}
-.mode-card[aria-checked="true"] .mode-pts li svg.i{color:var(--ink)}
-
-/* 托管专属抽屉（选中托管时顺滑展开，Vercel 细线微灰面） */
-.host{display:none;margin-top:14px;padding:18px 22px;border-radius:12px;background:#fafafa;border:1px solid #eaeaea}
+/* 选夜间托管时展开：托管时段与可选预检 */
+/* 选夜间托管时，右栏结构图下方出现可选预检（托管时段和队列只在底栏摘要里说一次）；结构图让出高度，面板外形不变 */
+.host{display:none;padding-top:12px;border-top:1px solid rgba(20,20,28,.09)}
 .host.show{display:block;animation:rise .28s var(--ease)}
-.hrow{display:flex;align-items:center;gap:28px;font-size:13.5px;flex-wrap:wrap}
-.hrow label{color:var(--ink-3s);font-size:12px;margin-right:8px}
-.q{margin-top:14px;padding-top:14px;border-top:1px solid #eaeaea}
-.q-head{font-size:12px;font-weight:500;color:var(--ink-3s);margin:0 0 6px}
-.q-title{margin:0 0 4px;font-size:14px;font-weight:600;color:var(--ink)}
-.q-sub{font-size:12.5px;color:var(--ink-3s);margin:0 0 12px}
-.q-act{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.custom-ans{display:none;margin-top:10px;gap:8px;align-items:center}
+.q-head{margin:0;font-size:12px;line-height:1.5;color:#6b6b74}
+.q-title{margin:4px 0 0;font-size:14px;line-height:1.5;font-weight:600;color:#141418}
+.q-sub{margin:0;font-size:14px;line-height:1.5;color:#6b6b74}
+.q-act{display:flex;align-items:center;gap:8px;margin-top:12px}
+/* 点「自己填写」后，输入框在同一行替换这个按钮，面板高度不变 */
+.custom-ans{display:none;flex:1;min-width:0;gap:8px;align-items:center}
 .custom-ans.show{display:flex;animation:rise .22s var(--ease)}
-.custom-ans input{flex:1;height:34px;padding:0 12px;border-radius:8px;border:1px solid #dcdce2;background:#ffffff;font:inherit;font-size:13px;color:var(--ink)}
-.custom-ans input:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 3px rgba(20,20,28,.06)}
+.q-act:has(.custom-ans.show) #ansCustomBtn{display:none}
+.custom-ans input{flex:1;height:32px;padding:0 12px;border:0;border-radius:999px;background:var(--a-surface);font:inherit;font-size:14px;color:#141418}
+.custom-ans input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
 
-/* 底部精工行动栏 */
-.s2-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:28px;padding:16px 20px;border-radius:12px;background:#fafafa;border:1px solid #eaeaea}
-.foot-l{display:flex;align-items:center;gap:14px;min-width:0}
-.foot-sum{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.foot-sum b{color:var(--ink);font-weight:600}
-.foot-sum .fsep{color:var(--line-2)}
-.b-back{height:34px;padding:0 12px;border-radius:8px;border:1px solid #e2e2e8;background:#ffffff;color:var(--ink-2);font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:background .15s,color .15s,border-color .15s;flex:none}
-.b-back:hover{background:var(--surface);color:var(--ink);border-color:#c8c8d2}
+/* 底栏：协作方式（灰轨白块，和首页 TODO / NEXT / TRIGGER、顶部四步切换同一种做法）＋ 摘要 ＋ 唯一主按钮 */
+.s2b-bar{display:flex;align-items:center;gap:16px;padding:12px 12px 12px 16px;border-top:1px solid rgba(20,20,28,.09)}
+.mode-seg{flex:none;display:flex;padding:3px;border-radius:999px;background:var(--a-surface)}
+.mode-opt{height:30px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:500;color:#6b6b74;white-space:nowrap;transition:background .2s,color .2s,box-shadow .2s}
+.mode-opt:hover{color:#141418}
+.mode-opt[aria-checked="true"]{background:#fff;color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
+.s2b-sum{flex:1;min-width:0;font-size:14px;line-height:1.5;color:#6b6b74;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.s2b-sum b{color:#141418;font-weight:600}
+.s2b-go{flex:none;height:36px;padding:0 16px 0 20px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 16px -6px rgba(20,20,28,.36);transition:transform .15s,box-shadow .15s,opacity .2s}
+.s2b-go svg.i{width:14px;height:14px}
+.s2b-go:hover{transform:translateY(-1px);box-shadow:0 8px 20px -6px rgba(20,20,28,.42)}
+.s2b-go:active{transform:scale(.97)}
+.s2b-go:disabled{opacity:.38;cursor:not-allowed;transform:none;box-shadow:none}
+
+.q-act .b2,.custom-ans .b2{height:32px;padding:0 16px;border:0;border-radius:999px;background:var(--a-surface);color:#141418;font-size:14px;font-weight:500}
+.q-act .b2:hover,.custom-ans .b2:hover{background:#e8e8ec}
+.q-act .b2[aria-pressed=true]{background:#141418;color:#fff}
+.q-act .b2:focus-visible,.custom-ans .b2:focus-visible{outline:2px solid #141418;outline-offset:2px}
+
+/* 「过程」「报告」页仍在用的两种按钮，原样保留 */
 .b1{height:38px;padding:0 18px;border-radius:9px;background:var(--ink);color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 1px 2px rgba(0,0,0,.12);transition:transform .14s,background .15s,box-shadow .15s,opacity .2s;flex:none}
 .b1:hover{transform:translateY(-1px);background:#26262e;box-shadow:0 6px 14px -6px rgba(20,20,28,.35)}
 .b1:active{transform:scale(.98)}
@@ -1008,104 +989,61 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
     </div>
   </section>
 
-  <!-- ② 设置（Vercel Geist 精密风格：可扩展工作流画廊 + 协作模式双主卡，已去除非聊天框 IP） -->
+  <!-- ② 设置（B 版：和首页同一套骨架——居中标题 + 一块带终端框角的主面板；面板就是首页输入框那套部件，宽度、框角、煤球怪位置都一样） -->
   <section class="s2" id="s2">
-    <div class="s2-wrap">
-      <div class="live2">
-        <div class="s2-head">
-          <h2>配置工作流与协作方式</h2>
-          <span class="s2-head-meta" id="wfCountMeta">6 条工作流 · 2 条常用</span>
-        </div>
+    <div class="s2b">
+      <header class="s2b-head">
+        <h2>选好方式，开始推进</h2>
+        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改交代</button></p>
+      </header>
 
-        <!-- 区块 1：可扩展的工作流画廊 -->
-        <div class="v-sec">
-          <div class="v-sech">
-            <h3>选择工作流<span class="cnt" id="wfMatchCnt"></span></h3>
-          </div>
-          <div class="wf-bar">
-            <div class="wf-search">
-              <svg class="i" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
-              <input type="search" id="wfSearch" placeholder="搜索工作流名称、步骤或执行方…" aria-label="搜索工作流">
+      <div class="composer s2b-panel" id="s2Panel">
+        <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="cmp-surface s2b-surface">
+          <div class="s2b-body">
+            <!-- 左：工作流列表（常用置顶在前，可搜索） -->
+            <div class="wfl">
+              <div class="wfl-head">
+                <span class="wfl-title">工作流</span>
+                <span class="wfl-count num" id="wfCountMeta"></span>
+              </div>
+              <label class="wfl-search">
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
+                <input type="search" id="wfSearch" placeholder="搜索名称、步骤或执行方" aria-label="搜索工作流" autocomplete="off">
+              </label>
+              <div class="wfl-list" id="wfGallery" role="radiogroup" aria-label="工作流"></div>
             </div>
-            <div class="wf-tags" id="wfTags" role="group" aria-label="工作流标签筛选"></div>
-            <div class="wf-view" role="group" aria-label="切换视图">
-              <button type="button" data-wfv="grid" aria-pressed="true" aria-label="卡片视图" title="卡片视图"><svg class="i" viewBox="0 0 16 16"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1"/></svg></button>
-              <button type="button" data-wfv="list" aria-pressed="false" aria-label="列表视图" title="列表视图"><svg class="i" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
-            </div>
-          </div>
-          <div id="wfGallery" role="radiogroup" aria-label="工作流列表"></div>
-        </div>
-
-        <!-- 区块 2：显眼、高级的协作模式双主卡（在场 vs 托管） -->
-        <div class="v-sec">
-          <div class="v-sech"><h3>协作模式</h3></div>
-          <div class="mode-grid" role="radiogroup" aria-label="协作模式">
-            <button type="button" class="mode-card" role="radio" aria-checked="true" data-m="on">
-              <div class="mode-head">
-                <div class="mode-id">
-                  <span class="mode-ico"><svg class="i" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.2"/><path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2"/></svg></span>
-                  <div>
-                    <div class="mode-title">在场协作<span class="mode-pill">立即开工</span></div>
-                    <div class="mode-sub">你在屏幕前协同推进，关键节点交给你拍板</div>
+            <!-- 右：选中工作流的结构图与说明 -->
+            <div class="wfd">
+              <div class="wfd-in" id="wfDetail" aria-live="polite"></div>
+              <!-- 选夜间托管时出现：可选预检（托管时段和队列在底栏摘要里）；结构图让出高度，面板外形不变 -->
+              <div class="host" id="host">
+                <div class="q">
+                  <p class="q-head">预检（可选，不答也能排入今晚）</p>
+                  <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
+                  <p class="q-sub">推荐：按新首页的风格。不定的话，夜里会停在这一步。</p>
+                  <div class="q-act">
+                    <button type="button" class="b2" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
+                    <button type="button" class="b2" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填写</button>
+                    <div class="custom-ans" id="customAnsBox">
+                      <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
+                      <button type="button" class="b2" id="customAnsSave">确定</button>
+                    </div>
                   </div>
                 </div>
-                <span class="wf-chk"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.5 3.6"/></svg></span>
-              </div>
-              <ul class="mode-pts">
-                <li><svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>点击即刻启动，实时查看多 Agent 并行轨道</li>
-                <li><svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>在确认点（拆解后、合并前）自动暂停等你确认</li>
-                <li><svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>随时介入修正方向或调整执行方</li>
-              </ul>
-            </button>
-
-            <button type="button" class="mode-card" role="radio" aria-checked="false" data-m="host">
-              <div class="mode-head">
-                <div class="mode-id">
-                  <span class="mode-ico"><svg class="i" viewBox="0 0 18 18"><path d="M14.2 11A5.6 5.6 0 0 1 7 3.8a5.8 5.8 0 1 0 7.2 7.2z"/></svg></span>
-                  <div>
-                    <div class="mode-title">夜间托管<span class="mode-pill num">23:00 — 07:00</span></div>
-                    <div class="mode-sub">交给系统自动闭环推进，醒来直接看交付报告</div>
-                  </div>
-                </div>
-                <span class="wf-chk"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.5 3.6"/></svg></span>
-              </div>
-              <ul class="mode-pts">
-                <li><svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>自动排入今晚队列（当前排第 2 件）</li>
-                <li><svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>常规确认点按推荐自动代定，全程不停顿</li>
-                <li><svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>涉及红线或拿不准的先放一边，汇总进早报</li>
-              </ul>
-            </button>
-          </div>
-
-          <!-- 托管预检面板（选中托管时顺滑展开） -->
-          <div class="host" id="host">
-            <div class="hrow">
-              <span><label>托管时段</label><b class="num">今晚 23:00 — 明早 07:00</b></span>
-              <span><label>队列位置</label>排第 <b class="num">2</b> 件（前面 1 件）</span>
-            </div>
-            <div class="q">
-              <p class="q-head">预检（可选 · 不答也能排入今晚）</p>
-              <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
-              <p class="q-sub">推荐：按新首页的风格。不定则夜里会停在这一步。</p>
-              <div class="q-act">
-                <button class="b2" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
-                <button class="b2" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填一句</button>
-              </div>
-              <div class="custom-ans" id="customAnsBox">
-                <input type="text" id="customAnsInput" placeholder="输入你的决定…" aria-label="输入你的预检决定">
-                <button type="button" class="b2" id="customAnsSave">确定</button>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 底部精工行动栏 -->
-        <div class="s2-foot">
-          <div class="foot-l">
-            <button type="button" class="b-back" id="backToStep1"><svg class="i" viewBox="0 0 16 16"><path d="M12.5 8h-9M7 4.5 3.5 8 7 11.5"/></svg>修改交代</button>
-            <div class="foot-sum" id="footHint">已选 <b>一次做完</b><span class="fsep">·</span><span>在场协作</span><span class="fsep">·</span><span class="num">约 25 分钟</span></div>
+          <!-- 底栏：协作方式（和首页 TODO / NEXT / TRIGGER 同一种灰轨白块）＋ 摘要 ＋ 唯一主按钮 -->
+          <div class="s2b-bar">
+            <div class="mode-seg" role="radiogroup" aria-label="协作方式">
+              <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
+              <button type="button" class="mode-opt" role="radio" aria-checked="false" data-m="host">夜间托管</button>
+            </div>
+            <span class="s2b-sum" id="footHint"></span>
+            <button type="button" class="s2b-go" id="start">开始推进</button>
           </div>
-          <button class="b1" id="start">开始推进<svg class="i" viewBox="0 0 16 16"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg></button>
         </div>
       </div>
     </div>
@@ -1188,7 +1126,10 @@ const WAIT=[
 
 /* B 版：像素煤球怪趴在输入框右上沿，跟着输入状态换表情；A 版没有它，ip() 什么也不做 */
 const bot=document.documentElement.dataset.v==='b'?(()=>{const s=document.createElement('script');s.src='pixel-meiqiu.js';document.body.appendChild(s);const b=document.createElement('pixel-meiqiu');Object.entries({id:'bot',size:'104',interactive:'','track-mouse':'','aria-label':'煤球怪'}).forEach(([k,v])=>b.setAttribute(k,v));$('#composer').prepend(b);return b;})():null;
-const ip=(m,...a)=>{if(bot&&typeof bot[m]==='function')bot[m](...a);};
+/* 煤球怪状态只从这里改：直接设状态会取消还没执行的延时状态，免得首页的延时动作在切到设置页后才生效 */
+let ipT=0;
+const ip=(m,...a)=>{if(m==='setState')clearTimeout(ipT);if(bot&&typeof bot[m]==='function')bot[m](...a);};
+const ipAfter=(s,ms)=>{clearTimeout(ipT);ipT=setTimeout(()=>ip('setState',s),ms);};
 const ta=$('#ta'),ghost=$('#ghost'),gtext=$('#gtext'),comp=$('#composer'),send=$('#send'),compBox=$('#compBox');
 let proj='personal-ai-os',active=-1,gen=0,current=null,composing=false;
 
@@ -1220,7 +1161,7 @@ chips.forEach(c=>{
 $('#recs').addEventListener('click',e=>{const b=e.target.closest('.rec');if(!b)return;const[t,p]=SRC[active].items[+b.dataset.j];fill(t,p)});
 function fill(t,p){
   stopGhost();ta.value=t;if(p)setProj(p);ta.focus();ta.setSelectionRange(t.length,t.length);update();
-  ip('setState','happy');setTimeout(()=>ip('setState','listening'),750);
+  ip('setState','happy');ipAfter('listening',750);
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1296,12 +1237,12 @@ function setStepRail(idx){
 function submit(instant=false){
   const t=ta.value.trim();
   if(!t){
-    compBox.classList.remove('err-shake');void compBox.offsetWidth;compBox.classList.add('err-shake');ip('setState','curious');setTimeout(()=>ip('setState','idle'),1000);ta.focus();return;
+    compBox.classList.remove('err-shake');void compBox.offsetWidth;compBox.classList.add('err-shake');ip('setState','curious');ipAfter('idle',1000);ta.focus();return;
   }
   stopGhost();comp.classList.add('think');ip('setState','thinking');
   const finishSubmit=()=>{
     comp.classList.remove('think');
-    $('#crumbName').textContent=t.length>28?t.slice(0,28)+'…':t;
+    $('#crumbName').textContent=t.length>28?t.slice(0,28)+'…':t;$('#s2Task').textContent=t;$('#s2Task').title=t;
     ip('setState','idle');
     mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','设置中',new Date(DEMO_NOW).toISOString()];
     renderRunSide();$('#navNew').removeAttribute('aria-current');setStepRail(1);
@@ -1323,8 +1264,7 @@ function goBackToStep1(){
 }
 $('#backToStep1').addEventListener('click',()=>{goBackToStep1();setTimeout(()=>ta.focus(),220);});
 
-/* ================= ② 设置：可扩展工作流画廊（6 条专属架构图 + 常用置顶 + 标签筛选 + 搜索 + 网格/列表） ================= */
-const WF_TAGS=['全部','常用','开发','并行','调研','自动运维'];
+/* ================= ② 设置：工作流列表（常用置顶在前 + 搜索）＋ 选中项的结构图与说明 ================= */
 const WORKFLOWS=[
   {id:'dev',name:'一次做完',slug:'paios-dev',steps:4,cp:1,cpText:'合并前',eta:'约 25 分钟',tag:'开发',pinned:true,who:['claude','codex','sys'],
    desc:'一天内能闭环的单线改动，直接实现、审查并开 PR 合入',
@@ -1388,100 +1328,76 @@ const WORKFLOWS=[
    </svg>`}
 ];
 
-const WF_UI={selected:'dev',tag:'全部',q:'',view:'grid',mode:'on'};
+const WF_UI={selected:'dev',q:'',mode:'on'};
 const getSelWf=()=>WORKFLOWS.find(w=>w.id===WF_UI.selected)||WORKFLOWS[0];
+const PIN_SVG='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
 
-function renderWfTags(){
-  $('#wfTags').innerHTML=WF_TAGS.map(t=>`<button type="button" class="wf-tag" data-wftag="${t}" aria-pressed="${WF_UI.tag===t}">${t}</button>`).join('');
-}
-function renderWfCard(w){
+function renderWfRow(w){
   const sel=WF_UI.selected===w.id;
-  const avs=w.who.map(a=>ex(a,20)).join('');
-  return `<div class="wf-card" role="radio" tabindex="0" aria-checked="${sel}" data-wf="${w.id}">
-    <div class="wf-viz">
-      <button type="button" class="wf-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" title="${w.pinned?'取消常用置顶':'设为常用置顶'}" aria-label="${w.pinned?'取消常用':'设为常用'}"><svg viewBox="0 0 16 16"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg></button>
-      ${w.viz}
-    </div>
-    <div class="wf-body">
-      <div class="wf-main-txt">
-        <div class="wf-top">
-          <div class="wf-title-row"><span class="wf-name">${esc(w.name)}</span><span class="wf-slug">${esc(w.slug)} · ${w.steps} 步</span></div>
-          <span class="wf-chk"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.5 3.6"/></svg></span>
-        </div>
-        <p class="wf-desc">${esc(w.desc)}</p>
-      </div>
-      <div class="wf-meta">
-        <span class="wf-avs">${avs}</span>
-        <span class="wf-chips">
-          <span class="wf-tagpill">${esc(w.tag)}</span>
-          <span>${w.cp?`<i class="dm"></i>${w.cp} 处确认点`:'自动闭环'}</span>
-          <span class="num">${esc(w.eta)}</span>
-        </span>
-      </div>
-    </div>
+  return `<div class="wfr" role="radio" tabindex="${sel?0:-1}" aria-checked="${sel}" data-wf="${w.id}">
+    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-slug">${esc(w.slug)} · ${w.steps} 步</span></span>
+    <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" aria-label="${w.pinned?'取消常用':'设为常用'}" title="${w.pinned?'取消常用':'设为常用'}">${PIN_SVG}</button>
   </div>`;
+}
+function renderWfDetail(){
+  const w=getSelWf();
+  $('#wfDetail').innerHTML=`<div class="wfd-viz">${w.viz}</div>
+    <div class="wfd-head"><h3>${esc(w.name)}</h3><span class="wfd-slug">${esc(w.slug)} · ${w.steps} 步</span></div>
+    <p class="wfd-desc">${esc(w.desc)}</p>
+    <dl class="wfd-meta">
+      <div><dt>执行方</dt><dd><span class="wfd-avs">${w.who.map(a=>ex(a,20)).join('')}</span></dd></div>
+      <div><dt>确认点</dt><dd>${w.cp?`${w.cp} 处 · ${esc(w.cpText)}`:'自动闭环'}</dd></div>
+      <div><dt>预计</dt><dd class="num">${esc(w.eta)}</dd></div>
+    </dl>`;
 }
 function renderWfGallery(){
   const q=WF_UI.q.trim().toLowerCase();
-  const filtered=WORKFLOWS.filter(w=>{
-    if(WF_UI.tag==='常用'&&!w.pinned)return false;
-    if(WF_UI.tag!=='全部'&&WF_UI.tag!=='常用'&&w.tag!==WF_UI.tag)return false;
-    if(!q)return true;
-    return (w.name+w.slug+w.desc+w.tag+w.who.join(' ')).toLowerCase().includes(q);
-  });
+  const list=[...WORKFLOWS.filter(w=>w.pinned),...WORKFLOWS.filter(w=>!w.pinned)]
+    .filter(w=>!q||(w.name+w.slug+w.desc+w.tag+w.who.join(' ')).toLowerCase().includes(q));
   const pinCnt=WORKFLOWS.filter(w=>w.pinned).length;
-  $('#wfCountMeta').textContent=`${WORKFLOWS.length} 条工作流 · ${pinCnt} 条常用`;
-  $('#wfMatchCnt').textContent=q||WF_UI.tag!=='全部'?`(${filtered.length}/${WORKFLOWS.length})`:'';
-  const gal=$('#wfGallery');
-  if(!filtered.length){
-    gal.innerHTML=`<div class="wf-empty">没有匹配「${esc(WF_UI.q||WF_UI.tag)}」的工作流<button type="button" id="wfReset">重置筛选</button></div>`;
-    return;
-  }
-  const cls=`wf-grid ${WF_UI.view==='list'?'list':''}`;
-  if(WF_UI.tag==='全部'&&!q){
-    const pinned=filtered.filter(w=>w.pinned),others=filtered.filter(w=>!w.pinned);
-    gal.innerHTML=(pinned.length?`<div class="wf-grp"><div class="wf-grpl">常用置顶（${pinned.length}）</div><div class="${cls}">${pinned.map(renderWfCard).join('')}</div></div>`:'')
-      +(others.length?`<div class="wf-grp"><div class="wf-grpl">更多工作流（${others.length}）</div><div class="${cls} more">${others.map(renderWfCard).join('')}</div></div>`:'');
-  }else{
-    gal.innerHTML=`<div class="${cls}">${filtered.map(renderWfCard).join('')}</div>`;
-  }
+  $('#wfCountMeta').textContent=q?`${list.length} / ${WORKFLOWS.length}`:`${WORKFLOWS.length} 条 · ${pinCnt} 条常用`;
+  $('#wfGallery').innerHTML=list.length?list.map(renderWfRow).join('')
+    :`<p class="wfl-empty">没有匹配「${esc(WF_UI.q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  renderWfDetail();
   syncS2Footer();
 }
 function syncS2Footer(){
   const w=getSelWf(),h=WF_UI.mode==='host';
-  $('#footHint').innerHTML=`已选 <b>${esc(w.name)}</b><span class="fsep">·</span><span>${h?'夜间托管':'在场协作'}</span><span class="fsep">·</span><span class="num">${h?'今晚 23:00 队列第 2 件':esc(w.eta)}</span>`;
+  $('#footHint').innerHTML=h?'今晚 23:00 — 明早 07:00 托管 · 队列第 <b class="num">2</b> 件（前面 1 件）'
+    :`关键节点停下等你拍板 · <span class="num">${esc(w.eta)}</span>`;
   $('#start').innerHTML=(h?'排入今晚托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
   $('#start').disabled=false;
 }
 function selectWorkflow(id){WF_UI.selected=id;renderWfGallery();}
 function setMode(h){
   WF_UI.mode=h?'host':'on';
-  document.querySelectorAll('.mode-card').forEach(x=>x.setAttribute('aria-checked',(x.dataset.m==='host')===h));
+  document.querySelectorAll('.mode-opt').forEach(x=>x.setAttribute('aria-checked',String((x.dataset.m==='host')===h)));
   $('#host').classList.toggle('show',h);
   syncS2Footer();
 }
 
-$('#wfTags').addEventListener('click',e=>{const b=e.target.closest('[data-wftag]');if(!b)return;WF_UI.tag=b.dataset.wftag;renderWfTags();renderWfGallery();});
 $('#wfSearch').addEventListener('input',e=>{WF_UI.q=e.target.value;renderWfGallery();});
-document.querySelectorAll('[data-wfv]').forEach(b=>b.addEventListener('click',()=>{
-  WF_UI.view=b.dataset.wfv;
-  document.querySelectorAll('[data-wfv]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.wfv===WF_UI.view));
-  renderWfGallery();
-}));
 $('#wfGallery').addEventListener('click',e=>{
-  if(e.target.closest('#wfReset')){WF_UI.q='';WF_UI.tag='全部';$('#wfSearch').value='';renderWfTags();renderWfGallery();return;}
+  if(e.target.closest('#wfReset')){WF_UI.q='';$('#wfSearch').value='';renderWfGallery();$('#wfSearch').focus();return;}
   const pin=e.target.closest('[data-pin]');
-  if(pin){e.stopPropagation();const w=WORKFLOWS.find(x=>x.id===pin.dataset.pin);if(w){w.pinned=!w.pinned;renderWfGallery();toast(w.pinned?`已将「${w.name}」置顶到常用`:`已取消「${w.name}」常用置顶`);}return;}
-  const card=e.target.closest('.wf-card');if(card)selectWorkflow(card.dataset.wf);
+  if(pin){e.stopPropagation();const w=WORKFLOWS.find(x=>x.id===pin.dataset.pin);if(w){w.pinned=!w.pinned;renderWfGallery();toast(w.pinned?`已把「${w.name}」设为常用`:`已取消「${w.name}」常用`);}return;}
+  const row=e.target.closest('.wfr');if(row)selectWorkflow(row.dataset.wf);
 });
 $('#wfGallery').addEventListener('keydown',e=>{
-  if(e.key==='Enter'||e.key===' '){const card=e.target.closest('.wf-card');if(card&&!e.target.closest('.wf-pin')){e.preventDefault();selectWorkflow(card.dataset.wf);}}
+  const row=e.target.closest('.wfr');if(!row||e.target.closest('.wfl-pin'))return;
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWorkflow(row.dataset.wf);return;}
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault();const rows=[...document.querySelectorAll('.wfr')],i=rows.indexOf(row),n=rows[(i+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length];
+    selectWorkflow(n.dataset.wf);requestAnimationFrame(()=>document.querySelector(`.wfr[data-wf="${n.dataset.wf}"]`)?.focus());
+  }
 });
-document.querySelectorAll('.mode-card').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m==='host')));
+document.querySelectorAll('.mode-opt').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m==='host')));
 $('#ansRec').addEventListener('click',()=>{$('#ansRec').setAttribute('aria-pressed','true');$('#ansCustomBtn').setAttribute('aria-pressed','false');$('#customAnsBox').classList.remove('show');toast('已按推荐：按新首页的风格');});
 $('#ansCustomBtn').addEventListener('click',()=>{$('#ansCustomBtn').setAttribute('aria-pressed','true');$('#ansRec').setAttribute('aria-pressed','false');$('#customAnsBox').classList.add('show');$('#customAnsInput').focus();});
 $('#customAnsSave').addEventListener('click',()=>{const v=$('#customAnsInput').value.trim();if(!v){$('#customAnsInput').focus();return;}toast('预检决定已保存');});
 $('#customAnsInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#customAnsSave').click();}});
+/* 煤球怪跟着当前的主操作区走：首页趴在输入框上，设置页趴在主面板上 */
+if(bot){new MutationObserver(()=>{const s2=$('#s2'),on=s2.classList.contains('show')&&!s2.classList.contains('done');(on?$('#s2Panel'):comp).prepend(bot);}).observe($('#s2'),{attributes:true,attributeFilter:['class']});}
 $('#start').addEventListener('click',()=>startRun(false));
 
 /* ======================= ③ 过程 & ④ 报告 ======================= */
@@ -1512,7 +1428,7 @@ const I={
 const AG={claude:{n:'Claude',ic:'icons/claude.png',c:'#d97757'},codex:{n:'Codex',ic:'icons/codex.png',c:'#6b5cf5'},ag:{n:'Antigravity',ic:'icons/antigravity.png',c:'#3b9ae8'},gpt:{n:'GPT',ic:'icons/gpt.png',c:'#3c3c44'},sys:{n:'工作台',c:'#8e8e98'},you:{n:'等你',c:'#b26a00'}};
 const tint=a=>`color-mix(in srgb, ${AG[a].c} 82%, #fff)`;
 const ex=(a,z=24)=>a==='sys'?`<span class="ex sys" style="--z:${z}px" title="工作台">${ic(I.git)}</span>`:`<span class="ex" style="--z:${z}px" title="${AG[a].n}"><img src="${AG[a].ic}" alt="${AG[a].n}"></span>`;
-renderWfTags();renderWfGallery();
+renderWfGallery();
 
 /* ======================= ④ 报告 V2.0 数据契约与 6+1 引擎 ======================= */
 const RS={
