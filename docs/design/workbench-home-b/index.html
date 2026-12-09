@@ -161,14 +161,15 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;str
 .cur:empty{display:none}
 .top-r{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
 
-/* 右上角「待处理」：和顶部四步切换同一套——40px 高、灰底胶囊、无描边；数字是黑底白字小圆；打开弹层时变白底浮起 */
-.tb-btn{height:40px;display:inline-flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:28px;background:var(--a-surface);font-family:var(--a-font);font-size:14px;font-weight:500;color:var(--a-text);transition:background .15s,box-shadow .15s,color .15s}
-.tb-btn:hover{background:#e9e9ee;color:var(--a-head)}
-.tb-btn[aria-expanded="true"]{background:#fff;color:var(--a-head);box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-.tb-btn:active{transform:scale(.98)}
-.tb-btn svg.i{width:16px;height:16px;color:var(--a-fine);transition:color .15s}
-.tb-btn:hover svg.i,.tb-btn[aria-expanded="true"] svg.i{color:var(--a-head)}
-.count{min-width:28px;height:28px;padding:0 8px;border-radius:999px;background:#141418;color:#fff;font-size:12.5px;font-weight:600;display:inline-grid;place-items:center}
+/* 右上角「待处理」：平时只露一个 28px 黑底白字的圆（数字），和左下角头像 N 同样大小、同样离画板边 40px 左右，对角呼应；
+   鼠标移上去或打开弹层时，圆不动，往左展开一段灰底胶囊露出图标和「待处理」。固定在画板右上角，各阶段位置一致 */
+.tb-btn{position:fixed;top:40px;right:42px;z-index:46;height:28px;display:flex;align-items:center;gap:0;padding:0;border-radius:14px;background:transparent;font-family:var(--a-font);font-size:14px;font-weight:500;color:var(--a-text);transition:background .2s,padding .24s var(--rail-ease),gap .24s var(--rail-ease)}
+.tb-btn svg.i,.tb-btn .tb-lbl{max-width:0;opacity:0;overflow:hidden;white-space:nowrap;flex:none;transition:max-width .24s var(--rail-ease),opacity .18s ease-out}
+.tb-btn svg.i{width:16px;height:16px;color:var(--a-head)}
+.tb-btn:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--a-surface);padding-left:12px;gap:8px}
+.tb-btn:is(:hover,:focus-visible,[aria-expanded="true"]) svg.i{max-width:16px;opacity:1}
+.tb-btn:is(:hover,:focus-visible,[aria-expanded="true"]) .tb-lbl{max-width:4em;opacity:1}
+.count{width:28px;height:28px;flex:none;border-radius:50%;background:#141418;color:#fff;font:600 14px/1 var(--a-font);display:grid;place-items:center}
 .count.bump{animation:bump .4s var(--spring)}
 
 /* ================= 顶部四步切换（对标 Atom Class「学习 / 录音」：灰底胶囊 4px 内距，白色滑块随当前步骤滑动） ================= */
@@ -951,9 +952,9 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
     <span class="cur" id="crumbName"></span>
   </div>
   <div class="top-r">
-    <button class="tb-btn" id="waitBtn" aria-haspopup="dialog" aria-expanded="false">
+    <button class="tb-btn" id="waitBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="待处理">
       <svg class="i" viewBox="0 0 16 16"><path d="M2.5 9.2h3.1l1.1 1.6h2.6l1.1-1.6h3.1"/><path d="M3.5 3.5h9l1 5.7v3.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.2z"/></svg>
-      <span>待处理</span>
+      <span class="tb-lbl">待处理</span>
       <span class="count num" id="waitCount">2</span>
     </button>
   </div>
