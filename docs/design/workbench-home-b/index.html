@@ -4,11 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Personal AI OS — 新建</title>
-<script>document.documentElement.dataset.v=(new URLSearchParams(location.search).get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b");</script>
+<script>(function(d,q){d.dataset.v=q.get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b";d.dataset.t=/^[1-5]$/.test(q.get("t"))?q.get("t"):"4";})(document.documentElement,new URLSearchParams(location.search));</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='20 30 160 140'><path fill='%2316181d' d='M100 47.2C110.2 47.2 117.2 50.4 122.4 49.4 129.6 47.9 136.4 33.1 147.2 33.1 159.4 33.1 163.8 48.2 164.6 74.6 164.9 82.8 180 95.8 180 118 180 145.6 158 167.2 100 167.2 42 167.2 20 145.6 20 118 20 95.8 35.1 82.8 35.4 74.6 36.2 48.2 40.6 33.1 52.8 33.1 63.6 33.1 70.4 47.9 77.6 49.4 82.8 50.4 89.8 47.2 100 47.2Z'/><rect x='65.5' y='88.5' width='19' height='30' rx='9.5' fill='%23ffd966'/><rect x='115.5' y='88.5' width='19' height='30' rx='9.5' fill='%23ffd966'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&text=%E6%B2%A1%E6%9C%89%E6%84%8F%E4%B9%89&display=swap" rel="stylesheet">
 <style>
 /*
  * Personal AI OS 统一视觉体系 v3.1 — 锁定方案 A（极净纯白 × Apple 克制精密 × Vercel Geist 工程美学）
@@ -260,12 +261,28 @@ html[data-v="b"] .nav-item:hover{color:#141418}
 html[data-v="b"] .side:hover .nav-item[aria-current="page"],html[data-v="b"] .side.open .nav-item[aria-current="page"]{color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.05),0 0 0 1px rgba(20,20,28,.06)}
 html[data-v="b"] .avatar{background:#141418;color:#fff}
 html[data-v="b"] .steps::before{box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-html[data-v="b"] .hero h1{font-weight:700}
+html[data-v="b"] .hero h1{font-weight:700;white-space:nowrap}
 html[data-v="b"] .hero-sub{font-weight:400}
+/* 主标题「我需要 一些没有意义的时间」：「我需要」后留一段空隙（对标参考站「一起 更高效」），「没有意义」五种强调，?t=1..5 切换 */
+.h-gap{display:inline-block;width:.42em}
+html[data-v="b"] .mark{padding-inline:0}
 html[data-v="b"] .mark-art{display:none}
-html[data-v="b"] .mark::after{content:"";position:absolute;left:.04em;right:.13em;bottom:.14em;height:4px;border-radius:2px;background:#141418;transform-origin:left center;transform:scaleX(0);animation:inkLine .7s cubic-bezier(.55,0,.25,1) .35s forwards}
-@keyframes inkLine{to{transform:scaleX(1)}}
-@media (prefers-reduced-motion:reduce){html[data-v="b"] .mark::after{animation:none;transform:none}}
+html[data-v="b"] .mark-word{display:inline-block}
+/* t1 墨色手绘圈 */
+html[data-v="b"][data-t="1"] .mark{margin-inline:.3em .26em}
+html[data-v="b"][data-t="1"] .mark-art{display:block;left:-.34em;top:-.16em;width:calc(100% + .66em);height:calc(100% + .26em);color:#141418;opacity:.88}
+html[data-v="b"][data-t="1"] .mark-art path{stroke-width:3.6}
+/* t2 衬线斜体：粗宋压斜，和无衬线黑体对冲 */
+html[data-v="b"][data-t="2"] .mark-word{margin-inline:.06em .14em;font-family:"Noto Serif SC","Songti SC","STSong",serif;font-weight:900;transform:skewX(-11deg)}
+/* t3 反白墨块：黑底白字略微歪斜，进场时从左往右刷出 */
+html[data-v="b"][data-t="3"] .mark{margin-inline:.16em .14em}
+html[data-v="b"][data-t="3"] .mark-word{padding:0 .16em;line-height:1.2;border-radius:.06em;background:#141418;color:#fff;transform:rotate(-2.5deg);animation:inkBlock .6s cubic-bezier(.55,0,.25,1) .35s both}
+@keyframes inkBlock{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+/* t4 镂空描边：只留字的轮廓，下面压一层淡影 */
+html[data-v="b"][data-t="4"] .mark-word{margin-inline:.04em .06em;color:transparent;-webkit-text-stroke:1.6px #141418;text-shadow:.07em .07em 0 rgba(20,20,28,.13)}
+/* t5 渐隐：从墨色淡到浅灰，字距放开 */
+html[data-v="b"][data-t="5"] .mark-word{margin-inline:.04em 0;letter-spacing:.08em;color:transparent;background:linear-gradient(90deg,#141418 0%,#141418 15%,#c2c4cb 100%);-webkit-background-clip:text;background-clip:text}
+@media (prefers-reduced-motion:reduce){html[data-v="b"][data-t="3"] .mark-word{animation:none}}
 html[data-v="b"] .cmp-surface{border:1px solid rgba(20,20,28,.12);background:#fff;animation:none;box-shadow:0 2px 4px rgba(20,20,28,.02),0 14px 36px -18px rgba(20,20,28,.1);transition:border-color .2s,box-shadow .25s}
 html[data-v="b"] .cmp-in{padding:calc(14*var(--u) - 1px) calc(11.5*var(--u) - 1px) calc(13*var(--u) - 1px) calc(14.5*var(--u) - 1px)}
 html[data-v="b"] .cmp-surface:hover{border-color:rgba(20,20,28,.2)}
@@ -280,7 +297,9 @@ html[data-v="b"] .send.ready,html[data-v="b"] .send:hover{background:#141418;box
 html[data-v="b"] .send:hover{transform:translateY(-1px)}
 html[data-v="b"] .send:active{transform:scale(.94)}
 html[data-v="b"] .chip[aria-pressed=true]{box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-html[data-v="b"] .composer>pixel-meiqiu{position:absolute;top:-78px;right:56px;z-index:6;transition:transform .45s var(--spring)}
+/* 煤球怪躲在输入框右上角后面，只探出头和眼睛（输入框盖住身子），右上框角仍在它外侧 */
+html[data-v="b"] .cmp-surface{z-index:2}
+html[data-v="b"] .composer>pixel-meiqiu{position:absolute;top:-64px;right:8px;z-index:1;transition:transform .45s var(--spring)}
 /* 输入框周边「终端框角」（12-09 常浩选定）：背景在输入框四周清出 48px 留白，四个墨色直角框住输入框；
    平时灰色、离框 12px，鼠标移上去或正在输入时变黑并往里收到 6px */
 html[data-v="b"] .cmp-frame{position:absolute;inset:-12px;pointer-events:none;z-index:0;transition:inset .28s var(--ease)}
@@ -964,7 +983,7 @@ svg.dag-svg{width:100%;height:auto;display:block;overflow:visible}
   <!-- ① 交代 -->
   <section class="s1 hero" id="s1">
     <div class="col">
-      <h1>今天要推进<span class="mark"><span class="mark-word">哪件事</span><svg class="mark-art" viewBox="0 0 200 113" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M38 20C78 10 150 9 178 24C196 34 197 74 176 88C146 104 62 106 30 91C8 80 5 44 24 29C40 17 76 13 104 15"/></svg></span>？</h1>
+      <h1><span class="h-lead">我需要</span><span class="h-gap" aria-hidden="true"> </span>一些<span class="mark"><span class="mark-word">没有意义</span><svg class="mark-art" viewBox="0 0 200 113" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M38 20C78 10 150 9 178 24C196 34 197 74 176 88C146 104 62 106 30 91C8 80 5 44 24 29C40 17 76 13 104 15"/></svg></span>的时间</h1>
       <p class="hero-sub">交给多 Agent 协同推进、审查并安全合入</p>
       <div class="entry">
         <div class="composer" id="composer">
