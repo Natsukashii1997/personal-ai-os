@@ -148,11 +148,13 @@
         /* 输入框四周清出 48px 留白，让页面里的四个框角干净地露出来 */
         const dc = Math.hypot(Math.max(box.cl - x, 0, x - box.cr), Math.max(box.ct - y, 0, y - box.cb));
         if (dc < 48) v *= smooth(Math.max(0, (dc - 8) / 40));
+        let clear = 1;
         if (box.head) {
           const q = box.head, dh = Math.hypot(Math.max(q.l - x, 0, x - q.r), Math.max(q.t - y, 0, y - q.b));
-          if (dh < 64) v *= smooth(Math.max(0, (dh - 16) / 48));
+          if (dh < 64) clear = smooth(Math.max(0, (dh - 16) / 48));
+          v *= clear;
         }
-        if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = Math.max(heat, glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away)); }
+        if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = Math.max(heat, glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away) * clear); }
         if (heat > 0.06) hot.push(x, y, heat);
         else if (v > 0.14) plain[Math.min(tiers, Math.round(v * tiers))].push(x, y);
       }

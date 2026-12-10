@@ -1112,7 +1112,7 @@ function fill(t,p){
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const RM=matchMedia('(prefers-reduced-motion: reduce)');let reduce=RM.matches;RM.addEventListener('change',e=>{reduce=e.matches;});
 function pool(){if(active>=0)return SRC[active].items.map(x=>[active,...x]);const order=[1,0,2],o=[];for(let j=0;j<3;j++)for(const k of order)o.push([k,...SRC[k].items[j]]);return o}
 let idx=0;
 async function run(){
@@ -1196,11 +1196,13 @@ function submit(instant=false){
     if(instant){$('#s1').classList.add('done');$('#s2').classList.add('show');scrollTo(0,0);}
     else advance($('#s1'),'done',$('#s2'));
   };
-  if(instant)finishSubmit(); else setTimeout(finishSubmit,620);
+  const k=NAV;if(instant)finishSubmit(); else setTimeout(()=>{if(k===NAV)finishSubmit();else comp.classList.remove('think');},620);
 }
 
+/* 每次换阶段加一：还在半路的切换、延迟滚动醒来时发现号变了就作废 */
+let NAV=0;
 function goBackToStep1(){
-  clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
+  NAV++;clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
   $('#s1').classList.remove('done');$('#s2').classList.remove('show','done');
   $('#s3').classList.remove('show','done');$('#s4').classList.remove('show');
   $('#newpill').classList.remove('show');$('#start').disabled=false;
@@ -1256,13 +1258,17 @@ const CAP={h:44,turn:28,r:16,P:[54,64],R:[54,76]};
 const HOST_H=112;
 function flowBuild(w,play){
   const box=$('#wfViz'),c=i=>`--c:${i}`;
-  box.setAttribute('aria-label',`${w.name}的流程：${w.flow.map((f,i)=>f.map(n=>n.t).join('与')+(w.cps.filter(k=>k.after===i).map(k=>`，${k.t}等你确认`).join(''))).join('，然后')}`);
   box.innerHTML=`<svg class="fls" aria-hidden="true"><g class="lns"></g><g class="top"></g></svg>`
     +w.flow.map((f,i)=>f.map(n=>`<div class="cap" data-i="${i}" style="${c(i*2)}">${ex(n.a,20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
     +w.cps.map(k=>`<div class="cq" style="${c(k.after*2+1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" style="${c(k.after*2+1)}">${esc(k.ask)}</span>`).join('')
     +(w.loop?`<span class="lpl" style="${c(w.flow.length*2)}">${esc(w.loop.label)}</span>`:'');
   FLOW.id=w.id;FLOW.cw=null;box.classList.remove('play');
   if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),w.flow.length*120+400);}
+}
+/* 超过 4 步折成两行，返回第一行放几步；折弯处不能正好是确认点，第二行也不能从并行开始，从中间往两边找第一个合适的 */
+function flowFold(w){
+  const n=w.flow.length;if(n<5)return 0;
+  return w.flow.map((_,i)=>i).filter(i=>i>1&&i<n-1&&w.flow[i].length===1&&!w.cps.some(c=>c.after===i-1)).sort((a,b)=>Math.abs(a-n/2)-Math.abs(b-n/2))[0]||Math.ceil(n/2);
 }
 /* 竖向：每一行占「确认说明 + 升起 + 并行」这么高；放得下就舒展，放不下按比例收 */
 function flowRows(w,rows,on,H){
@@ -1280,7 +1286,7 @@ function flowPlace(){
   if(!FLOW.cw){caps.forEach(e=>e.style.width='');
     FLOW.cw=w.flow.map((_,i)=>Math.ceil(Math.max(...caps.filter(e=>+e.dataset.i===i).map(e=>e.getBoundingClientRect().width))));
     FLOW.qw=cqs.map(e=>Math.ceil(e.firstElementChild.offsetWidth));}
-  const all=w.flow.map((_,i)=>i),half=Math.ceil(n/2),rows=n>4?[all.slice(0,half),all.slice(half)]:[all],two=rows.length>1,Wi=W-(two?CAP.turn:0);
+  const all=w.flow.map((_,i)=>i),half=flowFold(w),rows=half?[all.slice(0,half),all.slice(half)]:[all],two=rows.length>1,Wi=W-(two?CAP.turn:0);
   const A=flowRows(w,rows,true,H-24),B=flowRows(w,rows,false,H-16-HOST_H-16),R=A.R*m,P=mix(A.P,B.P),ys=rows.map((_,r)=>mix(A.ys[r],B.ys[r]));
   const cp=i=>w.cps.findIndex(c=>c.after===i),qw=FLOW.qw.map(v=>mix(v,66)),qh=mix(h,28),X=[],Q=[];
   /* 横向：胶囊按文字宽度，剩下的宽度平均分给线；第二行镜像，从右往左 */
@@ -1298,17 +1304,24 @@ function flowPlace(){
     return Math.abs(dy)<.5?`M${xa} ${ya}H${xb}`:`M${xa} ${ya}H${mx-t*r}Q${mx} ${ya} ${mx} ${ya+s*r}V${yb-s*r}Q${mx} ${yb} ${mx+t*r} ${yb}H${xb}`;};
   /* 并行的线：从自己那一行拐上来，碰到主线为止 */
   const side=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),CAP.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0+r}Q${at} ${y0} ${at+t*r} ${y0}`;};
+  /* 并行紧挨着确认点：支线接到主线拐上去（或拐下来）的那段竖线上，一起走 */
+  const join=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),CAP.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0-Math.min(R/2,r)}`;};
   for(let i=0;i<n-1;i++){
     const a=X[i],b=X[i+1],la=w.flow[i].length,lb=w.flow[i+1].length,q=cp(i),c=i*2+1,xa=out(a),xb=inn(b),t=a.d;
     if(a.r!==b.r){const x=W-1,r=CAP.r;
       for(let j=la-1;j>0;j--)line(`M${xa} ${a.y+j*P}H${x-r}Q${x} ${a.y+j*P} ${x} ${a.y+j*P+r}`,`ln l${j}`,c);
       line(`M${xa} ${a.y}H${x-r}Q${x} ${a.y} ${x} ${a.y+r}V${b.y-r}Q${x} ${b.y} ${x-r} ${b.y}H${xb}`,'ln',c);continue;}
     const mid=(xa+xb)/2,gap=t*12;
-    for(let j=Math.max(la,lb)-1;j>0;j--)line(la>1?side(xa,a.y+j*P,mid+(j-1)*gap,a.y,t):side(xb,a.y+j*P,mid-(j-1)*gap,a.y,-t),`ln l${j}`,c);
+    if(q<0)for(let j=Math.max(la,lb)-1;j>0;j--)line(la>1?side(xa,a.y+j*P,mid+(j-1)*gap,a.y,t):side(xb,a.y+j*P,mid-(j-1)*gap,a.y,-t),`ln l${j}`,c);
     if(q<0)line(`M${xa} ${a.y}H${xb}`,'ln',c);
-    else{const k={...Q[q],d:t};line(bend(xa,a.y,inn(k),k.y),'ln',c);line(bend(out(k),k.y,xb,a.y),'ln',c+.6);}
+    else{const k={...Q[q],d:t};
+      for(let j=la-1;j>0;j--)line(join(xa,a.y+j*P,(xa+inn(k))/2,a.y,t),`ln l${j}`,c);
+      for(let j=lb-1;j>0;j--)line(join(xb,a.y+j*P,(out(k)+xb)/2,a.y,-t),`ln l${j}`,c);
+      line(bend(xa,a.y,inn(k),k.y),'ln',c);line(bend(out(k),k.y,xb,a.y),'ln',c+.6);}
   }
-  const e=cp(n-1);if(e>=0){const a=X[n-1],k={...Q[e],d:a.d};line(bend(out(a),a.y,inn(k),k.y),'ln',n*2-1);}
+  const e=cp(n-1);if(e>=0){const a=X[n-1],k={...Q[e],d:a.d};
+    for(let j=w.flow[n-1].length-1;j>0;j--)line(join(out(a),a.y+j*P,(out(a)+inn(k))/2,a.y,a.d),`ln l${j}`,n*2-1);
+    line(bend(out(a),a.y,inn(k),k.y),'ln',n*2-1);}
   const T=[];
   /* 折回的第二行从右往左：在折弯和最后一段线上各放一个小箭头指方向 */
   if(two){const b=X[half],a=X[half-1],x=W-1,lo=a.y+(w.flow[half-1].length-1)*P,y=(lo+b.y)/2+4,z=4,c=`style="--c:${n*2}"`;
@@ -1342,6 +1355,7 @@ function renderWfDetail(){
   $('#wfSay').textContent=!n?'全程自动，不用等你':h?'夜里不等你，代你定的写进早报':`${end?'最后':'中途'}等你确认 ${n} 次`;
   /* 选中的那条被搜索筛掉时，左边看不到名字，在这里补上 */
   $('#wfMeta').textContent=`${$('#wfGallery').classList.contains('none')?w.name+' · ':''}${w.flow.length} 步 · ${w.eta} · ${w.slug}`;
+  $('#wfViz').setAttribute('aria-label',`${w.name}的流程：${w.flow.map((f,i)=>f.map(x=>x.t).join('与')+w.cps.filter(k=>k.after===i).map(k=>`，${k.t}${h?'代你定':'等你确认'}`).join('')).join('，然后')}`);
   if(FLOW.id!==w.id){flowBuild(w,!reduce&&!!$('#wfViz').clientWidth);flowPlace();}
 }
 /* 尺寸变了重排；从别的阶段切过来（原来宽度是 0）时从头画一遍 */
@@ -1355,6 +1369,8 @@ function renderWfGallery(){
     :`<p class="wfl-empty">没有匹配「${esc(WF_UI.q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
   const i=list.findIndex(w=>w.id===WF_UI.selected);
   box.classList.toggle('none',i<0);if(i>=0)box.style.setProperty('--i',i);
+  /* 选中的那条被筛掉时，键盘从第一条结果进列表 */
+  else box.querySelector('.wfr')?.setAttribute('tabindex','0');
   renderWfDetail();
   syncS2Footer();
 }
@@ -1364,10 +1380,10 @@ function syncS2Footer(){
   $('#start').innerHTML=(h?'排入今晚托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
   $('#start').disabled=false;
 }
-function selectWorkflow(id){WF_UI.selected=id;renderWfGallery();}
+function selectWorkflow(id,focus){WF_UI.selected=id;renderWfGallery();if(focus)$(`.wfr[data-wf="${id}"]`)?.focus();}
 function setMode(h){
   WF_UI.mode=h?'host':'on';
-  document.querySelectorAll('.mode-opt').forEach(x=>x.setAttribute('aria-checked',String((x.dataset.m==='host')===h)));
+  document.querySelectorAll('.mode-opt').forEach(x=>{const on=(x.dataset.m==='host')===h;x.setAttribute('aria-checked',String(on));x.tabIndex=on?0:-1;});
   $('#host').classList.toggle('show',h);
   renderWfDetail();flowMode(!h);
   syncS2Footer();
@@ -1382,13 +1398,14 @@ $('#wfGallery').addEventListener('click',e=>{
 });
 $('#wfGallery').addEventListener('keydown',e=>{
   const row=e.target.closest('.wfr');if(!row||e.target.closest('.wfl-pin'))return;
-  if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWorkflow(row.dataset.wf);return;}
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWorkflow(row.dataset.wf,true);return;}
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
     e.preventDefault();const rows=[...document.querySelectorAll('.wfr')],i=rows.indexOf(row),n=rows[(i+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length];
-    selectWorkflow(n.dataset.wf);requestAnimationFrame(()=>document.querySelector(`.wfr[data-wf="${n.dataset.wf}"]`)?.focus());
+    selectWorkflow(n.dataset.wf,true);
   }
 });
 document.querySelectorAll('.mode-opt').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m==='host')));
+$('.mode-seg').addEventListener('keydown',e=>{if(!/^Arrow/.test(e.key))return;e.preventDefault();setMode(WF_UI.mode!=='host');$('.mode-opt[aria-checked=true]').focus();});
 $('#ansRec').addEventListener('click',()=>{$('#ansRec').setAttribute('aria-pressed','true');$('#ansCustomBtn').setAttribute('aria-pressed','false');$('#customAnsBox').classList.remove('show');toast('已按推荐：按新首页的风格');});
 $('#ansCustomBtn').addEventListener('click',()=>{$('#ansCustomBtn').setAttribute('aria-pressed','true');$('#ansRec').setAttribute('aria-pressed','false');$('#customAnsBox').classList.add('show');$('#customAnsInput').focus();});
 $('#customAnsSave').addEventListener('click',()=>{const v=$('#customAnsInput').value.trim();if(!v){$('#customAnsInput').focus();return;}toast('预检决定已保存');});
@@ -1800,7 +1817,7 @@ const NL=Object.keys(LANE).length,XL=NL>2?[72,104,136]:[72,112],PL=XL[NL-1]+24;
 /* 颜色只用来认线：第一条分支靛蓝，第二条石板蓝灰。两者对底色的对比接近（5.2、5.1），轻重一样；避开绿（完成）、琥珀（等你、异常）、红（删除） */
 const LC=NL>2?['#8c8c90','#56698f','#5856d6']:['#8c8c90','#5856d6'];
 const openOf=L=>{const o=new Set();L.forEach(e=>{(e.op||[]).forEach(i=>o.add(i));(e.cl||[]).forEach(i=>o.delete(i));});return o;};
-const PLAY=new URLSearchParams(location.search).get('play')==='1',AT=PLAY?+new URLSearchParams(location.search).get('at')||0:0;
+const PLAY=new URLSearchParams(location.search).get('play')==='1',AT=PLAY?Math.max(0,parseInt(new URLSearchParams(location.search).get('at'),10)||0):0;
 const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,user:false,unseen:0,speed:1,phase:0};
 function evAll(){const host=RUN.mode==='host';return BASE.map(e=>e.k!=='cp'?e:host?{...e,k:'dg'}:{...e,st:RUN.ans[e.id]?'done':'wait'});}
 const shownEv=()=>evAll().slice(0,RUN.n);
@@ -2199,7 +2216,7 @@ function tlPlay(box,L,st,how){
   const prevTr=TL.trs[TL.trs.length-1],prevTx=TL.txt[TL.txt.length-1],fresh=TL.settled;
   cancelAnimationFrame(TL.raf);TL.raf=0;TL.box=box;const f=TL.clk=Math.max(TL.clk,TL.due);
   const g=tlMeasure();if(!g)return;
-  g.filtered=false;tlBuild();TL.settled=false;TL.title=TL.stp=null;TL.cam=TL.cam.filter(c=>c.from!=null);TL.row=null;TL.pop=null;TL.fade=null;TL.last=0;
+  tlWatch(g.list);g.filtered=false;tlBuild();TL.settled=false;TL.title=TL.stp=null;TL.cam=TL.cam.filter(c=>c.from!=null);TL.row=null;TL.pop=null;TL.fade=null;TL.last=0;
   if(how==='birth'){
     TL.txt=[tlWidth({...pillOf(L,st,false),t0:-99})];const D=32;
     TL.trs=[{t0:f+6,D,from:'birth',to:'tail'}];TL.due=f+6+D*.86;TL.endAt=f+44;tlRun();return;
@@ -2222,8 +2239,8 @@ function tlPlay(box,L,st,how){
 }
 /* 字体晚到、窗口缩放会让行高变：重新量一遍，正在播的接着播 */
 function tlWatch(list){
-  if(list._ro||!window.ResizeObserver)return;let h=list.offsetHeight;
-  list._ro=new ResizeObserver(()=>{if(list.offsetHeight===h||!list.isConnected)return;h=list.offsetHeight;tlRefit();});list._ro.observe(list);
+  list._h=list.offsetHeight;if(list._ro||!window.ResizeObserver)return;
+  list._ro=new ResizeObserver(()=>{if(list.offsetHeight===list._h||!list.offsetHeight||!list.isConnected)return;list._h=list.offsetHeight;tlRefit();});list._ro.observe(list);
 }
 function tlRefit(){const was=TL.g;if(RUN.phase!==2||!was)return;const g=tlMeasure();if(!g)return;g.filtered=was.filtered;tlBuild();TL.txt.forEach(tlWidth);if(TL.pop)tlNode(g.nodes.length-1,0,0);tlDraw();}
 
@@ -2236,16 +2253,18 @@ function glide(target,ms=750){
 
 /* 干净单阶段切换：不保留上一步折叠摘要，丝滑淡出再展新画布 */
 async function advance(from,cls,to){
-  const live=from.querySelector('.live-part,.live2,.live3');
+  const k=NAV,live=from.querySelector('.live-part,.live2,.live3');
   if(!reduce&&live){
     live.style.transition='opacity .18s ease,transform .18s ease';
     live.style.opacity='0';live.style.transform='translateY(-8px)';
     await sleep(180);
     live.style.transition=live.style.opacity=live.style.transform='';
+    if(k!==NAV)return false;
   }
   from.classList.add(cls);
   to.classList.add('show');
   scrollTo(0,0);
+  return true;
 }
 
 const CP3={0:'拆解后',4:'合并前'};
@@ -2270,7 +2289,8 @@ function renderRun(isNew){
   /* 有筛选、聚焦，或系统要求减少动效：直接给最终画面 */
   const plain=reduce||!isNew||RUN.fA!=='all'||RUN.focusStage!==null;
   if(plain)tlStill(box,L,st);else tlPlay(box,L,st,isNew);
-  if(reduce&&isNew&&RUN.follow)scrollTo(0,camGoal());
+  /* 静态画面没有镜头跟随，这里直接把最新一件带进视野 */
+  if(plain&&isNew&&RUN.follow)glide(camGoal,400);
   const baseMin=L.length?mins('20:05',st.k==='wait'?st.last.t:L[L.length-1].t):0;
   if(st.k==='run'&&!RUN.paused)startClock(baseMin); else stopClock();
   if(isNew&&!RUN.follow){RUN.unseen++;const p=$('#newpill');p.querySelector('span').textContent=`${RUN.unseen} 条新事件`;p.classList.add('show');}
@@ -2293,7 +2313,7 @@ function loop(){clearTimeout(RUN.timer);if(RUN.paused)return;const f=TL.settled?
 function begin(){RUN.n=0;RUN.paused=false;RUN.secBump=0;RUN.follow=true;TL.trs=[];TL.txt=[];TL.settled=true;renderRun('birth');loop();}
 function replay(){clearTimeout(RUN.timer);RUN.phase=2;RUN.ans=PLAY?{1:true,2:true}:{};RUN.focusStage=null;RUN.fA='all';scrollTo(0,0);
   /* 演示用：at=n 从第 n 件事之后开始播 */
-  if(AT){RUN.n=AT;RUN.paused=false;RUN.follow=true;renderRun(false);setTimeout(()=>scrollTo(0,camGoal()),60);loop();}else begin();}
+  if(AT){RUN.n=Math.min(AT,evAll().length-1);RUN.paused=false;RUN.follow=true;renderRun(false);const k=NAV;setTimeout(()=>{if(k===NAV)scrollTo(0,camGoal());},60);loop();}else begin();}
 function answerCp(id){if(RUN.ans[id])return;RUN.ans[id]=true;RUN.paused=false;renderRun('ans');loop();}
 
 async function startRun(instant=false){
@@ -2305,7 +2325,7 @@ async function startRun(instant=false){
   $('#stHostTxt').textContent=host?'已排入今晚（23:00–07:00）':'未开';
   renderRun(false);setStepRail(2);
   if(instant){$('#s2').classList.add('done');$('#s3').classList.add('show');scrollTo(0,0);}
-  else{await advance($('#s2'),'done',$('#s3'));if(!host)begin();}
+  else if(await advance($('#s2'),'done',$('#s3'))&&!host)begin();
 }
 
 async function finish(instant=false){
@@ -2363,8 +2383,8 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-dag-stage]'))){const s=+x.dataset.dagStage;RUN.focusStage=RUN.focusStage===s?null:s;renderRun(false);return;}
   if((x=t.closest('[data-clear-stage]'))){RUN.focusStage=null;renderRun(false);return;}
   if((x=t.closest('[data-replay]'))){replay();toast('已开始动态重播全过程');return;}
-  if((x=t.closest('[data-toggle-play]'))){RUN.paused=!RUN.paused;renderChrome();clearTimeout(RUN.timer);if(!RUN.paused){tlRun();loop();}return;}
-  if((x=t.closest('[data-spd]'))){RUN.speed=+x.dataset.spd;renderChrome();if(!RUN.paused&&state(shownEv()).k==='run')loop();return;}
+  if((x=t.closest('[data-toggle-play]'))){RUN.paused=!RUN.paused;renderChrome();$('#s3 [data-toggle-play]')?.focus({preventScroll:true});clearTimeout(RUN.timer);if(!RUN.paused){tlRun();loop();}return;}
+  if((x=t.closest('[data-spd]'))){RUN.speed=+x.dataset.spd;renderChrome();$(`#s3 [data-spd="${RUN.speed}"]`)?.focus({preventScroll:true});if(!RUN.paused&&state(shownEv()).k==='run')loop();return;}
   if((x=t.closest('[data-goto-report]'))){finish(false);return;}
   if((x=t.closest('[data-orig]'))){e.preventDefault();toast(`打开 ${x.dataset.orig} 原会话`);return;}
   if((x=t.closest('[data-ff]'))){RUN.phase=2;begin();return;}
@@ -2494,8 +2514,8 @@ function jumpToStep(key,opts={}){
   setMode(isHost);startRun(true);
   if(key==='3'){
     if(opts.play){replay();return;}
-    if(opts.live){RUN.ans={1:true};RUN.n=11;RUN.paused=false;renderRun(false);setTimeout(()=>scrollTo(0,camGoal()),120);return;}
-    RUN.ans={1:true};RUN.n=21;renderRun(false);return;
+    if(opts.live){RUN.ans={1:true};RUN.n=11;RUN.paused=false;renderRun(false);const k=NAV;setTimeout(()=>{if(k===NAV)scrollTo(0,camGoal());},120);return;}
+    RUN.ans={1:true};RUN.n=BASE.findLastIndex(e=>e.k==='cp')+1;renderRun(false);return;
   }
   if(key==='4'){
     RUN.ans={1:true,2:true};RUN.n=BASE.length;
