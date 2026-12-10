@@ -10,7 +10,7 @@
 
 ## 怎么升级
 
-- 同类坑第 2 次出现：把正确做法写进 AGENTS.md 或 docs/OPERATIONS.md（一句话硬约束进 AGENTS.md，操作细节进 OPERATIONS.md），条目的「升级」改成写到了哪里。
+- 同类坑第 2 次出现：先看能不能写成测试或检查；写不成的，一句话硬约束写进 AGENTS.md，条目的「升级」改成写到了哪里。
 - 能用机器判定的：写成测试或脚本（如 agent-kit 共用的 `git-hooks/check-rules.mjs`，推送前和 CI 都跑），条目注明。
 - 换个项目也成立的（不依赖本项目的业务、页面、发布脚本）：提议提升到全局坑 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/LESSONS.md`，写成 G-xx；原条目保留，末尾加一行「提升：已提升为全局 G-xx（日期）」。只出提案，用户批准才写。
 - 条目超过约 30 条时整理一次：已升级、且之后没再犯的，归档到 `docs/history/`。
@@ -18,7 +18,7 @@
 
 ---
 
-还没有条目，第一条从 L-01 起，格式：
+每条的格式：
 
 ```markdown
 ## L-01 <一句话现象>（<YYYY-MM-DD>）

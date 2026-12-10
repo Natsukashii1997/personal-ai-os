@@ -890,6 +890,8 @@ test('生产格式夜班报告对照（workflows/paios.ts）：支持顶层 runI
       mergedPrList,
       runsById,
       allRuns,
+      // 默认不许调真的 gh：漏传 runGh 的用例以前每跑一遍就真去查一次 GitHub（2026-12-11 文字审计时发现）
+      runGh: async () => { throw new Error('测试没注入 runGh，不调真实的 gh'); },
       stepsByRun,
       refsByRun,
       t3Status: t3.status,
@@ -1579,6 +1581,7 @@ test('新旧两版夜班同库共存（临时 SQLite）：旧版 v1 plan 与新�
       { url: 'https://github.com/org/trainee-hub/pull/61', mergedAt: '2026-12-02T15:20:00Z', mergedAtBeijing: '2026-12-02 23:20:00' },
     ];
     const compareV3 = (reportPath) => compareWithReport({
+      runGh: async () => { throw new Error('测试没注入 runGh，不调真实的 gh'); },
       reportPath,
       dateKey: '2026-12-02',
       fromMs: v3FromMs,
