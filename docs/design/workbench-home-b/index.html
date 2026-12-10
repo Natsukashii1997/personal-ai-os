@@ -352,119 +352,111 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .s2.done{display:none!important}
 .s3.done{display:none!important}
 
-/* ================= ② 设置（B 版：居中标题 + 首页输入框同一套部件做的主面板；面板放宽到 1136px、高度随屏幕伸缩，这一页的分量来自面板本身） =================
-   风格参数表（基础设计规范 P-01）
-   · 间距刻度：4 / 8 / 12 / 16 / 24 / 32 / 48；面板两栏内边距 24、列表行 8×12、右栏各块 16、标题到面板 48
-   · 字号层级：标题 36/700/1.3；工作流名 20/600/1.4；正文、行名、按钮、结构图节点 14/400·500/1.5；标签、编号 12/400（编号用等宽数字）
-   · 颜色角色：墨 #141418（主文字、选中、主按钮）；二级字 #46464f；三级字 #6b6b74（对白底 5.3:1）；细线 rgba(20,20,28,.09)；轨道 var(--a-surface)；表面 #fff
-   · 圆角档：面板沿用输入框 20u；行、示意图 10px；胶囊 999px
-   · 层级：只有主面板有阴影（沿用输入框）；行和选项靠底色区分，不再加框
-   · 护栏：中文不加字距、不斜体；一屏一个主按钮（开始推进）；状态写齐（悬停、按下、键盘聚焦、选中） */
-.s2{display:none;min-height:calc(100*var(--vh) - 32px - 88px);padding:0 0 48px;font-family:var(--a-font);color:#46464f}
+/* ================= ② 设置：一块浅灰底，左边选工作流、右边直接画它怎么走 =================
+   参数表（只取这些值；和首页、过程页共用，见「质感标准.md」）
+   字　36/700 页标题 · 24/500 结论 · 16/500 名称和步骤 · 14/400 说明
+   色　底 #f5f5f5 · 浮起 #ffffff（只给选中的和要你操作的）· 字 --p-ink / --p-sub · 线 --p-line · 分支靛蓝、石板蓝灰 · 等你确认琥珀 · 你 #ffd966
+   距　4 8 12 16 24 48；圆角 24（底）14（浮起的卡）8（小件）999（胶囊）
+   竖线　24 形状外缘（搜索框、选中卡、模式切换、主按钮）· 40 字；右栏的字、流程图、预检卡里的字同一条线 */
+.s2{display:none;min-height:calc(100*var(--vh) - 32px - 88px);padding:0 0 40px;font-family:var(--a-font);font-size:14px;line-height:22px;color:var(--p-ink)}
 .s2.show{display:flex;flex-direction:column;justify-content:center;animation:rise .36s var(--ease) both}
-.s2b{width:min(1136px,calc(100% - 200px));margin:0 auto;transform:translateX(-36px)}
-.s2b-head{text-align:center;margin-bottom:48px}
-.s2b-head h2{margin:0;font-size:36px;line-height:1.3;font-weight:700;color:#141418}
-.s2b-task{margin:12px 0 0;display:flex;justify-content:center;align-items:baseline;gap:12px;font-size:14px;line-height:1.5;color:#6b6b74}
-.s2b-task q{quotes:"「" "」";min-width:0;max-width:30em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.s2b-edit{flex:none;font-size:14px;line-height:1.5;color:#141418;text-decoration:underline;text-decoration-color:rgba(20,20,28,.3);text-underline-offset:4px;border-radius:4px;transition:text-decoration-color .15s}
-.s2b-edit:hover{text-decoration-color:#141418}
-.s2b-edit:focus-visible,.wfr:focus-visible,.wfl-pin:focus-visible,.mode-opt:focus-visible,.s2b-go:focus-visible{outline:2px solid #141418;outline-offset:2px}
+.s2b{width:min(1120px,calc(100% - 136px));margin:0 auto;transform:translateX(-36px)}
+.s2b-head{width:fit-content;max-width:100%;margin:0 auto 48px;text-align:center}
+.s2b-head h2{margin:0;font-size:36px;line-height:48px;font-weight:700;color:var(--a-head)}
+.s2b-task{margin:8px 0 0;display:flex;justify-content:center;align-items:baseline;gap:12px;color:var(--p-sub)}
+.s2b-task q{quotes:"「" "」";min-width:0;max-width:36em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.s2b-edit{flex:none;color:var(--p-ink);text-decoration:underline;text-decoration-color:rgba(0,0,0,.28);text-underline-offset:4px;border-radius:4px;transition:text-decoration-color .15s}
+.s2b-edit:hover{text-decoration-color:currentColor}
+.s2 :is(button,[role=radio]):focus-visible{outline:2px solid var(--p-ink);outline-offset:2px}
 
-/* 主面板：外壳、框角、煤球怪探头全部沿用首页输入框（.composer / .cmp-surface / .cmp-frame） */
-.s2b-surface{overflow:hidden}
-.s2b-body{display:grid;grid-template-columns:320px minmax(0,1fr);height:clamp(420px,calc(100*var(--vh) - 400px),540px)}
+/* 底：没有描边和阴影，四个框角和煤球怪沿用首页输入框那套（.composer / .cmp-frame） */
+.s2b-surface{position:relative;z-index:2;padding:24px 24px 0;border-radius:24px;background:#f5f5f5}
+.s2b-body{display:grid;grid-template-columns:320px minmax(0,1fr);column-gap:40px;height:clamp(392px,calc(100*var(--vh) - 394px),560px)}
 
-/* 左列：工作流列表 */
-.wfl{display:flex;flex-direction:column;gap:16px;min-height:0;padding:24px 16px 16px;border-right:1px solid rgba(20,20,28,.09)}
-.wfl-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px}
-.wfl-title{font-size:14px;font-weight:600;color:#141418}
-.wfl-count{font-size:12px;color:#6b6b74}
-.wfl-search{position:relative;display:block}
-.wfl-search svg.i{position:absolute;left:12px;top:50%;width:14px;height:14px;transform:translateY(-50%);color:#6b6b74;pointer-events:none}
-.wfl-search input{width:100%;height:36px;padding:0 12px 0 32px;border:0;border-radius:999px;background:var(--a-surface);font:inherit;font-size:14px;color:#141418;transition:box-shadow .15s,background .15s}
-.wfl-search input::placeholder{color:#6b6b74}
-.wfl-search input:hover{background:#ececee}
-.wfl-search input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
-.wfl-list{display:flex;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;scrollbar-width:none}
-/* 单行：名称在左、编号在右；行高随屏幕高度 44–52，1280×800 下 6 行也完整放下 */
-.wfr{position:relative;display:flex;align-items:center;gap:12px;min-height:clamp(44px,calc((100*var(--vh) - 520px)/6.5),52px);padding:0 8px 0 12px;border-radius:10px;cursor:pointer;transition:background .15s}
-.wfr:hover{background:#f7f7f8}
-.wfr[aria-checked="true"]{background:var(--a-surface)}
-.wfr-txt{flex:1;min-width:0;display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-.wfr-name{font-size:14px;line-height:1.5;font-weight:500;color:#46464f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wfr[aria-checked="true"] .wfr-name{color:#141418;font-weight:600}
-.wfr-slug{flex:none;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;line-height:1.5;color:#6b6b74}
-.wfl-pin{flex:none;width:28px;height:28px;border-radius:999px;display:grid;place-items:center;color:#6b6b74;opacity:0;transition:opacity .15s,background .15s,color .15s}
-.wfl-pin svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+/* 左：工作流。选中的那条是一张白卡，换选时滑过去，和顶部四步切换同一种动法 */
+.wfl{display:flex;flex-direction:column;gap:12px;min-height:0}
+.wfl-search{position:relative;display:block;flex:none}
+.wfl-search svg.i{position:absolute;left:16px;top:10px;color:var(--p-sub);pointer-events:none}
+.wfl-search input{width:100%;height:36px;padding:0 64px 0 40px;border:0;border-radius:999px;background:#e8e8ec;font:inherit;color:var(--p-ink);transition:box-shadow .15s,background .15s}
+.wfl-search input::placeholder{color:var(--p-sub);opacity:1}
+.wfl-search input::-webkit-search-cancel-button{display:none}
+.wfl-search input:hover{background:#e2e2e6}
+.wfl-search input:focus{outline:none;background:#fff;box-shadow:0 0 0 1.5px var(--p-ink)}
+.wfl-count{position:absolute;right:16px;top:7px;color:var(--p-sub);pointer-events:none}
+.wfl-list{--rh:clamp(56px,calc((100*var(--vh) - 462px)/6),70px);--rg:2px;position:relative;display:flex;flex-direction:column;gap:var(--rg);min-height:0;margin:0 -16px -16px;padding:2px 16px 16px;overflow-y:auto;scrollbar-width:none}
+.wfl-list::before{content:"";position:absolute;left:16px;right:16px;top:2px;height:var(--rh);border-radius:14px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08);transform:translateY(calc(var(--i,0)*(var(--rh) + var(--rg))));transition:transform .26s var(--rail-ease),opacity .15s}
+.wfl-list.none::before{opacity:0}
+.wfr{position:relative;flex:none;display:flex;align-items:center;gap:8px;height:var(--rh);padding:0 8px 0 16px;border-radius:14px;cursor:pointer;transition:background .15s}
+.wfr:hover:not([aria-checked="true"]){background:#ebebee}
+.wfr-txt{flex:1;min-width:0;display:grid}
+.wfr-name{font-size:16px;line-height:24px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wfr-use{color:var(--p-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wfl-pin{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#86868b;opacity:0;transition:opacity .15s,color .15s}
+.wfl-pin svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
 .wfr:hover .wfl-pin,.wfl-pin:focus-visible,.wfl-pin[aria-pressed="true"]{opacity:1}
-.wfl-pin:hover{background:#fff;color:#141418}
-.wfl-pin[aria-pressed="true"]{color:#141418}
+.wfl-pin:hover{color:var(--p-ink)}
 .wfl-pin[aria-pressed="true"] svg{fill:currentColor}
-.wfl-empty{padding:16px 12px;font-size:14px;line-height:1.5;color:#6b6b74}
-.wfl-empty button{margin-left:4px;color:#141418;text-decoration:underline;text-underline-offset:4px}
+.wfl-empty{margin:0;padding:16px;color:var(--p-sub)}
+.wfl-empty button{display:block;margin-top:4px;color:var(--p-ink);text-decoration:underline;text-underline-offset:4px}
 
-/* 右列：选中工作流的结构图与说明 */
-.wfd{display:flex;flex-direction:column;gap:16px;min-height:0;padding:24px}
-.wfd-in{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px}
-/* 结构图：浅灰底上一层 16px 点阵（和首页背景同属「字符 / 点」一类纹理），节点白底细边，连线一种粗细；黄色菱形只表示「要你确认」 */
-.wfd-viz{position:relative;flex:1 1 160px;min-height:160px;border-radius:10px;overflow:hidden;background-color:#f7f7f8;background-image:radial-gradient(rgba(20,20,28,.07) 1px,transparent 1.2px);background-size:16px 16px;background-position:8px 8px}
-.wfv-edges{position:absolute;inset:0;overflow:visible}
-.wfv-edges path{fill:none;stroke:rgba(20,20,28,.28);stroke-width:1.5;stroke-linecap:round}
-.wfv-edges .lp{stroke-dasharray:4 4}
-.wfv-edges .lp-tip{stroke-linejoin:round}
-.wfn{position:absolute;width:120px;height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:10px;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.1),0 1px 2px rgba(20,20,28,.04);font-size:14px;font-weight:500;line-height:1.5;color:#141418;white-space:nowrap}
-.wfn span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.wfn.sm{height:32px;border-radius:8px}
-.wfn .ex{flex:none}
-.wfn.cp{box-shadow:0 0 0 1px #141418,0 4px 12px -6px rgba(20,20,28,.25)}
-.wfn-cp{display:inline-block;width:8px;height:8px;border-radius:1px;background:#ffd966;box-shadow:0 0 0 1px #141418;transform:rotate(45deg)}
-.wfn>.wfn-cp{position:absolute;right:-4px;top:-4px}
-.wfv-legend{position:absolute;right:16px;top:12px;display:inline-flex;align-items:center;gap:8px;font-size:12px;line-height:1.5;color:#6b6b74}
-.wfv-loop{position:absolute;transform:translate(-50%,0);padding:0 8px;border-radius:999px;background:#f7f7f8;font-size:12px;line-height:1.5;color:#6b6b74;white-space:nowrap}
-.wfd-head{display:flex;align-items:baseline;gap:12px}
-.wfd-head h3{margin:0;font-size:20px;line-height:1.4;font-weight:600;color:#141418}
-.wfd-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#6b6b74}
-.wfd-desc{margin:-8px 0 0;font-size:14px;line-height:1.5;color:#46464f}
-.wfd-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;padding-top:16px;border-top:1px solid rgba(20,20,28,.09)}
-.wfd-meta div{display:flex;flex-direction:column;gap:4px;min-width:0}
-.wfd-meta dt{font-size:12px;line-height:1.5;color:#6b6b74}
-.wfd-meta dd{margin:0;display:flex;align-items:center;min-height:21px;font-size:14px;line-height:1.5;color:#141418;white-space:nowrap}
-.wfd-avs{display:inline-flex;align-items:center;gap:8px}
+/* 右：一句结论 + 流程。流程不加框、不垫画布，直接画在底上 */
+.wfd{position:relative;display:flex;flex-direction:column;min-height:0;padding-right:16px}
+.wfd-head{flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:24px}
+.wfd-head h3{margin:0;font-size:24px;line-height:36px;font-weight:500;white-space:nowrap}
+.wfd-meta{color:var(--p-sub);white-space:nowrap}
+.wfv{position:relative;flex:1;min-height:0}
+.wfv svg.wfv-l{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wfv-l path{fill:none;stroke:#aeaeb2;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.wfv-l .b1l{stroke:var(--p-ind)}.wfv-l .b2l{stroke:#56698f}
+.wfv-l .lp{stroke-width:2;stroke-dasharray:1 6}.wfv-l .lpt{stroke-width:2}
+.wfn,.wfy,.wfv-loop{position:absolute;left:0;top:0;white-space:nowrap}
+.wfn{font-size:16px;line-height:24px;font-weight:500}
+.wfn .ex{display:grid;margin-bottom:8px}
+.wfn .ex svg.i{width:22px;height:22px}
+/* 「你」：用左下角那个头像 N。在场时路线拐上来停在你这里，托管时落回线上缩成一个空心点 */
+.wfy i{position:absolute;left:0;top:0;border-radius:50%}
+.wfy .n{width:32px;height:32px;margin:-16px;display:grid;place-items:center;background:#ffd966;font-size:14px;font-weight:600;font-style:normal;color:#141418}
+.wfy .o{width:12px;height:12px;margin:-6px;box-shadow:inset 0 0 0 3px #aeaeb2}
+.wfy p{position:absolute;margin:0}
+.wfy .ask{left:-16px;bottom:24px;color:var(--p-sub)}
+.wfy .ask b{display:block;font-size:16px;line-height:24px;font-weight:500;color:var(--p-warn)}
+.wfy .auto{left:-6px;top:24px;line-height:24px;color:var(--p-sub)}
+.wfv-loop{color:var(--p-sub)}
+/* 换一条工作流：线从左画到右，到哪一步哪一步由模糊变清楚 */
+.wfv.play .wfv-l path:not(.lp,.lpt){stroke-dasharray:1 1;animation:wfDraw .24s cubic-bezier(.65,0,.35,1) calc(var(--c)*70ms) both}
+.wfv.play :is(.wfn,.wfy,.wfv-loop,.lp,.lpt){animation:wfIn .26s var(--ease) calc(var(--c)*70ms) both}
+@keyframes wfDraw{from{stroke-dashoffset:1;opacity:0}1%{opacity:1}to{stroke-dashoffset:0}}
+@keyframes wfIn{from{opacity:0;filter:blur(6px)}to{opacity:1;filter:none}}
 
-/* 选夜间托管时展开：托管时段与可选预检 */
-/* 选夜间托管时，右栏结构图下方出现可选预检（托管时段和队列只在底栏摘要里说一次）；结构图让出高度，面板外形不变 */
-.host{display:none;padding-top:16px;border-top:1px solid rgba(20,20,28,.09)}
-.host.show{display:block;animation:rise .28s var(--ease)}
-.q-head{margin:0;font-size:12px;line-height:1.5;color:#6b6b74}
-.q-title{margin:4px 0 0;font-size:14px;line-height:1.5;font-weight:600;color:#141418}
-.q-sub{margin:0;font-size:14px;line-height:1.5;color:#6b6b74}
-.q-act{display:flex;align-items:center;gap:8px;margin-top:12px}
-/* 点「自己填写」后，输入框在同一行替换这个按钮，面板高度不变 */
-.custom-ans{display:none;flex:1;min-width:0;gap:8px;align-items:center}
-.custom-ans.show{display:flex;animation:rise .22s var(--ease)}
-.q-act:has(.custom-ans.show) #ansCustomBtn{display:none}
-.custom-ans input{flex:1;height:32px;padding:0 12px;border:0;border-radius:999px;background:var(--a-surface);font:inherit;font-size:14px;color:#141418}
-.custom-ans input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
+/* 夜间托管时的预检：要你操作，所以是白卡；往左探 16，里面的字和上面的结论对齐 */
+.host{position:absolute;left:-16px;right:0;bottom:16px;padding:16px;border-radius:14px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .2s,transform .3s var(--ease),visibility 0s .2s}
+.host.show{opacity:1;visibility:visible;transform:none;transition:opacity .24s .1s,transform .3s var(--ease) .1s,visibility 0s}
+.q-title{margin:0;font-size:16px;line-height:24px;font-weight:500}
+.q-act{display:flex;align-items:center;gap:8px;height:32px;margin-top:8px}
+.q-sub{flex:1;min-width:0;margin:0;color:var(--p-sub);white-space:nowrap}
+.custom-ans{display:none;flex:1;min-width:0;gap:8px}
+.custom-ans.show{display:flex}
+.q-act:has(.custom-ans.show) .q-sub{display:none}
+.custom-ans input{flex:1;min-width:0;height:32px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}
+.custom-ans input::placeholder{color:var(--p-sub);opacity:1}
+.custom-ans input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}
+.q-act button{flex:none;height:32px;padding:0 12px;border-radius:8px;background:#f0f0f3;font-weight:500;transition:background .15s}
+.q-act button:hover{background:#e6e6ea}
+.q-act button[aria-pressed=true]{background:var(--p-ink);color:#fff}
 
-/* 底栏：协作方式（灰轨白块，和首页 TODO / NEXT / TRIGGER、顶部四步切换同一种做法）＋ 摘要 ＋ 唯一主按钮 */
-.s2b-bar{display:flex;align-items:center;gap:16px;padding:16px 16px 16px 24px;border-top:1px solid rgba(20,20,28,.09)}
-.mode-seg{flex:none;display:flex;padding:3px;border-radius:999px;background:var(--a-surface)}
-.mode-opt{height:32px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:500;color:#6b6b74;white-space:nowrap;transition:background .2s,color .2s,box-shadow .2s}
-.mode-opt:hover{color:#141418}
-.mode-opt[aria-checked="true"]{background:#fff;color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-.s2b-sum{flex:1;min-width:0;font-size:14px;line-height:1.5;color:#6b6b74;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.s2b-sum b{color:#141418;font-weight:600}
-.s2b-go{flex:none;height:40px;padding:0 20px 0 24px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 16px -6px rgba(20,20,28,.36);transition:transform .15s,box-shadow .15s,opacity .2s}
-.s2b-go svg.i{width:14px;height:14px}
-.s2b-go:hover{transform:translateY(-1px);box-shadow:0 8px 20px -6px rgba(20,20,28,.42)}
+/* 底栏：协作方式（和过程页筛选条同一种灰轨白块）＋ 托管时段 ＋ 这一页唯一的主按钮 */
+.s2b-bar{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--p-line)}
+.mode-seg{position:relative;flex:none;display:grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:999px;background:#e8e8ec}
+.mode-seg::before{content:"";position:absolute;left:3px;top:3px;bottom:3px;width:calc(50% - 3px);border-radius:999px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08);transition:transform .26s var(--rail-ease)}
+.mode-seg:has([data-m=host][aria-checked=true])::before{transform:translateX(100%)}
+.mode-opt{position:relative;height:38px;padding:0 20px;border-radius:999px;font-weight:500;color:var(--p-sub);white-space:nowrap;transition:color .2s}
+.mode-opt:hover,.mode-opt[aria-checked="true"]{color:var(--p-ink)}
+.s2b-sum{flex:1;min-width:0;color:var(--p-sub);white-space:nowrap}
+.s2b-go{flex:none;height:44px;padding:0 20px 0 24px;border-radius:999px;background:#141418;color:#fff;font-weight:500;display:inline-flex;align-items:center;gap:8px;transition:background .15s,transform .15s,opacity .2s}
+.s2b-go svg.i{transition:transform .2s var(--ease)}
+.s2b-go:hover{background:#3a3a3e}.s2b-go:hover svg.i{transform:translateX(2px)}
 .s2b-go:active{transform:scale(.97)}
-.s2b-go:disabled{opacity:.38;cursor:not-allowed;transform:none;box-shadow:none}
-
-.q-act .b2,.custom-ans .b2{height:32px;padding:0 16px;border:0;border-radius:999px;background:var(--a-surface);color:#141418;font-size:14px;font-weight:500}
-.q-act .b2:hover,.custom-ans .b2:hover{background:#e8e8ec}
-.q-act .b2[aria-pressed=true]{background:#141418;color:#fff}
-.q-act .b2:focus-visible,.custom-ans .b2:focus-visible{outline:2px solid #141418;outline-offset:2px}
+.s2b-go:disabled{opacity:.38;cursor:not-allowed;transform:none}
 
 /* 「过程」「报告」页仍在用的两种按钮，原样保留 */
 .b1{height:38px;padding:0 18px;border-radius:9px;background:var(--ink);color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 1px 2px rgba(0,0,0,.12);transition:transform .14s,background .15s,box-shadow .15s,opacity .2s;flex:none}
@@ -553,8 +545,8 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
    距　4 8 12 16 24 32 48；圆角 24（底）14（浮起的卡）8（小件）
    竖线　0 时间和筛选条 · 72 主线 · 112 分支 · 168 药丸里的字、标题、说明 · 右缘：用时
    轴的形状和动效照参考视频（见「过程页动效分解.md」），由下面的 TL 引擎逐帧画，这里只管静态样子。 */
-.exec-body{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ind:#5856d6;--p-ok:#1a7f37;--p-warn:#9a5b00;
-  display:grid;grid-template-columns:minmax(0,1fr) 288px;column-gap:48px;align-items:start;margin-top:24px;padding:24px 32px;border-radius:24px;background:#f5f5f5;font-size:14px;line-height:22px;color:var(--p-ink)}
+.s2,.exec-body{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ind:#5856d6;--p-ok:#1a7f37;--p-warn:#9a5b00}
+.exec-body{display:grid;grid-template-columns:minmax(0,1fr) 288px;column-gap:48px;align-items:start;margin-top:24px;padding:24px 32px;border-radius:24px;background:#f5f5f5;font-size:14px;line-height:22px;color:var(--p-ink)}
 .exec-main{min-width:0}
 .exec-rail{position:sticky;top:128px;min-width:0}
 .track-top{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px}
@@ -950,7 +942,7 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
     </div>
   </section>
 
-  <!-- ② 设置（B 版：和首页同一套骨架——居中标题 + 一块带终端框角的主面板；面板就是首页输入框那套部件，宽度、框角、煤球怪位置都一样） -->
+  <!-- ② 设置：居中标题 + 一块带框角的浅灰底；左选工作流，右看它怎么走、什么时候等你 -->
   <section class="s2" id="s2">
     <div class="s2b">
       <header class="s2b-head">
@@ -960,49 +952,41 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
 
       <div class="composer s2b-panel" id="s2Panel">
         <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <div class="cmp-surface s2b-surface">
+        <div class="s2b-surface">
           <div class="s2b-body">
-            <!-- 左：工作流列表（常用置顶在前，可搜索） -->
             <div class="wfl">
-              <div class="wfl-head">
-                <span class="wfl-title">工作流</span>
-                <span class="wfl-count num" id="wfCountMeta"></span>
-              </div>
               <label class="wfl-search">
                 <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
                 <input type="search" id="wfSearch" placeholder="搜索名称、步骤或执行方" aria-label="搜索工作流" autocomplete="off">
+                <span class="wfl-count num" id="wfCountMeta" aria-live="polite"></span>
               </label>
               <div class="wfl-list" id="wfGallery" role="radiogroup" aria-label="工作流"></div>
             </div>
-            <!-- 右：选中工作流的结构图与说明 -->
             <div class="wfd">
-              <div class="wfd-in" id="wfDetail" aria-live="polite"></div>
-              <!-- 选夜间托管时出现：可选预检（托管时段和队列在底栏摘要里）；结构图让出高度，面板外形不变 -->
+              <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
+              <div class="wfv" id="wfViz" role="img"></div>
+              <!-- 选夜间托管时出现：可选预检 -->
               <div class="host" id="host">
-                <div class="q">
-                  <p class="q-head">预检（可选，不答也能排入今晚）</p>
-                  <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
-                  <p class="q-sub">推荐：按新首页的风格。不定的话，夜里会停在这一步。</p>
-                  <div class="q-act">
-                    <button type="button" class="b2" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
-                    <button type="button" class="b2" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填写</button>
-                    <div class="custom-ans" id="customAnsBox">
-                      <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
-                      <button type="button" class="b2" id="customAnsSave">确定</button>
-                    </div>
+                <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
+                <div class="q-act">
+                  <p class="q-sub">推荐按新首页的风格。可以不答，早上再问你</p>
+                  <div class="custom-ans" id="customAnsBox">
+                    <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
+                    <button type="button" id="customAnsSave">确定</button>
                   </div>
+                  <button type="button" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
+                  <button type="button" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- 底栏：协作方式（和首页 TODO / NEXT / TRIGGER 同一种灰轨白块）＋ 摘要 ＋ 唯一主按钮 -->
           <div class="s2b-bar">
             <div class="mode-seg" role="radiogroup" aria-label="协作方式">
               <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
               <button type="button" class="mode-opt" role="radio" aria-checked="false" data-m="host">夜间托管</button>
             </div>
-            <span class="s2b-sum" id="footHint"></span>
+            <span class="s2b-sum num" id="footHint"></span>
             <button type="button" class="s2b-go" id="start">开始推进</button>
           </div>
         </div>
@@ -1226,90 +1210,141 @@ function goBackToStep1(){
 }
 $('#backToStep1').addEventListener('click',()=>{goBackToStep1();setTimeout(()=>ta.focus(),220);});
 
-/* ================= ② 设置：工作流列表（常用置顶在前 + 搜索）＋ 选中项的结构图与说明 ================= */
-/* 每条工作流只描述流程：flow 是从左到右的列，同一列多个节点表示并行；a 是执行方，cp 表示这一步要你确认；loop 是失败时退回的虚线 */
+/* ================= ② 设置：左边选工作流（常用在前，可搜索），右边画它怎么走、什么时候等你 ================= */
+/* flow 是从左到右的列，同一列多个节点表示并行，a 是执行方；cps 是确认点：after 指在第几列之后停下，t 是什么时候、ask 是要你看什么；
+   loop 是没通过时退回的回路 */
 const WORKFLOWS=[
-  {id:'dev',name:'一次做完',slug:'paios-dev',steps:4,cp:1,cpText:'合并前',eta:'约 25 分钟',tag:'开发',pinned:true,who:['claude','codex','sys'],
-   desc:'一天内能闭环的单线改动，直接实现、审查并开 PR 合入',
-   flow:[[{t:'实现',a:'claude'}],[{t:'审查',a:'codex'}],[{t:'合并',a:'sys',cp:1}],[{t:'主干检查',a:'sys'}]]},
-  {id:'task',name:'分步推进',slug:'paios-task',steps:6,cp:2,cpText:'拆解后、合并前',eta:'约 45 分钟',tag:'并行',pinned:true,who:['claude','gpt','ag','codex'],
-   desc:'拆解大需求、方案评审后多条线并行实现，再汇合审查合并',
-   flow:[[{t:'拆解',a:'claude',cp:1}],[{t:'方案评审',a:'gpt'}],[{t:'接口线',a:'claude'},{t:'界面线',a:'ag'}],[{t:'汇合审查',a:'codex'}],[{t:'合并',a:'sys',cp:1}]]},
-  {id:'research',name:'调研与方案',slug:'paios-research',steps:3,cp:1,cpText:'定稿前',eta:'约 15 分钟',tag:'调研',pinned:false,who:['claude','gpt'],
-   desc:'多源资料并行取证、交叉反驳后产出结构化决策文档',
-   flow:[[{t:'代码库',a:'claude'},{t:'文档检索',a:'claude'},{t:'外部基准',a:'gpt'}],[{t:'交叉反驳',a:'gpt'}],[{t:'决策简报',a:'claude',cp:1}]]},
-  {id:'hotfix',name:'紧急修 Bug',slug:'paios-fix',steps:3,cp:1,cpText:'合入前',eta:'约 12 分钟',tag:'开发',pinned:false,who:['claude','codex'],
-   desc:'先写失败复现测试，做最小范围止血修复并验证无回归',
-   flow:[[{t:'复现定位',a:'claude'}],[{t:'最小修复',a:'claude'}],[{t:'回归验证',a:'codex',cp:1}]],loop:{from:2,to:1,label:'没通过就退回'}},
-  {id:'ui',name:'界面精修与验收',slug:'paios-ui',steps:4,cp:1,cpText:'视觉验收',eta:'约 30 分钟',tag:'开发',pinned:false,who:['ag','codex'],
-   desc:'双宽（1440 / 1280）实机渲染截屏对比、对比度与对齐终检',
-   flow:[[{t:'改稿',a:'ag'}],[{t:'1440 截图',a:'ag'},{t:'1280 截图',a:'ag'}],[{t:'对齐终检',a:'codex'}],[{t:'视觉放行',a:'sys',cp:1}]]},
-  {id:'sweep',name:'规则与清理巡检',slug:'paios-sweep',steps:3,cp:0,cpText:'无需中断',eta:'约 8 分钟',tag:'自动运维',pinned:false,who:['claude','sys'],
-   desc:'自动扫描旧 worktree、失效任务与定时脚本健康度并出摘要',
-   flow:[[{t:'worktree',a:'sys'},{t:'失效任务',a:'sys'},{t:'定时脚本',a:'sys'}],[{t:'健康汇总',a:'claude'}],[{t:'出摘要',a:'sys'}]]}
+  {id:'dev',name:'一次做完',slug:'paios-dev',eta:'约 25 分钟',tag:'开发',pinned:true,use:'一天内做得完的单线改动',
+   flow:[[{t:'实现',a:'claude'}],[{t:'审查',a:'codex'}],[{t:'合并',a:'sys'}],[{t:'主干检查',a:'sys'}]],
+   cps:[{after:1,t:'合并前',ask:'看审查结果，定合不合'}]},
+  {id:'task',name:'分步推进',slug:'paios-task',eta:'约 45 分钟',tag:'并行',pinned:true,use:'大需求拆开，几条线同时做',
+   flow:[[{t:'拆解',a:'claude'}],[{t:'方案评审',a:'gpt'}],[{t:'接口线',a:'claude'},{t:'界面线',a:'ag'}],[{t:'汇合审查',a:'codex'}],[{t:'合并',a:'sys'}],[{t:'主干检查',a:'sys'}]],
+   cps:[{after:0,t:'拆解后',ask:'看怎么拆，定做不做'},{after:3,t:'合并前',ask:'看审查结果，定合不合'}]},
+  {id:'research',name:'调研与方案',slug:'paios-research',eta:'约 15 分钟',tag:'调研',pinned:false,use:'多方查证、互相反驳后给方案',
+   flow:[[{t:'代码库',a:'claude'},{t:'文档检索',a:'claude'},{t:'外部基准',a:'gpt'}],[{t:'交叉反驳',a:'gpt'}],[{t:'决策简报',a:'claude'}]],
+   cps:[{after:2,t:'定稿前',ask:'看结论和依据'}]},
+  {id:'hotfix',name:'紧急修 Bug',slug:'paios-fix',eta:'约 12 分钟',tag:'开发',pinned:false,use:'先复现再修，只动必要的地方',
+   flow:[[{t:'复现定位',a:'claude'}],[{t:'最小修复',a:'claude'}],[{t:'回归验证',a:'codex'}]],loop:{from:2,to:1,label:'没通过就退回'},
+   cps:[{after:2,t:'合并前',ask:'看回归结果'}]},
+  {id:'ui',name:'界面精修与验收',slug:'paios-ui',eta:'约 30 分钟',tag:'开发',pinned:false,use:'两种宽度截图，逐处比对齐',
+   flow:[[{t:'改稿',a:'ag'}],[{t:'1440 截图',a:'ag'},{t:'1280 截图',a:'ag'}],[{t:'对齐终检',a:'codex'}]],
+   cps:[{after:2,t:'放行前',ask:'看两种宽度的截图'}]},
+  {id:'sweep',name:'规则与清理巡检',slug:'paios-sweep',eta:'约 8 分钟',tag:'自动运维',pinned:false,use:'清点旧工作区和失效的任务',
+   flow:[[{t:'旧工作区',a:'sys'},{t:'失效任务',a:'sys'},{t:'定时脚本',a:'sys'}],[{t:'健康汇总',a:'claude'}],[{t:'出摘要',a:'sys'}]],cps:[]}
 ];
 
 const WF_UI={selected:'dev',q:'',mode:'on'};
 const getSelWf=()=>WORKFLOWS.find(w=>w.id===WF_UI.selected)||WORKFLOWS[0];
 const PIN_SVG='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
+/* 搜索范围和输入框里写的一致：名称、步骤、执行方（显示名），另加编号和用途 */
+const wfText=w=>[w.name,w.slug,w.use,w.tag,...w.flow.flat().flatMap(n=>[n.t,AG[n.a].n])].join(' ').toLowerCase();
 
 function renderWfRow(w){
-  const sel=WF_UI.selected===w.id;
+  const sel=WF_UI.selected===w.id,pin=w.pinned?'取消常用':'设为常用';
   return `<div class="wfr" role="radio" tabindex="${sel?0:-1}" aria-checked="${sel}" data-wf="${w.id}">
-    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-slug">${esc(w.slug)}</span></span>
-    <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" aria-label="${w.pinned?'取消常用':'设为常用'}" title="${w.pinned?'取消常用':'设为常用'}">${PIN_SVG}</button>
+    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-use">${esc(w.use)}</span></span>
+    <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" aria-label="${pin}" title="${pin}">${PIN_SVG}</button>
   </div>`;
 }
+
+/* 流程图：一条主线从左到右，并行时往下分线（第一条靛蓝、第二条石板蓝灰，和过程页同色），等你确认时拐到上面停在「你」那里。
+   m 是这条线离「你」有多远：1 在场（拐上去停），0 托管（落回线上、不停）；切换模式时 m 从一头走到另一头，所有位置由它插值 */
+const FLOW={id:'',m:1,w:0,h:0,raf:0};
+const ICON=32,GAP=8,TOP=24,HOST_H=112;
+function flowBuild(w,play){
+  const box=$('#wfViz'),last=w.flow.length-1,P=[],col=(i,d=0)=>`--c:${i*2+d}`;
+  const path=(cls,c)=>P.push(`<path class="${cls}" style="${c}" pathLength="1"/>`);
+  for(let i=0;i<last;i++){
+    const a=w.flow[i].length,b=w.flow[i+1].length,cp=w.cps.some(c=>c.after===i);
+    for(let j=Math.max(a,b)-1;j>0;j--)path(`b${j}l`,col(i,.6));
+    path('',col(i,.6));if(cp)path('',col(i,1.4));
+  }
+  if(w.cps.some(c=>c.after===last))path('',col(last,.6));
+  if(w.loop)P.push(`<path class="lp" style="${col(last,1)}"/><path class="lpt" style="${col(last,1)}"/>`);
+  box.setAttribute('aria-label',`${w.name}的流程：${w.flow.map((c,i)=>c.map(n=>n.t).join('与')+(w.cps.filter(k=>k.after===i).map(k=>`，${k.t}等你确认`).join(''))).join('，然后')}`);
+  box.innerHTML=`<svg class="wfv-l" aria-hidden="true">${P.join('')}</svg>`
+    +w.flow.map((c,i)=>c.map(n=>`<div class="wfn" data-i="${i}" style="${col(i)}">${ex(n.a,ICON)}${esc(n.t)}</div>`).join('')).join('')
+    +w.cps.map(c=>`<div class="wfy" style="${col(c.after,1)}"><i class="o"></i><i class="n">N</i><p class="ask"><b>${esc(c.t)}</b>${esc(c.ask)}</p><p class="auto">代你定</p></div>`).join('')
+    +(w.loop?`<span class="wfv-loop" style="${col(last,1)}">${esc(w.loop.label)}</span>`:'');
+  FLOW.id=w.id;box.classList.remove('play');
+  if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),(last*2+2)*70+320);}
+}
+/* 竖向尺寸：放得下就舒展，放不下按比例收（升起的高度 60–120，并行间距 68–88） */
+function flowFit(w,on,box){
+  const H=box-TOP-16-(on?0:HOST_H);
+  const L=Math.max(...w.flow.map(c=>c.length))-1,up=on&&w.cps.length,top=up?ICON/2+54:ICON/2,bot=ICON/2+32+(w.loop?36:0);
+  const need=k=>top+bot+(up?60+60*k:0)+L*(68+20*k);
+  const k=Math.max(0,Math.min(1,(H-need(0))/Math.max(1,need(1)-need(0)))),R=up?60+60*k:0;
+  return {R,P:68+20*k,y:TOP+(H-need(k))*.44+top+R};
+}
+function flowPlace(){
+  const box=$('#wfViz'),w=getSelWf(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
+  const m=FLOW.m,A=flowFit(w,true,H),B=flowFit(w,false,H),mix=(a,b)=>b+(a-b)*m;
+  const R=mix(A.R,0),P=mix(A.P,B.P),y0=mix(A.y,B.y),n=w.flow.length,last=n-1;
+  /* 横向：有确认点的那一段留宽一些；确认点在最后时，右边给「你」那行字留位置 */
+  const end=w.cps.some(c=>c.after===last),wt=w.flow.slice(0,-1).map((_,i)=>w.cps.some(c=>c.after===i)?1.5:1),tail=end?1:0;
+  const sum=wt.reduce((a,b)=>a+b,0)+tail,room=W-(end?112:64),X=[0];
+  wt.forEach((v,i)=>X.push(X[i]+v*room/sum));
+  const yl=j=>y0+j*P,r1=x=>x+ICON+GAP,yu=y0-R,half=6+10*m+GAP;
+  /* 两头水平、中间竖直的弯，拐角是圆的 */
+  const bend=(xa,ya,xb,yb,at)=>{const dy=yb-ya,s=Math.sign(dy),mx=at||(xa+xb)/2,r=Math.min(Math.abs(dy)/2,mx-xa,xb-mx,24);
+    return Math.abs(dy)<.5?`M${xa} ${ya}H${xb}`:`M${xa} ${ya}H${mx-r}Q${mx} ${ya} ${mx} ${ya+s*r}V${yb-s*r}Q${mx} ${yb} ${mx+r} ${yb}H${xb}`;};
+  /* 分支：只画到碰上主线为止，不和主线叠着走；第二条分支的竖段错开 16，两条线各走各的 */
+  const side=(x,y,at,d)=>{const r=Math.min((y-y0)/2,Math.abs(at-x),16);return `M${x} ${y}H${at-d*r}Q${at} ${y} ${at} ${y-r}V${y0+r}Q${at} ${y0} ${at+d*r} ${y0}`;};
+  const D=[],U=[],lab=w.flow.map((c,i)=>{const e=[...box.querySelectorAll(`.wfn[data-i="${i}"]`)];return e.map(x=>x.offsetWidth);});
+  /* 分线的竖段要让开左边那一步的名字：从名字右缘再过 10 开始竖着走 */
+  const turn=(i,ws,xa,xb)=>Math.max((xa+xb)/2,Math.min(xb-8,X[i]+Math.max(...ws)+10));
+  for(let i=0;i<last;i++){
+    const a=w.flow[i].length,b=w.flow[i+1].length,xa=r1(X[i]),xb=X[i+1]-GAP,k=w.cps.findIndex(c=>c.after===i);
+    for(let j=Math.max(a,b)-1;j>0;j--)D.push(a>1?side(xa,yl(j),turn(i,lab[i].slice(0,j),xa,xb)+(j-1)*16,1):side(xb,yl(j),turn(i,lab[i],xa,xb)-(j-1)*16,-1));
+    if(k<0)D.push(`M${xa} ${y0}H${xb}`);
+    else{const xn=(xa+xb)/2;U[k]=xn;D.push(bend(xa,y0,xn-half,yu),bend(xn+half,yu,xb,y0));}
+  }
+  if(end){const xa=r1(X[last]),xn=W-112+ICON/2;U[w.cps.findIndex(c=>c.after===last)]=xn;D.push(bend(xa,y0,xn-half,yu));}
+  if(w.loop){const a=X[w.loop.from]+32,b=X[w.loop.to]+32,y=y0+ICON/2+40,q=y+18;
+    D.push(`M${a} ${y}V${q-10}Q${a} ${q} ${a-10} ${q}H${b+10}Q${b} ${q} ${b} ${q-10}V${y+4}`,`M${b-5} ${y+6}L${b} ${y}L${b+5} ${y+6}`);
+    const t=box.querySelector('.wfv-loop');t.style.translate=`${(a+b)/2}px ${q+6}px`;t.style.transform='translateX(-50%)';}
+  box.querySelectorAll('.wfv-l path').forEach((p,i)=>p.setAttribute('d',D[i]));
+  const N=w.flow.flatMap((c,i)=>c.map((_,j)=>[X[i],yl(j)-ICON/2]));
+  box.querySelectorAll('.wfn').forEach((e,i)=>e.style.translate=`${N[i][0]}px ${N[i][1]}px`);
+  box.querySelectorAll('.wfy').forEach((e,i)=>{
+    e.style.translate=`${U[i]}px ${yu}px`;
+    const [o,nn,ask,auto]=e.children,f=Math.max(0,Math.min(1,(m-.25)/.5));
+    o.style.opacity=1-f;nn.style.opacity=f;nn.style.scale=.5+.5*m;ask.style.opacity=Math.max(0,m*2-1);auto.style.opacity=Math.max(0,1-m*2);
+  });
+  FLOW.w=W;FLOW.h=H;
+}
+function flowMode(on){
+  cancelAnimationFrame(FLOW.raf);const from=FLOW.m,to=on?1:0;
+  if(reduce||!$('#wfViz').clientWidth||from===to){FLOW.m=to;flowPlace();return;}
+  const t0=performance.now();
+  const f=t=>{const p=Math.max(0,Math.min(1,(t-t0)/380)),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;FLOW.m=from+(to-from)*e;flowPlace();if(p<1)FLOW.raf=requestAnimationFrame(f);};
+  FLOW.raf=requestAnimationFrame(f);
+}
 function renderWfDetail(){
-  const w=getSelWf();
-  $('#wfDetail').innerHTML=`<div class="wfd-viz" id="wfViz" role="img" aria-label="${esc(w.name)}的流程：${esc(w.flow.map(c=>c.map(n=>n.t).join(' 与 ')).join('，然后 '))}"></div>
-    <div class="wfd-head"><h3>${esc(w.name)}</h3><span class="wfd-slug">${esc(w.slug)} · ${w.steps} 步</span></div>
-    <p class="wfd-desc">${esc(w.desc)}</p>
-    <dl class="wfd-meta">
-      <div><dt>执行方</dt><dd><span class="wfd-avs">${w.who.map(a=>ex(a,20)).join('')}</span></dd></div>
-      <div><dt>确认点</dt><dd>${w.cp?`${w.cp} 处 · ${esc(w.cpText)}`:'自动闭环'}</dd></div>
-      <div><dt>预计</dt><dd class="num">${esc(w.eta)}</dd></div>
-    </dl>`;
-  drawWfViz();
+  const w=getSelWf(),h=WF_UI.mode==='host',n=w.cps.length,end=n&&w.cps.every(c=>c.after===w.flow.length-1);
+  $('#wfSay').textContent=!n?'全程自动，不用等你':h?'夜里不等你，代你定的写进早报':`${end?'最后':'中途'}等你确认 ${n} 次`;
+  /* 选中的那条被搜索筛掉时，左边看不到名字，在这里补上 */
+  $('#wfMeta').textContent=`${$('#wfGallery').classList.contains('none')?w.name+' · ':''}${w.flow.length} 步 · ${w.eta} · ${w.slug}`;
+  if(FLOW.id!==w.id){flowBuild(w,!reduce&&!!$('#wfViz').clientWidth);flowPlace();}
 }
-/* 结构图：按容器实际尺寸排版。节点 120×40、圆角 10；列均分宽度，同一列并行节点上下间隔 16；相邻两列全连接（并行分叉、汇合）；
-   要你确认的节点右上角挂一个黄色菱形（黄色只表示「这里要你拍板」）；loop 画成节点下方的虚线回路 */
-const NODE_W=120;
-function drawWfViz(){
-  const box=$('#wfViz');if(!box)return;
-  const w=getSelWf(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
-  /* 图例在右上角；上下各留 16。放不下并行节点时换紧凑尺寸（高 32、间隔 8），保证节点不出框 */
-  const n=w.flow.length,padX=32+NODE_W/2,top=40,bottom=16,avail=H-top-bottom,maxK=Math.max(...w.flow.map(c=>c.length));
-  const sm=avail<maxK*40+(maxK-1)*16,NODE_H=sm?32:40,NODE_GAP=sm?8:16,midY=top+avail/2;
-  const colX=i=>n===1?W/2:padX+i*(W-2*padX)/(n-1);
-  const pos=w.flow.map((col,i)=>col.map((nd,j)=>({...nd,x:colX(i),y:midY+(j-(col.length-1)/2)*(NODE_H+NODE_GAP)})));
-  const edge=(p,q)=>{const x1=p.x+NODE_W/2,x2=q.x-NODE_W/2,mx=(x1+x2)/2;return `<path d="M${x1} ${p.y}C${mx} ${p.y} ${mx} ${q.y} ${x2} ${q.y}"/>`;};
-  let paths='';
-  for(let i=0;i<n-1;i++)for(const p of pos[i])for(const q of pos[i+1])paths+=edge(p,q);
-  let loop='',loopLabel='';
-  if(w.loop){const a=pos[w.loop.from][0],b=pos[w.loop.to][0],y=Math.max(a.y,b.y)+NODE_H/2,dy=26;
-    loop=`<path class="lp" d="M${a.x} ${y}C${a.x} ${y+dy} ${b.x} ${y+dy} ${b.x} ${y+4}"/><path class="lp-tip" d="M${b.x-4} ${y+9}L${b.x} ${y+3}L${b.x+4} ${y+9}"/>`;
-    loopLabel=`<span class="wfv-loop" style="left:${(a.x+b.x)/2}px;top:${y+dy-2}px">${esc(w.loop.label)}</span>`;}
-  const nodes=pos.flat().map(p=>`<div class="wfn${p.cp?' cp':''}${sm?' sm':''}" style="left:${p.x-NODE_W/2}px;top:${p.y-NODE_H/2}px">${ex(p.a,20)}<span>${esc(p.t)}</span>${p.cp?'<i class="wfn-cp" aria-hidden="true"></i>':''}</div>`).join('');
-  const legend=w.cp?'<span class="wfv-legend"><i class="wfn-cp" aria-hidden="true"></i>要你确认</span>':'<span class="wfv-legend">全程自动，不停下等你</span>';
-  box.innerHTML=`<svg class="wfv-edges" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${paths}${loop}</svg>${loopLabel}${nodes}${legend}`;
-}
-new ResizeObserver(()=>drawWfViz()).observe($('#wfDetail'));
+/* 尺寸变了重排；从别的阶段切过来（原来宽度是 0）时从头画一遍 */
+new ResizeObserver(()=>{const b=$('#wfViz');if(!b.clientWidth){FLOW.w=0;return;}if(b.clientWidth===FLOW.w&&b.clientHeight===FLOW.h)return;
+  if(!FLOW.w&&!reduce)flowBuild(getSelWf(),true);flowPlace();}).observe($('#wfViz'));
 function renderWfGallery(){
-  const q=WF_UI.q.trim().toLowerCase();
-  const list=[...WORKFLOWS.filter(w=>w.pinned),...WORKFLOWS.filter(w=>!w.pinned)]
-    .filter(w=>!q||(w.name+w.slug+w.desc+w.tag+w.who.join(' ')).toLowerCase().includes(q));
-  const pinCnt=WORKFLOWS.filter(w=>w.pinned).length;
-  $('#wfCountMeta').textContent=q?`${list.length} / ${WORKFLOWS.length}`:`${WORKFLOWS.length} 条 · ${pinCnt} 条常用`;
-  $('#wfGallery').innerHTML=list.length?list.map(renderWfRow).join('')
+  const q=WF_UI.q.trim().toLowerCase(),box=$('#wfGallery');
+  const list=[...WORKFLOWS.filter(w=>w.pinned),...WORKFLOWS.filter(w=>!w.pinned)].filter(w=>!q||wfText(w).includes(q));
+  $('#wfCountMeta').textContent=q?`${list.length} / ${WORKFLOWS.length}`:'';
+  box.innerHTML=list.length?list.map(renderWfRow).join('')
     :`<p class="wfl-empty">没有匹配「${esc(WF_UI.q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  const i=list.findIndex(w=>w.id===WF_UI.selected);
+  box.classList.toggle('none',i<0);if(i>=0)box.style.setProperty('--i',i);
   renderWfDetail();
   syncS2Footer();
 }
 function syncS2Footer(){
-  const w=getSelWf(),h=WF_UI.mode==='host';
-  $('#footHint').innerHTML=h?'今晚 23:00 — 明早 07:00 托管 · 队列第 <b class="num">2</b> 件（前面 1 件）'
-    :`关键节点停下等你拍板 · <span class="num">${esc(w.eta)}</span>`;
+  const h=WF_UI.mode==='host';
+  $('#footHint').textContent=h?'今晚 23:00 到明早 07:00，排在第 2 件':'';
   $('#start').innerHTML=(h?'排入今晚托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
   $('#start').disabled=false;
 }
@@ -1318,6 +1353,7 @@ function setMode(h){
   WF_UI.mode=h?'host':'on';
   document.querySelectorAll('.mode-opt').forEach(x=>x.setAttribute('aria-checked',String((x.dataset.m==='host')===h)));
   $('#host').classList.toggle('show',h);
+  renderWfDetail();flowMode(!h);
   syncS2Footer();
 }
 

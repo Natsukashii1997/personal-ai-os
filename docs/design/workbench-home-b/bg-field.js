@@ -102,6 +102,8 @@
       left: X(Math.min(box.left, title.left)) - 14, right: X(Math.max(box.right, title.right)) + 14,
       top: Y(Math.min(box.top, title.top)) - 10, bottom: Y(Math.max(box.bottom, title.bottom)) + 14,
       cl: X(box.left), cr: X(box.right), ct: Y(box.top), cb: Y(box.bottom),
+      /* 设置页的标题比主面板窄，单独清一块，字符不从字后面穿过去 */
+      head: s1 ? null : { l: X(title.left), r: X(title.right), t: Y(title.top), b: Y(title.bottom) },
     };
   }
 
@@ -146,6 +148,10 @@
         /* 输入框四周清出 48px 留白，让页面里的四个框角干净地露出来 */
         const dc = Math.hypot(Math.max(box.cl - x, 0, x - box.cr), Math.max(box.ct - y, 0, y - box.cb));
         if (dc < 48) v *= smooth(Math.max(0, (dc - 8) / 40));
+        if (box.head) {
+          const q = box.head, dh = Math.hypot(Math.max(q.l - x, 0, x - q.r), Math.max(q.t - y, 0, y - q.b));
+          if (dh < 64) v *= smooth(Math.max(0, (dh - 16) / 48));
+        }
         if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = Math.max(heat, glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away)); }
         if (heat > 0.06) hot.push(x, y, heat);
         else if (v > 0.14) plain[Math.min(tiers, Math.round(v * tiers))].push(x, y);
