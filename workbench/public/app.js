@@ -1,10 +1,10 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户和托管弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
 import { $, AG, I, ago, all, api, dateTag, en, esc, ex, folder, ic, keep, motion, seatBot, sleep, toast, when } from './ui.js';
-import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost } from './home.js';
+import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
 import { enterSetup, hostWindow, initSetup, setImplementer, setMode, setup, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
 import { initReport, showReport } from './report.js';
-import { IMPLEMENTERS } from './workflows.js';
+import { IMPLEMENTERS, UNSURE } from './workflows.js';
 import { isoToBeijingDatetimeLocal } from './time.js';
 import { queueView } from './queue.js';
 
@@ -50,7 +50,7 @@ async function show(step) {
 const hash = () => (view.id ? `#/${view.id}${view.step === 4 ? '/report' : ''}` : view.step === 2 ? '#/setup' : '#/');
 const remember = () => { if (location.hash !== hash()) history.pushState(null, '', hash()); };
 
-async function toHome() { if (await show(1)) { remember(); run(); } }
+async function toHome() { if (await show(1)) { remember(); update(); run(); } }
 async function toSetup(opts) { enterSetup(opts); if (await show(2)) remember(); }
 async function openWork(id, step) {
   view.id = id;
@@ -134,10 +134,11 @@ function renderWait() {
 // 能一键按推荐回的：工作流的提问，第一个选项就是推荐
 const quick = w => w.kind === 'ask' && w.choices.length > 0;
 async function byRec(list) {
+  let got = true;
   for (const w of list) {
-    try { await api('/api/questions/answer', { runId: w.runId, wait: w.wait, choice: w.choices[0].value }); } catch (err) { toast(err.message, 4000); await refresh(); return; }
+    try { got = (await api('/api/questions/answer', { runId: w.runId, wait: w.wait, choice: w.choices[0].value })).verified && got; } catch (err) { toast(err.message, 4000); await refresh(); return; }
   }
-  toast(list.length > 1 ? `${list.length} 件都按推荐回了` : '已按推荐回复');
+  if (!got) toast(UNSURE, 5000); else toast(list.length > 1 ? `${list.length} 件都按推荐回了` : '已按推荐回复');
   await refresh();
 }
 
@@ -161,14 +162,16 @@ function openPop(id, btn, align = 'left', dir = 'down') {
   pop.style.left = `${Math.round(Math.max(12, align === 'right' ? r.right / z - pop.offsetWidth : r.left / z))}px`;
   pop.style.top = dir === 'up' ? 'auto' : `${Math.round(r.bottom / z + 8)}px`;
   pop.style.bottom = dir === 'up' ? `${pop.dataset.up}px` : 'auto';
+  // 放不下就在弹层里滚，不伸出屏幕
+  pop.style.maxHeight = `${Math.round((dir === 'up' ? r.top : innerHeight - r.bottom) / z - 28)}px`;
 }
 
 let sure = false, hostMsg = '';
 function renderStatus() {
   if (!S) return;
   const h = S.hosting, n = S.works.filter(w => ['run', 'wait'].includes(w.outcome)).length;
-  const hostText = h.nightActive ? `在跑，到${when(h.until)}` : h.willStart ? `${h.from ? when(h.from) : '马上'}开工` : h.on ? '开着，但这一班不会再开' : '未开';
-  const quota = a => (S.quota[a] ? `额度用完，${when(S.quota[a])}恢复` : '可用');
+  const hostText = h.nightActive ? `在跑，到${when(h.until)}` : h.willStart ? (h.from ? `${when(h.from)} 开工` : '马上开工') : h.on ? '开着，但这一班不会再开' : '未开';
+  const quota = a => (S.quota[a] ? `额度用完，${when(S.quota[a])} 恢复` : '可用');
   $('#statusPop').innerHTML = `
   <div class="pop-head"><h3 class="pop-h">当前登录</h3><span style="font-size:12px;color:var(--ink-2);font-weight:500">常浩 · 本机 CLI 订阅</span></div>
   <div class="hr"></div>
@@ -190,7 +193,7 @@ function renderStatus() {
 function renderHost() {
   if (!S || $('#hostPop').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   const w = hostWindow(), act = S.hosting.nightActive, q = S.queue;
-  const note = hostMsg || (act ? `正在跑，到${when(w.until)}收工。这一班的时间和顺序改不了，还能接着往后排。` : S.hosting.problem);
+  const note = hostMsg || (act ? `正在跑，到${when(w.until)} 收工。这一班的时间和顺序改不了，还能接着往后排。` : S.hosting.problem);
   $('#hostPop').innerHTML = `<div class="pop-head"><h3 class="pop-h">今晚托管</h3><span style="font-size:12px;color:var(--ink-3)">${act ? '在跑' : w.armed ? '已开' : '没开'}</span></div>
   ${act ? '' : `<label class="fld">从<input type="datetime-local" id="hostFrom" value="${w.from ? isoToBeijingDatetimeLocal(w.from) : ''}" aria-label="几点开始，空着就是现在"></label><label class="fld">到<input type="datetime-local" id="hostUntil" value="${isoToBeijingDatetimeLocal(w.until)}" aria-label="几点收工"></label>`}
   <div class="hr"></div>

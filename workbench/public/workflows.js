@@ -23,3 +23,5 @@ export const whoDoes = (role, implementer) => role === 'sys' ? 'sys'
     : implementer;
 // 提问里选了这些要写一句理由才答得出去（workflows/paios.ts 按它重做、重拆）
 export const NEED_REASON = { 换个做法: '写一句你想怎么做', 再拆一次: '写一句哪里拆得不对' };
+// 答复发出去了、但回读时问题还在：不说已经送到
+export const UNSURE = '答复发出去了，T3 还没确认收到，过一会儿再看一眼';

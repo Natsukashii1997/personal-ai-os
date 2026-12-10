@@ -1244,3 +1244,155 @@ test('复核 P1-10：「已答」按任务和预检版本单独存，开班接�
     assert.equal(ov.json.precheck['q-aaaa'].answeredAt, '2026-12-01T10:00:00.000Z');
   });
 });
+
+// ───── 换成四页时从旧接口测试移过来的服务端行为（#65）─────
+
+test('全部停止和正在开班的请求撞在一起：停止胜出，开关最后是关的，别的配置都留着；没确认的不停', async () => {
+  const store = new Map([
+    ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }],
+    ['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'cli', maxItems: 3, repos: ['Natsukashii1997/niuma-home'] }],
+  ]);
+  const runs = [
+    { runId: 'p-1', workflow: 'paios-dev', title: '进行中', status: 'waiting', endedAt: null },
+    { runId: 'p-2', workflow: 'paios-dev', title: '已完成', status: 'completed', endedAt: '2026-12-01T16:00:00Z' },
+    { runId: 'x-1', workflow: 'other-wf', title: '不是工作台派的', status: 'running', endedAt: null },
+  ];
+  const inner = makeStoreT3({ store, runs });
+  let entered, release;
+  const writing = new Promise(resolve => { entered = resolve; });
+  let hold = true;
+  await withServer({
+    runT3: async args => {
+      // 开班写开关写到一半：卡住，等全部停止的请求进来以后才放行
+      if (hold && args[2] === 'set' && args[3] === 'paios/autoloop') {
+        hold = false;
+        entered();
+        await new Promise(resolve => { release = resolve; });
+      }
+      return inner(args);
+    },
+  }, async ({ port }) => {
+    const headers = { origin: `http://127.0.0.1:${port}` };
+    const bare = await request(port, 'POST', '/api/stop-all', { headers, body: {} });
+    assert.equal(bare.json.error.code, 'CONFIRM_REQUIRED');
+    assert.equal(runs[0].status, 'waiting');
+
+    const opening = request(port, 'POST', '/api/hosting/open', { headers, body: { until: '2026-12-02T05:30' } });
+    await writing;
+    const stopping = request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    release();
+    const [open, stop] = await Promise.all([opening, stopping]);
+    assert.equal(open.status, 409);
+    assert.equal(open.json.error.code, 'CONTROL_SUPERSEDED');
+    assert.equal(stop.status, 200);
+    assert.deepEqual(stop.json.cancelled.map(r => r.runId), ['p-1']);
+    assert.equal(runs[2].status, 'running');
+    const sw = store.get('paios/autoloop');
+    assert.equal(sw.on, false);
+    assert.equal(typeof sw.until, 'string');
+    assert.equal(sw.maxItems, 3);
+    assert.deepEqual(sw.repos, ['Natsukashii1997/niuma-home']);
+  });
+});
+
+test('隔天重开托管：不沿用上一晚过期的结束时间和开始时间；自己选的时间已经过了就拒绝、什么都不写', async () => {
+  // 现在是北京时间 2026-12-02 00:16，开关里留着上一晚的时段
+  const stale = { on: true, mode: 'assigned', from: '2026-11-30T23:00:00+08:00', until: '2026-12-01T07:00:00+08:00', by: 'workbench', maxItems: 4 };
+  const store = new Map([
+    ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }],
+    ['paios/autoloop', stale],
+  ]);
+  await withServer({ store, runT3: makeStoreT3({ store, runs: [] }) }, async ({ port }) => {
+    const headers = { origin: `http://127.0.0.1:${port}` };
+    const before = (await request(port, 'GET', '/api/state')).json.hosting;
+    assert.deepEqual([before.on, before.willStart, before.until], [false, false, null], '上一晚过期的开关按没开显示');
+
+    const past = await request(port, 'POST', '/api/hosting/open', { headers, body: { until: '2026-12-01T23:00' } });
+    assert.equal(past.status, 400);
+    assert.equal(past.json.error.code, 'UNTIL_PAST');
+    assert.deepEqual(store.get('paios/autoloop'), stale);
+
+    const reopen = await request(port, 'POST', '/api/hosting/open', { headers, body: {} });
+    assert.equal(reopen.status, 200);
+    assert.deepEqual(store.get('paios/autoloop'), { on: true, mode: 'assigned', until: '2026-12-02T07:00:00+08:00', by: 'workbench', maxItems: 4 });
+    const after = (await request(port, 'GET', '/api/state')).json.hosting;
+    assert.deepEqual([after.on, after.willStart, after.until], [true, true, '2026-12-02T07:00:00+08:00']);
+  });
+});
+
+test('夜班在跑：能接着往后排、不动已经定好的时段；开关关了以后排的如实说这一班不做', async () => {
+  const sw = { on: true, mode: 'assigned', until: '2026-12-02T07:00:00+08:00', by: 'workbench' };
+  const store = new Map([['paios/autoloop', sw]]);
+  const night = { runId: 'n-1', workflow: 'paios-night', title: '夜班 2026-12-01（到 2026-12-02 07:00）', status: 'running', endedAt: null };
+  await withServer({ store, nights: [night], runT3: makeStoreT3({ store, runs: [night] }) }, async ({ port }) => {
+    const headers = { origin: `http://127.0.0.1:${port}` };
+    const post = (id, until) => request(port, 'POST', '/api/host', { headers, body: { id, project: PAIOS, task: '夜里加的', until } });
+    const hosting = (await request(port, 'GET', '/api/state')).json.hosting;
+    assert.deepEqual([hosting.willStart, hosting.until, hosting.nightActive.runId], [true, '2026-12-02T07:00:00+08:00', 'n-1']);
+
+    const added = await post('q-late', '2026-12-02T05:30');
+    assert.equal(added.status, 201);
+    assert.deepEqual([added.json.armed, added.json.position], [true, 1]);
+    assert.deepEqual(store.get('paios/autoloop'), sw);
+
+    const close = await request(port, 'POST', '/api/hosting/close', { headers, body: {} });
+    assert.equal(close.status, 200);
+    const off = await post('q-after-close', '2026-12-02T05:30');
+    assert.equal(off.json.armed, false);
+    assert.match(off.json.message, /夜班正在进行/);
+    assert.ok(store.has('paios/queue/q-after-close'), '任务留在队列里');
+    assert.equal(store.get('paios/autoloop').on, false);
+  });
+});
+
+test('排入托管：任务已经放进队列、但运行列表读不到时报错；同编号重试认得出来，不会排两件', async () => {
+  const store = new Map();
+  const inner = makeStoreT3({ store, runs: [] });
+  let down = true;
+  await withServer({ runT3: async args => (down && args[1] === 'list' ? { stdout: '{"error":"unexpected"}', stderr: '' } : inner(args)) }, async ({ port }) => {
+    const post = () => request(port, 'POST', '/api/host', { headers: { origin: `http://127.0.0.1:${port}` }, body: { id: 'q-retry', project: PAIOS, task: '重试不重复', until: '2026-12-02T07:00' } });
+    assert.equal((await post()).json.error.code, 'T3_BAD_JSON');
+    assert.equal(store.has('paios/autoloop'), false, '不清楚有没有夜班在跑，就不开');
+    down = false;
+    const again = await post();
+    assert.equal(again.status, 200);
+    assert.deepEqual([again.json.deduplicated, again.json.armed, again.json.position], [true, true, 1]);
+    assert.equal([...store.keys()].filter(k => k.startsWith('paios/queue/')).length, 1);
+  });
+});
+
+test('回答提问：按 T3 的真实形状读出标题、选项、推荐；不在选项里、已经不在、没写理由的都不发；发出后回读问题消失才算收到', async () => {
+  // 本机 T3 `workflow questions --json` 的形状：标题、选项、推荐在 request 里，问题名叫 name
+  const question = { runId: 'run-1', name: 'ask-impl-0', request: { title: '登录页要不要加记住我？', choices: ['按推荐', '换个做法'], kind: 'decide', data: { recommendation: '先不加' } }, kind: 'decide', askedAt: '2026-12-01T16:10:00Z', thread: null };
+  const signals = [];
+  let received = true;
+  await withServer({
+    runT3: async args => {
+      if (args[1] === 'questions') return { stdout: JSON.stringify(signals.length && received ? [] : [question]), stderr: '' };
+      if (args[1] === 'signal') { signals.push(args); return { stdout: '{}', stderr: '' }; }
+      return { stdout: '[]', stderr: '' };
+    },
+  }, async ({ port }) => {
+    const answer = body => request(port, 'POST', '/api/questions/answer', { headers: { origin: `http://127.0.0.1:${port}` }, body: { runId: 'run-1', wait: 'ask-impl-0', ...body } });
+    const [wait] = (await request(port, 'GET', '/api/state')).json.waits;
+    assert.deepEqual([wait.kind, wait.q, wait.rec, wait.choices.map(c => c.value)], ['ask', '登录页要不要加记住我？', '先不加', ['按推荐', '换个做法']]);
+
+    assert.equal((await answer({ choice: '随便' })).json.error.code, 'INVALID_CHOICE');
+    assert.equal((await answer({ wait: 'no-such', choice: '按推荐' })).json.error.code, 'QUESTION_GONE');
+    assert.equal((await answer({ choice: '换个做法', reason: '  ' })).json.error.code, 'REASON_REQUIRED');
+    assert.equal(signals.length, 0);
+
+    const ok = await answer({ choice: '换个做法', reason: '加，默认不勾' });
+    assert.equal(ok.json.verified, true);
+    assert.deepEqual(signals[0].slice(0, 7), ['workflow', 'signal', '--run', 'run-1', '--wait', 'ask-impl-0', '--id']);
+    assert.match(signals[0][7], /^workbench-[0-9a-f]{16}$/);
+    assert.deepEqual(JSON.parse(signals[0][8]), { choice: '换个做法', reason: '加，默认不勾' });
+
+    // 发出去了但问题还在：如实说没确认；重发用同一个编号，T3 不会当成两次答复
+    received = false;
+    const again = await answer({ choice: '按推荐' });
+    assert.equal(again.json.verified, false);
+    assert.equal(signals[1][7], signals[0][7]);
+  });
+});

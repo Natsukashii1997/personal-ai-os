@@ -1174,7 +1174,7 @@ export function createWorkbenchApi(options = {}) {
     const [prs, verify, saved] = await Promise.all([github.prs(first.art.prs.map(p => p.url)), verifyOf(first.nightDate), marks.read()]);
     return { ...buildWork(tree, { questions, held, prs, verify }), log, marks: saved.works[id] ?? {} };
   }
-  const getWork = async id => ({ work: await loadWork(id, (await live()).questions) });
+  const getWork = async id => { const t3 = await live(); return { work: { ...await loadWork(id, t3.questions), online: t3.online } }; };
 
   async function markAnswer(workId, pendId, choice, runId = null) {
     await marks.update(workId, m => { (m.answers ??= {})[pendId] = { choice, at: now().toISOString(), ...(runId ? { runId } : {}) }; });

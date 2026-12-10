@@ -1,6 +1,6 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
-import { NEED_REASON } from './workflows.js';
+import { NEED_REASON, UNSURE } from './workflows.js';
 import { $, AG, I, api, c01, dur, esc, ex, hm, ic, minsOf, motion, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
@@ -16,8 +16,9 @@ const LC = ['#8c8c90', '#5856d6'];
 const openOf = L => { const o = new Set(); L.forEach(e => { (e.op || []).forEach(i => o.add(i)); (e.cl || []).forEach(i => o.delete(i)); }); return o; };
 
 // 重播到一半时「正在做什么」：看下一件事是谁做成的
-function doing(nx) {
+function doing(nx, last) {
   if (!nx) return ['sys', '在收工'];
+  if (/^开了 PR/.test(nx.ti)) return [last.a, '在开 PR'];
   const t = nx.verdict ? '在审查' : /^(实现做完|先做到)/.test(nx.ti) ? '在实现' : /^改完/.test(nx.ti) ? '在修退回的意见' : /^拆解完成/.test(nx.ti) ? '在拆解'
     : nx.k === 'dg' || /整体进度/.test(nx.ti) ? '在看整体进度' : nx.ti === '已合并' ? '在合并' : /检查/.test(nx.ti) ? '在等检查' : nx.k === 'ho' ? '在交接' : isEnd(nx) ? '在收工' : '在做';
   return [nx.k === 'cp' ? 'sys' : nx.a, nx.k === 'cp' ? '在整理要你定的事' : t];
@@ -29,7 +30,7 @@ function stateOf(L) {
   if (last.k === 'cp' && last.st === 'wait') return { k: 'wait', s: last.s, last };
   const s = Math.max(0, ...L.map(e => e.s ?? 0));
   if (atEnd() && w.now) return { k: 'run', s, last, a: w.now.a === 'you' ? 'sys' : w.now.a, t: w.now.t };
-  const [a, t] = doing(E()[L.length]);
+  const [a, t] = doing(E()[L.length], last);
   return { k: 'run', s, last, a, t };
 }
 const END_TITLE = { done: '全部步骤已完成', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被停下了', fail: '出错了' };
@@ -65,8 +66,11 @@ function startClock() {
 }
 
 // 等你定的那张卡和右栏里共用的按钮：第一个是推荐，选「换个做法」要写一句
+// T3 现在没在等这一条（刚答完还没往下走，或 T3 没开）时没有选项，不摆按钮
+const answerable = e => e.choices !== undefined;
 function choiceButtons(e, cls) {
-  const cs = e.choices?.length ? e.choices : [{ label: '按推荐', value: '按推荐' }, { label: '换个做法', value: '换个做法' }];
+  if (!answerable(e)) return `<span class="cpn">${RUN.w.online ? '答复已送到，等工作流接着走' : 'T3 Code 没在运行，打开以后再答'}</span>`;
+  const cs = e.choices.length ? e.choices : [{ label: '按推荐', value: '按推荐' }, { label: '换个做法', value: '换个做法' }];
   return cs.map((c, i) => `<button type="button" class="${i ? cls[1] : cls[0]}" data-cp="${esc(c.value)}" ${RUN.busy ? 'disabled' : ''}>${esc(c.label)}</button>`).join('');
 }
 
@@ -114,7 +118,7 @@ function view(L, st) {
   const show = e => (RUN.focusStage === null || e.s === RUN.focusStage) && (f === 'all' || (f === 'key' ? keyA(e) : errA(e)));
   const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${e.facts?.length ? `<ul>${e.facts.map(x => `<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>` : ''}${e.rec && !e.facts ? `<p class="crec">推荐：${esc(e.rec)}</p>` : ''}
     <div class="cfoot">${choiceButtons(e, ['b1', 'b2'])}</div>
-    <div class="cown${RUN.own ? ' show' : ''}"><input type="text" id="cpOwn" placeholder="${esc(NEED_REASON[RUN.own] ?? '')}" aria-label="你的答复" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div></div>`;
+    <div class="cown${RUN.own && answerable(e) ? ' show' : ''}"><input type="text" id="cpOwn" placeholder="${esc(NEED_REASON[RUN.own] ?? '')}" aria-label="你的答复" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div></div>`;
   const row = e => {
     const wait = e.k === 'cp' && e.st === 'wait';
     const cls = e.k === 'end' ? 'ev ms end' : ['ms', 'start'].includes(e.k) ? 'ev ms' : wait ? 'cpw' : 'ev';
@@ -529,7 +533,8 @@ export function showWork(work) {
   if (!RUN.on || RUN.replay) return;
   const was = old.events.slice(0, RUN.n), i = was.findIndex((e, k) => mark(e) !== mark(work.events[k] ?? {}));
   if (i === RUN.n - 1 && was[i].k === 'cp') { RUN.own = false; renderRun('ans'); } else if (i >= 0) { RUN.n = work.events.length; renderRun(false); return; }
-  if (RUN.n < work.events.length) loop(); else if (i < 0) renderChrome();
+  const last = old.events.at(-1), next = work.events.at(-1);
+  if (RUN.n < work.events.length) loop(); else if (last?.k === 'cp' && (answerable(last) !== answerable(next) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
 }
 // 进到这一页：在跑的停在最新处，收工的从头看
 export function enterProcess() {
@@ -551,8 +556,9 @@ async function answer(choice, reason = '') {
   if (!e || RUN.busy) return;
   RUN.busy = true;
   renderRun(false);
-  try { await api('/api/questions/answer', { runId: e.run, wait: e.wait, choice, ...(reason ? { reason } : {}) }); toast('已告诉工作流，接着往下走'); } catch (err) { toast(err.message, 4000); }
+  try { const { verified } = await api('/api/questions/answer', { runId: e.run, wait: e.wait, choice, ...(reason ? { reason } : {}) }); toast(verified ? '已告诉工作流，接着往下走' : UNSURE, verified ? undefined : 5000); } catch (err) { toast(err.message, 4000); }
   RUN.busy = false;
+  if (RUN.on) renderRun(false);
   await onAnswered();
 }
 

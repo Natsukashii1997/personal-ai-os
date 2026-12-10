@@ -123,6 +123,7 @@ test('等你定：工作流停下提问时，过程停在这一条，推荐和�
   const w = buildWork(tree, { questions: [q] }), e = w.events.at(-1);
   assert.deepEqual([e.k, e.st, e.q, e.rec, e.wait], ['cp', 'wait', '用弹窗还是侧栏？', '侧栏', 'ask-impl-0']);
   assert.equal(w.outcome, 'wait');
+  assert.equal(buildWork(tree).events.at(-1).choices, undefined, 'T3 没在等这一条时不给选项，页面不摆按钮');
   assert.equal(summarizeWork(tree, { waiting: new Set(['dev-ok']) }).outcome, 'wait');
 
   steps[1] = ['ask-impl-0', 'ask', at('0:10'), at('0:13'), { choice: '换个做法', reason: '用整页' }];
@@ -201,7 +202,9 @@ test('整体状态：T3 关着也给得出历史和待处理，只是标成不�
   assert.equal(s.t3.online, false);
   assert.deepEqual(s.works.map(w => [w.id, w.outcome, w.doneSteps, w.totalSteps]), [['job', 'parked', 1, 3]]);
   assert.deepEqual(s.waits.map(w => [w.kind, w.q, w.act]), [['report', '甲页的标题要不要换成短的', 'change']]);
-  assert.equal((await api.getWork('job')).work.report.pending.length, 1);
+  const { work } = await api.getWork('job');
+  assert.equal(work.report.pending.length, 1);
+  assert.equal(work.online, false, '页面靠它分清是答复已送到，还是 T3 没开');
 });
 
 test('报告里回「改」：派一件小活，记成已回，待处理同步少一件；回「不改」只记不派；签收后不再占待处理', async t => {

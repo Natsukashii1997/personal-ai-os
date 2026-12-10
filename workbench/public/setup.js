@@ -153,7 +153,7 @@ export function hostWindow() {
   const fresh = t => t && Date.parse(t) > Date.now();
   return { from: fresh(setup.from) ? setup.from : fresh(h.defaults.from) ? h.defaults.from : null, until: fresh(setup.until) ? setup.until : h.defaults.until, armed: false };
 }
-export const windowText = w => `${w.from ? when(w.from) : '现在'}到${when(w.until)}`;
+export const windowText = w => `${w.from ? when(w.from) : '现在'} 到${when(w.until)}`;
 
 export function renderFoot() {
   const h = setup.mode === 'host', foot = $('#footHint'), go = $('#start'), win = h ? hostWindow() : null;
