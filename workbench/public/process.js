@@ -100,7 +100,7 @@ function buildInspector(L, st) {
   const seen = k => L.some(k), a = w.art;
   const merged = prs.filter(p => p.state === 'MERGED').length, opened = pr && seen(e => /^开了 PR/.test(e.ti));
   const rv = L.findLast(e => e.verdict), handed = seen(e => /^交给 .* 审查/.test(e.ti));
-  const prSt = seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中';
+  const prSt = seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.ti === '合进去的不是审过的版本') ? '已合并，版本不对' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中';
   const rows = [
     ['PR', '', !opened ? '还没开' : prs.length > 1 ? `${prs.length} 个，合并了 ${merged} 个` : `#${pr.num} · ${prSt}`],
     ['改动', '', opened && a.diff ? `${a.diff.files} 个文件　<span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有'],
@@ -156,7 +156,8 @@ function view(L, st) {
   if (st.k === 'run' && (RUN.focusStage === null || RUN.focusStage === st.s)) {
     // 线头要停的位置：下一件事落地时正好在同一高度，所以跨阶段时先把阶段标题排出来
     const nx = E()[L.length];
-    if (nx && nx.k !== 'start' && nx.s !== ls && f === 'all' && RUN.focusStage === null) html += stepRow(nx.s, ls);
+    const to = nx && nx.k !== 'start' ? nx.s : st.s;
+    if (to !== ls && f === 'all' && RUN.focusStage === null) html += stepRow(to, ls);
     html += `<div class="ar tail" data-ln="0" data-k="tail" data-nk="${nx ? nx.k : ''}"${nx?.cl ? ` data-cl="${nx.cl}"` : ''}><div></div><div class="bd"></div><div></div></div>`;
   }
   if (!html) html = '<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';

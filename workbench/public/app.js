@@ -169,8 +169,6 @@ function openPop(id, btn, align = 'left', dir = 'down') {
   const r = btn.getBoundingClientRect(), z = parseFloat(document.documentElement.style.zoom) || 1;
   pop.classList.add('show');
   btn.setAttribute('aria-expanded', 'true');
-  // 待处理的条数没有上限，多到放不下时在弹层里滚
-  if (id === '#waitPop') { const room = Math.round((innerHeight - r.bottom) / z - 20); pop.style.maxHeight = `${room}px`; pop.style.overflowY = pop.scrollHeight > room ? 'auto' : ''; }
   pop.style.left = `${Math.round(Math.max(12, align === 'right' ? r.right / z - pop.offsetWidth : r.left / z))}px`;
   pop.style.top = `${Math.round(dir === 'up' ? r.top / z - pop.offsetHeight - 8 : r.bottom / z + 8)}px`;
 }

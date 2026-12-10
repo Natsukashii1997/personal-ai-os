@@ -9,6 +9,7 @@ import { createWatch } from '../workbench/notify.mjs';
 import { createWorkbenchApi, quotaLeft } from '../workbench/server.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { activityLine, buildWork, reasonText, reportText, summarizeWork } from '../workbench/works.mjs';
+import { mergedCheck } from '../scripts/paios-lib.mjs';
 import { PR, at, devRun, makeT3Db, nightRuns } from './helpers/t3-db.mjs';
 
 function tmp(t) {
@@ -269,6 +270,7 @@ test('跑完不等于合并：结果没交回、回读不是已合并、合并�
     '没有结果，合并命令跑过但没有回读': { result: null, steps: full.steps.filter(([n]) => !/^(merged-verify|main-check)/.test(n)) },
     '结果里没写合没合并': { result: { prUrl: PR(7), verdict: '通过' }, steps: noMerge(full.steps) },
     '结果写已合并，回读说没有': { steps: set('merged-verify-final', { ok: true, state: 'OPEN' }) },
+    '回读写着 MERGED，但 PR 身份没核对上': { steps: set('merged-verify-final', { ok: false, why: '来源分支不对', state: 'MERGED' }) },
     '回读没拿到结果': { steps: set('merged-verify-final', null) },
   };
   for (const [name, over] of Object.entries(cases)) {
@@ -283,6 +285,28 @@ test('跑完不等于合并：结果没交回、回读不是已合并、合并�
   const found = buildWork(load(t, { runs: [devRun({ result: null, steps: noMerge(full.steps) })] }).work('dev-ok'), { prs: { [PR(7).toLowerCase()]: { state: 'MERGED', main: null } } });
   assert.match(found.report.lead, /GitHub 上 PR #7 已经合并/);
   assert.deepEqual(found.report.check[0], ['PR', '#7 没有记录', '#7 已合并']);
+});
+
+test('合进去的不是审过的版本：照实写，不当成正常合并；主干检查变红的那种是真的合并了', t => {
+  const full = devRun(), steps = full.steps.filter(([n]) => !/^main-check/.test(n));
+  const detail = `等常浩：${mergedCheck('aaaaaaa1', 'bbbbbbb2')}，需要人看。PR ${PR(7)}`;
+  const prs = { [PR(7).toLowerCase()]: { state: 'MERGED', main: null, files: 1, additions: 2, deletions: 1 } };
+  const w = buildWork(load(t, { runs: [devRun({ status: 'stopped', result: null, detail, steps })] }).work('dev-ok'), { prs });
+  assert.equal(w.outcome, 'owner');
+  assert.ok(!w.events.some(e => e.ti === '已合并'));
+  assert.deepEqual(w.events.filter(e => e.k === 'err').map(e => e.ti), ['合进去的不是审过的版本']);
+  assert.match(w.report.h.join('') + w.report.live, /不是审过的版本.*不是审过的版本/);
+  assert.deepEqual([w.report.miss, w.report.check[0]], [['主干检查'], ['PR', '#7 已合并', '#7 已合并']]);
+});
+
+test('没合并就没有成果：只审不合、没交回结果的，不列执行方写的「做成了什么」，数字说明和飞书文字也不打架', t => {
+  const full = devRun(), report = { headline: ['a', 'b', 'c'], lead: 'x', gain: [{ what: '导出', before: '三次', after: '一次' }], figs: [] };
+  const prs = { [PR(7).toLowerCase()]: { state: 'MERGED', main: null, files: 1, additions: 2, deletions: 1 } };
+  const of = merged => buildWork(load(t, { runs: [devRun({ result: { prUrl: PR(7), merged, report }, steps: noMerge(full.steps) })] }).work('dev-ok'), { prs });
+  for (const w of [of('按要求不合并（审查通过）'), of('')]) assert.deepEqual(w.report.gain, [], w.outcome);
+  assert.match(reportText(of('')), /GitHub 上已经合并/);
+  assert.doesNotMatch(reportText(of('')), /没有合并/);
+  assert.equal(buildWork(load(t, { runs: [devRun({ result: { ...full.result, report } })] }).work('dev-ok')).report.gain.length, 1);
 });
 
 test('合并的依据：旧版本没有回读，看运行交回的「已合并」；停在合并以后的看合并命令的成功；命令被拒的不算', t => {
