@@ -495,7 +495,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .fresh{animation:rise .45s var(--ease)}
 .botslot{display:inline-block;flex:none}
 
-/* ================= ③ 过程（旗舰级多 Agent 动态执行画布：实时拓扑流 × 四家彩色分叉轨道 × 掌控舱） ================= */
+/* ================= ③ 过程（竖向时间线，照参考视频复刻 × 右侧掌控舱） ================= */
 .s3{display:none;min-height:calc(100*var(--vh) - 64px);padding:20px 0 96px}
 .s3.show{display:block;animation:slideIn .5s var(--ease) both}
 .s3-wrap{width:min(1120px,calc(100% - 96px));margin:0 auto}
@@ -1042,7 +1042,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
     </div>
   </section>
 
-  <!-- ③ 过程（多 Agent 实时动态执行拓扑画布 + 彩色分叉轨道 + 实时掌控舱） -->
+  <!-- ③ 过程（竖向时间线 + 实时掌控舱） -->
   <section class="s3" id="s3">
     <div class="s3-wrap">
       <div class="live3" id="s3live"></div>
@@ -1949,7 +1949,7 @@ function rA(L,st){
   }
   if(!html)html='<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';
 
-  /* 顶部指挥台 + 实时拓扑画布 + 下半双栏执行工作区 */
+  /* 顶部指挥台 + 下半双栏执行工作区（时间线 + 掌控舱） */
   const elapsedMin=L.length?mins('20:05',st.k==='wait'?st.last.t:L[L.length-1].t):0;
   const pillCls=st.k==='wait'?'wait':st.k==='end'?'done':'run';
   const pillIco=st.k==='wait'?'<i class="dm pend" style="width:7px;height:7px"></i>':st.k==='end'?ic(I.check):'<span class="eq"><i></i><i></i><i></i></span>';
