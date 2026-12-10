@@ -84,6 +84,8 @@ function reader(db) {
       const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);
       return row && WORK_WORKFLOWS.includes(row.workflow) ? trees([toRun(row)])[0] : null;
     },
+    // 所有「一次做完」的运行，连同分步推进派出的每一步：看哪个 PR 分支上有人在改
+    devRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow = 'paios-dev'`).all().map(toRun),
     nights: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow = 'paios-night' ORDER BY started_at DESC`).all().map(toRun),
     store: prefix => db.prepare('SELECT key, value_json FROM workflow_store WHERE substr(key, 1, ?) = ? ORDER BY key').all(prefix.length, prefix)
       .map(r => ({ key: r.key, value: parse(r.value_json) })),

@@ -518,7 +518,7 @@ test('原来的 PR 还开着就接着它做：同一个分支、不另开，动�
   };
   const open = { state: 'OPEN', head: 'paios/old-1', main: null };
   const on = await go(open);
-  assert.deepEqual(on.resume, { id: 'old-1', touched: ['claude'] });
+  assert.deepEqual(on.resume, { url: PR(7), id: 'old-1', touched: ['claude'] });
   assert.match(on.task, /接着它做，不要另开 PR/);
   assert.equal(on.merge, true);
   for (const state of ['CLOSED', 'MERGED']) assert.equal((await go({ ...open, state })).resume, undefined, state);
@@ -526,6 +526,9 @@ test('原来的 PR 还开着就接着它做：同一个分支、不另开，动�
   await assert.rejects(go({ ...open, head: 'someone/else' }), { code: 'PR_BRANCH_FOREIGN' });
   const busy = { id: 'busy', workflow: 'paios-dev', version: 8, status: 'running', from: at('0:50'), prs: [], steps: [], input: { project: '/repo/demo', task: '接着改', id: 'go-x', resume: { id: 'old-1', touched: [] } } };
   await assert.rejects(go(open, [stopped(), busy]), { code: 'PR_BUSY' });
+  // 父运行已经被取消，它派出的那一步还在这个分支上跑，也算
+  const parent = { id: 'par', workflow: 'paios-task', version: 3, status: 'cancelled', from: at('0:40'), to: at('0:51'), prs: [], steps: [], input: { project: '/repo/demo', task: '大活', id: 'old' } };
+  await assert.rejects(go(open, [stopped(), parent, { ...busy, parent: 'par', input: { ...busy.input, id: 'old-1', resume: undefined } }]), { code: 'PR_BUSY' });
   // 之前动过它的是谁说不全，不当成没人动过
   const lost = stopped();
   lost.steps = lost.steps.map(x => (x[0] === 'impl-0' ? [...x.slice(0, 5), { who: 'someone' }] : x));
@@ -559,9 +562,10 @@ test('同一个 PR 上两件同时点：只派出一件；没有回音的先当�
   assert.equal(both.t3.started.length, 1);
 
   // 派出去了、没记上：再点同一条不会被自己挡住，也不派第二件
-  const again = setup(), tmpMarks = path.join(again.dir, 'data/workbench/marks.json.tmp');
-  fs.mkdirSync(tmpMarks, { recursive: true });
+  const again = setup(), tmpMarks = path.join(again.dir, 'data/workbench/marks.json.tmp'), go = again.t3.runT3;
+  again.t3.runT3 = async args => { const out = await go(args); if (args[1] === 'start') fs.mkdirSync(tmpMarks, { recursive: true }); return out; };
   await assert.rejects(yes(again.api, ids[0]));
+  again.t3.runT3 = go;
   fs.rmdirSync(tmpMarks);
   assert.ok((await yes(again.api, ids[0])).work.marks.answers[ids[0]]);
   assert.equal(again.t3.started.length, 1);
@@ -572,6 +576,19 @@ test('同一个 PR 上两件同时点：只派出一件；没有回音的先当�
   await assert.rejects(yes(mute.api, ids[0]), /超时/);
   mute.t3.runT3 = real;
   await assert.rejects(yes(mute.api, ids[1]), { code: 'PR_BUSY' });
+  // 过了多久、服务重启过，都不自动放开；把没回音的那一条重点一次才解开
+  const later = makeApi(t, { runs: [run], github: open, dataDir: path.join(mute.dir, 'data'), now: at('9:00'), runT3: args => mute.t3.runT3(args) });
+  await assert.rejects(yes(later.api, ids[1]), /先把那一条再点一次/);
+  assert.equal(mute.t3.started.length, 0);
+  await yes(later.api, ids[0]);
+  assert.equal(mute.t3.started.length, 1);
+  // T3 明说没在运行：没收下，不占着
+  const off = setup(), live = off.t3.runT3;
+  off.t3.runT3 = args => { if (args[1] === 'start') throw new Error('No running T3 Code server uses /x'); return live(args); };
+  await assert.rejects(yes(off.api, ids[0]));
+  off.t3.runT3 = live;
+  await yes(off.api, ids[1]);
+  assert.equal(off.t3.started.length, 1);
 });
 
 test('额度余量：取最紧的窗口；过了重置时间的、超过一天没更新的不作数；不带出账号', () => {

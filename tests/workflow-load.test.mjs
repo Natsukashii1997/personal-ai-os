@@ -341,10 +341,10 @@ test("第 8 版：实现方交回的报告字段随结果带回，返修重写�
 });
 
 test("第 8 版接着做：用原来 PR 的分支、不另开，之前动过它的不当审查方；那个 PR 不在了就停下，不偷偷另开", async () => {
-  const PRs = (rows) => { const w = world(); w.pr.headRefName = "paios/old-1"; const sh = w.sh; w.sh = (cmd, args) => (cmd === "gh" && args[1] === "list" ? (w.calls.push(`gh ${args.join(" ")}`), { code: 0, out: JSON.stringify(rows) }) : sh(cmd, args)); return w; };
-  const resume = { id: "old-1", touched: ["codex"] };
+  const on = (over = {}) => { const w = world(); w.pr = { ...w.pr, headRefName: "paios/old-1", ...over }; return w; };
+  const resume = { url: PR, id: "old-1", touched: ["codex"] };
   const go = (w) => { const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: async (name, cfg) => { w.briefs[name] = cfg.brief; return done(name.startsWith("impl") ? { ...IMPL, prUrl: "" } : PASS); } }); return wf.run("paios-dev", { project: "/p", task: "接着做", id: "go-1", resume }, 8); };
-  const w = PRs([{ url: PR, state: "OPEN", baseRefName: "main" }]);
+  const w = on();
   const r = await go(w);
   assert.equal(r.outcome, "completed", JSON.stringify(r));
   assert.equal(r.value.prUrl, PR);
@@ -354,9 +354,13 @@ test("第 8 版接着做：用原来 PR 的分支、不另开，之前动过它�
   assert.match(brief, /接着已经开着的 PR https/);
   assert.doesNotMatch(brief, /2\. 新建分支|paios\/go-1/);
   assert.ok(!w.calls.some((c) => /pr create/.test(c)), "没有另开 PR");
-  const gone = await go(PRs([{ url: PR, state: "CLOSED", baseRefName: "main" }]));
-  assert.equal(gone.outcome, "stopped");
-  assert.match(gone.reason, /^放一边：要接着做的 PR 找不到了/);
+  // 动手之前就核对：关了、别的仓库、别的分支、跨仓库、目标不是 main，一样不对就不让执行方碰
+  for (const over of [{ state: "CLOSED" }, { state: "MERGED" }, { url: "https://github.com/x/y/pull/7" }, { headRefName: "paios/else" }, { isCrossRepository: true }, { baseRefName: "dev" }]) {
+    const bad = on(over), got = await go(bad);
+    assert.equal(got.outcome, "stopped", JSON.stringify(over));
+    assert.match(got.reason, /^放一边：要接着做的 PR .* 接不了/);
+    assert.deepEqual(Object.keys(bad.briefs), [], `${JSON.stringify(over)}：没有派任何执行方`);
+  }
 });
 
 test("第 3 版分步推进：在场时拆完停一次等常浩看；要重拆就带着他的话再拆；没人答就停下；托管和第 2 版不停", async () => {

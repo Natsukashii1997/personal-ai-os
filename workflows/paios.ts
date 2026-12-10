@@ -1475,8 +1475,8 @@ const devFields = {
 };
 const DevPayloadV7 = Schema.Struct(devFields);
 
-// 第 8 版多一个可省的 resume：接着一个还开着的 PR 做。id 是那个 PR 的来源分支 paios/<id> 里的编号，touched 是动过它的执行方（审查时排除）
-const DevPayloadV8 = Schema.Struct({ ...devFields, resume: Schema.optional(Schema.Struct({ id: Schema.String, touched: Schema.Array(WHO) })) });
+// 第 8 版多一个可省的 resume：接着一个还开着的 PR 做。url 是那个 PR，id 是它的来源分支 paios/<id> 里的编号，touched 是动过它的执行方（审查时排除）
+const DevPayloadV8 = Schema.Struct({ ...devFields, resume: Schema.optional(Schema.Struct({ url: Schema.String, id: Schema.String, touched: Schema.Array(WHO) })) });
 const resumeBrief = (brief: string, branch: string, prUrl: string) => brief
   .replace("完成下面的任务，开一个 PR，交回结果。", `完成下面的任务，接着已经开着的 PR ${prUrl} 做，交回结果。`)
   .replace(`2. 新建分支 ${branch}（已存在就切过去，接着做）。`, `2. 不要新建分支、不要另开 PR：先 git fetch origin，再 git checkout ${branch}（跟踪 origin/${branch}；提示被别的工作区占用时用 git checkout --detach origin/${branch}，推送时用 git push origin HEAD:${branch}）。先看这个 PR 已有的改动和审查意见，在它上面接着做。`);
@@ -1498,9 +1498,10 @@ const devBody = (v: 7 | 8) =>
     if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
     let resumeUrl = "";
     if (resume) {
-      const found = yield* step("resume-pr", { returns: Schema.Struct({ open: Schema.String, other: Schema.String, err: Schema.String }) }, findBranchPr(full, branch));
-      if (!found.open) return yield* stop(`放一边：要接着做的 PR 找不到了（${found.err || (found.other ? `${found.other} 已经合并或关闭` : `分支 ${branch} 上没有开着的 PR`)}），没有另开`);
-      resumeUrl = found.open;
+      // 让执行方动手之前先核对：就是派活时选的那个 PR，仓库、目标分支、来源分支都对，不是跨仓库来的，而且还开着
+      const was = yield* step("resume-pr", { returns: PrInfo }, readPr(resume.url, full, branch));
+      if (!was.ok || was.state !== "OPEN") return yield* stop(`放一边：要接着做的 PR ${resume.url} 接不了（${was.ok ? `已是 ${was.state}` : was.why}），没有动它，也没有另开`);
+      resumeUrl = resume.url;
     }
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
     const opts = { deadline: p.until, halt: p.night };

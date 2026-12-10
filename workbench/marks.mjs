@@ -10,17 +10,31 @@ export function createMarks(file) {
       throw new Error(`读不了报告的签收记录（${file}）：${err.message}`);
     }
   };
+  const save = async all => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(all, null, 1));
+    await fs.rename(`${file}.tmp`, file);
+  };
   return {
     read,
+    // 哪个 PR 分支派给了哪件活；value 为 null 就是撤掉
+    branch(name, value) {
+      const run = chain.then(async () => {
+        const all = await read();
+        all.branches ??= {};
+        if (value) all.branches[name] = value; else delete all.branches[name];
+        await save(all);
+      });
+      chain = run.catch(() => {});
+      return run;
+    },
     // fn 直接改这件工程名下的 { sign, answers, aside }
     update(workId, fn) {
       const run = chain.then(async () => {
         const all = await read();
         const own = all.works[workId] ??= {};
         fn(own);
-        await fs.mkdir(path.dirname(file), { recursive: true });
-        await fs.writeFile(`${file}.tmp`, JSON.stringify(all, null, 1));
-        await fs.rename(`${file}.tmp`, file);
+        await save(all);
         return own;
       });
       chain = run.catch(() => {});
