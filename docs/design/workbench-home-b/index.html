@@ -634,20 +634,39 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 #s3 .rb:last-child{padding-bottom:0}
 #s3 .rb h4{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
 #s3 .rb h4 span{font-weight:400}
-/* 主视觉：白底黑字，进度用首页背景那套字符（% * + = ~ -）铺出来，做到哪黑到哪。颜色只留一个状态点 */
-#s3 .hr3{margin:0 -16px;padding:16px;border-radius:14px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.06)}
-#s3 .h1{display:flex;align-items:center;gap:8px;font-size:16px;line-height:24px}
+/* 主视觉，三种画法（地址加 card=a|b|c）：
+   a 白卡：白色在这页只表示「正在发生」（状态药丸、等你确认的卡、这块），所以日志也收进来，阴影和确认卡同一套；首页那套字符铺成三行当进度
+   b 取景框：不垫底，用首页输入框的四个角标；字符铺满，给文字让空
+   c 刻度尺：不垫底，一分钟一根，每步开头一根长的 */
+#s3 .nowc.a{margin:0 -16px;padding:8px 16px 16px;border-radius:14px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08)}
+#s3 .rb:has(.nowc.a)+.rb{border-top:0;padding-top:4px}
+#s3 .hr3{position:relative}
+#s3 .h1{display:flex;align-items:center;gap:8px;min-height:34px;font-size:16px;line-height:24px}
 #s3 .h1 b{flex:1;min-width:0;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #s3 .h1>span:last-child{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--p-sub)}
 #s3 .h1>span:last-child::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--g)}
-#s3 .h2{display:flex;align-items:baseline;justify-content:space-between;margin-top:8px}
+#s3 .h2{display:flex;align-items:baseline;justify-content:space-between;margin-top:4px}
 #s3 .h2>:first-child{font-size:32px;line-height:40px;font-weight:500}
 #s3 .h2>:last-child{font-size:12px;color:var(--p-sub)}
 #s3 .h3{display:block;width:100%;height:42px;margin-top:12px}
 #s3 .hr3 .act{display:flex;gap:8px;margin-top:16px}
-#s3 .hr3 .act button{height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;background:#ededf0;color:var(--p-ink);transition:background .15s}
-#s3 .hr3 .act button:hover{background:#e2e2e6}
+#s3 .hr3 .act button{height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;background:#e6e6ea;color:var(--p-ink);transition:background .15s}
+#s3 .hr3 .act button:hover{background:#dcdce1}
 #s3 .hr3 .act .pr{background:var(--p-ink);color:#fff}#s3 .hr3 .act .pr:hover{background:#3a3a3e}
+/* b */
+#s3 .hr3.b{height:156px;padding-top:26px;text-align:center}
+#s3 .hr3.b .h3{position:absolute;left:10px;top:10px;width:calc(100% - 20px);height:calc(100% - 20px);margin:0}
+#s3 .hr3.b>:not(canvas):not(.fr){position:relative}
+#s3 .hr3.b .h1{min-height:24px;justify-content:center}#s3 .hr3.b .h1 b{flex:none;max-width:200px}
+#s3 .hr3.b .h1>span:last-child{font-size:0;gap:0}
+#s3 .hr3.b .h2{display:block}#s3 .hr3.b .h2>span{display:block}#s3 .hr3.b .h2>:last-child{line-height:20px}
+#s3 .hr3.b .fr{position:absolute;inset:0;pointer-events:none;background:
+  linear-gradient(#8e8e98,#8e8e98) 0 0/14px 1.5px,linear-gradient(#8e8e98,#8e8e98) 0 0/1.5px 14px,linear-gradient(#8e8e98,#8e8e98) 100% 0/14px 1.5px,linear-gradient(#8e8e98,#8e8e98) 100% 0/1.5px 14px,
+  linear-gradient(#8e8e98,#8e8e98) 0 100%/14px 1.5px,linear-gradient(#8e8e98,#8e8e98) 0 100%/1.5px 14px,linear-gradient(#8e8e98,#8e8e98) 100% 100%/14px 1.5px,linear-gradient(#8e8e98,#8e8e98) 100% 100%/1.5px 14px;background-repeat:no-repeat}
+#s3 .hr3.b.ac{height:208px}#s3 .hr3.b .act{justify-content:center;margin-top:16px}
+/* c */
+#s3 .hr3.c .h3{height:32px}
+#s3 .nowc.a .hr3 .act button:not(.pr){background:#f0f0f3}#s3 .nowc.a .hr3 .act button:not(.pr):hover{background:#e6e6ea}
 #s3 .rlog,#s3 .rln{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:4px}
 #s3 .rlog{color:var(--p-sub)}
 #s3 .rlog li{display:grid;grid-template-columns:8px minmax(0,1fr);gap:12px}
@@ -1811,10 +1830,10 @@ function buildInspector(L,st){
   /* 第一段：现在在做什么；等你确认时换成问题和按钮，收工后换成去看报告 */
   const n=L.length,sum=BASE.filter(e=>e.k!=='fork'&&e.k!=='join').length,did=L.filter(e=>e.k!=='fork'&&e.k!=='join').length,pct=Math.round(n/BASE.length*1000)/10;
   const used=n?mins('20:05',st.k==='wait'?st.last.t:L[n-1].t):0,tone=isDone?'#34c759':st.k==='wait'?'#e8930c':RUN.paused?'#b4b4b9':'#5856d6';
-  const hero=(ti,tag,act='')=>`<section class="hr3" data-p="${pct}" style="--g:${tone}">
-      <div class="h1">${st.k==='run'?ex(st.a,20):''}<b>${ti}</b><span>${tag}</span></div>
+  const hero=(ti,tag,act='')=>`<section class="hr3 ${CARD}${act?' ac':''}" data-u="${used}" data-p="${pct}" style="--g:${tone}">
+      ${CARD==='b'?'<canvas class="h3" aria-hidden="true"></canvas><i class="fr"></i>':''}<div class="h1">${st.k==='run'?ex(st.a,20):''}<b>${ti}</b><span>${tag}</span></div>
       <div class="h2"><span class="num" id="execClock">${fmtClock(used,RUN.secBump)}</span><span class="num">${did} / ${sum} 件事</span></div>
-      <canvas class="h3" aria-hidden="true"></canvas>${act?`<div class="act">${act}</div>`:''}</section>`;
+      ${CARD==='b'?'':'<canvas class="h3" aria-hidden="true"></canvas>'}${act?`<div class="act">${act}</div>`:''}</section>`;
   let now='';
   if(st.k==='wait'){
     const e=st.last;
@@ -1842,7 +1861,7 @@ function buildInspector(L,st){
       const right=k==='done'&&rg?dur(mins(rg[0],rg[1])):k==='wait'?'等你确认':k==='run'?'进行中':'';
       return `<button type="button" class="ms-item k-${k} ${RUN.focusStage===i?'on':''}" data-dag-stage="${i}"><span class="ms-dot k-${isDone&&i===5?'last':k}"></span><span>${x.n}</span><span class="ms-item-r num ${k==='wait'?'w':k==='run'?'r':''}">${right}</span></button>`;}).join('')}</div></section>`;
 
-  return `<aside class="exec-rail"><div class="rb">${now}</div>${art}${steps}</aside>`;
+  return `<aside class="exec-rail"><div class="rb"><div class="nowc ${CARD}">${now}</div></div>${art}${steps}</aside>`;
 }
 
 function rA(L,st){
@@ -1917,17 +1936,30 @@ function rA(L,st){
   const top=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="fseg" role="group" aria-label="事件筛选">${[['all','全部'],['key','要点'],['err','异常']].map(([k,n])=>`<button type="button" data-fa="${k}" aria-pressed="${f===k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>`;
   return {header,top,rows:html,rail:buildInspector(L,st)};
 }
-/* 进度字符阵：三行字符，纹理固定不闪；走过的部分是深色的密字符，前沿几格由密变疏，没到的部分是浅色的疏字符 */
+const CARD=({b:'b',c:'c'})[new URLSearchParams(location.search).get('card')]||'a';
+/* 刻度尺的总长：这个工作流的分钟数，和每一步从第几分钟开始 */
+const RUL={sum:Math.max(1,mins(BASE[0].t,BASE[BASE.length-1].t)),at:STEPS.map((_,i)=>mins(BASE[0].t,BASE.find(e=>e.s===i&&e.k!=='start').t))};
+function fitCv(cv){
+  const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(3,devicePixelRatio||1);if(!w)return null;
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);}
+  const x=cv.getContext('2d');x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);return {x,w,h};
+}
+/* 字符阵：纹理固定不闪；走过的深而密，前沿几格由密变疏，没到的浅而疏。b 版中间按椭圆让空，和首页标题周围一样 */
 function drawField(cv,pct){
-  const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(3,devicePixelRatio||1);if(!w)return;
-  if(cv.width!==Math.round(w*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);}
-  const x=cv.getContext('2d'),R=3,N=Math.round(w/9.6),cw=w/N,at=pct/100*N;
-  x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);x.font='500 12px "SF Mono",ui-monospace,Menlo,monospace';x.textAlign='center';x.textBaseline='middle';
+  const c=fitCv(cv);if(!c)return;const {x,w,h}=c,hole=CARD==='b',R=Math.round(h/14),N=Math.round(w/9.6),cw=w/N,at=pct/100*N;
+  x.font='500 12px "SF Mono",ui-monospace,Menlo,monospace';x.textAlign='center';x.textBaseline='middle';
   for(let j=0;j<R;j++)for(let i=0;i<N;i++){
-    const n=(Math.sin(i*.55+j*1.3)+Math.sin(i*.21-j*.9+2))/4+.5,k=c01((at-i)/5+.5);
-    const v=k*(.62+n*.38)+(1-k)*(n*.34);
-    x.fillStyle=mixC('#c9c9ce','#1d1d1f',k);x.fillText('-~=+*%'[Math.min(5,Math.floor(v*6))],(i+.5)*cw,(j+.5)*h/R);
+    const n=(Math.sin(i*.55+j*1.3)+Math.sin(i*.21-j*.9+2))/4+.5,k=c01((at-i)/5+.5);let v=k*(.62+n*.38)+(1-k)*(n*.34),o=1;
+    if(hole){const q=(Math.abs(((i+.5)/N-.5)/.4)**6+Math.abs(((j+.5)/R-.5)/.42)**6)**(1/6);o=c01((q-.98)/.2);if(o<=0)continue;v*=.35+o*.65;}
+    x.globalAlpha=o;x.fillStyle=mixC('#d2d2d7','#5c5c63',k);x.fillText('-~=+*%'[Math.min(5,Math.floor(v*6))],(i+.5)*cw,(j+.5)*h/R);
   }
+  x.globalAlpha=1;
+}
+/* 刻度尺：一分钟一根，走过的深、没到的浅；每一步开头是长刻度；当前这一根用状态色 */
+function drawRule(cv,min,col){
+  const c=fitCv(cv);if(!c)return;const {x,w,h}=c,n=RUL.sum,gap=(w-2)/n;
+  for(let i=0;i<=n;i++){const big=RUL.at.includes(i)||i===n,on=i<=min,now=i===Math.round(min);
+    const hh=now?h:big?h*.72:h*.4;x.fillStyle=now?col:on?'#3a3a3f':'#c9c9ce';x.fillRect(Math.round(i*gap*2)/2,h-hh,now?2:1.5,hh);}
 }
 /* 页面骨架只搭一次，之后每来一件事只换里面的内容：轨道和药丸要一直在场，动画才接得上 */
 function paint(box,L,st){
@@ -1940,9 +1972,10 @@ function paint(box,L,st){
     </div>`;
   box.querySelector('[data-sl=head]').innerHTML=v.header;box.querySelector('.track-top').innerHTML=v.top;
   box.querySelector('[data-sl=rail]').innerHTML=v.rail;
-  const cv=box.querySelector('.hr3 canvas'),to=+box.querySelector('.hr3').dataset.p,from=RUN.pct??to;RUN.pct=to;
-  if(reduce||from>=to)drawField(cv,to);
-  else{const t0=performance.now(),ms=900/RUN.speed,f=t=>{if(!cv.isConnected)return;const p=c01((t-t0)/ms);drawField(cv,from+(to-from)*eTrip(p));if(p<1)requestAnimationFrame(f);};drawField(cv,from);requestAnimationFrame(f);}
+  const hr=box.querySelector('.hr3'),cv=hr.querySelector('canvas'),to=CARD==='c'?+hr.dataset.u:+hr.dataset.p,from=RUN.pct??to;RUN.pct=to;
+  const col=getComputedStyle(hr).getPropertyValue('--g'),draw=v=>CARD==='c'?drawRule(cv,v,col):drawField(cv,v);
+  if(reduce||from>=to)draw(to);
+  else{const t0=performance.now(),ms=900/RUN.speed,f=t=>{if(!cv.isConnected)return;const p=c01((t-t0)/ms);draw(from+(to-from)*eTrip(p));if(p<1)requestAnimationFrame(f);};draw(from);requestAnimationFrame(f);}
   return v.rows;
 }
 
@@ -2115,7 +2148,7 @@ function tlCam(dt){
   if(!RUN.follow)return stop();
   const p=(TL.clk-c.t0)/26,ny=c.from+(c.to-c.from)*eCam(p),v=Math.abs(ny-c.y)/Math.max(dt,.5);c.y=ny;
   scrollTo(0,ny);if(p>=1)return stop();
-  const s=Math.min(5,v*.24);mbEl().setAttribute('stdDeviation',`0 ${s.toFixed(2)}`);g.list.style.filter=s>.25?'url(#tlmb)':'';
+  const s=Math.min(2.6,v*.24);mbEl().setAttribute('stdDeviation',`0 ${s.toFixed(2)}`);g.list.style.filter=s>.25?'url(#tlmb)':'';
 }
 const tlBusy=()=>!TL.settled&&(TL.clk<TL.endAt||TL.cam.length>0);
 function tlTick(now){
