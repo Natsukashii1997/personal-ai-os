@@ -1202,7 +1202,7 @@ function submit(instant=false){
 /* 每次换阶段加一：还在半路的切换、延迟滚动醒来时发现号变了就作废 */
 let NAV=0;
 function goBackToStep1(){
-  NAV++;GL++;clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
+  NAV++;GL++;clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.seen=null;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
   $('#s1').classList.remove('done');$('#s2').classList.remove('show','done');
   $('#s3').classList.remove('show','done');$('#s4').classList.remove('show');
   $('#newpill').classList.remove('show');$('#start').disabled=false;
@@ -1818,7 +1818,7 @@ const NL=Object.keys(LANE).length,XL=NL>2?[72,104,136]:[72,112],PL=XL[NL-1]+24;
 const LC=NL>2?['#8c8c90','#56698f','#5856d6']:['#8c8c90','#5856d6'];
 const openOf=L=>{const o=new Set();L.forEach(e=>{(e.op||[]).forEach(i=>o.add(i));(e.cl||[]).forEach(i=>o.delete(i));});return o;};
 const PLAY=new URLSearchParams(location.search).get('play')==='1',AT=PLAY?Math.max(0,parseInt(new URLSearchParams(location.search).get('at'),10)||0):0;
-const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,user:false,unseen:0,speed:1,phase:0};
+const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,seen:null,speed:1,phase:0};
 function evAll(){const host=RUN.mode==='host';return BASE.map(e=>e.k!=='cp'?e:host?{...e,k:'dg'}:{...e,st:RUN.ans[e.id]?'done':'wait'});}
 const shownEv=()=>evAll().slice(0,RUN.n);
 function state(L){
@@ -2174,8 +2174,8 @@ function tlDraw(){
 /* 谁在滚：程序每次滚动都记下滚到哪（AUTO），实际位置对不上就是使用者在动，滚轮、触摸、翻页键、拖滚动条都一样。
    使用者一动，正在跑的自动滚动让位（GL 换号作废），要不要继续跟随看他停在哪。
    手势信号比页面真正动起来早一点，这时新开一段自动滚动会把手势冲掉，所以动手后 0.25 秒内（HOLD）不开新的 */
-let AUTO=0,GL=0,HOLD=0;
-const gesture=()=>{GL++;HOLD=performance.now()+250;};
+let AUTO=0,GL=0,HOLD=0,GLA=0,holdT=0;
+const gesture=()=>{GL++;HOLD=performance.now()+250;clearTimeout(holdT);holdT=setTimeout(syncFollow,270);};
 const autoTo=y=>{scrollTo(0,y);AUTO=scrollY;},moved=()=>Math.abs(scrollY-AUTO)>2;
 /* 镜头：线头走的时候页面平滑跟下去，整层叠一个只沿运动方向的模糊，强度跟速度走（视频里平移时就是这样糊的） */
 const mbEl=()=>$('#tlmb feGaussianBlur');
@@ -2187,7 +2187,7 @@ function camGoal(){
 }
 function tlCam(dt){
   const c=TL.cam[0],g=TL.g;if(!c||TL.clk<c.t0)return;
-  const stop=()=>{g.list.style.filter='';TL.cam.shift();};
+  const stop=()=>{g.list.style.filter='';TL.cam.shift();syncFollow();};
   if(c.from==null){if(performance.now()<HOLD){c.t0=TL.clk;return;}AUTO=c.from=c.y=scrollY;c.k=GL;c.to=camGoal();if(c.to-c.from<6)return stop();}
   if(!RUN.follow||c.k!==GL||moved())return stop();
   const p=(TL.clk-c.t0)/26,ny=c.from+(c.to-c.from)*eCam(p),v=Math.abs(ny-c.y)/Math.max(dt,.5);c.y=ny;
@@ -2205,7 +2205,7 @@ function tlTick(now){
 function tlRun(){if(!TL.raf&&!TL.settled){TL.last=performance.now();TL.raf=requestAnimationFrame(tlTick);}}
 /* 收尾：所有轨归位到静止画面 */
 function tlSettle(){
-  if(TL.settled)return;TL.settled=true;TL.trs=[];TL.fade=TL.pop=TL.row=TL.title=null;TL.cam=[];TL.txt=TL.txt.slice(-1);TL.txt.forEach(t=>t.t0=-99);
+  if(TL.settled)return;const camWas=TL.cam.length;TL.settled=true;TL.trs=[];TL.fade=TL.pop=TL.row=TL.title=null;TL.cam=[];if(camWas)syncFollow();TL.txt=TL.txt.slice(-1);TL.txt.forEach(t=>t.t0=-99);
   if(TL.g){TL.g.list.style.filter='';TL.g.nodes.forEach((n,i)=>tlNode(i,1,1));tlDraw();}
 }
 /* 静态画面：筛选、聚焦、减少动效、初次打开都走这里 */
@@ -2254,9 +2254,19 @@ function tlRefit(){const was=TL.g;if(RUN.phase!==2||!was)return;const g=tlMeasur
 function glide(target,ms=750,keep=()=>true){
   const k=++GL;
   const goal=()=>{const t=typeof target==='function'?target():target;return Math.max(0,Math.min(t,document.documentElement.scrollHeight-innerHeight));};
-  if(reduce){autoTo(goal());return Promise.resolve();}
-  let from=AUTO=scrollY,t0=performance.now();
-  return new Promise(res=>{const f=now=>{if(k!==GL||!keep())return res();if(performance.now()<HOLD){from=AUTO=scrollY;t0=now;requestAnimationFrame(f);return;}if(moved())return res();const p=Math.max(0,Math.min(1,(now-t0)/ms)),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;autoTo(from+(goal()-from)*e);p<1?requestAnimationFrame(f):res();};requestAnimationFrame(f);});
+  let from=AUTO=scrollY,t0=performance.now();GLA=k;
+  return new Promise(res=>{
+    const done=()=>{if(GLA===k)GLA=0;syncFollow();res();};
+    const f=now=>{
+      if(k!==GL||!keep())return done();
+      if(performance.now()<HOLD){from=AUTO=scrollY;t0=now;requestAnimationFrame(f);return;}
+      if(moved())return done();
+      if(reduce){autoTo(goal());return done();}
+      const p=Math.max(0,Math.min(1,(now-t0)/ms)),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;autoTo(from+(goal()-from)*e);
+      p<1?requestAnimationFrame(f):done();
+    };
+    if(reduce&&performance.now()>=HOLD)f(t0);else requestAnimationFrame(f);
+  });
 }
 
 /* 干净单阶段切换：不保留上一步折叠摘要，丝滑淡出再展新画布 */
@@ -2301,11 +2311,22 @@ function renderRun(isNew){
   if(plain&&isNew&&RUN.follow)glide(camGoal,400,()=>RUN.follow);
   const baseMin=L.length?mins('20:05',st.k==='wait'?st.last.t:L[L.length-1].t):0;
   if(st.k==='run'&&!RUN.paused)startClock(baseMin); else stopClock();
-  if(isNew&&!RUN.follow){RUN.unseen++;const p=$('#newpill');p.querySelector('span').textContent=`${RUN.unseen} 条新事件`;p.classList.add('show');}
+  if(isNew)syncFollow();
 }
 /* 只换顶部和右栏，不动时间线：暂停、倍速用 */
 function renderChrome(){const L=shownEv(),st=state(L);paint($('#s3live'),L,st);chrome();if(st.k==='run'&&!RUN.paused)startClock(L.length?mins('20:05',L[L.length-1].t):0);else stopClock();}
 const nearBottom=()=>scrollY>=camGoal()-160;
+/* 「几条新事件」不单独记账：只记看到第几件（RUN.seen），每次滚动、来新事件、自动滚动停下、手势结束都重新算一遍。
+   停在最新处、手也停了才算看到；没在最新处又没有自动滚动在路上，就亮提示 */
+function syncFollow(){
+  if(RUN.phase!==2||!$('#s3').classList.contains('show'))return;
+  const near=nearBottom();if(moved())RUN.follow=near;if(near)RUN.follow=true;
+  if(RUN.seen==null)RUN.seen=RUN.n;
+  const going=RUN.follow&&(GLA>0||TL.cam.length>0);
+  if(near&&!going&&performance.now()>=HOLD)RUN.seen=RUN.n;
+  const n=RUN.n-RUN.seen,p=$('#newpill'),on=n>0&&!near&&!going;
+  if(on)p.querySelector('span').textContent=`${n} 条新事件`;p.classList.toggle('show',on);
+}
 function step(){
   if(RUN.paused)return false;
   const all=evAll(),L=all.slice(0,RUN.n),last=L[L.length-1];
@@ -2318,10 +2339,10 @@ function step(){
 /* 下一件事什么时候到：线头快走到站的时候 */
 function loop(){clearTimeout(RUN.timer);if(RUN.paused)return;const f=TL.settled?55:Math.max(0,TL.due-TL.clk);RUN.timer=setTimeout(()=>{if(step())loop();},reduce?Math.round(2000/RUN.speed):f/.06/RUN.speed);}
 /* 从头播：先只有药丸，灰点浮出来往下走，身后拖出第一段线 */
-function begin(){RUN.n=0;RUN.paused=false;RUN.secBump=0;RUN.follow=true;TL.trs=[];TL.txt=[];TL.settled=true;renderRun('birth');loop();}
+function begin(){RUN.n=RUN.seen=0;RUN.paused=false;RUN.secBump=0;RUN.follow=true;TL.trs=[];TL.txt=[];TL.settled=true;renderRun('birth');loop();}
 function replay(){clearTimeout(RUN.timer);RUN.phase=2;RUN.ans=PLAY?{1:true,2:true}:{};RUN.focusStage=null;RUN.fA='all';GL++;autoTo(0);
   /* 演示用：at=n 从第 n 件事之后开始播 */
-  if(AT){RUN.n=Math.min(AT,evAll().length-1);RUN.paused=false;RUN.follow=true;renderRun(false);const k=NAV;setTimeout(()=>{if(k===NAV)autoTo(camGoal());},60);loop();}else begin();}
+  if(AT){RUN.n=Math.min(AT,evAll().length-1);RUN.seen=null;RUN.paused=false;RUN.follow=true;renderRun(false);const k=NAV;setTimeout(()=>{if(k===NAV)autoTo(camGoal());},60);loop();}else begin();}
 function answerCp(id){if(RUN.ans[id])return;RUN.ans[id]=true;RUN.paused=false;renderRun('ans');loop();}
 
 async function startRun(instant=false){
@@ -2396,9 +2417,7 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-goto-report]'))){finish(false);return;}
   if((x=t.closest('[data-orig]'))){e.preventDefault();toast(`打开 ${x.dataset.orig} 原会话`);return;}
   if((x=t.closest('[data-ff]'))){RUN.phase=2;begin();return;}
-  if((x=t.closest('#newpill'))){RUN.follow=true;x.classList.remove('show');
-    /* 到了才算看过（滚动监听里清零）；半路被打断就把提示放回来 */
-    glide(camGoal,550).then(()=>{if(RUN.phase===2&&RUN.unseen&&!nearBottom()){RUN.follow=false;x.classList.add('show');}});return;}
+  if((x=t.closest('#newpill'))){RUN.follow=true;glide(camGoal,550);syncFollow();return;}
   /* ④ 报告 V2.0 交互 */
   if((x=t.closest('[data-exp-pend]'))){RS.expPend[x.dataset.expPend]=true;renderReport();return;}
   if((x=t.closest('[data-pend-act]'))){executePendingAction(x.dataset.pendAct,x.dataset.choice);return;}
@@ -2441,8 +2460,7 @@ addEventListener('keydown',e=>{if(SCROLL_KEYS.includes(e.key)&&!/^(INPUT|TEXTARE
 addEventListener('scroll',()=>{
   tr.classList.toggle('scrolled',scrollY>6);hideTip();
   if(RUN.phase!==2)return;
-  const nb=nearBottom();if(moved())RUN.follow=nb;
-  if(nb){RUN.follow=true;RUN.unseen=0;$('#newpill').classList.remove('show');}
+  syncFollow();
 },{passive:true});
 addEventListener('resize',()=>{if(RUN.phase===2)tlRefit();});
 
