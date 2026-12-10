@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parsePr, createGithub } from '../workbench/github.mjs';
 import { createWatch } from '../workbench/notify.mjs';
-import { createWorkbenchApi } from '../workbench/server.mjs';
+import { createWorkbenchApi, quotaLeft } from '../workbench/server.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { activityLine, buildWork, reasonText, reportText, summarizeWork } from '../workbench/works.mjs';
 import { PR, at, devRun, makeT3Db, nightRuns } from './helpers/t3-db.mjs';
@@ -23,7 +23,7 @@ test('一次做完：每一步谁做、交给谁、退回几条、合并和主�
   const w = buildWork(load(t, { runs: [devRun()] }).work('dev-ok'));
   assert.deepEqual(w.events.map(line), [
     '0|sys|start|工程开始', '0|claude|ev|开始实现', '0|claude|ev|实现做完', '0|sys|ms|开了 PR #7', '1|claude|ho|交给 Codex 审查', '1|codex|ev|审查退回 2 条', '1|codex|ho|退回给 Claude 修',
-    '1|claude|ev|改完，交回复审', '1|claude|ho|交给 Codex 审查', '1|codex|ms|审查通过', '2|sys|ev|PR #7 的检查通过', '2|sys|ms|已合并', '3|sys|ms|主干检查通过', '3|sys|end|收工',
+    '1|claude|ev|2 条都修完', '1|claude|ho|交给 Codex 审查', '1|codex|ms|审查通过', '2|sys|ev|PR #7 的检查通过', '2|sys|ms|已合并', '3|sys|ms|主干检查通过', '3|sys|end|收工',
   ]);
   assert.equal(w.events[5].r, '失败时进度条停在半路；连点会导出两份');
   assert.equal(w.events[2].d, 10 * 60_000);
@@ -43,7 +43,7 @@ test('报告：数字从记录里算，拿不到的不写；没有「原来 / �
   assert.ok(!bare.fig.some(f => f[2] === '代码改动'), '没查到 GitHub 的改动行数就不显示这个数');
   assert.deepEqual(bare.fig.map(f => f[2]), ['审查退回的问题', '走完的步骤']);
   assert.equal(bare.handled.at(-1).q, 'Codex 退回的 2 条，已经修完');
-  assert.deepEqual(bare.check.map(c => c.slice(0, 3)), [['PR #7', '已合并', null], ['#7 主干检查', '通过', null]], '没查到 GitHub 时右边是空的，不当成一致');
+  assert.deepEqual(bare.check.map(c => c.slice(0, 3)), [['PR', '#7 已合并', null], ['主干检查', '通过', null]], '没查到 GitHub 时右边是空的，不当成一致');
 
   const pr = { state: 'MERGED', title: '导出按钮加进度', additions: 30, deletions: 4, files: 3, checks: { pass: 2, total: 2, state: 'passing' }, main: 'passing' };
   const full = buildWork(tree, { prs: { [PR(7).toLowerCase()]: pr } });
@@ -65,9 +65,9 @@ test('报告字段：执行方按固定字段交回的标题、原来 / 现在�
 test('独立核对：工作流说合并了、GitHub 说没合并，如实对不上', t => {
   const tree = load(t, { runs: [devRun()] }).work('dev-ok');
   const c = buildWork(tree, { prs: { [PR(7).toLowerCase()]: { state: 'OPEN', main: null } } }).report.check;
-  assert.deepEqual(c[0], ['PR #7', '已合并', '没合并']);
+  assert.deepEqual(c[0], ['PR', '#7 已合并', '#7 没合并']);
   const still = buildWork(tree, { prs: { [PR(7).toLowerCase()]: { state: 'MERGED', main: 'pending' } } }).report.check;
-  assert.deepEqual(still[1], ['#7 主干检查', '通过', null], '主干检查还在跑，不算对不上');
+  assert.deepEqual(still[1], ['主干检查', '通过', null], '主干检查还在跑，不算对不上');
 });
 
 test('少走一步：没有审查就合并了，过程和报告都标出来', t => {
@@ -95,12 +95,12 @@ test('夜班的分步推进：每一步连同它的子运行排成一条线，�
 
   const r = w.report;
   assert.deepEqual(r.h, ['3 步里做完 1 步，', '', '其余放在一边']);
-  assert.match(r.lead, /第 2 步实现失败：3 小时没做完，停下了/);
+  assert.match(r.lead, /「改乙页」实现失败：3 小时没做完，停下了/);
   assert.deepEqual(r.pending.map(p => [p.q, p.why, p.cost, p.act]), [['甲页的标题要不要换成短的', '长标题会折行', '推荐：换', 'change']]);
   const tuned = r.handled.filter(h => h.q.startsWith('直接改了'));
   assert.deepEqual(tuned.map(h => h.q), ['直接改了：甲页圆角 28 改 24'], '没合并的那一步改的东西还在 PR 上，不算已经改了');
-  assert.deepEqual(r.aside.map(a => a.q), ['第 2 步「改乙页」没做成', '第 3 步「改丙页」没有做']);
-  assert.deepEqual(r.miss, ['第 2 步', '第 3 步']);
+  assert.deepEqual(r.aside.map(a => a.q), ['「改乙页」没做成', '「改丙页」没有做']);
+  assert.deepEqual(r.miss, ['改乙页', '改丙页']);
   const spent = r.spans.filter(s => s.a === 'claude').reduce((n, s) => n + Date.parse(s.to) - Date.parse(s.from), 0);
   assert.equal(spent / 60_000, 10 + 7 + 180, '跨过零点的时长用完整时间戳算');
 });
@@ -137,7 +137,7 @@ test('拆解后确认：在场时过程停在这一条，列出拆成哪几步�
   const runs = nightRuns(), job = runs.find(r => r.id === 'job');
   Object.assign(job, { version: 3, parent: null, status: 'running', to: undefined, result: null, steps: [job.steps[0], ['ask-plan-ok-0', 'ask', at('0:05')]], input: { ...job.input, night: undefined, autoloop: false } });
   const w = buildWork(load(t, { runs: [job] }).work('job')), e = w.events.at(-1);
-  assert.deepEqual([e.k, e.st, e.q, e.facts], ['cp', 'wait', '按这个拆法往下做吗？', ['第 1 步　改甲页', '第 2 步　改乙页', '第 3 步　改丙页']]);
+  assert.deepEqual([e.k, e.st, e.q, e.facts], ['cp', 'wait', '按这个拆法往下做吗？', ['改甲页', '改乙页', '改丙页']]);
   assert.equal(w.steps[0].state, 'done');
 
   const night = nightRuns();
@@ -202,7 +202,7 @@ test('整体状态：T3 关着也给得出历史和待处理，只是标成不�
   const { api } = makeApi(t, { runs: nightRuns(), online: false });
   const s = await api.getState();
   assert.equal(s.t3.online, false);
-  assert.deepEqual(s.works.map(w => [w.id, w.outcome, w.doneSteps, w.totalSteps]), [['job', 'parked', 1, 3]]);
+  assert.deepEqual(s.works.map(w => [w.id, w.outcome, w.at]), [['job', 'parked', null]]);
   assert.deepEqual(s.waits.map(w => [w.kind, w.q, w.act]), [['report', '甲页的标题要不要换成短的', 'change']]);
   const { work } = await api.getWork('job');
   assert.equal(work.report.pending.length, 1);
@@ -242,23 +242,6 @@ test('报告里的操作：没派成就不记已回；没有的事、没收工�
   await assert.rejects(live.api.getWork('没有这件'), { code: 'INVALID_RUN_ID' });
 });
 
-test('报告里回「改」还在查记录时点了全部停止：这一件不派，也不记成已回', async t => {
-  let reached, release;
-  const asking = new Promise(r => { reached = r; }), gate = new Promise(r => { release = r; });
-  let hold = false;
-  const { api, started } = makeApi(t, { runs: nightRuns(), github: { issues: async () => [], prs: async () => { if (hold) { hold = false; reached(); await gate; } return {}; } } });
-  // 夹具里的运行停不掉，这里只要停止代次往前走
-  const [item] = (await api.getState()).waits;
-  hold = true;
-  const going = api.act('job', { kind: 'answer', id: item.pendId, choice: 'yes' });
-  await asking;
-  await api.stopAll({ confirm: true });
-  release();
-  await assert.rejects(going, { code: 'CONTROL_SUPERSEDED' });
-  assert.equal(started.length, 0);
-  assert.equal((await api.getState()).waits.length, 1);
-});
-
 // 报告和过程里凡是说「已经合并」的地方，凑成一段来查
 const claims = w => [w.report.h.join(''), w.report.lead, w.report.live, ...w.report.out, ...w.report.fig.flat(), ...w.events.map(e => `${e.ti} ${e.r ?? ''}`)].join('｜');
 const noMerge = steps => steps.filter(([n]) => !/^(merge|main-check)/.test(n));
@@ -272,7 +255,7 @@ test('跑完不等于合并：按要求只审不合的，写审查通过、没�
   assert.equal(w.outcome, 'review');
   assert.equal(w.report.ok, false);
   assert.equal(w.report.h.join(''), '审查通过了，PR #7 按要求没有合并');
-  assert.equal(w.report.live, '没有合并');
+  assert.equal(w.report.live, '还没上线');
   assert.deepEqual(w.steps.map(s => s.state), ['done', 'done', 'skip', 'skip']);
   assert.deepEqual([w.report.n, w.report.miss], [2, ['合并', '主干检查']]);
   assert.doesNotMatch(claims(w), /已合并|已经合/);
@@ -299,7 +282,7 @@ test('跑完不等于合并：结果没交回、回读不是已合并、合并�
   // GitHub 查得到就把查到的告诉他
   const found = buildWork(load(t, { runs: [devRun({ result: null, steps: noMerge(full.steps) })] }).work('dev-ok'), { prs: { [PR(7).toLowerCase()]: { state: 'MERGED', main: null } } });
   assert.match(found.report.lead, /GitHub 上 PR #7 已经合并/);
-  assert.deepEqual(found.report.check[0], ['PR #7', '没有记录', '已合并']);
+  assert.deepEqual(found.report.check[0], ['PR', '#7 没有记录', '#7 已合并']);
 });
 
 test('合并的依据：旧版本没有回读，看运行交回的「已合并」；停在合并以后的看合并命令的成功；命令被拒的不算', t => {
@@ -307,16 +290,16 @@ test('合并的依据：旧版本没有回读，看运行交回的「已合并�
   assert.equal(buildWork(load(t, { runs: [devRun({ steps: old })] }).work('dev-ok')).outcome, 'done');
   const red = { status: 'stopped', result: null, detail: '放一边：合并后主干检查变红' };
   const after = buildWork(load(t, { runs: [devRun({ ...red, steps: old })] }).work('dev-ok'));
-  assert.deepEqual([after.outcome, after.report.live], ['parked', '已经合进 main']);
+  assert.deepEqual([after.outcome, after.report.live], ['parked', '已上线']);
   const refused = old.map(x => (x[0] === 'merge-executor' ? [...x.slice(0, 4), { code: 3, out: '属于例外' }] : x)).filter(([n]) => !/^main/.test(n));
-  assert.equal(buildWork(load(t, { runs: [devRun({ ...red, steps: refused })] }).work('dev-ok')).report.live, '没有合并');
+  assert.equal(buildWork(load(t, { runs: [devRun({ ...red, steps: refused })] }).work('dev-ok')).report.live, '还没上线');
 });
 
 test('分步推进：子运行的记录丢了，用父运行记下的 PR 和合没合并；没做完时不拿一步的标题当整件的', t => {
   const runs = nightRuns(), kept = runs.filter(r => r.id !== 'job-1');
   const w = buildWork(load(t, { runs: kept }).work('job'), { prs: { [PR(1).toLowerCase()]: { state: 'MERGED', main: null } } });
-  assert.equal(w.report.live, '已经合进 main');
-  assert.deepEqual(w.report.check, [['PR #1', '已合并', '已合并']]);
+  assert.equal(w.report.live, '已上线');
+  assert.deepEqual(w.report.check, [['PR', '#1 已合并', '#1 已合并']]);
   assert.deepEqual(w.art.prs.map(p => p.num), ['1']);
 
   runs.find(r => r.id === 'job-1').result.report = { headline: ['甲页的', '标题', '不折行了'], lead: '以后不折行。', gain: [] };
@@ -359,11 +342,11 @@ test('PR 地址只认 GitHub 的 PR 链接：别的协议、别的网站、夹�
 
 test('停下等你的，接着做的新活真的派出去了，原来那一件才记成已回', async t => {
   const stopped = devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式' });
-  const { api } = makeApi(t, { runs: [stopped] });
+  const { api, started } = makeApi(t, { runs: [stopped] });
   const [w] = (await api.getState()).waits;
   assert.equal(w.act, 'resume');
-  await assert.rejects(api.act('dev-ok', { kind: 'answer', id: w.pendId, choice: 'yes' }), { code: 'NEEDS_TASK' });
-  await api.dispatchNow({ task: '接着做', project: '/repo/demo', resolves: { workId: 'dev-ok', pendId: w.pendId } });
+  await api.act('dev-ok', { kind: 'answer', id: w.pendId, choice: 'yes' });
+  assert.match(started[0].input.task, /接着做[\s\S]*要你定版式[\s\S]*原来的任务/);
   assert.equal((await api.getState()).waits.length, 0);
 });
 
@@ -436,4 +419,31 @@ test('通知要看的：只算工作台派的白天的活，夜班的报告由�
   assert.deepEqual(got.finished.map(x => x.id), ['dev-ok']);
   assert.deepEqual(got.questions, []);
   assert.deepEqual((await api.look(at('9:00'))).finished, []);
+});
+
+test('报告里撤回和打回：当场派一件活，派出去了才记；同一处点两次用同一个编号', async t => {
+  const { api, started } = makeApi(t, { runs: nightRuns() });
+  const item = (await api.getWork('job')).work.report.handled.find(h => h.id);
+  const { work } = await api.act('job', { kind: 'undo', id: item.id });
+  assert.ok(work.marks.undo[item.id]);
+  assert.match(started[0].input.task, /^撤回「[\s\S]*原来的任务/);
+  await api.act('job', { kind: 'undo', id: item.id });
+  assert.equal(started[1].input.id, started[0].input.id);
+  await assert.rejects(api.act('job', { kind: 'undo', id: '没有' }), { code: 'ITEM_GONE' });
+  const back = await api.act('job', { kind: 'sign', status: 'reject' });
+  assert.equal(back.work.marks.sign.status, 'reject');
+  assert.match(started[2].input.task, /^返修「[\s\S]*原来的任务/);
+  const off = makeApi(t, { runs: nightRuns(), online: false });
+  await assert.rejects(off.api.act('job', { kind: 'sign', status: 'reject' }));
+  assert.equal((await off.api.getWork('job')).work.marks.sign, undefined, '没派出去就不记成已打回');
+});
+
+test('额度余量：取最紧的窗口；过了重置时间的、超过一天没更新的不作数；不带出账号', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z'), w = (usedPercent, x = {}) => ({ usedPercent, windowDurationSeconds: 1, allModels: true, resetAt: '2026-12-11T00:00:00Z', ...x });
+  const of = (provider, quotas, checkedAt = '2026-12-10T11:00:00Z') => quotaLeft({ providers: [{ provider, checkedAt, quotas }] }, provider, now);
+  assert.equal(of('claude', [w(15), w(69), w(99, { allModels: false })]), 31);
+  assert.equal(of('claude', [w(15), w(69, { resetAt: '2026-12-10T10:00:00Z' })]), 85);
+  assert.equal(of('antigravity', [w(99.01, { allModels: false, modelFamilies: ['gemini'] }), w(0, { allModels: false, modelFamilies: ['claude', 'gpt'] })]), 1);
+  assert.equal(of('codex', [w(10)], '2026-12-09T11:00:00Z'), null);
+  assert.equal(quotaLeft(null, 'codex', now), null);
 });

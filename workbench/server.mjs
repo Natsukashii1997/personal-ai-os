@@ -44,7 +44,6 @@ const PRECHECK_WORKFLOW = 'paios-precheck-assigned';
 const MAX_ANSWER_LENGTH = 2_000;
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const STOP_ALL_MAX_ROUNDS = 3;
 // 所有响应都禁止被其他页面嵌入：嵌入后的页面与工作台同源，能绕过来源校验发出写入请求
 const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
@@ -151,10 +150,6 @@ export function isRunActive(run) {
 // 运行列表里哪一条是用这个编号启动的：有键看键，没有看标题（标题以任务编号开头）
 function isRunOf(r, { workflow, key, id }) {
   return Boolean(r) && r.workflow === workflow && (r.idempotencyKey === key || (Boolean(id) && typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `))));
-}
-
-export function isActivePaiosRun(run) {
-  return Boolean(run) && typeof run.workflow === 'string' && run.workflow.startsWith('paios') && isRunActive(run);
 }
 
 // 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
@@ -326,6 +321,18 @@ async function serveStatic(req, res, pathname, publicDir) {
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
 
+// 驿窗定时写的额度读数 → 还剩百分之几，取最紧的那个窗口。已过重置时间的窗口、超过一天没更新的不作数。
+// Antigravity 按模型分窗口，这里只派 Gemini 的活，看 Gemini 的。文件里有账号邮箱，只取百分比，别的不往外带
+export function quotaLeft(readings, agent, at) {
+  const p = Array.isArray(readings?.providers) ? readings.providers.find(x => x?.provider === agent) : null;
+  if (!p || p.notice || !(at - Date.parse(p.checkedAt) <= DAY_MS)) return null;
+  const used = (Array.isArray(p.quotas) ? p.quotas : [])
+    .filter(q => q?.windowDurationSeconds && typeof q.usedPercent === 'number' && !(q.resetAt && Date.parse(q.resetAt) <= at))
+    .filter(q => (agent === 'antigravity' ? JSON.stringify(q.modelFamilies ?? '').toLowerCase().includes('gemini') : q.allModels === true))
+    .map(q => q.usedPercent);
+  return used.length ? Math.max(0, Math.min(100, Math.round(100 - Math.max(...used)))) : null;
+}
+
 export function createWorkbenchApi(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const runT3 = options.runT3 ?? ((args) => defaultRunT3(args, { t3Bin: options.t3Bin, baseDir: options.t3BaseDir }));
@@ -333,11 +340,11 @@ export function createWorkbenchApi(options = {}) {
   const personalAiOsPath = options.personalAiOsPath ?? path.join(homeDir, 'Documents/ChatGPT/个人/work/personal-ai-os');
   const dataDir = options.dataDir ?? path.join(homeDir, 'Library/Application Support/personal-ai-os');
   const now = options.now ?? (() => new Date());
+  const readingsPath = options.readingsPath ?? path.join(homeDir, 'Library/Application Support/app.postpane.mac/last-account-readings.json');
   const t3DbPath = options.t3DbPath ?? path.join(homeDir, '.t3/userdata/statev2.sqlite');
   const readDb = options.readDb ?? (fn => readT3(t3DbPath, fn));
   const github = options.github ?? createGithub();
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
-  const settleMs = options.settleMs ?? 1500;
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
@@ -349,18 +356,10 @@ export function createWorkbenchApi(options = {}) {
     return run;
   }
 
-  // 串行协调夜班开关与全部停止的写入，防止先发出的开启请求在停止之后覆盖开关
+  // 串行协调夜班开关的写入，防止先发出的开启请求在关掉托管之后覆盖开关
   let controlChain = Promise.resolve();
-  // 一个请求可能跨几把锁、几次等待（先入队再开班）。进门时就记下代次，真要启动或打开之前再对一次：
-  // 中途点过「全部停止」的，不再启动新运行；点过「全部停止」或「关掉托管」的，不再把托管打开
-  let stopGeneration = 0;
+  // 一个请求可能跨几把锁、几次等待（先入队再开班）。进门时就记下代次，真要打开之前再对一次：中途点过「关掉托管」的，不再把托管打开
   let hostGeneration = 0;
-  // 已经发给 T3、还没回来的启动：全部停止要等它们落地再清点，不然刚起的那一件会漏在「都停了」外面
-  const starting = new Set();
-  // 发出去了却没有回音的启动（超时、回包里没有编号）：不知道起没起，一分钟内全部停止都不能说「都停了」
-  const unsure = [];
-  const UNSURE_MS = 60_000;
-  let stopping = 0;
   let closing = 0;
   function notSince(then, current, message) {
     if (current() > then) throw new HttpError(409, 'CONTROL_SUPERSEDED', message);
@@ -547,7 +546,7 @@ export function createWorkbenchApi(options = {}) {
     if (!val) {
       return { on: false, active: false, until: null, by: null };
     }
-    // on 是存的原值（关开关、全部停止都按它回读）；active 是开关是否还生效：开着且没过结束时间
+    // on 是存的原值（关开关按它回读）；active 是开关是否还生效：开着且没过结束时间
     // （定时检查过了结束时间就不再开班）。上一班留下的 on:true 过期后 active 为假，页面按没开显示、不拦第二天放任务
     const until = typeof val.until === 'string' ? val.until : null;
     return {
@@ -588,7 +587,7 @@ export function createWorkbenchApi(options = {}) {
 
     const workflow = body?.workflow === undefined || body?.workflow === '' ? 'dev' : String(body.workflow);
     if (!WORKFLOW_BY_KIND[workflow]) {
-      throw new HttpError(400, 'INVALID_WORKFLOW', '工作流只能选「一次做完」或「分步推进」');
+      throw new HttpError(400, 'INVALID_WORKFLOW', '这条工作流还没建好，现在能开始的是「一次做完」和「分步推进」');
     }
 
     let id = null;
@@ -607,29 +606,17 @@ export function createWorkbenchApi(options = {}) {
     return { task, project: matched.path, implementer, workflow, id, clientSuppliedId };
   }
 
-  // 启动一个运行，拿不到运行编号返回 null。since 是请求进门时的停止代次
-  async function startRun(workflow, input, key, since) {
-    if (stopping) throw new HttpError(409, 'STOPPING', '正在全部停止，停完再开始');
-    notSince(since, () => stopGeneration, '刚点过全部停止，这一件没有开始');
-    const going = runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
-    starting.add(going);
-    let stdout;
-    const lost = () => unsure.push({ workflow, key, id: input.id, at: now().getTime() });
-    try { ({ stdout } = await going); } catch (err) {
-      // 这两句说明 T3 根本没收下；别的失败都可能是收下了、只是没等到回话
-      if (!/No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) lost();
-      throw err;
-    } finally { starting.delete(going); }
-    let run = null;
-    try { run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start')); } catch { /* 回包读不懂，当没拿到编号 */ }
-    if (!run?.runId) { lost(); return null; }
-    // 启动的同一刻点了全部停止：那边正等着这一件落地，由它取消、核对，停不掉也由它报
-    notSince(since, () => stopGeneration, '刚点过全部停止，刚启动的这一件也交给它停');
-    return run;
+  // 启动一个运行，拿不到运行编号返回 null
+  async function startRun(workflow, input, key) {
+    const { stdout } = await runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
+    try {
+      const run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start'));
+      return run?.runId ? run : null;
+    } catch { return null; }
   }
 
   // 白天「现在做」：常浩在场，autoloop:false，遇到要定的事工作流用提问停下，在「等你」里答
-  async function dispatchNow(body, since = stopGeneration) {
+  async function dispatchNow(body) {
     const { task, project, implementer, workflow, id, clientSuppliedId } = await validateTaskInput(body);
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
@@ -645,13 +632,11 @@ export function createWorkbenchApi(options = {}) {
       }
     }
 
-    const run = await startRun(workflowName, payload, key, since);
+    const run = await startRun(workflowName, payload, key);
     if (!run) {
       // 回包里没有运行编号：不知道有没有真的启动，不报成功；页面保留原任务和重试编号，重试时会按编号回读去重
       throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话再点一次开始`);
     }
-    // 从报告「等你定」里接着做出来的：真的启动了，才把那一件记成已回
-    if (body?.resolves?.workId && body.resolves.pendId) await markAnswer(String(body.resolves.workId), String(body.resolves.pendId), 'yes', run.runId);
     return { id, key, payload, run, deduplicated: false, workflow };
   }
 
@@ -753,7 +738,6 @@ export function createWorkbenchApi(options = {}) {
   const MIN_ASSIGNED_WINDOW_MS = 6 * 60 * 1000;
 
   async function startPrecheck() {
-    const since = stopGeneration;
     const entries = await listStore('paios/');
     const items = extractQueueItems(entries);
     if (!items.length) {
@@ -764,7 +748,7 @@ export function createWorkbenchApi(options = {}) {
     const key = `precheck-assigned/${ids.join('+')}/${stamp}`;
     let run = null;
     try {
-      run = await startRun(PRECHECK_WORKFLOW, { ids }, key, since);
+      run = await startRun(PRECHECK_WORKFLOW, { ids }, key);
     } catch (err) {
       if (isWorkflowMissingError(err, PRECHECK_WORKFLOW)) {
         // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」（预检是可选的，不影响开班）
@@ -819,7 +803,7 @@ export function createWorkbenchApi(options = {}) {
     if (body?.from && !from) throw new HttpError(400, 'INVALID_FROM', '开始时间格式不正确');
     const rawAnswers = body?.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
 
-    const stillWanted = () => notSince(since, () => hostGeneration, '刚点过全部停止或关掉托管，这次没有开');
+    const stillWanted = () => notSince(since, () => hostGeneration, '刚点过关掉托管，这次没有开');
     return withControlLock(() => withQueueLock(async () => {
       stillWanted();
       const allRuns = await fetchAllRuns();
@@ -985,7 +969,7 @@ export function createWorkbenchApi(options = {}) {
 
     const startedBefore = await findStartedNight(nights, id);
     if (startedBefore) {
-      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '这条今晚的夜班已经开始做了，移除不了；要停下请用「全部停止」或到 T3 取消对应的运行');
+      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '这条今晚的夜班已经开始做了，移除不了；要停下请到 T3 取消对应的运行');
     }
 
     await deleteStore(key);
@@ -997,7 +981,7 @@ export function createWorkbenchApi(options = {}) {
     }
     const startedAfter = await findStartedNight(nights, id);
     if (startedAfter) {
-      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '已从队列里删掉，但删除的同一刻夜班刚好开始做这条，它会继续做完；要停下请用「全部停止」或到 T3 取消对应的运行');
+      throw new HttpError(409, 'QUEUE_ITEM_STARTED', '已从队列里删掉，但删除的同一刻夜班刚好开始做这条，它会继续做完；要停下请到 T3 取消对应的运行');
     }
     return { id, deleted: true, verified: true };
   }
@@ -1044,73 +1028,6 @@ export function createWorkbenchApi(options = {}) {
     }).finally(() => { closing -= 1; });
   }
 
-  async function stopAll(body) {
-    if (body?.confirm !== true) {
-      throw new HttpError(400, 'CONFIRM_REQUIRED', '全部停止需要二次确认');
-    }
-    // 立即抬升代次，拦截在途或排队中的开启夜班请求
-    stopGeneration += 1;
-    hostGeneration += 1;
-    const inFlight = [...starting];
-    stopping += 1;
-    closing += 1;
-
-    return withControlLock(async () => {
-      const existingEntries = await listStore('paios/autoloop');
-      const existing = extractRawAutoloop(existingEntries);
-      const nextAutoloop = buildAutoloopValue(existing, { on: false, until: undefined });
-      await setStore('paios/autoloop', nextAutoloop);
-
-      await Promise.allSettled(inFlight);
-
-      // 每轮重新列出全部在跑的 paios 运行再取消：两次查询之间新起的运行（例如夜班刚派出的子任务）也要停
-      const cancelled = [];
-      const errors = [];
-      const cancelledIds = new Set();
-      const seen = [];
-      for (let round = 0; round < STOP_ALL_MAX_ROUNDS; round += 1) {
-        const all = await fetchAllRuns();
-        seen.push(...all);
-        const active = all.filter(isActivePaiosRun);
-        if (active.length === 0) break;
-        for (const run of active) {
-          try {
-            await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
-            if (!cancelledIds.has(run.runId)) {
-              cancelledIds.add(run.runId);
-              cancelled.push({ runId: run.runId, workflow: run.workflow, title: run.title || run.runId });
-            }
-          } catch (err) {
-            errors.push({ runId: run.runId, message: err.message });
-          }
-        }
-        // 夜班的定时检查可能正好在开夜班：等它落地再清点一轮（晚于这一轮才冒出来的夜班，开关已关，一件活也不会取）
-        if (active.some(r => r.workflow === 'paios-night-tick')) await new Promise(resolve => setTimeout(resolve, settleMs));
-      }
-
-      // 回读确认：开关已关闭，且全部 paios 运行（不只是第一次列出的那些）都已停止
-      const verifiedStore = await listStore('paios/autoloop');
-      const verifiedAutoloop = extractAutoloop(verifiedStore);
-      if (verifiedAutoloop.on !== false) {
-        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', '回读发现夜班开关仍未关闭，请重试或到 T3 检查');
-      }
-
-      const stillActive = (await fetchAllRuns()).filter(isActivePaiosRun);
-      if (stillActive.length > 0) {
-        const detailParts = [`${stillActive.length} 条运行回读仍在进行中（${stillActive.slice(0, 3).map(r => r.title || r.runId).join('、')}）`];
-        if (errors.length > 0) detailParts.push(`${errors.length} 次取消命令失败`);
-        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `全部停止未完全生效：${detailParts.join('，')}，请到 T3 检查`);
-      }
-
-      const silent = unsure.filter(u => now().getTime() - u.at < UNSURE_MS && !seen.some(r => isRunOf(r, u)));
-      if (silent.length) {
-        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `托管关了，看得到的都停了；但刚才有 ${silent.length} 件启动没有回音，可能稍后才冒出来，过一分钟再点一次全部停止`);
-      }
-
-      return { autoloop: verifiedAutoloop, cancelled, errors, verified: true };
-    }).finally(() => { stopping -= 1; closing -= 1; });
-  }
-
   // ───── 页面读的：整体状态、一件工程、任务推荐 ─────
 
   const minutes = ms => Math.round(ms / 60_000);
@@ -1155,7 +1072,7 @@ export function createWorkbenchApi(options = {}) {
     const prs = peekPulls(work.art.prs.map(p => p.url));
     const gone = url => ['MERGED', 'CLOSED'].includes(prs[String(url).toLowerCase()]?.state);
     if (work.report.pending.every(p => p.act === 'resume') && work.art.prs.length && work.art.prs.every(p => gone(p.url))) return [];
-    return work.report.pending.filter(p => !own.answers?.[p.id]).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q === '停下的原因' ? brief(p.why, 60) : p.q, from: work.title, rec: p.cost.replace(/^推荐：/, ''), at: tree.run.endedAt }));
+    return work.report.pending.filter(p => !own.answers?.[p.id]).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: work.title, rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
   }
 
   async function getState() {
@@ -1177,10 +1094,14 @@ export function createWorkbenchApi(options = {}) {
         return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, from: own ? summarizeWork(own).title : 'T3', at: q.askedAt };
       }),
       ...queue.flatMap(it => (precheck[it.id] && !precheck[it.id].answeredAt ? precheck[it.id].questions : [])
-        .map(q => ({ kind: 'precheck', workId: `queue-${it.id}`, q: q.q, rec: q.recommendation, from: '睡前预检', at: it.addedAt }))),
+        // 只答了其中一条的，答过的那条不再问
+        .filter(q => !entries.find(e => e.key === it.key)?.value?.answerRows?.some(r => r.q === q.q))
+        .map(q => ({ kind: 'precheck', workId: `queue-${it.id}`, queueId: it.id, q: q.q, rec: q.recommendation, from: '睡前预检', at: it.addedAt }))),
       ...trees.flatMap(t => openItems(t, entries, saved.works[t.run.runId] ?? {})),
     ];
-    const quota = Object.fromEntries(IMPLEMENTER_LIST.map(a => [a, entries.find(e => e.key === `paios/quota/${a}`)?.value]).map(([a, t]) => [a, typeof t === 'string' && !isPastUntil(t) ? t : null]));
+    // 额度余量（百分比）：工作流自己记过用完、还没到恢复时间的是 0，其余读驿窗的读数；读不到是 null
+    const readings = await fs.readFile(readingsPath, 'utf8').then(JSON.parse).catch(() => null);
+    const quota = Object.fromEntries(IMPLEMENTER_LIST.map(a => { const t = entries.find(e => e.key === `paios/quota/${a}`)?.value; return [a, typeof t === 'string' && !isPastUntil(t) ? 0 : quotaLeft(readings, a, now().getTime())]; }));
     return {
       now: now().toISOString(), t3: { online: t3.online, message: t3.message ?? '' },
       projects: projects.projects, projectsWarning: projects.warning,
@@ -1207,35 +1128,44 @@ export function createWorkbenchApi(options = {}) {
     const [prs, verify, saved] = await Promise.all([github.prs(first.art.prs.map(p => p.url)), verifyOf(first.nightDate), marks.read()]);
     return { ...buildWork(tree, { questions, held, prs, verify }), log, marks: saved.works[id] ?? {} };
   }
-  const getWork = async id => { const t3 = await live(); return { work: { ...await loadWork(id, t3.questions), online: t3.online } }; };
+  // T3 自带的网页，线程地址是 /<环境编号>/<线程编号>；浏览器第一次打开要在 T3 里配对一次
+  const t3Url = async () => { const env = (await fs.readFile(path.join(homeDir, '.t3/userdata/environment-id'), 'utf8').catch(() => '')).trim(); return /^[\w-]+$/.test(env) ? `http://127.0.0.1:3773/${env}` : null; };
+  const getWork = async id => { const t3 = await live(); return { work: { ...await loadWork(id, t3.questions), online: t3.online, t3Url: await t3Url() } }; };
 
   async function markAnswer(workId, pendId, choice, runId = null) {
     await marks.update(workId, m => { (m.answers ??= {})[pendId] = { choice, at: now().toISOString(), ...(runId ? { runId } : {}) }; });
   }
 
-  // 报告里的操作。answer：回一件「等你定」（同意改的，当场派一件小活去改）；aside：留到下次；sign：签收 / 有条件 / 打回 / 重新选；feishu：发一份到自己的飞书
+  // 报告里的操作。answer：回一件「等你定」，同意的当场派活；undo：撤回替他定的一处，派一件小活改回来；aside：留到下次；
+  // sign：签收 / 有条件 / 打回（当场派一件返修）/ 重新选；feishu：发一份到自己的飞书。派活用固定编号，同一处点两次不会派出两件
   async function act(id, body) {
-    const since = stopGeneration;
     const work = await loadWork(id);
     if (!work.report) throw new HttpError(409, 'NOT_FINISHED', '这件工程还没收工，没有报告');
+    const prs = work.art.prs.map(p => `PR #${p.num}`).join('、');
+    const origin = `${prs ? `之前的改动在 ${prs} 上。\n` : ''}\n原来的任务：\n${work.task.slice(0, 15_000)}`;
+    const send = (tag, key, task) => dispatchNow({ project: work.project, workflow: 'dev', id: `${tag}-${key}`, implementer: work.implementer ?? undefined, task });
     if (body.kind === 'answer') {
       const item = work.report.pending.find(p => p.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
       let run = null;
       if (body.choice === 'yes') {
-        if (item.act !== 'change') throw new HttpError(400, 'NEEDS_TASK', '这一件要先写清怎么接着做');
-        ({ run } = await dispatchNow({
-          project: work.project, workflow: 'dev', id: `fix-${item.id}`, implementer: work.implementer ?? undefined,
-          task: `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处，开一个 PR。`,
-        }, since));
+        ({ run } = item.act === 'change'
+          ? await send('fix', item.id, `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处，开一个 PR。`)
+          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${origin}`));
       } else if (body.choice !== 'no') throw new HttpError(400, 'INVALID_CHOICE', '答复只能是同意或不要');
       await markAnswer(id, item.id, body.choice, run?.runId);
+    } else if (body.kind === 'undo') {
+      const item = work.report.handled.find(h => h.id && h.id === body.id);
+      if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
+      const { run } = await send('undo', item.id, `撤回「${work.title}」里替常浩定的一处\n\n常浩在报告里点了「撤回」，这一处不要了：${item.undo}\n把由它带来的改动改回原来的样子，别的不动，开一个 PR。\n${origin}`);
+      await marks.update(id, m => { (m.undo ??= {})[item.id] = { at: now().toISOString(), runId: run.runId }; });
     } else if (body.kind === 'aside') {
       const item = work.report.aside.find(a => a.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
       await marks.update(id, m => { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
+      if (body.status === 'reject') await send('redo', id.replace(/[^A-Za-z0-9-]/g, '-').slice(0, 50), `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString() }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);
@@ -1264,7 +1194,7 @@ export function createWorkbenchApi(options = {}) {
     try {
       const saved = await marks.read();
       park = readDb(db => db.works()).filter(t => !isRunning(t.run) && Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2)).map(t => buildWork(t))
-        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => ({ t: a.id === 'self' ? w.title : a.q.replace(/^第 \d+ 步「(.*)」.*$/, '$1'), project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) })))
+        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => ({ t: a.id === 'self' ? w.title : a.title ?? a.q, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) })))
         .sort((a, b) => Number(b.kept) - Number(a.kept));
     } catch { errors.park = '没读到以往的报告'; }
     ideas = { value: { todo, next, park, errors }, until: now().getTime() + IDEAS_TTL_MS };
@@ -1310,7 +1240,7 @@ export function createWorkbenchApi(options = {}) {
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
     dispatchNow, enqueueTask, hostTask, moveQueueItem, deleteQueueItem,
-    startPrecheck, getPrecheck, startAssigned, closeHosting, answerQuestion, stopAll,
+    startPrecheck, getPrecheck, startAssigned, closeHosting, answerQuestion,
   };
 }
 
@@ -1340,7 +1270,6 @@ export function createWorkbenchServer(options = {}) {
     if (is('POST', '/api/hosting/open')) return api.startAssigned(await json());
     if (is('POST', '/api/hosting/close')) return api.closeHosting();
     if (is('POST', '/api/questions/answer')) return api.answerQuestion(await json());
-    if (is('POST', '/api/stop-all')) return api.stopAll(await json());
     throw new HttpError(404, 'API_NOT_FOUND', '接口不存在');
   }
 

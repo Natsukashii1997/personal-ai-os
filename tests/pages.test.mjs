@@ -12,7 +12,7 @@ const SIZES = [[1440, 900], [1280, 800]];
 const noSideScroll = async (p, where) => assert.ok(await p.run('document.documentElement.scrollWidth <= innerWidth'), `${where}不能横向滚动`);
 
 for (const [width, height] of SIZES) {
-  test(`页面 ${width}：交代 → 设置 → 排入今晚，时段、顺序、移除、开关都落到后台`, { skip }, async t => {
+  test(`页面 ${width}：交代 → 设置 → 排入今晚，队列和开关都落到后台，预检的问题在设置页答`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
     await noSideScroll(p, '交代');
@@ -21,7 +21,6 @@ for (const [width, height] of SIZES) {
 
     await p.click('#projBtn');
     await p.until('项目弹层', () => p.has('#projPop.show'));
-    assert.ok(await p.run(`document.querySelector('#projPop').getBoundingClientRect().bottom <= innerHeight`), '项目多了在弹层里滚，不伸出屏幕');
     await p.click('#projList [data-path="/repo/paios"]');
 
     const note = path.join(w.dir, '说明 a.txt');
@@ -41,57 +40,57 @@ for (const [width, height] of SIZES) {
     assert.equal(await p.text('#wfSay'), '碰到要你选的事才停下问你');
     await p.click('.wfr[data-wf="task"]');
     assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
-    await p.click('button.cap');
-    await p.click('#whoList [data-who="codex"]');
+    // 定稿画了六条，T3 里真有的只有两条：别的点了开始如实说，什么都不派
+    await p.click('.wfr[data-wf="ui"]');
+    await p.click('#start');
+    await p.until('如实说没建好', async () => /这条工作流还没建好/.test(await p.text('#toast')));
+    assert.equal(w.sent('start').length, 0);
+    await p.click('.wfr[data-wf="task"]');
     await p.click('.mode-opt[data-m="host"]');
     assert.equal(await p.text('#wfSay'), '夜里不等你，代你定的写进早报');
     await noSideScroll(p, '设置');
 
-    await p.click('#footHint');
-    const until = new Date(Date.now() + 20 * 3600_000 + 8 * 3600_000).toISOString().slice(0, 16);
-    await p.run(`(() => { const e = document.querySelector('#hostUntil'); e.value = ${JSON.stringify(until)}; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await p.refresh();
-    assert.equal(await p.value('#hostUntil'), until, '自动刷新不冲掉刚改的收工时间');
-    await p.run('document.body.click()');
+    assert.match(await p.text('#footHint'), /到(明早|今天) 07:00，排在第 3 件$/);
 
     // 头一次点超时：任务其实已经放进去了。再点一次用的是同一个编号，不会排成两件
     w.failList = 1;
     await p.click('#start');
-    await p.until('写明超时', async () => /超时/.test(await p.text('#footHint')));
+    await p.until('写明超时', async () => /超时/.test(await p.text('#toast')));
     await p.click('#start');
-    await p.until('排队页', () => p.has('.exec-pill.queued'));
+    await p.until('排队页', () => p.has('.exec-pill.queue'));
     const added = w.sent('set').filter(([, k, v]) => k.startsWith('paios/queue/') && v.task === typed);
     assert.equal(added.length, 1);
-    assert.deepEqual([added[0][2].workflow, added[0][2].implementer, added[0][2].project], ['task', 'codex', '/repo/paios']);
+    assert.deepEqual([added[0][2].workflow, added[0][2].implementer, added[0][2].project], ['task', 'claude', '/repo/paios']);
     const sw = w.store.get('paios/autoloop');
-    assert.deepEqual([sw.on, sw.mode, sw.until], [true, 'assigned', `${until}:00+08:00`]);
-    assert.equal(await p.run(`document.querySelector('.exec-pill.queued').offsetHeight`), 26, '标签是一颗胶囊，不是卡片');
-    assert.match(await p.text('.queue'), /托管队列第 3 件/);
-
+    assert.deepEqual([sw.on, sw.mode], [true, 'assigned']);
+    assert.match(await p.text('.queue b'), /托管队列第 3 件/);
     const id = added[0][2].id;
-    // 看页面上的顺序：后台改完、页面还没重画时就点下一个，会点在马上要换掉的按钮上
-    const order = () => p.run(`[...document.querySelectorAll('#hostPop [data-rm]')].map(b => b.dataset.rm).join()`);
     await p.go(`${w.url}#/queue-${id}`);
-    await p.until('刷新以后停在原处', () => p.has('.exec-pill.queued'));
-    await p.click('[data-qa="host"]');
-    await p.click(`#hostPop [data-mv="up"][data-id="${id}"]`);
-    await p.until('往前排', async () => await order() === `k1,${id},k2`);
-    await p.click('#hostPop [data-rm="k2"]');
-    await p.until('移出今晚', async () => await order() === `k1,${id}`);
-    assert.deepEqual((await w.state()).queue.map(x => x.id), ['k1', id]);
-    await p.run(`document.querySelector('#hostPop [data-close-host]').dataset.same = '1'`);
+    await p.until('刷新以后停在原处', () => p.has('.exec-pill.queue'));
+
+    // 排好以后后台自动预检，问出来的在设置页那张卡上答，答完写进排着的那件
+    await p.until('后台跑了预检', () => w.sent('start').some(([, wf]) => wf === 'paios-precheck-assigned'));
+    await p.go(w.url);
+    await p.click('#ta');
+    await p.type('再来一件');
+    await p.click('#send');
+    await p.until('设置页', () => p.has('#s2.show'));
+    await p.click('.mode-opt[data-m="host"]');
+    await p.until('预检卡', () => p.has('#host.show'));
+    assert.match(await p.text('#hostSub'), /^推荐不包括。可以不答，早上再问你$/);
+    await p.click('#ansRec');
+    await p.until('换成下一条', async () => /要不要列一份清单/.test(await p.text('#hostQ')));
+    await p.click('#ansCustomBtn');
+    await p.type('不用列');
     await p.refresh();
-    assert.ok(await p.has('#hostPop [data-same]'), '内容没变不重画，按到一半的按钮不会被换掉');
-    await p.click('#hostPop [data-close-host]');
-    await p.until('关掉托管', async () => (await p.text('.exec-pill')) === '没开托管');
-    assert.equal(w.store.get('paios/autoloop').on, false);
-    await p.click('#hostPop [data-open-host]');
-    await p.until('再开托管', async () => (await p.text('.exec-pill')) === '已排入今晚队列');
-    assert.equal(w.store.get('paios/autoloop').on, true);
+    assert.equal(await p.value('#customAnsInput'), '不用列', '自动刷新不冲掉正在写的');
+    await p.click('#customAnsSave');
+    await p.until('写进任务', () => /不用列/.test(w.store.get('paios/queue/k1').answers));
+    assert.equal(w.store.get('paios/queue/k1').answers, '问：清掉的范围包不包括还没合并的分支？\n答：按推荐：不包括\n\n问：清完要不要列一份清单？\n答：不用列');
     assert.deepEqual(p.errors, []);
   });
 
-  test(`页面 ${width}：等你定的停在时间线上，要写理由的没写不发；答完如实写状态，落下来以后写你选了什么`, { skip }, async t => {
+  test(`页面 ${width}：等你确认的停在时间线上，点了就发；没确认送到如实说，落下来以后写你选了什么`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
     await p.click('#waitBtn');
@@ -99,27 +98,22 @@ for (const [width, height] of SIZES) {
     await p.click(`#waitList .wait:nth-child(${row + 1}) [data-wgo]`);
     await p.until('过程页的确认卡', () => p.has('.cpa'));
     await noSideScroll(p, '过程');
-    assert.match(await p.text('.cpa'), /第 1 步　改甲页.*第 3 步　改丙页/s);
-
-    await p.click('.cpa [data-cp="再拆一次"]');
-    await p.click('.cpa [data-cpown]');
-    assert.equal(w.sent('signal').length, 0, '没写哪里不对，不发');
-    await p.type('第 2 步太大，拆开');
-    await p.refresh();
-    assert.equal(await p.value('#cpOwn'), '第 2 步太大，拆开', '自动刷新不冲掉正在写的');
+    assert.match(await p.text('.cpa'), /改甲页.*改丙页/s);
 
     // 发出去了但 T3 那边问题还在：不说已经送到，按钮还能再点
     w.receive = false;
-    await p.click('.cpa [data-cpown]');
+    await p.click('.cpa [data-cp="再拆一次"]');
     await p.until('如实说没确认', async () => /还没确认收到/.test(await p.text('#toast')));
     w.receive = true;
-    await p.click('.cpa [data-cpown]');
-    await p.until('写明已送到', async () => /答复已送到/.test(await p.text('.cpa')));
-    assert.deepEqual(w.sent('signal').at(-1)[1], { choice: '再拆一次', reason: '第 2 步太大，拆开' });
-    assert.ok(!await p.has('.cpa [data-cp]') && !await p.has('.hr3 [data-cp]'), '已经答过，不再摆按钮');
+    await p.click('.cpa [data-cp="再拆一次"]');
+    await p.until('说已经通知', async () => /已通知 Claude 重新拆解/.test(await p.text('#toast')));
+    const said = w.sent('signal').at(-1)[1];
+    assert.equal(said.choice, '再拆一次');
+    assert.ok(said.reason.length > 5, '工作流没有理由会停下，替他带上一句');
+    assert.ok(await p.run(`[...document.querySelectorAll('[data-cp]')].every(b => b.disabled)`), '已经答过，不能再点');
     w.land();
     await p.refresh();
-    await p.until('落到时间线上', async () => /你选了「再拆一次：第 2 步太大，拆开」/.test(await p.text('.rows')));
+    await p.until('落到时间线上', async () => /你选了「再拆一次：/.test(await p.text('.rows')));
 
     await p.click('[data-work="live"]');
     await p.until('在跑的那件', async () => /node --test tests\/a\.test\.mjs/.test(await p.text('.rlog')));
@@ -158,49 +152,37 @@ for (const [width, height] of SIZES) {
     await p.until('放一边的报告', () => p.has('#rpPend'));
     const before = (await w.state()).waits.length;
     await p.click('[data-choice="yes"]');
-    await p.until('记成已回', async () => /派了一件小活去改/.test(await p.text('#rpPend')));
+    await p.until('记成已回', async () => /派了一件小活去改.*刚刚/.test(await p.text('#rpPend')));
     const [[, workflow, input]] = w.sent('start');
     assert.equal(workflow, 'paios-dev');
     assert.match(input.task, /甲页的标题要不要换成短的[\s\S]*只改这一处/);
     assert.equal((await w.state()).waits.length, before - 1);
     await p.click('[data-aside]');
-    await p.until('留到下次', async () => /已留到推荐里/.test(await p.text('#s4live')));
+    await p.until('留到下次', async () => /已进待办/.test(await p.text('#s4live')));
     await p.click('[data-sign="reject"]');
-    await p.until('带着原任务回到交代', async () => /^返修「[\s\S]*原来的任务[\s\S]*常浩说：$/.test(await p.value('#ta')) && await p.has('#s1:not(.done)'));
-    await p.until('看得到带回来的几行', () => p.run(`document.querySelector('#ta').offsetHeight > 120`));
+    await p.until('当场派一件返修', async () => /开了返修线程/.test(await p.text('.rp-sign')));
+    assert.match(w.sent('start').at(-1)[2].task, /^返修「[\s\S]*原来的任务/);
+    const undo = w.sent('start').length;
+    await p.click('[data-undo]');
+    await p.until('撤回', async () => /已撤回/.test(await p.text('#s4live')));
+    assert.equal(w.sent('start').length, undo + 1);
     assert.deepEqual(p.errors, []);
   });
 }
 
-test('页面：预检的问题在排队页答，没答完不丢；全部停止点两下才停', { skip }, async t => {
+test('页面：待处理里一键全部按推荐，提问、预检、报告各自落到后台；快进到开工就是现在开班', { skip }, async t => {
   const w = await fakeWorkbench(t), p = await openPage(t);
+  w.store.set('paios/precheck/k1', { questions: [{ q: '清掉的范围包不包括还没合并的分支？', recommendation: '不包括' }] });
+  await p.go(w.url);
+  await p.click('#waitBtn');
+  await p.click('#waitAllRec');
+  await p.until('都处理完', async () => (await w.state()).waits.length === 0);
+  assert.equal(w.sent('signal').at(-1)[1].choice, '按这个拆');
+  assert.match(w.store.get('paios/queue/k1').answers, /按推荐：不包括/);
+  assert.ok(w.sent('start').some(([, wf, input]) => wf === 'paios-dev' && /甲页的标题/.test(input.task)));
   await p.go(`${w.url}#/queue-k1`);
-  await p.click('[data-qa="pre"]');
-  await p.until('预检的问题', () => p.has('[data-qa="save"]'), 15_000);
-  await p.click('[data-qa="rec"][data-i="0"]');
-  await p.click('[data-qa="own"][data-i="1"]');
-  await p.type('不用列');
-  await p.refresh();
-  assert.equal(await p.value('.qcard input[data-i="1"]'), '不用列', '自动刷新不冲掉正在写的');
-  // 光标离开以后、排队的顺序变了整块重画，答过的也都还在
-  await p.run('document.activeElement.blur()');
-  w.store.set('paios/queue/k0', { ...w.store.get('paios/queue/k2'), id: 'k0', order: 0 });
-  await p.refresh();
-  await p.until('重画过了', async () => /托管队列第 2 件/.test(await p.text('.queue')));
-  assert.equal(await p.value('.qcard input[data-i="1"]'), '不用列');
-  assert.equal(await p.run(`document.querySelector('[data-qa="rec"][data-i="0"]').getAttribute('aria-pressed')`), 'true');
-  await p.click('[data-qa="save"]');
-  await p.until('都定好了', async () => /都定好了/.test(await p.text('#s3live')));
-  assert.equal(w.store.get('paios/queue/k1').answers, '问：清掉的范围包不包括还没合并的分支？\n答：按推荐：不包括\n\n问：清完要不要列一份清单？\n答：不用列');
-
-  await p.click('#acctBtn');
-  await p.click('[data-stop]');
-  await p.until('先问一句', async () => /确定全部停止/.test(await p.text('#statusPop')));
-  assert.equal(w.sent('cancel').length, 0);
-  await p.click('[data-stop]');
-  await p.until('都停了', async () => /都停了/.test(await p.text('#toast')));
-  assert.deepEqual(w.sent('cancel').map(x => x[1]), ['job', 'live']);
-  assert.equal(w.store.get('paios/autoloop').on, false);
+  await p.click('[data-ff]');
+  await p.until('现在就开', () => w.store.get('paios/autoloop').from === undefined);
   assert.deepEqual(p.errors, []);
 });
 
@@ -220,7 +202,7 @@ test('页面：少走一步、和 GitHub 对不上都标红；任务说明里的
   await p.until('待处理里有它', async () => (await p.text('#waitList')).includes('<img src=x'));
   await p.run('document.body.click()');
   await p.click('[data-work="job"]');
-  await p.until('过程页标题照原样显示', async () => (await p.text('.exec-sub')).includes('<img src=x'));
+  await p.until('侧栏标题照原样显示', async () => (await p.text('#runSide')).includes('<img src=x'));
   assert.equal(await p.run('window.hacked ?? null'), null);
   assert.ok(!await p.has('#inj'));
   assert.deepEqual(p.errors, []);

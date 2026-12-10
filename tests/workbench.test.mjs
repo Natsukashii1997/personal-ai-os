@@ -66,7 +66,6 @@ async function withServer(options, fn) {
     projectsPath: options.projectsPath ?? projectsPath,
     personalAiOsPath: '/Users/tester/Documents/ChatGPT/个人/work/personal-ai-os',
     dataDir,
-    settleMs: 5,
     now: options.now ?? (() => new Date('2026-12-01T16:16:08.000Z')), // 北京时间 2026-12-02 00:16:08
     randomHex: options.randomHex ?? (() => 'a1b2c3'),
     runT3,
@@ -117,7 +116,7 @@ test('静态首页与项目名册：index.html 禁用缓存，projects.json 展�
     const home = await request(port, 'GET', '/');
     assert.equal(home.status, 200);
     assert.equal(home.headers['cache-control'], 'no-store');
-    assert.match(home.text, /Personal AI OS 工作台/);
+    assert.match(home.text, /<title>Personal AI OS — 新建<\/title>/);
 
     const traversal = await request(port, 'GET', '/..%2Fserver.mjs');
     assert.equal(traversal.status, 400);
@@ -252,64 +251,6 @@ test('派单与入队权限校验与幂等重试：拦截禁写与名册外项�
   });
 });
 
-test('全部停止失败路径：运行列表非数组或回读仍有活跃运行时报错不谎报成功', async () => {
-  // 场景 A：workflow list 返回非数组（如 {}），不能当空列表
-  await withServer({
-    runT3: async args => {
-      if (args[1] === 'store' && args[2] === 'list') return { stdout: '[]', stderr: '' };
-      if (args[1] === 'store' && args[2] === 'set') return { stdout: 'ok', stderr: '' };
-      if (args[1] === 'list') return { stdout: '{"error":"unexpected"}', stderr: '' };
-      return { stdout: '[]', stderr: '' };
-    },
-  }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/stop-all', {
-      headers: { origin: `http://127.0.0.1:${port}` },
-      body: { confirm: true },
-    });
-    assert.equal(res.status, 502);
-    assert.equal(res.json.error.code, 'T3_BAD_JSON');
-  });
-
-  // 场景 A2：关开关写入返回成功，回读仍是 on:true（哪怕结束时间已过）：按存的原值判断，不能报已停止
-  await withServer({
-    runT3: async args => {
-      if (args[1] === 'store' && args[2] === 'list') return { stdout: JSON.stringify([{ key: 'paios/autoloop', value: { on: true, until: '2026-12-01T07:00:00+08:00' } }]), stderr: '' };
-      if (args[1] === 'store' && args[2] === 'set') return { stdout: 'ok', stderr: '' };
-      if (args[1] === 'list') return { stdout: '[]', stderr: '' };
-      return { stdout: '[]', stderr: '' };
-    },
-  }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/stop-all', { headers: { origin: `http://127.0.0.1:${port}` }, body: { confirm: true } });
-    assert.equal(res.status, 502);
-    assert.equal(res.json.error.code, 'STOP_ALL_INCOMPLETE');
-  });
-
-  // 场景 B：cancel 返回成功，但回读仍看到目标运行处于 running
-  const store = new Map();
-  await withServer({
-    runT3: async args => {
-      if (args[1] === 'store' && args[2] === 'list') {
-        return { stdout: JSON.stringify([...store.entries()].map(([key, value]) => ({ key, value }))), stderr: '' };
-      }
-      if (args[1] === 'store' && args[2] === 'set') {
-        store.set(args[3], JSON.parse(args[4]));
-        return { stdout: 'ok', stderr: '' };
-      }
-      if (args[1] === 'list') {
-        return { stdout: JSON.stringify([{ runId: 'stuck-1', workflow: 'paios-dev', status: 'running', endedAt: null }]), stderr: '' };
-      }
-      return { stdout: '{}', stderr: '' };
-    },
-  }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/stop-all', {
-      headers: { origin: `http://127.0.0.1:${port}` },
-      body: { confirm: true },
-    });
-    assert.equal(res.status, 502);
-    assert.equal(res.json.error.code, 'STOP_ALL_INCOMPLETE');
-  });
-});
-
 test('安全守卫与失败路径（G-07 / G-39）：拦截跨源、非法 Host、超大正文及 t3 失败与超时', async () => {
   await withServer({
     runT3: async args => {
@@ -408,47 +349,6 @@ function makeStoreT3({ store, runs, steps = {}, onCancel = null, onList = null, 
     return { stdout: '[]', stderr: '' };
   };
 }
-
-test('全部停止：两次查询之间新起的 paios 运行也要停；一直停不下来时如实报未停完', async () => {
-  // 场景 A：取消夜班时它刚派出一条子任务，下一轮列出来继续取消，最后全部停下才报成功
-  const store = new Map([['paios/autoloop', { on: true, until: '2026-12-02T07:00:00+08:00' }]]);
-  const runs = [{ runId: 'n-1', workflow: 'paios-night', title: '夜班 2026-12-01（到 2026-12-02 07:00）', status: 'running', endedAt: null }];
-  await withServer({
-    runT3: makeStoreT3({
-      store, runs,
-      onCancel: (hit, all) => {
-        hit.status = 'cancelled'; hit.endedAt = '2026-12-01T16:20:00Z';
-        if (hit.runId === 'n-1') all.push({ runId: 'd-late', workflow: 'paios-dev', title: '刚派出的子任务', status: 'running', endedAt: null });
-      },
-    }),
-  }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/stop-all', { headers: { origin: `http://127.0.0.1:${port}` }, body: { confirm: true } });
-    assert.equal(res.status, 200);
-    assert.deepEqual(res.json.cancelled.map(r => r.runId), ['n-1', 'd-late']);
-    assert.ok(runs.every(r => r.status === 'cancelled'));
-    assert.equal(store.get('paios/autoloop').on, false);
-  });
-
-  // 场景 B：回读时有一条首轮之后才出现、而且取消不掉的运行：不能报成功
-  const store2 = new Map();
-  const runs2 = [{ runId: 'd-1', workflow: 'paios-dev', title: '任务一', status: 'running', endedAt: null }];
-  await withServer({
-    runT3: makeStoreT3({
-      store: store2, runs: runs2,
-      onCancel: (hit, all) => {
-        if (hit.runId === 'd-1') {
-          hit.status = 'cancelled'; hit.endedAt = '2026-12-01T16:20:00Z';
-          all.push({ runId: 'd-stuck', workflow: 'paios-dev', title: '停不下来的任务', status: 'running', endedAt: null });
-        }
-      },
-    }),
-  }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/stop-all', { headers: { origin: `http://127.0.0.1:${port}` }, body: { confirm: true } });
-    assert.equal(res.status, 502);
-    assert.equal(res.json.error.code, 'STOP_ALL_INCOMPLETE');
-    assert.match(res.json.error.message, /停不下来的任务/);
-  });
-});
 
 test('移除今晚队列：夜班已开工的如实拒绝；没开工的删掉并回读；删的同一刻开工也如实报告', async () => {
   const item = { id: '20261202-001608-a1b2c3', project: '/repo/paios', task: '任务', implementer: 'claude' };
@@ -1250,55 +1150,6 @@ test('复核 P1-10：「已答」按任务和预检版本单独存，开班接�
 
 // ───── 换成四页时从旧接口测试移过来的服务端行为（#65）─────
 
-test('全部停止和正在开班的请求撞在一起：停止胜出，开关最后是关的，别的配置都留着；没确认的不停', async () => {
-  const store = new Map([
-    ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }],
-    ['paios/autoloop', { on: false, until: '2026-12-01T07:00:00+08:00', by: 'cli', maxItems: 3, repos: ['Natsukashii1997/niuma-home'] }],
-  ]);
-  const runs = [
-    { runId: 'p-1', workflow: 'paios-dev', title: '进行中', status: 'waiting', endedAt: null },
-    { runId: 'p-2', workflow: 'paios-dev', title: '已完成', status: 'completed', endedAt: '2026-12-01T16:00:00Z' },
-    { runId: 'x-1', workflow: 'other-wf', title: '不是工作台派的', status: 'running', endedAt: null },
-  ];
-  const inner = makeStoreT3({ store, runs });
-  let entered, release;
-  const writing = new Promise(resolve => { entered = resolve; });
-  let hold = true;
-  await withServer({
-    runT3: async args => {
-      // 开班写开关写到一半：卡住，等全部停止的请求进来以后才放行
-      if (hold && args[2] === 'set' && args[3] === 'paios/autoloop') {
-        hold = false;
-        entered();
-        await new Promise(resolve => { release = resolve; });
-      }
-      return inner(args);
-    },
-  }, async ({ port }) => {
-    const headers = { origin: `http://127.0.0.1:${port}` };
-    const bare = await request(port, 'POST', '/api/stop-all', { headers, body: {} });
-    assert.equal(bare.json.error.code, 'CONFIRM_REQUIRED');
-    assert.equal(runs[0].status, 'waiting');
-
-    const opening = request(port, 'POST', '/api/hosting/open', { headers, body: { until: '2026-12-02T05:30' } });
-    await writing;
-    const stopping = request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } });
-    await new Promise(resolve => setTimeout(resolve, 25));
-    release();
-    const [open, stop] = await Promise.all([opening, stopping]);
-    assert.equal(open.status, 409);
-    assert.equal(open.json.error.code, 'CONTROL_SUPERSEDED');
-    assert.equal(stop.status, 200);
-    assert.deepEqual(stop.json.cancelled.map(r => r.runId), ['p-1']);
-    assert.equal(runs[2].status, 'running');
-    const sw = store.get('paios/autoloop');
-    assert.equal(sw.on, false);
-    assert.equal(typeof sw.until, 'string');
-    assert.equal(sw.maxItems, 3);
-    assert.deepEqual(sw.repos, ['Natsukashii1997/niuma-home']);
-  });
-});
-
 test('隔天重开托管：不沿用上一晚过期的结束时间和开始时间；自己选的时间已经过了就拒绝、什么都不写', async () => {
   // 现在是北京时间 2026-12-02 00:16，开关里留着上一晚的时段
   const stale = { on: true, mode: 'assigned', from: '2026-11-30T23:00:00+08:00', until: '2026-12-01T07:00:00+08:00', by: 'workbench', maxItems: 4 };
@@ -1420,113 +1271,30 @@ function holdAt(inner, when) {
   };
 }
 
-test('排入托管做到一半时点了全部停止或关掉托管：后到的那个胜出，不管卡在入队、读队列还是读运行列表', async () => {
+test('排入托管做到一半时点了关掉托管：后到的那个胜出，不管卡在入队、读队列还是读运行列表', async () => {
   const points = {
     写队列: args => args[2] === 'set' && args[3] === 'paios/queue/q-race',
     读队列和开关: args => args[2] === 'list' && args[3] === 'paios/',
     读运行列表: args => args[1] === 'list',
   };
   const armed = { on: true, mode: 'assigned', until: '2026-12-02T07:00:00+08:00', by: 'workbench' };
-  for (const [where, when] of Object.entries(points)) for (const stopPath of ['/api/stop-all', '/api/hosting/close']) for (const before of [null, armed]) {
+  for (const [where, when] of Object.entries(points)) for (const before of [null, armed]) {
     const store = new Map(before ? [['paios/autoloop', before]] : []);
     const hold = holdAt(makeStoreT3({ store, runs: [] }), when);
     await withServer({ runT3: hold.runT3 }, async ({ port }) => {
       const headers = { origin: `http://127.0.0.1:${port}` };
       const hosting = request(port, 'POST', '/api/host', { headers, body: { id: 'q-race', project: PAIOS, task: '正在排的', until: '2026-12-02T07:00' } });
       await hold.reached;
-      const stop = await request(port, 'POST', stopPath, { headers, body: { confirm: true } });
+      const stop = await request(port, 'POST', '/api/hosting/close', { headers, body: { confirm: true } });
       assert.equal(stop.status, 200);
       hold.release();
-      const res = await hosting, name = `${where} / ${stopPath} / ${before ? '原来开着' : '原来关着'}`;
+      const res = await hosting, name = `${where} / ${before ? '原来开着' : '原来关着'}`;
       assert.equal(store.get('paios/autoloop').on, false, `${name}：托管不能又被打开`);
       assert.equal(res.json.armed, false, `${name}：不能说已经排好了会开工`);
-      assert.match(res.json.message, /刚点过全部停止或关掉托管/, name);
+      assert.match(res.json.message, /刚点过关掉托管/, name);
       assert.ok(store.has('paios/queue/q-race'), `${name}：任务留在队列里`);
     });
   }
-});
-
-test('现在做、预检：启动前点了全部停止就不启动；启动的同一刻点的，全部停止等它落地再停，停不掉就报没停完', async () => {
-  const item = ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }];
-  const requests = { '/api/dispatch': { id: 'now-race', project: PAIOS, task: '正在派的' }, '/api/precheck': {} };
-  for (const [url, body] of Object.entries(requests)) for (const moment of ['启动前', '启动的同一刻', '启动的同一刻、取消不掉']) {
-    const calls = [], runs = [], name = `${url} ${moment}`;
-    const onStart = () => { runs.push({ runId: 'fresh', workflow: 'paios-dev', title: '刚起的', status: 'running', endedAt: null }); return { stdout: JSON.stringify({ run: { runId: 'fresh' } }) }; };
-    const inner = makeStoreT3({ store: new Map([item]), runs, calls, onStart, onCancel: moment.endsWith('取消不掉') ? () => { throw new Error('取消失败'); } : null });
-    const before = url === '/api/dispatch' ? args => args[1] === 'list' : args => args[2] === 'list';
-    const hold = holdAt(inner, moment === '启动前' ? before : args => args[1] === 'start');
-    await withServer({ runT3: hold.runT3 }, async ({ port }) => {
-      const headers = { origin: `http://127.0.0.1:${port}` };
-      const going = request(port, 'POST', url, { headers, body });
-      await hold.reached;
-      let answered = false;
-      const stopping = request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } }).then(r => { answered = true; return r; });
-      await new Promise(resolve => setTimeout(resolve, 40));
-      assert.equal(answered, moment === '启动前', `${name}：有启动还没回来时，不能先报都停了`);
-      hold.release();
-      const [res, stop] = await Promise.all([going, stopping]);
-      assert.equal(res.json.error.code, 'CONTROL_SUPERSEDED', name);
-      assert.equal(calls.filter(a => a[1] === 'start').length, moment === '启动前' ? 0 : 1, name);
-      if (moment.endsWith('取消不掉')) {
-        assert.equal(stop.json.error.code, 'STOP_ALL_INCOMPLETE', name);
-        assert.match(stop.json.error.message, /刚起的/);
-      } else {
-        assert.equal(stop.json.verified, true, name);
-        assert.deepEqual(stop.json.cancelled.map(r => r.runId), moment === '启动前' ? [] : ['fresh'], name);
-        assert.ok(runs.every(r => r.status === 'cancelled'), name);
-      }
-    });
-  }
-});
-
-test('启动没有回音（超时、回包里没编号）：一分钟内全部停止不说都停了；冒出来被停掉、或过了一分钟再点就能停完；T3 明说没收下的不算', async () => {
-  const dispatch = { id: 'lost-1', project: PAIOS, task: '没有回音的' };
-  const fail = (message, code = 'T3_EXEC_FAILED') => () => { throw Object.assign(new Error(message), { code }); };
-  const cases = [
-    ['超时', fail('调用 t3 超时（15000ms）', 'T3_TIMEOUT'), true],
-    ['连接断了', fail('t3 命令执行失败：socket hang up'), true],
-    ['回包没编号', () => ({ stdout: '{}' }), true],
-    ['T3 没开', fail('t3 命令执行失败：No running T3 Code server uses /x'), false],
-    ['没有这个工作流', fail('t3 命令执行失败：No workflow named paios-dev is registered.'), false],
-  ];
-  for (const [name, onStart, unsure] of cases) {
-    let clock = Date.parse('2026-12-01T16:16:08.000Z');
-    const runs = [];
-    await withServer({ now: () => new Date(clock), runT3: makeStoreT3({ store: new Map(), runs, onStart }) }, async ({ port }) => {
-      const headers = { origin: `http://127.0.0.1:${port}` };
-      const stop = () => request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } });
-      assert.ok((await request(port, 'POST', '/api/dispatch', { headers, body: dispatch })).status >= 500, name);
-      const first = await stop();
-      assert.equal(first.json.error?.code ?? 'ok', unsure ? 'STOP_ALL_INCOMPLETE' : 'ok', name);
-      if (!unsure) return;
-      assert.match(first.json.error.message, /1 件启动没有回音/);
-      // 冒出来了：这一次认得出就是它，停掉以后算停完
-      runs.push({ runId: 'late', workflow: 'paios-dev', title: 'lost-1 没有回音的', status: 'running', endedAt: null });
-      const second = await stop();
-      assert.deepEqual([second.json.verified, second.json.cancelled.map(r => r.runId)], [true, ['late']], name);
-      runs.length = 0;
-      assert.equal((await stop()).status, 502, name);
-      clock += 61_000;
-      assert.equal((await stop()).json.verified, true, name);
-    });
-  }
-});
-
-test('正在全部停止时新点的「现在做」：当场说等停完，不会先报成功又被停掉；停完再点照常', async () => {
-  const calls = [];
-  const hold = holdAt(makeStoreT3({ store: new Map(), runs: [], calls, onStart: () => ({ stdout: JSON.stringify({ run: { runId: 'fresh' } }) }) }), args => args[2] === 'set' && args[3] === 'paios/autoloop');
-  await withServer({ runT3: hold.runT3 }, async ({ port }) => {
-    const headers = { origin: `http://127.0.0.1:${port}` };
-    const dispatch = id => request(port, 'POST', '/api/dispatch', { headers, body: { id, project: PAIOS, task: '停的时候点的' } });
-    const stopping = request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } });
-    await hold.reached;
-    const during = await dispatch('during-stop');
-    assert.deepEqual([during.status, during.json.error.code], [409, 'STOPPING']);
-    assert.equal(calls.filter(a => a[1] === 'start').length, 0);
-    hold.release();
-    assert.equal((await stopping).json.verified, true);
-    assert.equal((await dispatch('after-stop')).status, 201);
-  });
 });
 
 test('关掉托管关到一半时又排进来一件：按后点的算，托管重新开好，不会说开着其实关了', async () => {
@@ -1542,18 +1310,5 @@ test('关掉托管关到一半时又排进来一件：按后点的算，托管�
     await closing;
     assert.equal((await adding).json.armed, true);
     assert.deepEqual([store.get('paios/autoloop').on, store.get('paios/autoloop').until], [true, '2026-12-02T06:00:00+08:00']);
-  });
-});
-
-test('全部停止撞上夜班的定时检查：它刚开出来的夜班晚一拍才出现，也等到、也停掉', async () => {
-  const runs = [{ runId: 'tick', workflow: 'paios-night-tick', title: '检查', status: 'running', endedAt: null }];
-  const onCancel = hit => {
-    hit.status = 'cancelled';
-    hit.endedAt = '2026-12-01T16:20:00Z';
-    if (hit.runId === 'tick') setTimeout(() => runs.push({ runId: 'night', workflow: 'paios-night', title: '夜班 2026-12-01（到 2026-12-02 07:00）', status: 'running', endedAt: null }), 1);
-  };
-  await withServer({ runT3: makeStoreT3({ store: new Map(), runs, onCancel }) }, async ({ port }) => {
-    const res = await request(port, 'POST', '/api/stop-all', { headers: { origin: `http://127.0.0.1:${port}` }, body: { confirm: true } });
-    assert.deepEqual(res.json.cancelled.map(r => r.runId), ['tick', 'night']);
   });
 });

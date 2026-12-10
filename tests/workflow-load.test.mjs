@@ -374,7 +374,7 @@ test("第 3 版分步推进：在场时拆完停一次等常浩看；要重拆�
   assert.equal(v2.child, 7);
 });
 
-test("开关已经关了才冒出来的夜班：一件活也不取，队列原样留着（全部停止以后就算漏了一班，也不会开工）", async () => {
+test("开关已经关了才冒出来的夜班：一件活也不取，队列原样留着（关掉托管以后就算漏了一班，也不会开工）", async () => {
   for (const mode of ["assigned", undefined]) {
     const item = { id: "k1", project: "/p", task: "精修设置页", implementer: "claude", workflow: "dev", order: 1, addedAt: "2026-12-08T12:00:00Z" };
     const store = new Map([["paios/autoloop", { on: false, mode, until: "2099-01-01T07:00:00+08:00" }], ["paios/queue/k1", item]]);

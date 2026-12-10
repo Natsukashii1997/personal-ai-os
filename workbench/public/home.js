@@ -2,7 +2,7 @@
 import { $, all, api, en, esc, folder, ip, ipAfter, keep, motion, sleep, toast } from './ui.js';
 import { generateTaskId } from './time.js';
 
-export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), resolves: null, id: null, sig: '' };
+export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: keep.get('idea', null), id: null, sig: '' };
 let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, onSubmit = () => {};
 
 const ta = $('#ta'), ghost = $('#ghost'), gtext = $('#gtext'), comp = $('#composer'), send = $('#send'), compBox = $('#compBox');
@@ -10,6 +10,9 @@ const usable = () => projects.filter(p => p.writeAllowed);
 export const projectOf = path => projects.find(p => p.path === path);
 const hasText = () => ta.value.length > 0 || composing;
 export const stopGhost = () => { gen += 1; ghost.hidden = true; gtext.textContent = ''; };
+
+// 从待办推荐里选的，输入框里只放标题；没改过就换成执行方能照着做的完整说明再发
+export const taskText = () => (draft.idea?.text === draft.text.trim() ? draft.idea.task : draft.text.trim());
 
 // 同一份任务重试用同一个编号，服务端按编号去重：超时重点一次不会派出两件
 export function draftId(extra) {
@@ -40,6 +43,7 @@ function renderRecs() {
   const r = $('#recs');
   if (active < 0) { r.classList.remove('show'); return; }
   const s = src[active];
+  if (!s) return;
   r.innerHTML = s.items.length
     ? s.items.map((x, j) => `<button class="rec" role="listitem" data-j="${j}"><span class="t">${esc(x.t)}</span><span class="m">${folder(projectOf(x.project).id, 14)}${esc(en(projectOf(x.project).name))}${x.ref ? `<span class="muted">· ${esc(x.ref)}</span>` : ''}</span><span class="go"><svg class="i" style="width:14px;height:14px" viewBox="0 0 16 16"><path d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"/></svg></span></button>`).join('')
     : `<button class="rec" role="listitem" disabled><span class="t">${esc(s.empty)}</span></button>`;
@@ -56,20 +60,20 @@ function sortIdeas() {
     { name: 'TRIGGER', items: top(ideas.park), empty: ideas.errors.park ?? '最近的报告里没有放一边的事' },
   ];
 }
+const renderChips = () => { $('#chips').innerHTML = ['TODO', 'NEXT', 'TRIGGER'].map((name, i) => `<button type="button" class="chip" data-k="${i}" aria-pressed="${i === active}">${name}</button>`).join(''); };
 export async function loadIdeas() {
   const failed = '没读到推荐，不影响直接写任务';
   ideas = await api('/api/ideas').catch(() => ({ todo: [], next: [], park: [], errors: { todo: failed, next: failed, park: failed } }));
   sortIdeas();
-  $('#chips').innerHTML = src.map((s, i) => `<button type="button" class="chip" data-k="${i}" aria-pressed="${i === active}">${s.name}</button>`).join('');
   renderRecs();
   if (!hasText() && document.activeElement !== ta) run();
 }
 
-// 打字建议里的待办要写成执行方能照着做的说明
+// 待办要写成执行方能照着做的说明
 const taskOf = x => (x.url ? `完成待办 ${x.ref}「${x.t}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes ${x.ref}。` : x.t);
 
 function pool() {
-  if (active >= 0) return src[active].items;
+  if (active >= 0) return src[active]?.items ?? [];
   const out = [];
   for (let j = 0; j < 3; j += 1) for (const k of [1, 0, 2]) if (src[k]?.items[j]) out.push(src[k].items[j]);
   return out;
@@ -109,15 +113,16 @@ export function update() {
   draft.text = ta.value;
   keep.set('draft', ta.value);
 }
-export function fill(text, project, { focus = true, resolves = null } = {}) {
+export function fill(text, project, { focus = true, task = null } = {}) {
   stopGhost();
   ta.value = text;
   if (project) setProject(project);
-  draft.resolves = resolves;
+  draft.idea = task && task !== text ? { text: text.trim(), task } : null;
+  keep.set('idea', draft.idea);
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
 }
-export const clearDraft = () => { ta.value = ''; draft.resolves = null; update(); };
+export const clearDraft = () => { ta.value = ''; draft.idea = null; keep.set('idea', null); update(); };
 export const focusDraft = () => ta.focus();
 
 export function nudge() {
@@ -140,6 +145,7 @@ export function initHome({ submitted }) {
   onSubmit = submitted;
   ta.value = draft.text;
   update();
+  renderChips();
   $('#chips').addEventListener('click', e => {
     const c = e.target.closest('.chip');
     if (!c) return;
@@ -154,7 +160,7 @@ export function initHome({ submitted }) {
     const b = e.target.closest('.rec[data-j]');
     if (!b) return;
     const x = src[active].items[Number(b.dataset.j)];
-    fill(taskOf(x), x.project);
+    fill(x.t, x.project, { task: taskOf(x) });
     ip('setState', 'happy');
     ipAfter('listening', 750);
   });
@@ -173,7 +179,7 @@ export function initHome({ submitted }) {
     if (ta.value) ip('nod', Math.min(1, ta.value.length / 40));
   });
   ta.addEventListener('keydown', e => {
-    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(taskOf(current), current.project); return; }
+    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.t, current.project, { task: taskOf(current) }); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
   });
   send.addEventListener('click', submit);
@@ -192,7 +198,7 @@ export function initHome({ submitted }) {
     if (!file) return;
     try {
       const saved = await api(`/api/files?name=${encodeURIComponent(file.name)}`, file, { raw: true });
-      fill(`${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`, null, { resolves: draft.resolves });
+      fill(`${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`, null);
       toast(`已加上「${saved.name}」`);
     } catch (err) { toast(err.message, 4000); }
   });

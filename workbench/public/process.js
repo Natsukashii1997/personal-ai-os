@@ -1,6 +1,6 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
-import { NEED_REASON, UNSURE } from './workflows.js';
+import { NEED_REASON, RESPLIT, UNSURE } from './workflows.js';
 import { $, AG, I, api, c01, dur, esc, ex, hm, ic, minsOf, motion, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
@@ -19,9 +19,9 @@ const openOf = L => { const o = new Set(); L.forEach(e => { (e.op || []).forEach
 function doing(nx, last) {
   if (!nx) return ['sys', '在收工'];
   if (/^开了 PR/.test(nx.ti)) return [last.a, '在开 PR'];
-  const t = nx.verdict ? '在审查' : /^(实现做完|先做到)/.test(nx.ti) ? '在实现' : /^改完/.test(nx.ti) ? '在修退回的意见' : /^拆解完成/.test(nx.ti) ? '在拆解'
+  const t = nx.verdict ? '在审查' : /^(实现做完|先做到)/.test(nx.ti) ? '在实现' : /条都修完/.test(nx.ti) ? '在修退回的意见' : /^拆解完成/.test(nx.ti) ? '在拆解'
     : nx.k === 'dg' || /整体进度/.test(nx.ti) ? '在看整体进度' : nx.ti === '已合并' ? '在合并' : /检查/.test(nx.ti) ? '在等检查' : nx.k === 'ho' ? '在交接' : isEnd(nx) ? '在收工' : '在做';
-  return [nx.k === 'cp' ? 'sys' : nx.a, nx.k === 'cp' ? '在整理要你定的事' : t];
+  return [nx.k === 'cp' ? 'sys' : nx.a, nx.k === 'cp' ? '在整理确认项' : t];
 }
 function stateOf(L) {
   const last = L.at(-1), w = RUN.w;
@@ -33,20 +33,26 @@ function stateOf(L) {
   const [a, t] = doing(E()[L.length], last);
   return { k: 'run', s, last, a, t };
 }
-const END_TITLE = { done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被停下了', fail: '出错了' };
-const titleOf = st => (st.k === 'wait' ? '等你定一件事' : st.k === 'end' ? END_TITLE[RUN.w.outcome] : `${AG[st.a].n} ${st.t}`);
+const END_TITLE = { done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被打断了', fail: '没做成' };
+const titleOf = st => (st.k === 'wait' ? (st.last.ti === '拆解后确认' ? '等你确认拆法' : '等你确认') : st.k === 'end' ? END_TITLE[RUN.w.outcome] : `${AG[st.a].n} ${st.t}`);
 
-// 耗时：给右缘那一列用短的写法
-const took = e => { const m = e.k === 'cp' && e.st === 'done' ? minsOf(e.t, e.at) : e.d !== undefined ? Math.round(e.d / 60_000) : null; return m === null ? '' : (e.k === 'cp' ? '等 ' : '') + (m >= 60 ? `${(m / 60).toFixed(1)} 小时` : m < 1 ? '1 分内' : `${m} 分钟`); };
+// 耗时：右缘那一列
+const took = e => (e.k === 'cp' && e.st === 'done' ? `等 ${dur(minsOf(e.t, e.at))}` : e.d !== undefined ? dur(Math.round(e.d / 60_000)) : '');
 const keyA = e => ['start', 'ms', 'cp', 'dg', 'ho', 'err', 'fork', 'join', 'end'].includes(e.k) || e.warn;
-const errA = e => e.k === 'err' || e.warn;
-const tokIc = t => (/PR #|分支/.test(t) ? I.git : /条|轮|步/.test(t) ? I.list : I.doc);
+const errA = e => e.k === 'err' || e.warn || e.k === 'fork' || e.k === 'join';
+const tokIc = t => (/PR #|分支/.test(t) ? I.git : /项|条|步骤/.test(t) ? I.list : I.doc);
+// 「原会话」：带 PR 的开 GitHub，其余开 T3 里做这件事的那个会话；自己没有会话的（工作台做的、等你确认的）开它前面那一个。
 // 转义挡不住 javascript: 这类地址，所以这里再认一次协议和域名
-const link = e => (/^https:\/\/github\.com\//.test(e.url ?? '') ? `<a href="${esc(e.url)}" target="_blank" rel="noopener" class="orig">GitHub${ic(I.ext)}</a>` : '');
+function link(e) {
+  if (['fork', 'join', 'start', 'end'].includes(e.k) || e.last) return '';
+  const all = E(), th = e.th ?? all.slice(0, all.indexOf(e)).findLast(x => x.th)?.th;
+  const url = /^https:\/\/github\.com\//.test(e.url ?? '') ? e.url : th && RUN.w.t3Url ? `${RUN.w.t3Url}/${encodeURIComponent(th)}` : '';
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener" class="orig">原会话${ic(I.ext)}</a>` : '';
+}
 const mono = t => esc(t).replace(/(PR #\d+|\bmain\b)/g, '<code>$1</code>');
-const stageName = i => { const s = RUN.w.steps[i]; return s.no ? `第 ${s.no} 步　${s.n}` : RUN.w.workflow === 'task' ? s.n : `第 ${i + 1} 步　${s.n}`; };
+const stageName = i => `第 ${i + 1} 步　${RUN.w.steps[i].n}`;
 function stepRange(L, i) {
-  const ev = L.filter(e => e.s === i && e.k !== 'start' && !isEnd(e));
+  const ev = L.filter(e => e.s === i && !isEnd(e));
   if (!ev.length) return null;
   return [ev[0].t, ev.map(e => e.at ?? e.t).sort().at(-1)];
 }
@@ -62,53 +68,54 @@ function startClock() {
   clearInterval(RUN.clockTimer);
   RUN.clockTimer = setInterval(() => {
     const el = $('#execClock'), L = shownEv(), st = stateOf(L);
-    if (el && RUN.on && !RUN.replay && st.k !== 'end') el.textContent = fmtClock(elapsed(L, st));
+    if (el && RUN.on && !RUN.replay && !RUN.paused && st.k !== 'end') el.textContent = fmtClock(elapsed(L, st));
   }, 1000);
 }
 
-// 等你定的那张卡和右栏里共用的按钮：第一个是推荐，选「换个做法」要写一句
-// T3 现在没在等这一条（刚答完还没往下走，或 T3 没开）时没有选项，不摆按钮
-const answerable = e => e.choices !== undefined;
-function choiceButtons(e, cls) {
-  if (!answerable(e)) return `<span class="cpn">${RUN.w.online ? '答复已送到，等工作流接着走' : 'T3 Code 没在运行，打开以后再答'}</span>`;
-  const cs = e.choices.length ? e.choices : [{ label: '按推荐', value: '按推荐' }, { label: '换个做法', value: '换个做法' }];
-  return cs.map((c, i) => `<button type="button" class="${i ? cls[1] : cls[0]}" data-cp="${esc(c.value)}" ${RUN.busy ? 'disabled' : ''}>${esc(c.label)}</button>`).join('');
-}
+// 等你确认的那张卡和右栏里共用的按钮：第一个是推荐。已经答过、工作流还没接着走的这一小会儿，按钮点不了
+const choicesOf = e => (e.choices?.length ? e.choices : (e.ti === '拆解后确认' ? ['按这个拆', '再拆一次'] : ['按推荐', '换个做法']).map(x => ({ label: x, value: x })));
+const answered = e => e.choices === undefined && RUN.w.online;
+const choiceButtons = (e, cls) => choicesOf(e).map((c, i) => `<button type="button" class="${i ? cls[1] : cls[0]}" data-cp="${esc(c.value)}"${RUN.busy || answered(e) ? ' disabled' : ''}>${esc(c.label)}</button>`).join('');
 
 function buildInspector(L, st) {
   const w = RUN.w, full = atEnd(), N = w.steps.length, ended = st.k === 'end';
-  const did = L.filter(e => e.k !== 'fork' && e.k !== 'join').length;
+  const real = x => x.filter(e => e.k !== 'fork' && e.k !== 'join').length;
+  // 一共几件事：做完的和重播的才知道，正在跑的没有这个数，不写
+  const did = real(L), sum = w.endedAt ? real(E()) : 0;
   const pct = ended ? 100 : full ? Math.round(((st.s + 0.5) / N) * 1000) / 10 : Math.round((L.length / E().length) * 1000) / 10;
   const tone = ended ? (w.outcome === 'done' ? '#34c759' : '#e8930c') : st.k === 'wait' ? '#e8930c' : RUN.paused ? '#b4b4b9' : '#5856d6';
   const hero = (ti, tag, act = '') => `<section class="hr3" data-p="${pct}" style="--g:${tone}">
-      <div class="h1">${st.k === 'run' ? ex(st.a, 20) : ''}<b title="${esc(ti)}">${esc(ti)}</b><span>${tag}</span></div>
-      <div class="h2"><span class="num" id="execClock">${fmtClock(elapsed(L, st))}</span><span class="num">${did} 件事</span></div>
+      <div class="h1">${st.k === 'run' ? ex(st.a, 20) : ''}<b>${esc(ti)}</b><span>${tag}</span></div>
+      <div class="h2"><span class="num" id="execClock">${fmtClock(elapsed(L, st))}</span><span class="num">${sum ? `${did} / ${sum}` : did} 件事</span></div>
       <canvas class="h3" aria-hidden="true"></canvas>${act ? `<div class="act">${act}</div>` : ''}</section>`;
   const prs = w.art.prs, pr = prs.at(-1);
   let now;
-  if (st.k === 'wait') now = hero('等你定', `${hm(st.last.t)} 起`, choiceButtons(st.last, ['', '']));
+  if (st.k === 'wait') now = hero(titleOf(st), `${hm(st.last.t)} 起`, choiceButtons(st.last, ['', '']));
   else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
   else {
     const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
-    now = hero(`${AG[st.a].n} ${st.t}`, RUN.replay ? (RUN.paused ? '已暂停' : '重播中') : '实时') + log;
+    now = hero(`${AG[st.a].n} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
   }
-  // 产物：查不到的那一行就不写
-  const seen = k => L.some(k), a = w.art, rows = [];
-  const merged = prs.filter(p => p.state === 'MERGED').length;
-  const opened = seen(e => /^开了 PR/.test(e.ti));
-  rows.push(['PR', !opened ? '还没开' : prs.length > 1 ? `${prs.length} 个，合并了 ${merged} 个` : `#${pr.num} · ${seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中'}`]);
-  if (opened && a.diff) rows.push(['改动', `${a.diff.files} 个文件　<span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>`]);
-  if (opened && a.checks) rows.push(['PR 检查', `${a.checks.pass} / ${a.checks.total} ${a.checks.state === 'passing' ? '通过' : a.checks.state === 'pending' ? '在跑' : '没过'}`]);
-  const rv = L.findLast(e => e.verdict);
-  rows.push(['审查', !rv ? (seen(e => /交给 .* 审查/.test(e.ti)) ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`]);
-  const art = `<section class="rb"><h4>产物</h4><dl class="rkv">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl></section>`;
+  // 产物四行，和定稿一样；还没有的写还没有
+  const seen = k => L.some(k), a = w.art;
+  const merged = prs.filter(p => p.state === 'MERGED').length, opened = pr && seen(e => /^开了 PR/.test(e.ti));
+  const rv = L.findLast(e => e.verdict), handed = seen(e => /^交给 .* 审查/.test(e.ti));
+  const prSt = seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中';
+  const rows = [
+    ['PR', '', !opened ? '还没开' : prs.length > 1 ? `${prs.length} 个，合并了 ${merged} 个` : `#${pr.num} · ${prSt}`],
+    ['改动', '', opened && a.diff ? `${a.diff.files} 个文件　<span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有'],
+    ['测试', 'num', opened && a.checks ? `${a.checks.pass} / ${a.checks.total} ${a.checks.state === 'passing' ? '通过' : a.checks.state === 'pending' ? '在跑' : '没过'}` : '还没跑'],
+    ['审查', 'num', !rv ? (handed ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`],
+  ];
+  const art = `<section class="rb"><h4>产物</h4><dl class="rkv">
+    ${rows.map(([k, c, v]) => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`).join('\n    ')}</dl></section>`;
 
   const finished = w.steps.filter((s, i) => (full ? s.state === 'done' : i < st.s)).length;
   const steps = `<section class="rb"><h4>步骤<span class="num">${finished} / ${N}</span></h4><div class="rst">${w.steps.map((x, i) => {
     const k = full ? (st.k === 'wait' && i === st.s ? 'wait' : x.state) : i < st.s ? 'done' : i === st.s ? 'run' : 'pend';
     const rg = stepRange(L, i), m = rg ? minsOf(...rg) : null;
-    const right = k === 'wait' ? '等你定' : k === 'run' ? '进行中' : k === 'gap' ? '没走' : k === 'skip' ? '跳过' : k === 'stop' ? (x.status === 'waiting' ? '等你定' : '没做成') : k === 'done' && m !== null ? (m >= 60 ? `${(m / 60).toFixed(1)} 小时` : m < 1 ? '1 分内' : `${m} 分钟`) : '';
-    return `<button type="button" class="ms-item k-${k} ${RUN.focusStage === i ? 'on' : ''}" data-stage="${i}" title="${esc(x.n)}"><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>`;
+    const right = k === 'wait' ? '等你确认' : k === 'run' ? '进行中' : k === 'gap' ? '没走' : k === 'skip' ? '跳过' : k === 'stop' ? (x.status === 'waiting' ? '等你定' : '没做成') : k === 'done' && m !== null ? dur(m) : '';
+    return `<button type="button" class="ms-item k-${k} ${RUN.focusStage === i ? 'on' : ''}" data-stage="${i}"><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>`;
   }).join('')}</div></section>`;
   return `<aside class="exec-rail"><div class="rb"><div class="nowc">${now}</div></div>${art}${steps}</aside>`;
 }
@@ -117,14 +124,16 @@ function view(L, st) {
   const w = RUN.w, f = RUN.fA, real = L.filter(e => e.k !== 'fork' && e.k !== 'join');
   const cnt = { all: real.length, key: real.filter(keyA).length, err: real.filter(errA).length };
   const show = e => (RUN.focusStage === null || e.s === RUN.focusStage) && (f === 'all' || (f === 'key' ? keyA(e) : errA(e)));
-  const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${e.facts?.length ? `<ul>${e.facts.map(x => `<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>` : ''}${e.rec && !e.facts ? `<p class="crec">推荐：${esc(e.rec)}</p>` : ''}
-    <div class="cfoot">${choiceButtons(e, ['b1', 'b2'])}</div>
-    <div class="cown${RUN.own && answerable(e) ? ' show' : ''}"><input type="text" id="cpOwn" placeholder="${esc(NEED_REASON[RUN.own] ?? '')}" aria-label="你的答复" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div></div>`;
+  const factsOf = e => (e.facts?.length ? e.facts : e.rec ? [`推荐：${e.rec}`] : []);
+  const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${factsOf(e).length ? `<ul>${factsOf(e).map(x => `<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>` : ''}
+    <div class="cfoot">${choiceButtons(e, ['b1', 'b2'])}</div>${RUN.own && !answered(e) ? `
+    <div class="cown show"><input type="text" id="cpOwn" placeholder="${esc(NEED_REASON[RUN.own])}" aria-label="你的答复" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div>` : ''}</div>`;
   const row = e => {
     const wait = e.k === 'cp' && e.st === 'wait';
     const cls = e.k === 'end' ? 'ev ms end' : ['ms', 'start'].includes(e.k) ? 'ev ms' : wait ? 'cpw' : 'ev';
     let body = '';
-    if (wait) body = card(e);
+    if (e.k === 'fork') body = `<div class="toks">${e.lanes.map(([a, n]) => `<span class="hoff">${ex(a, 20)}${esc(n)}</span>`).join('')}</div>`;
+    else if (e.k === 'join') { const fk = L.find(z => z.op?.includes(e.cl[0])); body = fk ? `<div class="ad">并行 ${dur(minsOf(fk.t, e.t))}</div>` : ''; } else if (wait) body = card(e);
     else if (e.k === 'err') body = `${e.r ? `<div class="ad w"${e.full ? ` title="${esc(e.full)}"` : ''}>${ic(I.warn)}<span>${esc(e.r)}</span></div>` : ''}${e.nx ? `<div class="ad">${ex(e.to, 20)}<span>${esc(e.nx)}</span></div>` : ''}`;
     else if (e.k === 'ho') body = `<div class="toks"><span class="hoff">${ex(e.a, 20)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to, 20)}${AG[e.to].n}</span>${e.gv.map(t => `<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
     else {
@@ -138,7 +147,7 @@ function view(L, st) {
     const r = stepRange(L, i), now = !RUN.w.endedAt || RUN.replay ? i === st.s && st.k !== 'end' : false;
     // 该走没走的步骤在这里标红：单独跑时是中间跳过的那一步，分步推进时是这一步里少走的
     const lost = [...w.steps.slice(before + 1, i).filter(s => s.state === 'gap').map(s => s.n), ...(w.steps[i].gaps ?? [])];
-    const note = now ? (st.k === 'wait' ? '<span class="cs">等你定</span>' : '<span class="cr">进行中</span>') : r ? `<span class="num">${dur(minsOf(...r))}</span>` : '';
+    const note = now ? (st.k === 'wait' ? '<span class="cs">等你确认</span>' : '<span class="cr">进行中</span>') : r ? `<span class="num">${dur(minsOf(...r))}</span>` : '';
     return `<div class="ar stp" data-ln="0" data-k="stp"><div></div><div class="bd"><button type="button" class="stl" data-stage="${i}"><b>${esc(stageName(i))}</b>${lost.length ? `<span class="cb">没走${esc(lost.join('、'))}</span>` : ''}<i class="ru"></i>${note}</button></div></div>`;
   };
   let html = '', ls = -1;
@@ -155,19 +164,23 @@ function view(L, st) {
   const bad = st.k === 'end' && !['done', 'review'].includes(w.outcome);
   const pillCls = st.k === 'wait' || bad ? 'wait' : st.k === 'end' ? 'done' : 'run';
   const pillIco = st.k === 'wait' ? '<i class="dm pend" style="width:7px;height:7px"></i>' : bad ? ic(I.warn) : st.k === 'end' ? ic(I.check) : '<span class="eq"><i></i><i></i><i></i></span>';
-  const pillTxt = st.k === 'wait' ? '等你定' : bad ? (w.outcome === 'unknown' ? '没确认' : '没做完') : st.k === 'end' ? '已完成' : RUN.replay ? (RUN.paused ? '已暂停' : '重播中') : '执行中';
+  const pillTxt = st.k === 'wait' ? '等你确认' : bad ? (w.outcome === 'unknown' ? '没确认' : '没做完') : st.k === 'end' ? '已完成' : RUN.paused ? '已暂停' : '执行中';
   const header = `<div class="exec-head">
     <div class="exec-hl">
       <div class="exec-title-row"><span class="exec-pill ${pillCls}">${pillIco}${pillTxt}</span><h2 class="exec-h">${esc(titleOf(st))}</h2></div>
-      <div class="exec-sub"><span title="${esc(w.task)}"><b>${esc(w.title)}</b></span><span class="sep">·</span><span>${esc(w.wfName)} · ${w.mode === 'host' ? '夜间托管' : '在场协作'}</span><span class="sep">·</span><span class="num">第 <b>${st.s + 1}</b> / ${w.steps.length} 步</span></div>
+      <div class="exec-sub">
+        <span><b>${esc(w.wfName)}</b> · ${w.mode === 'host' ? '夜间托管' : '在场协作'}</span>
+        <span class="sep">·</span>
+        <span class="num">第 <b>${st.s + 1}</b> / ${w.steps.length} 步 · ${esc(w.steps[st.s]?.n)}</span>
+      </div>
     </div>
     <div class="exec-ctrl">
-      ${RUN.replay && st.k === 'run' ? `<button type="button" class="ctrl-btn" data-toggle-play>${ic(RUN.paused ? I.play : I.pause)}${RUN.paused ? '继续' : '暂停'}</button>` : ''}
+      ${st.k === 'run' ? `<button type="button" class="ctrl-btn" data-toggle-play>${ic(RUN.paused ? I.play : I.pause)}${RUN.paused ? '继续' : '暂停'}</button>` : ''}
       <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播动态执行</button>
       <div class="spd-seg" role="group" aria-label="回放速度">${[1, 3].map(n => `<button type="button" data-spd="${n}" aria-pressed="${RUN.speed === n}">${n}×</button>`).join('')}</div>
     </div>
   </div>`;
-  const focusPill = RUN.focusStage !== null ? `<button type="button" class="stage-chip" data-clear-stage>只看${esc(stageName(RUN.focusStage)).slice(0, 24)}${ic(I.x)}</button>` : '';
+  const focusPill = RUN.focusStage !== null ? `<button type="button" class="stage-chip" data-clear-stage>只看第 ${RUN.focusStage + 1} 步 ${esc(w.steps[RUN.focusStage].n)}${ic(I.x)}</button>` : '';
   const top = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="fseg" role="group" aria-label="事件筛选">${[['all', '全部'], ['key', '要点'], ['err', '异常']].map(([k, n]) => `<button type="button" data-fa="${k}" aria-pressed="${f === k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>`;
   return { header, top, rows: html, rail: buildInspector(L, st) };
 }
@@ -535,7 +548,7 @@ export function showWork(work) {
   const was = old.events.slice(0, RUN.n), i = was.findIndex((e, k) => mark(e) !== mark(work.events[k] ?? {}));
   if (i === RUN.n - 1 && was[i].k === 'cp') { RUN.own = false; renderRun('ans'); } else if (i >= 0) { RUN.n = work.events.length; renderRun(false); return; }
   const last = old.events.at(-1), next = work.events.at(-1);
-  if (RUN.n < work.events.length) loop(); else if (last?.k === 'cp' && (answerable(last) !== answerable(next) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
+  if (RUN.n < work.events.length) loop(); else if (last?.k === 'cp' && ((last.choices === undefined) !== (next.choices === undefined) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
 }
 // 进到这一页：在跑的停在最新处，收工的从头看
 export function enterProcess() {
@@ -552,12 +565,12 @@ export function leaveProcess() {
   if (RUN.replay) { RUN.replay = false; RUN.paused = false; RUN.n = E().length; }
 }
 
-async function answer(choice, reason = '') {
+async function answer(choice, reason = '', done = '') {
   const e = E().findLast(x => x.k === 'cp' && x.st === 'wait');
   if (!e || RUN.busy) return;
   RUN.busy = true;
   renderRun(false);
-  try { const { verified } = await api('/api/questions/answer', { runId: e.run, wait: e.wait, choice, ...(reason ? { reason } : {}) }); toast(verified ? '已告诉工作流，接着往下走' : UNSURE, verified ? undefined : 5000); } catch (err) { toast(err.message, 4000); }
+  try { const { verified } = await api('/api/questions/answer', { runId: e.run, wait: e.wait, choice, ...(reason ? { reason } : {}) }); if (!verified) toast(UNSURE, 5000); else if (done) toast(done); } catch (err) { toast(err.message, 4000); }
   RUN.busy = false;
   if (RUN.on) renderRun(false);
   await onAnswered();
@@ -570,10 +583,11 @@ export function initProcess({ finished, answered, gotoReport }) {
     const hit = s => e.target.closest(s);
     let x;
     if ((x = hit('[data-cp]'))) {
-      if (!NEED_REASON[x.dataset.cp]) { answer(x.dataset.cp); return; }
-      RUN.own = x.dataset.cp;
-      $('#s3 .cown').classList.add('show');
-      $('#cpOwn').placeholder = NEED_REASON[RUN.own];
+      const v = x.dataset.cp;
+      if (v === '再拆一次') { answer(v, RESPLIT, '已通知 Claude 重新拆解'); return; }
+      if (!NEED_REASON[v]) { answer(v); return; }
+      RUN.own = v;
+      renderRun(false);
       $('#cpOwn').focus();
     } else if (hit('[data-cpown]')) {
       const v = $('#cpOwn').value.trim();
@@ -582,7 +596,7 @@ export function initProcess({ finished, answered, gotoReport }) {
       const s = Number(x.dataset.stage);
       RUN.focusStage = RUN.focusStage === s ? null : s;
       renderRun(false);
-    } else if (hit('[data-clear-stage]')) { RUN.focusStage = null; renderRun(false); } else if (hit('[data-replay]')) replay();
+    } else if (hit('[data-clear-stage]')) { RUN.focusStage = null; renderRun(false); } else if (hit('[data-replay]')) { replay(); toast('已开始动态重播全过程'); } else if ((x = hit('.orig')) && !x.href.startsWith('https://github.com/') && !RUN.w.online) { e.preventDefault(); toast('T3 Code 没在运行，打开以后再看'); }
     else if (hit('[data-toggle-play]')) {
       RUN.paused = !RUN.paused;
       renderChrome();

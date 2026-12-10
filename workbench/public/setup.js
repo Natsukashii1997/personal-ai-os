@@ -1,17 +1,16 @@
 // ② 设置：左边选工作流，右边画它怎么走、什么时候等你；底栏选在场还是托管，然后开始
-import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, when } from './ui.js';
-import { WORKFLOWS, WORKFLOW_BY_ID, whoDoes } from './workflows.js';
-import { draft, draftId } from './home.js';
+import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, toast, when } from './ui.js';
+import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
+import { draft, draftId, taskText } from './home.js';
 
-export const setup = { wf: keep.get('wf', 'dev'), who: keep.get('who', 'claude'), mode: 'on', from: null, until: null, precheck: false, error: '', again: false };
-let state = null, busy = false, q = '', onStarted = () => {};
-const pinned = new Set(keep.get('pinned', ['dev', 'task']));
+export const setup = { wf: 'dev', mode: 'on' };
+let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
+const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w => w.id)));
 
 const cur = () => WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0];
 const PIN_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
-const doer = n => whoDoes(n.a, setup.who);
 // 搜索范围和输入框里写的一致：名称、步骤、执行方，另加编号和用途
-const wfText = w => [w.name, w.slug, w.use, ...w.flow.flat().flatMap(n => [n.t, AG[doer(n)].n])].join(' ').toLowerCase();
+const wfText = w => [w.name, w.slug, w.use, w.tag, ...w.flow.flat().flatMap(n => [n.t, AG[n.a].n])].join(' ').toLowerCase();
 
 function renderWfRow(w) {
   const sel = cur().id === w.id, pin = pinned.has(w.id) ? '取消常用' : '设为常用';
@@ -30,10 +29,10 @@ const HOST_H=112;
 function flowBuild(w,play){
   const box=$('#wfViz'),c=i=>`--c:${i}`;
   box.innerHTML=`<svg class="fls" aria-hidden="true"><g class="lns"></g><g class="top"></g></svg>`
-    +w.flow.map((f,i)=>f.map(n=>n.a==='impl'?`<button type="button" class="cap" data-i="${i}" style="${c(i*2)}" title="换一家来实现">${ex(doer(n),20)}<span>${esc(n.t)}</span></button>`:`<div class="cap" data-i="${i}" style="${c(i*2)}">${ex(doer(n),20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
+    +w.flow.map((f,i)=>f.map(n=>`<div class="cap" data-i="${i}" style="${c(i*2)}">${ex(n.a,20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
     +w.cps.map(k=>`<div class="cq" style="${c(k.after*2+1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" style="${c(k.after*2+1)}">${esc(k.ask)}</span>`).join('')
     +(w.loop?`<span class="lpl" style="${c(w.flow.length*2)}">${esc(w.loop.label)}</span>`:'');
-  FLOW.cw=null;box.classList.remove('play');
+  FLOW.id=w.id;FLOW.cw=null;box.classList.remove('play');
   if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),w.flow.length*120+400);}
 }
 /* 超过 4 步折成两行，返回第一行放几步；折弯处不能正好是确认点，第二行也不能从并行开始，从中间往两边找第一个合适的 */
@@ -123,13 +122,13 @@ function flowMode(on){
 
 function renderDetail() {
   const w = cur(), h = setup.mode === 'host', n = w.cps.length, end = n && w.cps.every(c => c.after === w.flow.length - 1);
-  $('#wfSay').textContent = h ? '夜里不等你，代你定的写进早报' : n ? `${end ? '最后' : '中途'}等你确认 ${n} 次` : '碰到要你选的事才停下问你';
-  const eta = state?.etas[w.id];
+  // 「一次做完」在场时这一句是常浩 2026-12-10 定的：工作流自己碰到要他选的事会停
+  $('#wfSay').textContent = w.id === 'dev' && !h ? '碰到要你选的事才停下问你' : !n ? '全程自动，不用等你' : h ? '夜里不等你，代你定的写进早报' : `${end ? '最后' : '中途'}等你确认 ${n} 次`;
   // 选中的那条被搜索筛掉时，左边看不到名字，在这里补上
-  $('#wfMeta').textContent = [$('#wfGallery').classList.contains('none') ? w.name : '', `${w.flow.length} 步`, eta ? `约 ${eta} 分钟` : '', w.slug].filter(Boolean).join(' · ');
+  const eta = state?.etas[w.id];
+  $('#wfMeta').textContent = `${$('#wfGallery').classList.contains('none') ? `${w.name} · ` : ''}${w.flow.length} 步 · ${eta ? `约 ${eta} 分钟` : w.eta} · ${w.slug}`;
   $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${h ? '代你定' : '等你确认'}`).join('')).join('，然后')}`);
-  const id = `${w.id}/${setup.who}`;
-  if (FLOW.id !== id) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); FLOW.id = id; flowPlace(); }
+  if (FLOW.id !== w.id) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
 
 function renderGallery() {
@@ -145,80 +144,79 @@ function renderGallery() {
   renderDetail();
 }
 
-// 托管的时段：选过的用选过的，没选过用默认（今晚 23:00 到明早 07:00）；已经开着的照开着的
+// 托管的时段：已经开着的照开着的，没开就用默认（今晚 23:00 到明早 07:00）
 export function hostWindow() {
   const h = state?.hosting;
   if (!h) return null;
   if (h.willStart) return { from: h.nightActive ? null : h.from, until: h.until, armed: true };
-  const fresh = t => t && Date.parse(t) > Date.now();
-  return { from: fresh(setup.from) ? setup.from : fresh(h.defaults.from) ? h.defaults.from : null, until: fresh(setup.until) ? setup.until : h.defaults.until, armed: false };
+  return { from: Date.parse(h.defaults.from) > Date.now() ? h.defaults.from : null, until: h.defaults.until, armed: false };
 }
-export const windowText = w => `${w.from ? when(w.from) : '现在'} 到${when(w.until)}`;
 
-export function renderFoot() {
-  const h = setup.mode === 'host', foot = $('#footHint'), go = $('#start'), win = h ? hostWindow() : null;
-  const off = state && !state.t3.online;
-  foot.classList.toggle('err', !!(setup.error || off));
-  foot.disabled = !h || !!off;
-  foot.textContent = off ? 'T3 Code 没在运行，打开以后才能开始' : setup.error || (win ? `${windowText(win)}，排在第 ${state.queue.length + 1} 件` : '');
-  foot.title = h ? '改时段、排队列' : '';
-  go.innerHTML = (h ? '排入今晚托管' : setup.again ? '再做一次' : '开始推进') + ic(I.next);
-  go.disabled = busy || !state?.t3.online;
+function renderFoot() {
+  const h = setup.mode === 'host', win = h ? hostWindow() : null;
+  $('#footHint').textContent = win ? `${win.from ? when(win.from) : '现在'} 到${when(win.until)}，排在第 ${state.queue.length + 1} 件` : '';
+  $('#start').innerHTML = (h ? '排入今晚托管' : '开始推进') + ic(I.next);
+  $('#start').disabled = busy;
+}
+
+// 预检问出来、还没答的第一条；没有就不显示这张卡
+const asked = () => state?.waits.find(w => w.kind === 'precheck') ?? null;
+let showing = '';
+function renderAsk() {
+  const a = asked(), box = $('#host');
+  box.classList.toggle('show', setup.mode === 'host' && !!a);
+  if (!a || showing === `${a.queueId}/${a.q}`) return;
+  showing = `${a.queueId}/${a.q}`;
+  $('#hostQ').textContent = a.q;
+  $('#hostSub').textContent = `推荐${a.rec || '按最合理的做'}。可以不答，早上再问你`;
+  $('#customAnsInput').value = '';
+  $('#customAnsBox').classList.remove('show');
+  ['#ansRec', '#ansCustomBtn'].forEach(x => $(x).setAttribute('aria-pressed', 'false'));
 }
 
 export function setMode(h) {
   setup.mode = h ? 'host' : 'on';
-  setup.error = '';
   all('.mode-opt').forEach(x => { const on = (x.dataset.m === 'host') === h; x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
-  $('#host').classList.toggle('show', h);
+  renderAsk();
   renderDetail();
   flowMode(!h);
   renderFoot();
 }
 function selectWorkflow(id, focus) {
   setup.wf = id;
-  keep.set('wf', id);
   renderGallery();
   if (focus) $(`.wfr[data-wf="${id}"]`)?.focus();
 }
-export function setImplementer(who) { setup.who = who; keep.set('who', who); renderDetail(); }
 
-// 进这一页：again 是从一件已有的工程回来看的，点开始会另外再做一件
-export function enterSetup({ wf, who, again = false } = {}) {
+// 进这一页；wf 是从一件已有的工程回来时它用的那条
+export function enterSetup({ wf } = {}) {
   if (WORKFLOW_BY_ID[wf]) setup.wf = wf;
-  if (AG[who]?.ic) setup.who = who;
-  Object.assign(setup, { again, error: '' });
-  $('#s2Task').textContent = draft.text.trim().split('\n')[0];
-  $('#s2Task').title = draft.text;
+  $('#s2Task').textContent = draft.text.trim();
+  $('#s2Task').title = draft.text.trim();
   renderGallery();
   renderFoot();
 }
-export function syncSetup(next) { state = next; renderDetail(); renderFoot(); }
+export function syncSetup(next) { state = next; renderAsk(); renderDetail(); renderFoot(); }
 
 async function start() {
   if (busy) return;
   busy = true;
-  setup.error = '';
   renderFoot();
   const host = setup.mode === 'host', win = host ? hostWindow() : null;
-  const body = { task: draft.text.trim(), project: draft.project, workflow: cur().id, implementer: setup.who };
   try {
-    body.id = draftId([cur().id, setup.who, setup.mode]);
+    const body = { task: taskText(), project: draft.project, workflow: cur().id, id: draftId([cur().id, setup.mode]) };
     if (host) {
-      const r = await api('/api/host', { ...body, from: win.from, until: win.until });
-      if (setup.precheck && r.armed) await api('/api/precheck', {}).catch(() => {});
+      const r = await api('/api/host', { ...body, from: win?.from ?? null, until: win?.until ?? null });
       await onStarted({ queueId: r.id, problem: r.armed ? '' : r.message });
-    } else {
-      const r = await api('/api/dispatch', { ...body, ...(draft.resolves ? { resolves: draft.resolves } : {}) });
-      await onStarted({ runId: r.run.runId });
-    }
-  } catch (err) { setup.error = err.message; }
+    } else await onStarted({ runId: (await api('/api/dispatch', body)).run.runId });
+  } catch (err) { toast(err.message, 6000); }
   busy = false;
   renderFoot();
 }
 
-export function initSetup({ started, openWho, openHost }) {
+export function initSetup({ started, answer }) {
   onStarted = started;
+  onAnswer = answer;
   $('#wfSearch').addEventListener('input', e => { q = e.target.value; renderGallery(); });
   $('#wfGallery').addEventListener('click', e => {
     if (e.target.closest('#wfReset')) { q = ''; $('#wfSearch').value = ''; renderGallery(); $('#wfSearch').focus(); return; }
@@ -228,6 +226,7 @@ export function initSetup({ started, openWho, openHost }) {
       if (!pinned.delete(id)) pinned.add(id);
       keep.set('pinned', [...pinned]);
       renderGallery();
+      toast(pinned.has(id) ? `已把「${WORKFLOW_BY_ID[id].name}」设为常用` : `已取消「${WORKFLOW_BY_ID[id].name}」常用`);
       return;
     }
     const row = e.target.closest('.wfr');
@@ -245,10 +244,16 @@ export function initSetup({ started, openWho, openHost }) {
   });
   all('.mode-opt').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m === 'host')));
   $('.mode-seg').addEventListener('keydown', e => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); setMode(setup.mode !== 'host'); $('.mode-opt[aria-checked=true]').focus(); });
-  $('#hostPre').addEventListener('click', () => { setup.precheck = !setup.precheck; $('#hostPre').setAttribute('aria-pressed', String(setup.precheck)); });
-  // 点「实现」那颗胶囊换执行方
-  $('#wfViz').addEventListener('click', e => { const c = e.target.closest('button.cap'); if (c) openWho(c, e); });
-  $('#footHint').addEventListener('click', e => openHost(e.currentTarget, e));
+  $('#ansRec').addEventListener('click', () => {
+    const a = asked();
+    $('#ansRec').setAttribute('aria-pressed', 'true');
+    $('#ansCustomBtn').setAttribute('aria-pressed', 'false');
+    $('#customAnsBox').classList.remove('show');
+    onAnswer(a, { choice: 'recommend' }, `已按推荐：${a.rec || '按最合理的做'}`);
+  });
+  $('#ansCustomBtn').addEventListener('click', () => { $('#ansCustomBtn').setAttribute('aria-pressed', 'true'); $('#ansRec').setAttribute('aria-pressed', 'false'); $('#customAnsBox').classList.add('show'); $('#customAnsInput').focus(); });
+  $('#customAnsSave').addEventListener('click', () => { const text = $('#customAnsInput').value.trim(); if (!text) { $('#customAnsInput').focus(); return; } onAnswer(asked(), { choice: 'custom', text }, '预检决定已保存'); });
+  $('#customAnsInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#customAnsSave').click(); } });
   $('#start').addEventListener('click', start);
   // 尺寸变了重排；从别的阶段切过来（原来宽度是 0）时从头画一遍。字体晚到时按新的文字宽度重排
   new ResizeObserver(() => {

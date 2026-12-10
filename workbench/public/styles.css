@@ -49,7 +49,7 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;background:#ececec;color:var(--ink)}
 html{scroll-padding-top:88px;overflow-anchor:none}
-body{font:400 14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;min-width:1275px;overflow-x:hidden}
+body{font:400 14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;min-width:1280px;overflow-x:hidden}
 ::selection{background:rgba(20,20,28,.11);color:var(--ink)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 [hidden]{display:none!important}
@@ -488,7 +488,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .exec-pill.run{background:#edf9f1;border-color:rgba(26,155,83,.26);color:var(--ok-t)}
 .exec-pill.wait{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--warn-t)}
 .exec-pill.done{background:var(--ok-bg);border-color:rgba(26,155,83,.24);color:var(--ok-t)}
-.exec-pill.queued{background:var(--soft);border-color:var(--line-2);color:var(--ink-2)}
+.exec-pill.queue{background:var(--soft);border-color:var(--line-2);color:var(--ink-2)}
 .exec-sub{margin-top:6px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-3);flex-wrap:wrap}
 .exec-sub .sep{color:var(--line-2)}
 .exec-sub b{color:var(--ink-2);font-weight:500}
@@ -627,7 +627,6 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 #s3 .h2>:last-child{font-size:12px;color:var(--p-sub)}
 #s3 .h3{display:block;width:100%;height:42px;margin-top:12px}
 #s3 .hr3 .act{display:flex;gap:8px;margin-top:16px}
-#s3 .cpn{font-size:13px;line-height:20px;color:var(--ink-2)}
 #s3 .hr3 .act button{height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;background:#f0f0f3;color:var(--p-ink);transition:background .15s}
 #s3 .hr3 .act button:hover{background:#e6e6ea}
 #s3 .hr3 .act .pr{background:var(--p-ink);color:#fff}#s3 .hr3 .act .pr:hover{background:#3a3a3e}
@@ -803,7 +802,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 .newpill.show{opacity:1;visibility:visible;transform:translate(-50%,0);pointer-events:auto;transition:opacity .2s,transform .3s var(--ease),visibility 0s}
 .newpill svg.i{width:14px;height:14px}
 
-.pop{position:fixed;z-index:50;width:360px;background:#ffffff;border:1px solid var(--card-border);border-radius:18px;box-shadow:var(--sh-2);padding:8px;overflow-y:auto;opacity:0;visibility:hidden;transform:translateY(-6px) scale(.98);transform-origin:top;pointer-events:none;transition:opacity .16s,transform .22s var(--ease),visibility 0s linear .16s}
+.pop{position:fixed;z-index:50;width:360px;background:#ffffff;border:1px solid var(--card-border);border-radius:18px;box-shadow:var(--sh-2);padding:8px;opacity:0;visibility:hidden;transform:translateY(-6px) scale(.98);transform-origin:top;pointer-events:none;transition:opacity .16s,transform .22s var(--ease),visibility 0s linear .16s}
 .pop.up{transform-origin:bottom;transform:translateY(6px) scale(.98)}
 .pop.show{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition:opacity .16s,transform .22s var(--ease),visibility 0s}
 .pop-head{display:flex;align-items:center;justify-content:space-between;padding:6px 10px 8px}
@@ -833,51 +832,22 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 
 @media (prefers-reduced-motion:reduce){*{transition-duration:0s!important;animation-duration:.01ms!important;animation-delay:0s!important;transition-delay:0s!important}}
 
-/* ================= 接真数据后多出来的几处：只补状态，不改定稿的样子 ================= */
-/* T3 没在运行：左下头像右上角一个红点 */
-.avatar{position:relative}
-.avatar.off::after{content:"";position:absolute;right:-1px;top:-1px;width:9px;height:9px;border-radius:50%;background:var(--stop);box-shadow:0 0 0 2px #fff}
-.sys-dot.off{background:var(--stop);box-shadow:0 0 0 3px rgba(196,50,43,.14)}
-.sys-dot.idle{background:#a8a8b2;box-shadow:none}
-/* 设置页底栏那行字：托管时点开改时段、排队列；出错时换成原因 */
-button.s2b-sum{text-align:left;font:inherit;overflow:hidden;text-overflow:ellipsis;border-radius:8px}
-button.s2b-sum:disabled{cursor:default}
-button.s2b-sum:not(:disabled):hover{color:var(--p-ink)}
-button.s2b-sum.err{color:var(--p-warn)}
-.wfv button.cap{cursor:pointer}
-/* 还没做的入口：留着位置，灰着，点不了 */
-.nav-item:disabled{opacity:.42;cursor:not-allowed;background:none!important}
-/* 弹层里的小件：时段、队列、确认 */
-.fld{display:flex;align-items:center;gap:8px;padding:4px 10px 8px;font-size:13px;color:var(--ink-3)}
-.fld input{flex:1;min-width:0;height:32px;padding:0 8px;border:0;border-radius:8px;background:var(--soft);font:inherit;color:var(--ink)}
-.fld input:focus{outline:none;box-shadow:0 0 0 1.5px var(--ink)}
-.ql{margin:0;padding:0 10px 4px;list-style:none;font-size:13px}
-.ql li{display:flex;align-items:center;gap:8px;min-height:36px}
-.ql .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ql button{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--ink-3)}
-.ql button:hover:not(:disabled){background:var(--soft);color:var(--ink)}
-.ql button:disabled{opacity:.3;cursor:default}
-.pop-note{margin:0;padding:0 10px 8px;font-size:12px;line-height:18px;color:var(--ink-3)}
-.pop-note.err{color:var(--warn-t)}
-.pop-act{display:flex;gap:8px;padding:4px 10px 8px}
-.pop-act .stop{color:var(--stop)}
-.pop-act .stop.sure{background:var(--stop);border-color:var(--stop);color:#fff}
-.stat button{color:var(--ink);text-decoration:underline;text-decoration-color:rgba(0,0,0,.28);text-underline-offset:4px}
-#waitList{max-height:calc(100*var(--vh) - 160px);overflow-y:auto}
-/* 在场确认时自己写答复 */
+/* ================= 定稿以外只有这几条：真数据里会出现、定稿示例里没有的状态 ================= */
+/* 「结果」「设置」还没做：样子照定稿，点了没反应 */
+.nav-item[aria-disabled]{cursor:pointer}
+/* T3 Code 没在运行 */
+.sys-dot.off{background:var(--stop);box-shadow:none}
+/* 选「换个做法」要写一句才答得出去 */
 #s3 .cpa .cown{display:none;gap:8px;margin-top:12px}
 #s3 .cpa .cown.show{display:flex}
 #s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}
 #s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}
-#s3 .cpa .crec{margin:8px 0 0;color:var(--p-sub)}
-/* 预检的问题放在排队页里，样子和设置页那张卡一样 */
-#s3 .qcard{margin-top:14px;padding:16px 22px;border-radius:16px;background:#fff;border:1px solid #e6e6ec;--p-ink:#1d1d1f;--p-sub:#68686d}
-#s3 .qcard .q-act{height:auto;min-height:32px}
-#s3 .qcard .q-sub{white-space:normal}
+/* 没走的步骤标红，停下的标琥珀，按要求跳过的留空圈；步骤名太长就截断 */
 #s3 .stl .cb{color:var(--stop)}
 #s3 .ms-dot.k-stop::after{background:#e8930c}
 #s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}#s3 .ms-dot.k-gap::after{display:none}
 #s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}#s3 .ms-dot.k-skip::after{display:none}
 #s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #s3 .ms-item-r.b{color:var(--stop)}
+/* 正在读记录、读不到 */
 #s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}
