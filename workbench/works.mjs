@@ -83,6 +83,8 @@ function devEvents({ run, steps, refs }, stageOf) {
   const url = [run.result?.prUrl, refs.at(-1)?.url, ...agents.map(s => s.result?.prUrl).reverse()].map(prUrlOf).find(Boolean) ?? '';
   const pr = prNum(url) ? `PR #${prNum(url)}` : 'PR';
   const ref = refs.find(r => r.url?.toLowerCase() === url.toLowerCase());
+  // 动过这个 PR 的执行方：接着它做的时候，这几家不能当审查方
+  const by = [...new Set([...list(run.input?.resume?.touched), ...agents.filter(s => phaseOf(s.name).p !== 'review').map(s => s.who)].filter(Boolean))];
   let opened = false, editor = null, issues = [], question = null;
   const put = e => ev.push({ ...e, s: stageOf(e.node), run: run.runId });
   const openPr = t => {
@@ -147,7 +149,7 @@ function devEvents({ run, steps, refs }, stageOf) {
   const seen = DEV_NODES.map(n => ({ n, t: ev.find(e => e.node === n)?.t ?? null }));
   const far = seen.findLastIndex(x => x.t);
   return {
-    ev, spans, merged, stray, url, editor,
+    ev, spans, merged, stray, url, editor, by,
     nodes: seen.filter(x => x.t),
     // 跳过：后面的走了、它没走（顺序不对的也会落在这里）；miss：还没走到的
     gaps: seen.filter((x, i) => !x.t && i < far).map(x => x.n),
@@ -338,13 +340,13 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   // 分步推进里某一步的运行记录丢了时，用父运行记下的 PR 和合没合并补上，不当成没有
   const parts = task ? task.plan.map(s => task.subs[s.n] ?? { ev: [], gaps: [], url: prUrlOf(s.prUrl), merged: saysMerged(s.merged) }) : [dev];
   const urls = [...new Set(parts.map(x => x.url).filter(Boolean))];
-  const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u }));
+  const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u, by: parts.find(x => x.url === u)?.by ?? [] }));
   ev[0].r = `${sum.wfName} v${run.version}${stages.length > 1 ? ` · 共 ${stages.length} 步` : ''}`;
   // 「开了 PR」那一条写改了多少，用 GitHub 查到的数；没查到就留着 PR 标题
   for (const e of ev) { const p = /^开了 PR/.test(e.ti) && pulls.find(x => x.url === e.url); if (p?.additions !== undefined) e.r = `改了 ${p.files} 个文件，+${p.additions} −${p.deletions}`; }
   const spans = (task ?? dev).spans.map(s => ({ ...s, to: s.to ?? run.endedAt ?? new Date().toISOString() }));
   const work = {
-    ...sum, version: run.version, task: run.input?.task ?? '', implementer: run.input?.implementer ?? null,
+    ...sum, version: run.version, task: run.input?.task ?? '', implementer: run.input?.implementer ?? null, merge: run.input?.merge !== false,
     gaps: task ? Object.entries(task.subs).flatMap(([n, x]) => x.gaps.map(g => `「${task.plan.find(s => s.n === Number(n))?.title}」的${g}`)) : dev.gaps,
     steps: stages, events: ev, now, art: artifacts(pulls, ev),
   };
@@ -374,7 +376,7 @@ function artifacts(pulls, ev) {
   const reviews = ev.filter(e => e.verdict);
   const add = k => known.reduce((n, p) => n + p[k], 0);
   return {
-    prs: pulls.map(p => ({ num: p.num, url: p.url, state: p.state ?? null })),
+    prs: pulls.map(p => ({ num: p.num, url: p.url, state: p.state ?? null, head: p.head ?? null, by: p.by })),
     diff: known.length ? { files: add('files'), add: add('additions'), del: add('deletions') } : null,
     checks: known.at(-1)?.checks ?? null,
     review: reviews.length ? { round: reviews.at(-1).round, verdict: reviews.at(-1).verdict, n: reviews.at(-1).n ?? 0 } : null,
@@ -445,10 +447,10 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   const seen = {};
   const only = text => { const k = shortId(text), n = seen[k] = (seen[k] ?? 0) + 1; return n > 1 ? `${k}-${n}` : k; };
   const pending = holds.filter(x => x.kind !== 'tuned' && x.what).map(x => ({
-    id: only(`${x.step ?? ''}|${x.what}`), q: x.what, from: task?.plan.find(s => s.n === x.step)?.title ?? WHO_NAME[dev?.editor] ?? '实现时', why: x.why || '', cost: x.recommend ? `推荐：${x.recommend}` : '', act: 'change',
+    id: only(`${x.step ?? ''}|${x.what}`), q: x.what, from: task?.plan.find(s => s.n === x.step)?.title ?? WHO_NAME[dev?.editor] ?? '实现时', why: x.why || '', cost: x.recommend ? `推荐：${x.recommend}` : '', act: 'change', pr: (task ? task.subs[x.step]?.url : dev.url) || '',
   }));
-  const owners = task ? task.plan.filter(s => s.status === 'waiting').map(s => ({ id: only(`${s.n}${s.reason}`), context: stepContext(tree, task, s), q: `「${s.title}」接着做？`, from: '停下等你', why: reasonText(s.reason), cost: '', act: 'resume', no: s.n }))
-    : o === 'owner' ? [{ id: shortId(run.detail), q: '接着做这一件？', from: '停下等你', why: reasonText(run.detail), cost: '', act: 'resume' }] : [];
+  const owners = task ? task.plan.filter(s => s.status === 'waiting').map(s => ({ id: only(`${s.n}${s.reason}`), context: stepContext(tree, task, s), q: `「${s.title}」接着做？`, from: '停下等你', why: reasonText(s.reason), cost: '', act: 'resume', no: s.n, pr: task.subs[s.n]?.url || prUrlOf(s.prUrl) }))
+    : o === 'owner' ? [{ id: shortId(run.detail), q: '接着做这一件？', from: '停下等你', why: reasonText(run.detail), cost: '', act: 'resume', pr: dev.url }] : [];
   if (task && !task.plan.length) owners.push(...list(run.result?.blockers).map(b => ({ id: only(b), q: brief(b, 60), from: '拆解', why: b, cost: '', act: 'resume' })));
 
   const handled = [

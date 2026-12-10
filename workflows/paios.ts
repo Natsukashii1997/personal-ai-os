@@ -1461,7 +1461,7 @@ ${confirmRules(HARD_LIST)}
   const old = "其他要做选择的地方，按你判断最合理的做，在 PR 正文「代常浩定的」一节写清选了什么、为什么。";
   return base.replace(old, "其他要做选择的地方（有多个合理做法、会影响结果的）不要自己定：把问题写进 question（一句不懂技术的人看得懂的话）、你的推荐写进 recommendation，blocked 留空，不依赖这个选择的部分先做完；纯技术细节、有合理默认的不算，自己定并在 PR 正文「代常浩定的」一节写明。");
 };
-const DevPayloadV7 = Schema.Struct({
+const devFields = {
   project: Schema.String,
   task: Schema.String,
   id: Schema.String,
@@ -1472,7 +1472,14 @@ const DevPayloadV7 = Schema.Struct({
   autoloop: Schema.optional(Schema.Boolean), // 缺省 true（实现方自己定并记下）；false 时要选的事用 ask 问常浩
   fixes: Schema.optional(Schema.Number), // 最多返修几次，缺省 MAX_FIXES；分步推进里卡着别人的步骤传 MAX_FIXES_BLOCKER
   softUntil: Schema.optional(Schema.String), // 当班收工时间（ISO）：只用来决定给不给超过 MAX_FIXES 的返修，不会打断已经开工的一轮
-});
+};
+const DevPayloadV7 = Schema.Struct(devFields);
+
+// 第 8 版多一个可省的 resume：接着一个还开着的 PR 做。id 是那个 PR 的来源分支 paios/<id> 里的编号，touched 是动过它的执行方（审查时排除）
+const DevPayloadV8 = Schema.Struct({ ...devFields, resume: Schema.optional(Schema.Struct({ id: Schema.String, touched: Schema.Array(WHO) })) });
+const resumeBrief = (brief: string, branch: string, prUrl: string) => brief
+  .replace("完成下面的任务，开一个 PR，交回结果。", `完成下面的任务，接着已经开着的 PR ${prUrl} 做，交回结果。`)
+  .replace(`2. 新建分支 ${branch}（已存在就切过去，接着做）。`, `2. 不要新建分支、不要另开 PR：先 git fetch origin，再 git checkout ${branch}（跟踪 origin/${branch}；提示被别的工作区占用时用 git checkout --detach origin/${branch}，推送时用 git push origin HEAD:${branch}）。先看这个 PR 已有的改动和审查意见，在它上面接着做。`);
 
 // 第 7 版（2026-12-08，防空转）：审查判 hardList 不再直接停，先让实现方在原 PR 上撤掉那部分；判过之后审查方不明确确认「已撤掉」或「当时判错了」就不会合并；
 // 返修没推提交按没改算；返修后的那一轮做复核，之后 head 再变就重新完整审查（审查循环的判定都在 @paios-lib 段：reviewMode、reviewNext、reviewAfter、reviewRestart、extraFixOk）。
@@ -1482,12 +1489,19 @@ const DevPayloadV7 = Schema.Struct({
 const devBody = (v: 7 | 8) =>
   Effect.fn(function* (p: any, run: any) {
     const implementer: Who = p.implementer ?? "claude";
-    const branch = `paios/${p.id}`;
+    const resume = v === 8 ? p.resume : undefined;
+    const branch = `paios/${resume ? resume.id : p.id}`;
     yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
     yield* tags(["paios-dev", implementer]);
     const ws = { type: "worktree" as const, baseRef: "origin/main" };
     const full = yield* step("repo-full", { returns: Schema.String }, repoOf(p.project));
     if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
+    let resumeUrl = "";
+    if (resume) {
+      const found = yield* step("resume-pr", { returns: Schema.Struct({ open: Schema.String, other: Schema.String, err: Schema.String }) }, findBranchPr(full, branch));
+      if (!found.open) return yield* stop(`放一边：要接着做的 PR 找不到了（${found.err || (found.other ? `${found.other} 已经合并或关闭` : `分支 ${branch} 上没有开着的 PR`)}），没有另开`);
+      resumeUrl = found.open;
+    }
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
     const opts = { deadline: p.until, halt: p.night };
     const startedMs = yield* step("started-at", { returns: Schema.Number }, Effect.sync(() => Date.now()));
@@ -1501,10 +1515,11 @@ const devBody = (v: 7 | 8) =>
     let task = p.task;
     let im: any;
     let impl: any;
-    const touched: Who[] = []; // 派过实现的执行方（含失败、换家前可能留下提交的）；审查方要排除他们全部
+    const touched: Who[] = [...(resume?.touched ?? [])]; // 派过实现的执行方（含失败、换家前可能留下提交的，接着做时连同之前动过的）；审查方要排除他们全部
+    const briefOf = () => { const b = implBriefFor(task, p.id, branch, auto); return resumeUrl ? resumeBrief(b, branch, resumeUrl) : b; };
     for (let q = 0; q < 4; q++) {
       im = yield* tryAgents(q === 0 ? "impl" : `impl-q${q}`, [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
-        project: p.project, brief: implBriefFor(task, p.id, branch, auto) + (v === 8 ? reportBrief : ""), returns: v === 8 ? ImplV8 : ImplV7, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
+        project: p.project, brief: briefOf() + (v === 8 ? reportBrief : ""), returns: v === 8 ? ImplV8 : ImplV7, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
       }), opts);
       for (const x of im.ran ?? []) if (!touched.includes(x)) touched.push(x);
       impl = im.r;
@@ -1534,7 +1549,7 @@ const devBody = (v: 7 | 8) =>
     const savePending = (name: string) => step(name, { returns: Schema.Void }, Effect.suspend(() => pendStore.set(allPending())));
     if (reported.length) yield* savePending("pend-impl");
     if (impl.value.blocked) return yield* stop(`${impl.value.prUrl ? `等常浩：已做部分的 PR ${impl.value.prUrl} 。` : "放一边："}${impl.value.blocked}`);
-    let prUrl = impl.value.prUrl;
+    let prUrl = resumeUrl || impl.value.prUrl;
     if (!prUrl) {
       const op = yield* step("open-pr", { returns: OpenPr }, openPr(p.project, full, branch, task, p.id));
       if (op.err) return yield* stop(`放一边：${op.err}`);
@@ -1714,7 +1729,7 @@ const devBody = (v: 7 | 8) =>
     return yield* stop(`放一边：合并后主干检查变红，${watch.text}。PR ${prUrl}`);
   });
 const devV7 = workflow("paios-dev", { version: 7, payload: DevPayloadV7, returns: DevResult, concurrency: 4, asks: { decide: "要常浩定的选择" } }, devBody(7));
-const dev = workflow("paios-dev", { version: 8, payload: DevPayloadV7, returns: DevResultV8, concurrency: 4, asks: { decide: "要常浩定的选择" } }, devBody(8));
+const dev = workflow("paios-dev", { version: 8, payload: DevPayloadV8, returns: DevResultV8, concurrency: 4, asks: { decide: "要常浩定的选择" } }, devBody(8));
 
 // ───────────────────────── paios-night ─────────────────────────
 

@@ -182,7 +182,7 @@ function makeApi(t, { runs, store = {}, questions = [], online = true, now = at(
   const api = createWorkbenchApi({
     homeDir: dir, dataDir: path.join(dir, 'data'), personalAiOsPath: '/repo/paios', projectsPath: path.join(dir, 'projects.json'),
     t3DbPath: makeT3Db(path.join(dir, 't3.sqlite'), { runs, store }), now: () => new Date(now), randomHex: () => String(++seq).padStart(6, '0'),
-    github: { prs: async () => ({}), issues: async () => [{ number: 3, title: '待办三', url: 'https://github.com/someone/demo/issues/3', repo: 'someone/demo' }] },
+    github: { prs: async urls => Object.fromEntries(urls.map(u => [u.toLowerCase(), { state: 'MERGED', main: null }])), issues: async () => [{ number: 3, title: '待办三', url: 'https://github.com/someone/demo/issues/3', repo: 'someone/demo' }] },
     sendFeishu: async text => { sent.push(text); },
     runT3: runT3 ?? (async args => {
       if (!online) throw Object.assign(new Error('No running T3 Code server uses /x'), { code: 'T3_EXEC_FAILED' });
@@ -506,6 +506,28 @@ test('分步推进接着做某一步：带上这一步的目标、验收和前�
   assert.match(task, /别的步骤这次不做：\n- 「改丙页」/);
   assert.match(task, /只当背景，不要整件重做/);
   assert.match(task, /后面还有 \d+ 字没带上/);
+});
+
+test('原来的 PR 还开着就接着它做：同一个分支、不另开，动过它的不当审查方；关了、合了、查不到、正有人在改各是各的', async t => {
+  const stopped = over => devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式', input: { ...devRun().input, id: 'old-1' }, ...over });
+  const go = async (pr, runs = [stopped()]) => {
+    const x = makeApi(t, { runs, github: { issues: async () => [], prs: async () => ({ [PR(7).toLowerCase()]: pr }) } });
+    const item = (await x.api.getWork('dev-ok')).work.report.pending.find(p => p.act === 'resume');
+    await x.api.act('dev-ok', { kind: 'answer', id: item.id, choice: 'yes' });
+    return x.started[0].input;
+  };
+  const open = { state: 'OPEN', head: 'paios/old-1', main: null };
+  const on = await go(open);
+  assert.deepEqual(on.resume, { id: 'old-1', touched: ['claude'] });
+  assert.match(on.task, /接着它做，不要另开 PR/);
+  assert.equal(on.merge, true);
+  for (const state of ['CLOSED', 'MERGED']) assert.equal((await go({ ...open, state })).resume, undefined, state);
+  await assert.rejects(go(undefined), { code: 'PR_STATE_UNKNOWN' });
+  await assert.rejects(go({ ...open, head: 'someone/else' }), { code: 'PR_BRANCH_FOREIGN' });
+  const busy = { id: 'busy', workflow: 'paios-dev', version: 8, status: 'running', from: at('0:50'), prs: [], steps: [], input: { project: '/repo/demo', task: '接着改', id: 'go-x', resume: { id: 'old-1', touched: [] } } };
+  await assert.rejects(go(open, [stopped(), busy]), { code: 'PR_BUSY' });
+  // 原来说好只审不合的，接着做也不合
+  assert.equal((await go(open, [stopped({ input: { ...devRun().input, id: 'old-1', merge: false } })])).merge, false);
 });
 
 test('额度余量：取最紧的窗口；过了重置时间的、超过一天没更新的不作数；不带出账号', () => {

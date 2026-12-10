@@ -616,12 +616,13 @@ export function createWorkbenchApi(options = {}) {
   }
 
   // 白天「现在做」：常浩在场，autoloop:false，遇到要定的事工作流用提问停下，在「等你」里答
-  async function dispatchNow(body) {
+  // extra 是服务端自己加的（接着哪个 PR 做、要不要合并），不从请求里读
+  async function dispatchNow(body, extra = {}) {
     const { task, project, implementer, workflow, id, clientSuppliedId } = await validateTaskInput(body);
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
-      ? { project, task, id, implementer, merge: true, autoloop: false }
+      ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
 
     if (clientSuppliedId) {
@@ -1142,23 +1143,35 @@ export function createWorkbenchApi(options = {}) {
   async function act(id, body) {
     const work = await loadWork(id);
     if (!work.report) throw new HttpError(409, 'NOT_FINISHED', '这件工程还没收工，没有报告');
-    const prs = work.art.prs.map(p => `PR #${p.num}`).join('、');
-    const origin = `${prs ? `之前的改动在 ${prs} 上。\n` : ''}\n原来的任务：\n${work.task.length > 15_000 ? `${work.task.slice(0, 15_000)}\n（太长，后面还有 ${work.task.length - 15_000} 字没带上。先用 t3 workflow show ${id} --json 读输入里的 task 全文再动手）` : work.task}`;
-    const send = (tag, key, task) => dispatchNow({ project: work.project, workflow: 'dev', id: `${tag}-${shortId(`${id}|${key}`)}`, implementer: work.implementer ?? undefined, task });
+    const origin = `\n原来的任务：\n${work.task.length > 15_000 ? `${work.task.slice(0, 15_000)}\n（太长，后面还有 ${work.task.length - 15_000} 字没带上。先用 t3 workflow show ${id} --json 读输入里的 task 全文再动手）` : work.task}`;
+    // 原来的 PR 还开着就接着它做，不另开一个；已经合并或关闭的在最新的 main 上另开。只说得清是哪一个时才接，PR 现在什么样查不到就先不派
+    const send = async (tag, key, task, prUrl = null) => {
+      const all = work.art.prs.filter(p => prUrl === null || p.url === prUrl), open = all.filter(p => p.state === 'OPEN');
+      if (all.some(p => !p.state)) throw new HttpError(502, 'PR_STATE_UNKNOWN', `没查到 ${all.filter(p => !p.state).map(p => `PR #${p.num}`).join('、')} 现在合没合并，先没有派活，稍后再点一次`);
+      const extra = work.merge ? {} : { merge: false };
+      if (open.length === 1) {
+        const at = String(open[0].head ?? '').match(/^paios\/([A-Za-z0-9-]{1,64})$/)?.[1];
+        if (!at) throw new HttpError(409, 'PR_BRANCH_FOREIGN', `PR #${open[0].num} 的分支不是工作台开的，接不了，到 T3 里处理`);
+        if (readDb(db => db.works()).some(t => isRunning(t.run) && [t.run.input?.id, t.run.input?.resume?.id].includes(at))) throw new HttpError(409, 'PR_BUSY', `还有一件活正在 PR #${open[0].num} 上改，等它做完再点`);
+        extra.resume = { id: at, touched: open[0].by };
+      }
+      const now = all.map(p => (p.state === 'MERGED' ? `PR #${p.num} 已经合并，在最新的 main 上接着改。` : p.state === 'CLOSED' ? `PR #${p.num} 已经关闭、没有合并，它的改动不在 main 上。` : extra.resume ? `PR #${p.num} 还开着：接着它做，不要另开 PR。` : `PR #${p.num} 还开着，里面的改动不要重做。`));
+      return dispatchNow({ project: work.project, workflow: 'dev', id: `${tag}-${shortId(`${id}|${key}`)}`, implementer: work.implementer ?? undefined, task: `${task}${now.length ? `\n\n之前的 PR：\n${now.join('\n')}` : ''}` }, extra);
+    };
     if (body.kind === 'answer') {
       const item = work.report.pending.find(p => p.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
       let run = null;
       if (body.choice === 'yes') {
         ({ run } = item.act === 'change'
-          ? await send('fix', item.id, `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处，开一个 PR。`)
-          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`));
+          ? await send('fix', item.id, `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处。`, item.pr)
+          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`, item.pr));
       } else if (body.choice !== 'no') throw new HttpError(400, 'INVALID_CHOICE', '答复只能是同意或不要');
       await markAnswer(id, item.id, body.choice, run?.runId);
     } else if (body.kind === 'undo') {
       const item = work.report.handled.find(h => h.id && h.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
-      const { run } = await send('undo', item.id, `撤回「${work.title}」里替常浩定的一处\n\n常浩在报告里点了「撤回」，这一处不要了：${item.undo}\n把由它带来的改动改回原来的样子，别的不动，开一个 PR。\n${origin}`);
+      const { run } = await send('undo', item.id, `撤回「${work.title}」里替常浩定的一处\n\n常浩在报告里点了「撤回」，这一处不要了：${item.undo}\n把由它带来的改动改回原来的样子，别的不动。\n${origin}`);
       await marks.update(id, m => { (m.undo ??= {})[item.id] = { at: now().toISOString(), runId: run.runId }; });
     } else if (body.kind === 'aside') {
       const item = work.report.aside.find(a => a.id === body.id);

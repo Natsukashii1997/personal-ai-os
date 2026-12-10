@@ -62,7 +62,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍' } = {
   const server = createWorkbenchServer({
     homeDir: dir, dataDir: path.join(dir, 'data'), projectsPath: path.join(dir, 'projects.json'), personalAiOsPath: REPO, runT3,
     readDb: fn => readT3(db, d => fn({ ...d, store: entries })),
-    github: { issues: async () => [], prs: async urls => (urls.some(u => u === PR(7)) ? { [PR(7).toLowerCase()]: { ...merged, ...fake.github } } : {}) },
+    github: { issues: async () => [], prs: async urls => Object.fromEntries(urls.map(u => [u.toLowerCase(), u === PR(7) ? { ...merged, ...fake.github } : { state: 'MERGED', main: null }])) },
     sendFeishu: async message => { fake.feishu.push(message); },
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
