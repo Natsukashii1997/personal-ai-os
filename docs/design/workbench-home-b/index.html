@@ -369,7 +369,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .s2b-edit:hover{text-decoration-color:currentColor}
 .s2 :is(button,[role=radio]):focus-visible{outline:2px solid var(--p-ink);outline-offset:2px}
 
-/* 底：没有描边和阴影，四个框角和煤球怪沿用首页输入框那套（.composer / .cmp-frame） */
+/* 底：没有描边、阴影和框角（框角只属于首页）；煤球怪照旧趴在右上沿 */
 .s2b-surface{position:relative;z-index:2;padding:24px 24px 0;border-radius:24px;background:#f5f5f5}
 .s2b-body{display:grid;grid-template-columns:320px minmax(0,1fr);column-gap:40px;height:clamp(392px,calc(100*var(--vh) - 394px),560px)}
 
@@ -405,28 +405,39 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .wfd-head h3{margin:0;font-size:24px;line-height:36px;font-weight:500;white-space:nowrap}
 .wfd-meta{color:var(--p-sub);white-space:nowrap}
 .wfv{position:relative;flex:1;min-height:0}
-.wfv svg.wfv-l{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.wfv-l path{fill:none;stroke:#aeaeb2;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-.wfv-l .b1l{stroke:var(--p-ind)}.wfv-l .b2l{stroke:#56698f}
-.wfv-l .lp{stroke-width:2;stroke-dasharray:1 6}.wfv-l .lpt{stroke-width:2}
-.wfn,.wfy,.wfv-loop{position:absolute;left:0;top:0;white-space:nowrap}
-.wfn{font-size:16px;line-height:24px;font-weight:500}
-.wfn .ex{display:grid;margin-bottom:8px}
-.wfn .ex svg.i{width:22px;height:22px}
-/* 「你」：用左下角那个头像 N。在场时路线拐上来停在你这里，托管时落回线上缩成一个空心点 */
-.wfy i{position:absolute;left:0;top:0;border-radius:50%}
-.wfy .n{width:32px;height:32px;margin:-16px;display:grid;place-items:center;background:#ffd966;font-size:14px;font-weight:600;font-style:normal;color:#141418}
-.wfy .o{width:12px;height:12px;margin:-6px;box-shadow:inset 0 0 0 3px #aeaeb2}
-.wfy p{position:absolute;margin:0}
-.wfy .ask{left:-16px;bottom:24px;color:var(--p-sub)}
-.wfy .ask b{display:block;font-size:16px;line-height:24px;font-weight:500;color:var(--p-warn)}
-.wfy .auto{left:-6px;top:24px;line-height:24px;color:var(--p-sub)}
-.wfv-loop{color:var(--p-sub)}
-/* 换一条工作流：线从左画到右，到哪一步哪一步由模糊变清楚 */
-.wfv.play .wfv-l path:not(.lp,.lpt){stroke-dasharray:1 1;animation:wfDraw .24s cubic-bezier(.65,0,.35,1) calc(var(--c)*70ms) both}
-.wfv.play :is(.wfn,.wfy,.wfv-loop,.lp,.lpt){animation:wfIn .26s var(--ease) calc(var(--c)*70ms) both}
+.wfv svg.fls{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wfv .fls path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.wfv .cap,.wfv .cq,.wfv .cqa,.wfv .lpl{position:absolute;left:0;top:0;white-space:nowrap}
+.wfv .cap{display:flex;align-items:center;justify-content:center;gap:8px;height:var(--ch);padding:0 16px 0 12px;border-radius:999px;font-size:16px;font-weight:500}
+.wfv .cap .ex svg.i{width:18px;height:18px}
+/* 「你」：在场时线拐上来停在这颗胶囊；托管时落回线上，缩成「代你定」 */
+.wfv .cq{border-radius:999px}
+.wfv .cq>*{position:absolute;left:50%;top:50%;translate:-50% -50%;display:flex;align-items:center;gap:8px}
+.wfv .cq .on{padding:0 16px 0 10px;font-size:16px;font-weight:500;color:var(--p-warn)}
+.wfv .cq .on i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
+.wfv .cq .off,.wfv .cqa,.wfv .lpl{color:var(--p-sub)}
+.wfv .lp{stroke:#aeaeb2;stroke-width:2;stroke-dasharray:1 6}.wfv .lpt,.wfv .dir{stroke:#aeaeb2;stroke-width:2}.wfv[data-k=b] .dir{stroke:#b9b9bf;stroke-width:1.5}
+/* 三种材质（?wf=a 胶囊串联 / b 一体胶囊 / c 灰轨白块），选定后删掉其余 */
+.wfv{--ch:44px}
+.wfv[data-k=a] .ln{stroke:#b9b9bf;stroke-width:2}
+.wfv[data-k=a] .l1{stroke:var(--p-ind)}.wfv[data-k=a] .l2{stroke:#56698f}
+.wfv[data-k=a] :is(.cap,.cq)::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09)}
+.wfv[data-k=a] .cq::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:#ededf0;opacity:var(--o,0)}
+.wfv[data-k=b] svg.fls{filter:drop-shadow(0 0 .6px rgba(0,0,0,.28)) drop-shadow(0 5px 7px rgba(0,0,0,.07))}
+.wfv:is([data-k=b],[data-k=c]) .goo{filter:url(#flgoo)}
+.wfv[data-k=b] .ln{stroke:#fff;stroke-width:11}.wfv[data-k=b] rect{fill:#fff}
+.wfv[data-k=c]{--ch:36px}
+.wfv[data-k=c] .ln{stroke:#e5e5ea;stroke-width:44}
+.wfv[data-k=c] :is(.cap,.cq)::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.1);opacity:calc(1 - var(--o,0))}
+.wfv .cap,.wfv .cq{isolation:isolate}
+/* 换一条工作流：线先走到，哪一步哪一步由模糊变清楚 */
+.wfv.play[data-k=a] .ln{stroke-dasharray:1 1;animation:wfDraw .24s cubic-bezier(.65,0,.35,1) calc(var(--c)*60ms) backwards}
+.wfv.play .goo,.wfv.play[data-k=c] .fls{animation:wfFade .3s both}
+.wfv.play :is(.cap,.cq,.cqa,.lpl,.lp,.lpt,.dir){animation:wfIn .28s var(--ease) calc(var(--c)*60ms) backwards}
 @keyframes wfDraw{from{stroke-dashoffset:1;opacity:0}1%{opacity:1}to{stroke-dashoffset:0}}
-@keyframes wfIn{from{opacity:0;filter:blur(6px)}to{opacity:1;filter:none}}
+@keyframes wfFade{from{opacity:0}}
+/* 只写起点：终点用元素自己的透明度，托管时藏起来的字不会被动画带出来 */
+@keyframes wfIn{from{opacity:0;filter:blur(6px)}}
 
 /* 夜间托管时的预检：要你操作，所以是白卡；往左探 16，里面的字和上面的结论对齐 */
 .host{position:absolute;left:-16px;right:0;bottom:16px;padding:16px;border-radius:14px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .2s,transform .3s var(--ease),visibility 0s .2s}
@@ -942,7 +953,7 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
     </div>
   </section>
 
-  <!-- ② 设置：居中标题 + 一块带框角的浅灰底；左选工作流，右看它怎么走、什么时候等你 -->
+  <!-- ② 设置：居中标题 + 一块浅灰底；左选工作流，右看它怎么走、什么时候等你 -->
   <section class="s2" id="s2">
     <div class="s2b">
       <header class="s2b-head">
@@ -951,7 +962,6 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
       </header>
 
       <div class="composer s2b-panel" id="s2Panel">
-        <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div class="s2b-surface">
           <div class="s2b-body">
             <div class="wfl">
@@ -1247,73 +1257,91 @@ function renderWfRow(w){
   </div>`;
 }
 
-/* 流程图：一条主线从左到右，并行时往下分线（第一条靛蓝、第二条石板蓝灰，和过程页同色），等你确认时拐到上面停在「你」那里。
-   m 是这条线离「你」有多远：1 在场（拐上去停），0 托管（落回线上、不停）；切换模式时 m 从一头走到另一头，所有位置由它插值 */
+/* 流程图：一条主线一步连一步，并行时往下分线，等你确认时拐上去停在「你」那颗胶囊。超过 4 步折成两行，第二行接着往回走。
+   m：1 在场（拐上去停），0 托管（落回线上、不停）；切换时从一头走到另一头，所有位置由它插值 */
 const FLOW={id:'',m:1,w:0,h:0,raf:0};
-const ICON=32,GAP=8,TOP=24,HOST_H=112;
+const WFV=({a:'a',c:'c'})[new URLSearchParams(location.search).get('wf')]||'b';
+/* 材质不同，留给折返弯的宽度 turn、弯的圆角 r、线伸进胶囊的长度 into 不同；P 并行间距、R 升起高度都是 [最紧, 最松] */
+const KIND={a:{h:44,turn:28,x:1,r:16,into:0,P:[54,64],R:[54,76]},b:{h:44,turn:32,x:6,r:18,into:12,P:[56,66],R:[58,78]},c:{h:36,turn:48,x:22,r:22,into:18,P:[52,62],R:[56,76]}}[WFV];
+const HOST_H=112;
 function flowBuild(w,play){
-  const box=$('#wfViz'),last=w.flow.length-1,P=[],col=(i,d=0)=>`--c:${i*2+d}`;
-  const path=(cls,c)=>P.push(`<path class="${cls}" style="${c}" pathLength="1"/>`);
-  for(let i=0;i<last;i++){
-    const a=w.flow[i].length,b=w.flow[i+1].length,cp=w.cps.some(c=>c.after===i);
-    for(let j=Math.max(a,b)-1;j>0;j--)path(`b${j}l`,col(i,.6));
-    path('',col(i,.6));if(cp)path('',col(i,1.4));
-  }
-  if(w.cps.some(c=>c.after===last))path('',col(last,.6));
-  if(w.loop)P.push(`<path class="lp" style="${col(last,1)}"/><path class="lpt" style="${col(last,1)}"/>`);
-  box.setAttribute('aria-label',`${w.name}的流程：${w.flow.map((c,i)=>c.map(n=>n.t).join('与')+(w.cps.filter(k=>k.after===i).map(k=>`，${k.t}等你确认`).join(''))).join('，然后')}`);
-  box.innerHTML=`<svg class="wfv-l" aria-hidden="true">${P.join('')}</svg>`
-    +w.flow.map((c,i)=>c.map(n=>`<div class="wfn" data-i="${i}" style="${col(i)}">${ex(n.a,ICON)}${esc(n.t)}</div>`).join('')).join('')
-    +w.cps.map(c=>`<div class="wfy" style="${col(c.after,1)}"><i class="o"></i><i class="n">N</i><p class="ask"><b>${esc(c.t)}</b>${esc(c.ask)}</p><p class="auto">代你定</p></div>`).join('')
-    +(w.loop?`<span class="wfv-loop" style="${col(last,1)}">${esc(w.loop.label)}</span>`:'');
-  FLOW.id=w.id;box.classList.remove('play');
-  if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),(last*2+2)*70+320);}
+  const box=$('#wfViz'),c=i=>`--c:${i}`;box.dataset.k=WFV;
+  box.setAttribute('aria-label',`${w.name}的流程：${w.flow.map((f,i)=>f.map(n=>n.t).join('与')+(w.cps.filter(k=>k.after===i).map(k=>`，${k.t}等你确认`).join(''))).join('，然后')}`);
+  box.innerHTML=`<svg class="fls" aria-hidden="true"><defs><filter id="flgoo" filterUnits="userSpaceOnUse" x="-60" y="-60" width="1600" height="1000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5"/><feColorMatrix values="${WFV==='c'?'0 0 0 0 .894 0 0 0 0 .894 0 0 0 0 .914':'0 0 0 0 1 0 0 0 0 1 0 0 0 0 1'} 0 0 0 22 -10"/></filter></defs><g class="goo"></g><g class="top"></g></svg>`
+    +w.flow.map((f,i)=>f.map(n=>`<div class="cap" data-i="${i}" style="${c(i*2)}">${ex(n.a,20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
+    +w.cps.map(k=>`<div class="cq" style="${c(k.after*2+1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" style="${c(k.after*2+1)}">${esc(k.ask)}</span>`).join('')
+    +(w.loop?`<span class="lpl" style="${c(w.flow.length*2)}">${esc(w.loop.label)}</span>`:'');
+  FLOW.id=w.id;FLOW.cw=null;box.classList.remove('play');
+  if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),w.flow.length*120+400);}
 }
-/* 竖向尺寸：放得下就舒展，放不下按比例收（升起的高度 60–120，并行间距 68–88） */
-function flowFit(w,on,box){
-  const H=box-TOP-16-(on?0:HOST_H);
-  const L=Math.max(...w.flow.map(c=>c.length))-1,up=on&&w.cps.length,top=up?ICON/2+54:ICON/2,bot=ICON/2+32+(w.loop?36:0);
-  const need=k=>top+bot+(up?60+60*k:0)+L*(68+20*k);
-  const k=Math.max(0,Math.min(1,(H-need(0))/Math.max(1,need(1)-need(0)))),R=up?60+60*k:0;
-  return {R,P:68+20*k,y:TOP+(H-need(k))*.44+top+R};
+/* 竖向：每一行占「确认说明 + 升起 + 并行」这么高；放得下就舒展，放不下按比例收 */
+function flowRows(w,rows,on,H){
+  const h=KIND.h,up=r=>on&&r.some(i=>w.cps.some(c=>c.after===i)),lanes=r=>Math.max(...r.map(i=>w.flow[i].length))-1,lerp=(a,k)=>a[0]+(a[1]-a[0])*k;
+  const need=k=>rows.reduce((s,r)=>s+(up(r)?28+h/2+lerp(KIND.R,k):h/2)+lanes(r)*lerp(KIND.P,k)+h/2,0)+(rows.length-1)*lerp([on?0:18,36],k)+(w.loop?46:0);
+  const k=Math.max(0,Math.min(1,(H-need(0))/(need(1)-need(0)||1))),R=lerp(KIND.R,k),P=lerp(KIND.P,k);
+  let y=10+Math.max(0,(H-need(k))*.46);
+  const ys=rows.map(r=>{y+=up(r)?28+h/2+R:h/2;const at=y;y+=lanes(r)*P+h/2+lerp([on?0:18,36],k);return at;});
+  return {R,P,ys};
 }
 function flowPlace(){
   const box=$('#wfViz'),w=getSelWf(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
-  const m=FLOW.m,A=flowFit(w,true,H),B=flowFit(w,false,H),mix=(a,b)=>b+(a-b)*m;
-  const R=mix(A.R,0),P=mix(A.P,B.P),y0=mix(A.y,B.y),n=w.flow.length,last=n-1;
-  /* 横向：有确认点的那一段留宽一些；确认点在最后时，右边给「你」那行字留位置 */
-  const end=w.cps.some(c=>c.after===last),wt=w.flow.slice(0,-1).map((_,i)=>w.cps.some(c=>c.after===i)?1.5:1),tail=end?1:0;
-  const sum=wt.reduce((a,b)=>a+b,0)+tail,room=W-(end?112:64),X=[0];
-  wt.forEach((v,i)=>X.push(X[i]+v*room/sum));
-  const yl=j=>y0+j*P,r1=x=>x+ICON+GAP,yu=y0-R,half=6+10*m+GAP;
-  /* 两头水平、中间竖直的弯，拐角是圆的 */
-  const bend=(xa,ya,xb,yb,at)=>{const dy=yb-ya,s=Math.sign(dy),mx=at||(xa+xb)/2,r=Math.min(Math.abs(dy)/2,mx-xa,xb-mx,24);
-    return Math.abs(dy)<.5?`M${xa} ${ya}H${xb}`:`M${xa} ${ya}H${mx-r}Q${mx} ${ya} ${mx} ${ya+s*r}V${yb-s*r}Q${mx} ${yb} ${mx+r} ${yb}H${xb}`;};
-  /* 分支：只画到碰上主线为止，不和主线叠着走；第二条分支的竖段错开 16，两条线各走各的 */
-  const side=(x,y,at,d)=>{const r=Math.min((y-y0)/2,Math.abs(at-x),16);return `M${x} ${y}H${at-d*r}Q${at} ${y} ${at} ${y-r}V${y0+r}Q${at} ${y0} ${at+d*r} ${y0}`;};
-  const D=[],U=[],lab=w.flow.map((c,i)=>{const e=[...box.querySelectorAll(`.wfn[data-i="${i}"]`)];return e.map(x=>x.offsetWidth);});
-  /* 分线的竖段要让开左边那一步的名字：从名字右缘再过 10 开始竖着走 */
-  const turn=(i,ws,xa,xb)=>Math.max((xa+xb)/2,Math.min(xb-8,X[i]+Math.max(...ws)+10));
-  for(let i=0;i<last;i++){
-    const a=w.flow[i].length,b=w.flow[i+1].length,xa=r1(X[i]),xb=X[i+1]-GAP,k=w.cps.findIndex(c=>c.after===i);
-    for(let j=Math.max(a,b)-1;j>0;j--)D.push(a>1?side(xa,yl(j),turn(i,lab[i].slice(0,j),xa,xb)+(j-1)*16,1):side(xb,yl(j),turn(i,lab[i],xa,xb)-(j-1)*16,-1));
-    if(k<0)D.push(`M${xa} ${y0}H${xb}`);
-    else{const xn=(xa+xb)/2;U[k]=xn;D.push(bend(xa,y0,xn-half,yu),bend(xn+half,yu,xb,y0));}
-  }
-  if(end){const xa=r1(X[last]),xn=W-112+ICON/2;U[w.cps.findIndex(c=>c.after===last)]=xn;D.push(bend(xa,y0,xn-half,yu));}
-  if(w.loop){const a=X[w.loop.from]+32,b=X[w.loop.to]+32,y=y0+ICON/2+40,q=y+18;
-    D.push(`M${a} ${y}V${q-10}Q${a} ${q} ${a-10} ${q}H${b+10}Q${b} ${q} ${b} ${q-10}V${y+4}`,`M${b-5} ${y+6}L${b} ${y}L${b+5} ${y+6}`);
-    const t=box.querySelector('.wfv-loop');t.style.translate=`${(a+b)/2}px ${q+6}px`;t.style.transform='translateX(-50%)';}
-  box.querySelectorAll('.wfv-l path').forEach((p,i)=>p.setAttribute('d',D[i]));
-  const N=w.flow.flatMap((c,i)=>c.map((_,j)=>[X[i],yl(j)-ICON/2]));
-  box.querySelectorAll('.wfn').forEach((e,i)=>e.style.translate=`${N[i][0]}px ${N[i][1]}px`);
-  box.querySelectorAll('.wfy').forEach((e,i)=>{
-    e.style.translate=`${U[i]}px ${yu}px`;
-    const [o,nn,ask,auto]=e.children,f=Math.max(0,Math.min(1,(m-.25)/.5));
-    o.style.opacity=1-f;nn.style.opacity=f;nn.style.scale=.5+.5*m;ask.style.opacity=Math.max(0,m*2-1);auto.style.opacity=Math.max(0,1-m*2);
-  });
   FLOW.w=W;FLOW.h=H;
+  const caps=[...box.querySelectorAll('.cap')],cqs=[...box.querySelectorAll('.cq')],n=w.flow.length,h=KIND.h,m=FLOW.m,mix=(a,b)=>b+(a-b)*m;
+  if(!FLOW.cw){caps.forEach(e=>e.style.width='');
+    FLOW.cw=w.flow.map((_,i)=>Math.ceil(Math.max(...caps.filter(e=>+e.dataset.i===i).map(e=>e.getBoundingClientRect().width))));
+    FLOW.qw=cqs.map(e=>Math.ceil(e.firstElementChild.offsetWidth));}
+  const all=w.flow.map((_,i)=>i),half=Math.ceil(n/2),rows=n>4?[all.slice(0,half),all.slice(half)]:[all],two=rows.length>1,Wi=W-(two?KIND.turn:0);
+  const A=flowRows(w,rows,true,H-24),B=flowRows(w,rows,false,H-16-HOST_H-16),R=A.R*m,P=mix(A.P,B.P),ys=rows.map((_,r)=>mix(A.ys[r],B.ys[r]));
+  const cp=i=>w.cps.findIndex(c=>c.after===i),qw=FLOW.qw.map(v=>mix(v,WFV==='c'?50:66)),qh=mix(h,WFV==='c'?h:28),X=[],Q=[];
+  /* 横向：胶囊按文字宽度，剩下的宽度平均分给线；第二行镜像，从右往左 */
+  rows.forEach((r,ri)=>{
+    const lastRow=ri===rows.length-1;let fix=0,wt=0;
+    r.forEach((i,j)=>{fix+=FLOW.cw[i];const q=cp(i),tail=j===r.length-1;if(q>=0){fix+=qw[q];wt+=tail?1:2;}else if(!tail)wt+=1.4;});
+    const u=wt?(Wi-fix)/wt:0;let x=0;
+    const put=(v,wd)=>ri?Wi-v-wd:v;
+    r.forEach((i,j)=>{X[i]={x:put(x,FLOW.cw[i]),w:FLOW.cw[i],y:ys[ri],d:ri?-1:1,r:ri};x+=FLOW.cw[i];const q=cp(i),tail=j===r.length-1;
+      if(q>=0){x+=u;Q[q]={x:put(x,qw[q]),w:qw[q],y:ys[ri]-R};x+=qw[q]+(tail?0:u);}else if(!tail)x+=1.4*u;});
+  });
+  const S=[],into=KIND.into,line=(d,cls,c)=>S.push(['path',d,cls,c]);
+  const out=b=>b.d>0?b.x+b.w-into:b.x+into,inn=b=>b.d>0?b.x+into:b.x+b.w-into;
+  const bend=(xa,ya,xb,yb)=>{const dy=yb-ya,s=Math.sign(dy),t=Math.sign(xb-xa),mx=(xa+xb)/2,r=Math.min(Math.abs(dy)/2,Math.abs(xb-xa)/2,KIND.r);
+    return Math.abs(dy)<.5?`M${xa} ${ya}H${xb}`:`M${xa} ${ya}H${mx-t*r}Q${mx} ${ya} ${mx} ${ya+s*r}V${yb-s*r}Q${mx} ${yb} ${mx+t*r} ${yb}H${xb}`;};
+  /* 并行的线：从自己那一行拐上来，碰到主线为止 */
+  const side=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),KIND.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0+r}Q${at} ${y0} ${at+t*r} ${y0}`;};
+  for(let i=0;i<n-1;i++){
+    const a=X[i],b=X[i+1],la=w.flow[i].length,lb=w.flow[i+1].length,q=cp(i),c=i*2+1,xa=out(a),xb=inn(b),t=a.d;
+    if(a.r!==b.r){const x=W-KIND.x,r=KIND.r;
+      for(let j=la-1;j>0;j--)line(`M${xa} ${a.y+j*P}H${x-r}Q${x} ${a.y+j*P} ${x} ${a.y+j*P+r}`,`ln l${j}`,c);
+      line(`M${xa} ${a.y}H${x-r}Q${x} ${a.y} ${x} ${a.y+r}V${b.y-r}Q${x} ${b.y} ${x-r} ${b.y}H${xb}`,'ln',c);continue;}
+    const sp=WFV==='a'?12:0,mid=j=>(xa+xb)/2+t*(j-1)*sp;
+    for(let j=Math.max(la,lb)-1;j>0;j--)line(la>1?side(xa,a.y+j*P,mid(j),a.y,t):side(xb,a.y+j*P,(xa+xb)/2-t*(j-1)*sp,a.y,-t),`ln l${j}`,c);
+    if(q<0)line(`M${xa} ${a.y}H${xb}`,'ln',c);
+    else{const k=Q[q],kb={...k,d:t};line(bend(xa,a.y,t>0?k.x+into:k.x+k.w-into,k.y),'ln',c);line(bend(t>0?k.x+k.w-into:k.x+into,k.y,xb,a.y),'ln',c+.6);}
+  }
+  const e=cp(n-1);if(e>=0){const a=X[n-1],k=Q[e];line(bend(out(a),a.y,a.d>0?k.x+into:k.x+k.w-into,k.y),'ln',n*2-1);}
+  if(WFV==='b'){w.flow.forEach((f,i)=>f.forEach((_,j)=>S.push(['rect',X[i].x,X[i].y+j*P-h/2,X[i].w,h])));Q.forEach(k=>S.push(['rect',k.x,k.y-qh/2,k.w,qh]));}
+  if(WFV==='c'){w.flow.forEach((f,i)=>f.forEach((_,j)=>line(`M${X[i].x+18} ${X[i].y+j*P}H${X[i].x+X[i].w-18}`,'ln',0)));Q.forEach(k=>line(`M${k.x+18} ${k.y}H${k.x+k.w-18}`,'ln',0));}
+  const T=[];
+  /* 折回的第二行从右往左：在折弯和最后一段线上各放一个小箭头指方向 */
+  if(two){const b=X[half],a=X[half-1],x=W-KIND.x,lo=a.y+(w.flow[half-1].length-1)*P,y=(lo+b.y)/2+4,z=WFV==='b'?2.5:4,c=`style="--c:${n*2}"`;
+    T.push(`<path class="dir" ${c} d="M${x-z} ${y-z/2}L${x} ${y+z/2}L${x+z} ${y-z/2}"/>`);
+    const p=X[n-2],e2=X[n-1],v=(p.x+e2.x+e2.w)/2;if(cp(n-2)<0)T.push(`<path class="dir" ${c} d="M${v+z/2} ${e2.y-z}L${v-z/2} ${e2.y}L${v+z/2} ${e2.y+z}"/>`);}
+  if(w.loop){const a=X[w.loop.from],b=X[w.loop.to],xa=a.x+a.w/2,xb=b.x+b.w/2,y=a.y+h/2+(WFV==='c'?10:6),z=y+16;
+    T.push(`<path class="lp" style="--c:${n*2}" d="M${xa} ${y}V${z-10}Q${xa} ${z} ${xa-10} ${z}H${xb+10}Q${xb} ${z} ${xb} ${z-10}V${y+4}"/><path class="lpt" style="--c:${n*2}" d="M${xb-5} ${y+6}L${xb} ${y}L${xb+5} ${y+6}"/>`);
+    const l=box.querySelector('.lpl');l.style.translate=`${(xa+xb)/2-l.offsetWidth/2}px ${z+4}px`;}
+  const g=box.querySelector('.goo');
+  if(g.childElementCount!==S.length)g.innerHTML=S.map(s=>s[0]==='path'?`<path class="${s[2]}" style="--c:${s[3]}" pathLength="1"/>`:'<rect/>').join('');
+  S.forEach((s,i)=>{const el=g.children[i];if(s[0]==='path')el.setAttribute('d',s[1]);else['x','y','width','height','rx'].forEach((k,j)=>el.setAttribute(k,j<4?s[j+1]:s[4]/2));});
+  box.querySelector('.top').innerHTML=T.join('');
+  let z=0;w.flow.forEach((f,i)=>f.forEach((_,j)=>{const s=caps[z++].style;s.width=X[i].w+'px';s.translate=`${X[i].x}px ${X[i].y+j*P-h/2}px`;}));
+  const on=Math.max(0,m*2-1),off=Math.max(0,1-m*2);
+  cqs.forEach((el,i)=>{const k=Q[i],a=el.nextElementSibling;
+    el.style.cssText=`--c:${w.cps[i].after*2+1};--o:${(1-m).toFixed(3)};width:${k.w}px;height:${qh}px;translate:${k.x}px ${k.y-qh/2}px`;
+    el.children[0].style.opacity=on;el.children[1].style.opacity=off;
+    a.style.translate=`${Math.max(0,Math.min(W-a.offsetWidth,k.x+k.w/2-a.offsetWidth/2))}px ${k.y-h/2-28}px`;a.style.opacity=on;});
 }
+/* 字体晚到时按新的文字宽度重排 */
+document.fonts?.ready.then(()=>{FLOW.cw=null;flowPlace();});
 function flowMode(on){
   cancelAnimationFrame(FLOW.raf);const from=FLOW.m,to=on?1:0;
   if(reduce||!$('#wfViz').clientWidth||from===to){FLOW.m=to;flowPlace();return;}
@@ -1380,6 +1408,12 @@ $('#customAnsInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preven
 /* 煤球怪跟着当前的主操作区走：首页趴在输入框上，设置页趴在主面板上 */
 if(bot){new MutationObserver(()=>{const s2=$('#s2'),on=s2.classList.contains('show')&&!s2.classList.contains('done');(on?$('#s2Panel'):comp).prepend(bot);}).observe($('#s2'),{attributes:true,attributeFilter:['class']});}
 $('#start').addEventListener('click',()=>startRun(false));
+/* 对比页里几版同时打开：在一版里换工作流或换模式，其余几版跟着换 */
+if(parent!==window){
+  const tell=()=>parent.postMessage({paios:1,wf:WF_UI.selected,mode:WF_UI.mode},'*');
+  $('#s2').addEventListener('click',e=>{if(e.target.closest('.wfr,.mode-opt'))tell();});
+  addEventListener('message',e=>{const d=e.data;if(!d||d.paios!==2)return;if(d.wf!==WF_UI.selected&&WORKFLOWS.some(w=>w.id===d.wf))selectWorkflow(d.wf);if(d.mode!==WF_UI.mode)setMode(d.mode==='host');});
+}
 
 /* ======================= ③ 过程 & ④ 报告 ======================= */
 const iso=t=>`2026-12-06T${t}:00+08:00`;
@@ -2471,6 +2505,7 @@ function jumpToStep(key,opts={}){
   if(key==='1'){ta.value='';update();run();return;}
   fill(SRC[1].items[0][0],'personal-ai-os');
   submit(true);
+  if(key[0]==='2'&&opts.wf&&WORKFLOWS.some(w=>w.id===opts.wf))selectWorkflow(opts.wf);
   if(key==='2'){setMode(false);return;}
   if(key==='2h'){setMode(true);return;}
   selectWorkflow('task');
@@ -2496,7 +2531,7 @@ window.__demo=(n,mode)=>jumpToStep(n===2&&mode==='host'?'2h':String(n),{mode});
 (()=>{
   const u=new URLSearchParams(location.search);
   const st=+u.get('step')||0,q=u.get('chip');
-  const opts={live:u.get('live')==='1',play:u.get('play')==='1',mode:u.get('mode')||'on',end:u.get('end')||'done',mismatch:u.get('mismatch')==='1'};
+  const opts={live:u.get('live')==='1',play:u.get('play')==='1',mode:u.get('mode')||'on',end:u.get('end')||'done',mismatch:u.get('mismatch')==='1',wf:u.get('sel')};
   if(st>1){jumpToStep(st===2&&opts.mode==='host'?'2h':String(st),opts);return;}
   if(q&&chips[+q])chips[+q].click();
   else setTimeout(run,420);
