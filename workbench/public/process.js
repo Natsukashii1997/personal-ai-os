@@ -1,7 +1,7 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE } from './workflows.js';
-import { $, AG, I, api, c01, dur, esc, ex, hm, ic, minsOf, motion, toast } from './ui.js';
+import { $, AG, I, api, c01, dur, esc, ex, hm, ic, minsOf, motion, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
@@ -86,7 +86,7 @@ function buildInspector(L, st) {
   const tone = ended ? (w.outcome === 'done' ? '#34c759' : '#e8930c') : st.k === 'wait' ? '#e8930c' : RUN.paused ? '#b4b4b9' : '#5856d6';
   const hero = (ti, tag, act = '') => `<section class="hr3" data-p="${pct}" style="--g:${tone}">
       <div class="h1">${st.k === 'run' ? ex(st.a, 20) : ''}<b>${esc(ti)}</b><span>${tag}</span></div>
-      <div class="h2"><span class="num" id="execClock">${fmtClock(elapsed(L, st))}</span><span class="num">${sum ? `${did} / ${sum}` : did} 件事</span></div>
+      <div class="h2"><span class="num" id="execClock"></span><span class="num">${sum ? `${did} / ${sum}` : did} 件事</span></div>
       <canvas class="h3" aria-hidden="true"></canvas>${act ? `<div class="act">${act}</div>` : ''}</section>`;
   const prs = w.art.prs, pr = prs.at(-1);
   let now;
@@ -206,9 +206,10 @@ function paint(box,L,st){
         <div class="pill" aria-hidden="true"><svg class="pn" viewBox="-9 -12 18 24"><path class="f" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5L8 11.5V-11.5Z"/><path class="l" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5"/></svg><div class="pc"><i class="pd"></i><span class="pt pa"></span><span class="pt pb"></span><span class="pt mz" style="visibility:hidden"></span><span class="df dfn"></span></div></div></div></div></div></div>
       <div data-sl="rail" style="display:contents"></div>
     </div>`;
-  const df=box.querySelector('.pill .df'),d=RUN.w.art.diff;df.innerHTML=d?`<i>+${d.add}</i><b>−${d.del}</b>`:'';
-  box.querySelector('[data-sl=head]').innerHTML=v.header;box.querySelector('.track-top').innerHTML=v.top;
-  box.querySelector('[data-sl=rail]').innerHTML=v.rail;
+  const df=box.querySelector('.pill .df'),d=RUN.w.art.diff;put(df,d?`<i>+${d.add}</i><b>−${d.del}</b>`:'');
+  /* 内容没变就不换：自动刷新换掉正按着的按钮，那一下就点空了。走着的表不算内容，单独写 */
+  put(box.querySelector('[data-sl=head]'),v.header);put(box.querySelector('.track-top'),v.top);put(box.querySelector('[data-sl=rail]'),v.rail);
+  box.querySelector('#execClock').textContent=fmtClock(elapsed(L,st));
   const hr=box.querySelector('.hr3'),cv=hr.querySelector('canvas'),to=+hr.dataset.p,from=RUN.pct??to;RUN.pct=to;
   if(motion.off||from>=to)drawField(cv,to);
   else{const t0=performance.now(),ms=900/RUN.speed,f=t=>{if(!cv.isConnected)return;const p=c01((t-t0)/ms);drawField(cv,from+(to-from)*eTrip(p));if(p<1)requestAnimationFrame(f);};drawField(cv,from);requestAnimationFrame(f);}
@@ -572,9 +573,10 @@ async function answer(choice, reason = '', done = '') {
   RUN.busy = true;
   renderRun(false);
   try { const { verified } = await api('/api/questions/answer', { runId: e.run, wait: e.wait, choice, ...(reason ? { reason } : {}) }); if (!verified) toast(UNSURE, 5000); else if (done) toast(done); } catch (err) { toast(err.message, 4000); }
+  // 等页面刷新到再放开按钮：答复送到了、T3 已经不再等这一条，这中间不能让他再点一次
+  await onAnswered();
   RUN.busy = false;
   if (RUN.on) renderRun(false);
-  await onAnswered();
 }
 
 export function initProcess({ finished, answered, gotoReport }) {

@@ -106,12 +106,19 @@ for (const [width, height] of SIZES) {
     await p.click('.cpa [data-cp="再拆一次"]');
     await p.until('如实说没确认', async () => /还没确认收到/.test(await p.text('#toast')));
     w.receive = true;
+    w.slow = 600;
     await p.click('.cpa [data-cp="再拆一次"]');
     await p.until('说已经通知', async () => /已通知 Claude 重新拆解/.test(await p.text('#toast')));
     const said = w.sent('signal').at(-1)[1];
     assert.equal(said.choice, '再拆一次');
     assert.ok(said.reason.length > 5, '工作流没有理由会停下，替他带上一句');
-    assert.ok(await p.run(`[...document.querySelectorAll('[data-cp]')].every(b => b.disabled)`), '已经答过，不能再点');
+    const off = () => p.run(`[...document.querySelectorAll('[data-cp]')].every(b => b.disabled)`);
+    assert.ok(await off(), '送到了、页面还没刷新到的这一会儿也不能再点');
+    await p.until('刷新到了', () => p.run(`document.querySelectorAll('.cpa [data-cp]').length === 2`));
+    await new Promise(r => setTimeout(r, 1500));
+    assert.ok(await off(), '已经答过，不能再点');
+    assert.equal(w.sent('signal').length, 2, '没有多发');
+    w.slow = 0;
     w.land();
     await p.refresh();
     await p.until('落到时间线上', async () => /你选了「再拆一次：/.test(await p.text('.rows')));
@@ -137,6 +144,10 @@ for (const [width, height] of SIZES) {
 
     await p.click('[data-back]');
     await p.until('过程', () => p.has('.exec-pill.done'));
+    // 自动刷新时内容没变就不重画：重画会换掉正按着的按钮，那一下就点空了
+    await p.run(`['[data-fa="key"]', '[data-replay]', '[data-goto-report]'].forEach(s => { document.querySelector(s).dataset.same = '1'; })`);
+    await p.refresh();
+    assert.equal(await p.run(`document.querySelectorAll('#s3 [data-same]').length`), 3, '刷新以后还是原来那几颗按钮');
     for (const kind of ['key', 'err', 'all']) {
       await p.click(`[data-fa="${kind}"]`);
       const [says, shows] = await p.run(`[Number(document.querySelector('[data-fa="${kind}"] .n').textContent), document.querySelectorAll('.rows .ar:not(.stp):not(.tail)').length]`);

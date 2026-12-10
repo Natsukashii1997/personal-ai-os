@@ -1,5 +1,5 @@
 // ② 设置：左边选工作流，右边画它怎么走、什么时候等你；底栏选在场还是托管，然后开始
-import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, toast, when } from './ui.js';
+import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
 import { draft, draftId, taskText } from './home.js';
 
@@ -155,7 +155,7 @@ export function hostWindow() {
 function renderFoot() {
   const h = setup.mode === 'host', win = h ? hostWindow() : null;
   $('#footHint').textContent = win ? `${win.from ? when(win.from) : '现在'} 到${when(win.until)}，排在第 ${state.queue.length + 1} 件` : '';
-  $('#start').innerHTML = (h ? '排入今晚托管' : '开始推进') + ic(I.next);
+  put($('#start'), (h ? '排入今晚托管' : '开始推进') + ic(I.next));
   $('#start').disabled = busy;
 }
 

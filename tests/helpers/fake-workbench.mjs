@@ -31,11 +31,13 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍' } = {
 
   const queued = (id, text, order) => [`paios/queue/${id}`, { id, project: REPO, task: text, implementer: 'claude', workflow: 'dev', order, addedAt: ago(60 - order) }];
   const store = new Map([queued('k1', '清掉旧的临时工作区', 1), queued('k2', '把核对脚本的摘要缩短', 2)]);
-  const fake = { log: [], store, asked: true, receive: true, failList: 0, stopped: new Set(), feishu: [] };
+  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, stopped: new Set(), feishu: [] };
   const out = value => ({ stdout: JSON.stringify(value) });
   const entries = prefix => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }));
   const runT3 = async args => {
     const [, verb, sub, key, value] = args;
+    // 模拟慢的时候：把「刚答完」和「页面刷新到」之间拉开
+    if (verb === 'questions' && fake.slow) await new Promise(r => setTimeout(r, fake.slow));
     if (verb === 'questions') return out(fake.asked ? [{ runId: 'job', name: 'ask-plan-ok-0', askedAt: ago(4), request: { title: '按这个拆法往下做吗？', choices: ['按这个拆', '再拆一次'], data: { recommendation: '按这个拆' } } }] : []);
     if (verb === 'signal') { fake.log.push(['signal', JSON.parse(args.at(-1))]); if (fake.receive) fake.asked = false; return out({}); }
     if (verb === 'list') {
