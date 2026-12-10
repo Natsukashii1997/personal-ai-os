@@ -10,15 +10,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export async function openPage(t, { width = 1440, height = 900 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-chrome-'));
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', '--force-prefers-reduced-motion', 'about:blank'], { stdio: 'ignore' });
-  t.after(async () => { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await gone; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', '--force-prefers-reduced-motion', 'about:blank'], { stdio: 'ignore', detached: true });
+  t.after(async () => {
+    // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同整组一起关，再等目录删得掉
+    const gone = new Promise(r => proc.once('exit', r));
+    try { process.kill(-proc.pid, 'SIGKILL'); } catch { proc.kill('SIGKILL'); }
+    await gone;
+    for (let i = 0; i < 50; i += 1) { try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await sleep(100); } }
+  });
   const portFile = path.join(dir, 'DevToolsActivePort');
   let target;
-  for (let i = 0; i < 100 && !target; i += 1) {
+  for (let i = 0; i < 450 && !target; i += 1) {
     await sleep(100);
     try { target = (await (await fetch(`http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}/json`)).json()).find(x => x.type === 'page'); } catch { /* 还没起来 */ }
   }
-  if (!target) throw new Error('Chrome 10 秒没起来');
+  if (!target) throw new Error('Chrome 45 秒没起来');
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const waiting = new Map(), errors = [];
