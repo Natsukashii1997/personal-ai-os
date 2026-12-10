@@ -352,121 +352,113 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .s2.done{display:none!important}
 .s3.done{display:none!important}
 
-/* ================= ② 设置（B 版：居中标题 + 首页输入框同一套部件做的主面板；面板放宽到 1136px、高度随屏幕伸缩，这一页的分量来自面板本身） =================
-   风格参数表（基础设计规范 P-01）
-   · 间距刻度：4 / 8 / 12 / 16 / 24 / 32 / 48；面板两栏内边距 24、列表行 8×12、右栏各块 16、标题到面板 48
-   · 字号层级：标题 36/700/1.3；工作流名 20/600/1.4；正文、行名、按钮、结构图节点 14/400·500/1.5；标签、编号 12/400（编号用等宽数字）
-   · 颜色角色：墨 #141418（主文字、选中、主按钮）；二级字 #46464f；三级字 #6b6b74（对白底 5.3:1）；细线 rgba(20,20,28,.09)；轨道 var(--a-surface)；表面 #fff
-   · 圆角档：面板沿用输入框 20u；行、示意图 10px；胶囊 999px
-   · 层级：只有主面板有阴影（沿用输入框）；行和选项靠底色区分，不再加框
-   · 护栏：中文不加字距、不斜体；一屏一个主按钮（开始推进）；状态写齐（悬停、按下、键盘聚焦、选中） */
-.s2{display:none;min-height:calc(100*var(--vh) - 32px - 88px);padding:0 0 48px;font-family:var(--a-font);color:#46464f}
+/* ================= ② 设置：一块浅灰底，左边选工作流、右边直接画它怎么走 =================
+   参数表（只取这些值；和首页、过程页共用，见「质感标准.md」）
+   字　36/700 页标题 · 24/500 结论 · 16/500 名称和步骤 · 14/400 说明
+   色　底 #f5f5f5 · 浮起 #ffffff（只给选中的和要你操作的）· 字 --p-ink / --p-sub · 线 --p-line · 分支靛蓝、石板蓝灰 · 等你确认琥珀 · 你 #ffd966
+   距　4 8 12 16 24 48；圆角 24（底）14（浮起的卡）8（小件）999（胶囊）
+   竖线　24 形状外缘（搜索框、选中卡、模式切换、主按钮）· 40 字；右栏的字、流程图、预检卡里的字同一条线 */
+.s2{display:none;min-height:calc(100*var(--vh) - 32px - 88px);padding:0 0 40px;font-family:var(--a-font);font-size:14px;line-height:22px;color:var(--p-ink)}
 .s2.show{display:flex;flex-direction:column;justify-content:center;animation:rise .36s var(--ease) both}
-.s2b{width:min(1136px,calc(100% - 200px));margin:0 auto;transform:translateX(-36px)}
-.s2b-head{text-align:center;margin-bottom:48px}
-.s2b-head h2{margin:0;font-size:36px;line-height:1.3;font-weight:700;color:#141418}
-.s2b-task{margin:12px 0 0;display:flex;justify-content:center;align-items:baseline;gap:12px;font-size:14px;line-height:1.5;color:#6b6b74}
-.s2b-task q{quotes:"「" "」";min-width:0;max-width:30em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.s2b-edit{flex:none;font-size:14px;line-height:1.5;color:#141418;text-decoration:underline;text-decoration-color:rgba(20,20,28,.3);text-underline-offset:4px;border-radius:4px;transition:text-decoration-color .15s}
-.s2b-edit:hover{text-decoration-color:#141418}
-.s2b-edit:focus-visible,.wfr:focus-visible,.wfl-pin:focus-visible,.mode-opt:focus-visible,.s2b-go:focus-visible{outline:2px solid #141418;outline-offset:2px}
+.s2b{width:min(1120px,calc(100% - 136px));margin:0 auto;transform:translateX(-36px)}
+.s2b-head{width:fit-content;max-width:100%;margin:0 auto 48px;text-align:center}
+.s2b-head h2{margin:0;font-size:36px;line-height:48px;font-weight:700;color:var(--a-head)}
+.s2b-task{margin:8px 0 0;display:flex;justify-content:center;align-items:baseline;gap:12px;color:var(--p-sub)}
+.s2b-task q{quotes:"「" "」";min-width:0;max-width:36em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.s2b-edit{flex:none;color:var(--p-ink);text-decoration:underline;text-decoration-color:rgba(0,0,0,.28);text-underline-offset:4px;border-radius:4px;transition:text-decoration-color .15s}
+.s2b-edit:hover{text-decoration-color:currentColor}
+.s2 :is(button,[role=radio]):focus-visible{outline:2px solid var(--p-ink);outline-offset:2px}
 
-/* 主面板：外壳、框角、煤球怪探头全部沿用首页输入框（.composer / .cmp-surface / .cmp-frame） */
-.s2b-surface{overflow:hidden}
-.s2b-body{display:grid;grid-template-columns:320px minmax(0,1fr);height:clamp(420px,calc(100*var(--vh) - 400px),540px)}
+/* 底：没有描边、阴影和框角（框角只属于首页）；煤球怪照旧趴在右上沿 */
+.s2b-surface{position:relative;z-index:2;padding:24px 24px 0;border-radius:24px;background:#f5f5f5}
+.s2b-body{display:grid;grid-template-columns:320px minmax(0,1fr);column-gap:40px;height:clamp(392px,calc(100*var(--vh) - 394px),560px)}
 
-/* 左列：工作流列表 */
-.wfl{display:flex;flex-direction:column;gap:16px;min-height:0;padding:24px 16px 16px;border-right:1px solid rgba(20,20,28,.09)}
-.wfl-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px}
-.wfl-title{font-size:14px;font-weight:600;color:#141418}
-.wfl-count{font-size:12px;color:#6b6b74}
-.wfl-search{position:relative;display:block}
-.wfl-search svg.i{position:absolute;left:12px;top:50%;width:14px;height:14px;transform:translateY(-50%);color:#6b6b74;pointer-events:none}
-.wfl-search input{width:100%;height:36px;padding:0 12px 0 32px;border:0;border-radius:999px;background:var(--a-surface);font:inherit;font-size:14px;color:#141418;transition:box-shadow .15s,background .15s}
-.wfl-search input::placeholder{color:#6b6b74}
-.wfl-search input:hover{background:#ececee}
-.wfl-search input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
-.wfl-list{display:flex;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;scrollbar-width:none}
-/* 单行：名称在左、编号在右；行高随屏幕高度 44–52，1280×800 下 6 行也完整放下 */
-.wfr{position:relative;display:flex;align-items:center;gap:12px;min-height:clamp(44px,calc((100*var(--vh) - 520px)/6.5),52px);padding:0 8px 0 12px;border-radius:10px;cursor:pointer;transition:background .15s}
-.wfr:hover{background:#f7f7f8}
-.wfr[aria-checked="true"]{background:var(--a-surface)}
-.wfr-txt{flex:1;min-width:0;display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-.wfr-name{font-size:14px;line-height:1.5;font-weight:500;color:#46464f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wfr[aria-checked="true"] .wfr-name{color:#141418;font-weight:600}
-.wfr-slug{flex:none;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;line-height:1.5;color:#6b6b74}
-.wfl-pin{flex:none;width:28px;height:28px;border-radius:999px;display:grid;place-items:center;color:#6b6b74;opacity:0;transition:opacity .15s,background .15s,color .15s}
-.wfl-pin svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+/* 左：工作流。选中的那条是一张白卡，换选时滑过去，和顶部四步切换同一种动法 */
+.wfl{display:flex;flex-direction:column;gap:12px;min-height:0}
+.wfl-search{position:relative;display:block;flex:none}
+.wfl-search svg.i{position:absolute;left:16px;top:10px;color:var(--p-sub);pointer-events:none}
+.wfl-search input{width:100%;height:36px;padding:0 64px 0 40px;border:0;border-radius:999px;background:#e8e8ec;font:inherit;color:var(--p-ink);transition:box-shadow .15s,background .15s}
+.wfl-search input::placeholder{color:var(--p-sub);opacity:1}
+.wfl-search input::-webkit-search-cancel-button{display:none}
+.wfl-search input:hover{background:#e2e2e6}
+.wfl-search input:focus{outline:none;background:#fff;box-shadow:0 0 0 1.5px var(--p-ink)}
+.wfl-count{position:absolute;right:16px;top:7px;color:var(--p-sub);pointer-events:none}
+.wfl-list{--rh:clamp(56px,calc((100*var(--vh) - 462px)/6),70px);--rg:2px;position:relative;display:flex;flex-direction:column;gap:var(--rg);min-height:0;margin:0 -16px -16px;padding:2px 16px 16px;overflow-y:auto;scrollbar-width:none}
+.wfl-list::before{content:"";position:absolute;left:16px;right:16px;top:2px;height:var(--rh);border-radius:14px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08);transform:translateY(calc(var(--i,0)*(var(--rh) + var(--rg))));transition:transform .26s var(--rail-ease),opacity .15s}
+.wfl-list.none::before{opacity:0}
+.wfr{position:relative;flex:none;display:flex;align-items:center;gap:8px;height:var(--rh);padding:0 8px 0 16px;border-radius:14px;cursor:pointer;transition:background .15s}
+.wfr:hover:not([aria-checked="true"]){background:#ebebee}
+.wfr-txt{flex:1;min-width:0;display:grid}
+.wfr-name{font-size:16px;line-height:24px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wfr-use{color:var(--p-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wfl-pin{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#86868b;opacity:0;transition:opacity .15s,color .15s}
+.wfl-pin svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
 .wfr:hover .wfl-pin,.wfl-pin:focus-visible,.wfl-pin[aria-pressed="true"]{opacity:1}
-.wfl-pin:hover{background:#fff;color:#141418}
-.wfl-pin[aria-pressed="true"]{color:#141418}
+.wfl-pin:hover{color:var(--p-ink)}
 .wfl-pin[aria-pressed="true"] svg{fill:currentColor}
-.wfl-empty{padding:16px 12px;font-size:14px;line-height:1.5;color:#6b6b74}
-.wfl-empty button{margin-left:4px;color:#141418;text-decoration:underline;text-underline-offset:4px}
+.wfl-empty{margin:0;padding:16px;color:var(--p-sub)}
+.wfl-empty button{display:block;margin-top:4px;color:var(--p-ink);text-decoration:underline;text-underline-offset:4px}
 
-/* 右列：选中工作流的结构图与说明 */
-.wfd{display:flex;flex-direction:column;gap:16px;min-height:0;padding:24px}
-.wfd-in{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px}
-/* 结构图：浅灰底上一层 16px 点阵（和首页背景同属「字符 / 点」一类纹理），节点白底细边，连线一种粗细；黄色菱形只表示「要你确认」 */
-.wfd-viz{position:relative;flex:1 1 160px;min-height:160px;border-radius:10px;overflow:hidden;background-color:#f7f7f8;background-image:radial-gradient(rgba(20,20,28,.07) 1px,transparent 1.2px);background-size:16px 16px;background-position:8px 8px}
-.wfv-edges{position:absolute;inset:0;overflow:visible}
-.wfv-edges path{fill:none;stroke:rgba(20,20,28,.28);stroke-width:1.5;stroke-linecap:round}
-.wfv-edges .lp{stroke-dasharray:4 4}
-.wfv-edges .lp-tip{stroke-linejoin:round}
-.wfn{position:absolute;width:120px;height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:10px;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.1),0 1px 2px rgba(20,20,28,.04);font-size:14px;font-weight:500;line-height:1.5;color:#141418;white-space:nowrap}
-.wfn span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.wfn.sm{height:32px;border-radius:8px}
-.wfn .ex{flex:none}
-.wfn.cp{box-shadow:0 0 0 1px #141418,0 4px 12px -6px rgba(20,20,28,.25)}
-.wfn-cp{display:inline-block;width:8px;height:8px;border-radius:1px;background:#ffd966;box-shadow:0 0 0 1px #141418;transform:rotate(45deg)}
-.wfn>.wfn-cp{position:absolute;right:-4px;top:-4px}
-.wfv-legend{position:absolute;right:16px;top:12px;display:inline-flex;align-items:center;gap:8px;font-size:12px;line-height:1.5;color:#6b6b74}
-.wfv-loop{position:absolute;transform:translate(-50%,0);padding:0 8px;border-radius:999px;background:#f7f7f8;font-size:12px;line-height:1.5;color:#6b6b74;white-space:nowrap}
-.wfd-head{display:flex;align-items:baseline;gap:12px}
-.wfd-head h3{margin:0;font-size:20px;line-height:1.4;font-weight:600;color:#141418}
-.wfd-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#6b6b74}
-.wfd-desc{margin:-8px 0 0;font-size:14px;line-height:1.5;color:#46464f}
-.wfd-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;padding-top:16px;border-top:1px solid rgba(20,20,28,.09)}
-.wfd-meta div{display:flex;flex-direction:column;gap:4px;min-width:0}
-.wfd-meta dt{font-size:12px;line-height:1.5;color:#6b6b74}
-.wfd-meta dd{margin:0;display:flex;align-items:center;min-height:21px;font-size:14px;line-height:1.5;color:#141418;white-space:nowrap}
-.wfd-avs{display:inline-flex;align-items:center}
-.wfd-avs .ex+.ex{margin-left:-4px}
-.wfd-avs .ex{box-shadow:0 0 0 2px #fff}
+/* 右：一句结论 + 流程。流程不加框、不垫画布，直接画在底上 */
+.wfd{position:relative;display:flex;flex-direction:column;min-height:0;padding-right:16px}
+.wfd-head{flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:24px}
+.wfd-head h3{margin:0;font-size:24px;line-height:36px;font-weight:500;white-space:nowrap}
+.wfd-meta{color:var(--p-sub);white-space:nowrap}
+.wfv{position:relative;flex:1;min-height:0}
+.wfv svg.fls{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wfv .fls path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.wfv .cap,.wfv .cq,.wfv .cqa,.wfv .lpl{position:absolute;left:0;top:0;white-space:nowrap}
+.wfv .cap{display:flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 16px 0 12px;border-radius:999px;font-size:16px;font-weight:500}
+.wfv .cap .ex svg.i{width:18px;height:18px}
+/* 「你」：在场时线拐上来停在这颗胶囊；托管时落回线上，缩成「代你定」 */
+.wfv .cq{border-radius:999px}
+.wfv .cq>*{position:absolute;left:50%;top:50%;translate:-50% -50%;display:flex;align-items:center;gap:8px}
+.wfv .cq .on{padding:0 16px 0 10px;font-size:16px;font-weight:500;color:var(--p-warn)}
+.wfv .cq .on i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
+.wfv .cq .off,.wfv .cqa,.wfv .lpl{color:var(--p-sub)}
+.wfv .lp{stroke:#aeaeb2;stroke-width:2;stroke-dasharray:1 6}.wfv .lpt,.wfv .dir{stroke:#aeaeb2;stroke-width:2}
+/* 步骤和「你」都是白胶囊，和过程页那颗状态胶囊同一种做法；「代你定」压成浅灰 */
+.wfv .ln{stroke:#b9b9bf;stroke-width:2}
+.wfv .l1{stroke:var(--p-ind)}.wfv .l2{stroke:#56698f}
+.wfv :is(.cap,.cq)::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09)}
+.wfv .cq::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:#ededf0;opacity:var(--o,0)}
+.wfv .cap,.wfv .cq{isolation:isolate}
+/* 换一条工作流：线先走到，哪一步哪一步由模糊变清楚 */
+.wfv.play .ln{stroke-dasharray:1 1;animation:wfDraw .24s cubic-bezier(.65,0,.35,1) calc(var(--c)*60ms) backwards}
+.wfv.play :is(.cap,.cq,.cqa,.lpl,.lp,.lpt,.dir){animation:wfIn .28s var(--ease) calc(var(--c)*60ms) backwards}
+@keyframes wfDraw{from{stroke-dashoffset:1;opacity:0}1%{opacity:1}to{stroke-dashoffset:0}}
+/* 只写起点：终点用元素自己的透明度，托管时藏起来的字不会被动画带出来 */
+@keyframes wfIn{from{opacity:0;filter:blur(6px)}}
 
-/* 选夜间托管时展开：托管时段与可选预检 */
-/* 选夜间托管时，右栏结构图下方出现可选预检（托管时段和队列只在底栏摘要里说一次）；结构图让出高度，面板外形不变 */
-.host{display:none;padding-top:16px;border-top:1px solid rgba(20,20,28,.09)}
-.host.show{display:block;animation:rise .28s var(--ease)}
-.q-head{margin:0;font-size:12px;line-height:1.5;color:#6b6b74}
-.q-title{margin:4px 0 0;font-size:14px;line-height:1.5;font-weight:600;color:#141418}
-.q-sub{margin:0;font-size:14px;line-height:1.5;color:#6b6b74}
-.q-act{display:flex;align-items:center;gap:8px;margin-top:12px}
-/* 点「自己填写」后，输入框在同一行替换这个按钮，面板高度不变 */
-.custom-ans{display:none;flex:1;min-width:0;gap:8px;align-items:center}
-.custom-ans.show{display:flex;animation:rise .22s var(--ease)}
-.q-act:has(.custom-ans.show) #ansCustomBtn{display:none}
-.custom-ans input{flex:1;height:32px;padding:0 12px;border:0;border-radius:999px;background:var(--a-surface);font:inherit;font-size:14px;color:#141418}
-.custom-ans input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
+/* 夜间托管时的预检：要你操作，所以是白卡；往左探 16，里面的字和上面的结论对齐 */
+.host{position:absolute;left:-16px;right:0;bottom:16px;padding:16px;border-radius:14px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .2s,transform .3s var(--ease),visibility 0s .2s}
+.host.show{opacity:1;visibility:visible;transform:none;transition:opacity .24s .1s,transform .3s var(--ease) .1s,visibility 0s}
+.q-title{margin:0;font-size:16px;line-height:24px;font-weight:500}
+.q-act{display:flex;align-items:center;gap:8px;height:32px;margin-top:8px}
+.q-sub{flex:1;min-width:0;margin:0;color:var(--p-sub);white-space:nowrap}
+.custom-ans{display:none;flex:1;min-width:0;gap:8px}
+.custom-ans.show{display:flex}
+.q-act:has(.custom-ans.show) .q-sub{display:none}
+.custom-ans input{flex:1;min-width:0;height:32px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}
+.custom-ans input::placeholder{color:var(--p-sub);opacity:1}
+.custom-ans input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}
+.q-act button{flex:none;height:32px;padding:0 12px;border-radius:8px;background:#f0f0f3;font-weight:500;transition:background .15s}
+.q-act button:hover{background:#e6e6ea}
+.q-act button[aria-pressed=true]{background:var(--p-ink);color:#fff}
 
-/* 底栏：协作方式（灰轨白块，和首页 TODO / NEXT / TRIGGER、顶部四步切换同一种做法）＋ 摘要 ＋ 唯一主按钮 */
-.s2b-bar{display:flex;align-items:center;gap:16px;padding:16px 16px 16px 24px;border-top:1px solid rgba(20,20,28,.09)}
-.mode-seg{flex:none;display:flex;padding:3px;border-radius:999px;background:var(--a-surface)}
-.mode-opt{height:32px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:500;color:#6b6b74;white-space:nowrap;transition:background .2s,color .2s,box-shadow .2s}
-.mode-opt:hover{color:#141418}
-.mode-opt[aria-checked="true"]{background:#fff;color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-.s2b-sum{flex:1;min-width:0;font-size:14px;line-height:1.5;color:#6b6b74;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.s2b-sum b{color:#141418;font-weight:600}
-.s2b-go{flex:none;height:40px;padding:0 20px 0 24px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 16px -6px rgba(20,20,28,.36);transition:transform .15s,box-shadow .15s,opacity .2s}
-.s2b-go svg.i{width:14px;height:14px}
-.s2b-go:hover{transform:translateY(-1px);box-shadow:0 8px 20px -6px rgba(20,20,28,.42)}
+/* 底栏：协作方式（和过程页筛选条同一种灰轨白块）＋ 托管时段 ＋ 这一页唯一的主按钮 */
+.s2b-bar{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--p-line)}
+.mode-seg{position:relative;flex:none;display:grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:999px;background:#e8e8ec}
+.mode-seg::before{content:"";position:absolute;left:3px;top:3px;bottom:3px;width:calc(50% - 3px);border-radius:999px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08);transition:transform .26s var(--rail-ease)}
+.mode-seg:has([data-m=host][aria-checked=true])::before{transform:translateX(100%)}
+.mode-opt{position:relative;height:38px;padding:0 20px;border-radius:999px;font-weight:500;color:var(--p-sub);white-space:nowrap;transition:color .2s}
+.mode-opt:hover,.mode-opt[aria-checked="true"]{color:var(--p-ink)}
+.s2b-sum{flex:1;min-width:0;color:var(--p-sub);white-space:nowrap}
+.s2b-go{flex:none;height:44px;padding:0 20px 0 24px;border-radius:999px;background:#141418;color:#fff;font-weight:500;display:inline-flex;align-items:center;gap:8px;transition:background .15s,transform .15s,opacity .2s}
+.s2b-go svg.i{transition:transform .2s var(--ease)}
+.s2b-go:hover{background:#3a3a3e}.s2b-go:hover svg.i{transform:translateX(2px)}
 .s2b-go:active{transform:scale(.97)}
-.s2b-go:disabled{opacity:.38;cursor:not-allowed;transform:none;box-shadow:none}
-
-.q-act .b2,.custom-ans .b2{height:32px;padding:0 16px;border:0;border-radius:999px;background:var(--a-surface);color:#141418;font-size:14px;font-weight:500}
-.q-act .b2:hover,.custom-ans .b2:hover{background:#e8e8ec}
-.q-act .b2[aria-pressed=true]{background:#141418;color:#fff}
-.q-act .b2:focus-visible,.custom-ans .b2:focus-visible{outline:2px solid #141418;outline-offset:2px}
+.s2b-go:disabled{opacity:.38;cursor:not-allowed;transform:none}
 
 /* 「过程」「报告」页仍在用的两种按钮，原样保留 */
 .b1{height:38px;padding:0 18px;border-radius:9px;background:var(--ink);color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 1px 2px rgba(0,0,0,.12);transition:transform .14s,background .15s,box-shadow .15s,opacity .2s;flex:none}
@@ -479,9 +471,10 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .b2[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
 
 /* ================= 执行方头像与状态记号 ================= */
-.ex{--z:24px;width:var(--z);height:var(--z);border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--line-2);display:inline-grid;place-items:center;flex:none;overflow:hidden;vertical-align:middle}
-.ex img{width:64%;height:64%;object-fit:contain;display:block}
-.ex.sys{color:var(--ink-2)}.ex.sys svg.i{width:58%;height:58%}
+/* 执行方图标：直接用品牌原图，不套框不垫底；四个图已按视觉大小配平画在同一个 24 格里，这里只给尺寸 */
+.ex{--z:20px;width:var(--z);height:var(--z);display:inline-grid;place-items:center;flex:none;vertical-align:middle}
+.ex img{width:100%;height:100%;object-fit:contain;display:block}
+.ex.sys{color:var(--ink-2)}.ex.sys svg.i{width:84%;height:84%}
 .dm{display:inline-block;width:10px;height:10px;border-radius:2px;transform:rotate(45deg);background:var(--ink);flex:none}
 .dm.pend{background:#fff;box-shadow:inset 0 0 0 2px var(--warn);animation:pw 1.8s infinite}
 .dm.auto{background:var(--ink-3)}
@@ -496,7 +489,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .botslot{display:inline-block;flex:none}
 
 /* ================= ③ 过程（竖向时间线，照参考视频复刻 × 右侧掌控舱） ================= */
-.s3{display:none;min-height:calc(100*var(--vh) - 64px);padding:20px 0 96px}
+.s3{display:none;min-height:calc(100*var(--vh) - 64px);padding:20px 0 24px}
 .s3.show{display:block;animation:slideIn .5s var(--ease) both}
 .s3-wrap{width:min(1120px,calc(100% - 96px));margin:0 auto}
 
@@ -513,7 +506,6 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .exec-sub{margin-top:6px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-3);flex-wrap:wrap}
 .exec-sub .sep{color:var(--line-2)}
 .exec-sub b{color:var(--ink-2);font-weight:500}
-.exec-clock{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--ink);font-weight:500;padding:1px 7px;border-radius:6px;background:var(--soft)}
 
 /* 微型动态波形均衡器（实时运行感知） */
 .eq{display:inline-flex;align-items:flex-end;gap:2px;height:11px;width:11px}
@@ -548,174 +540,144 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 #s3 .pr3 .pc{justify-self:end;display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3)}
 #s3 .pr3 .pc .dm{width:8px;height:8px}
 
-/* ================= 下半双栏执行工作区：左侧彩色分叉轨道 + 右侧吸顶实时掌控舱 ================= */
-.exec-body{display:grid;grid-template-columns:minmax(0,1.38fr) 336px;gap:18px;margin-top:18px;align-items:start}
+/* ================= 过程页主体：时间轴和右栏同在一块浅灰底上 =================
+   参数表（只取这些值）：
+   字　16/500 标题和药丸 · 14/400 正文 · 12/500 标签；代码和增减行数用等宽 14
+   色　底 #f5f5f5 · 浮起 #ffffff · 字 --p-ink / --p-sub · 线 --p-line · 进行中靛蓝 · 完成绿 · 待确认琥珀
+   距　4 8 12 16 24 32 48；圆角 24（底）14（浮起的卡）8（小件）
+   竖线　0 时间和筛选条 · 72 主线 · 112 分支 · 168 药丸里的字、标题、说明 · 右缘：用时
+   轴的形状和动效照参考视频（见「过程页动效分解.md」），由下面的 TL 引擎逐帧画，这里只管静态样子。 */
+.s2,.exec-body{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ind:#5856d6;--p-ok:#1a7f37;--p-warn:#9a5b00}
+.exec-body{display:grid;grid-template-columns:minmax(0,1fr) 288px;column-gap:48px;align-items:start;margin-top:24px;padding:24px 32px;border-radius:24px;background:#f5f5f5;font-size:14px;line-height:22px;color:var(--p-ink)}
 .exec-main{min-width:0}
-.exec-rail{position:sticky;top:112px;display:flex;flex-direction:column;gap:14px;min-width:0;padding-bottom:52px}
-
-/* ================= 过程页竖向时间线：照参考视频（git 图）竖向复刻 =================
-   尺寸单位：灰色外圈直径 R=32px；配色取自视频帧：底 #f5f5f5、外圈 #dcdce0、内圈 #8c8c90、灰线 #aeaeb2、靛蓝 #5856d6、绿 #34c759。
-   车道：主线 x=36（灰），分支线 x=88（靛蓝），曲线两端竖直切线。 */
-.track-card{border-radius:24px;background:#f5f5f5;overflow:hidden}
-.track-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 24px 6px;flex-wrap:wrap}
-.track-prog{font-size:12.5px;color:#8e8e93;display:inline-flex;align-items:center;gap:8px}
-.track-prog i{display:block;width:84px;height:3px;border-radius:3px;background:#dcdce0;overflow:hidden}
-.track-prog i b{display:block;height:100%;border-radius:3px;background:#5856d6;transition:width .55s var(--ease)}
-.track-prog.end i b{background:#34c759}
+.exec-rail{position:sticky;top:128px;min-width:0}
+.track-top{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px}
 #s3 .fseg{display:inline-flex;padding:3px;border-radius:999px;background:#e8e8ec;gap:2px}
-#s3 .fseg button{height:28px;padding:0 13px;border-radius:999px;font-size:12.5px;font-weight:500;color:#6c6c70;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:color .15s,background .18s,box-shadow .18s}
-#s3 .fseg button:hover{color:var(--ink)}
-#s3 .fseg button[aria-pressed="true"]{background:#ffffff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
-#s3 .fseg .n{font-size:11.5px;font-weight:400;color:#8e8e93}
-.stage-chip{height:28px;padding:0 11px;border-radius:999px;background:var(--ink);color:#ffffff;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:opacity .15s}
+#s3 .fseg button{height:28px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:500;color:var(--p-sub);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:color .15s,background .18s,box-shadow .18s}
+#s3 .fseg button:hover{color:var(--p-ink)}
+#s3 .fseg button[aria-pressed="true"]{background:#ffffff;color:var(--p-ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+#s3 .fseg .n{font-weight:400;color:var(--p-sub)}
+.stage-chip{height:28px;padding:0 12px;border-radius:999px;background:var(--p-ink);color:#ffffff;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:8px;transition:opacity .15s}
 .stage-chip:hover{opacity:.88}
 .stage-chip svg.i{width:12px;height:12px}
 
-#s3 .track-shell{padding:8px 24px 30px 14px}
-#s3 .alist{position:relative;padding-top:28px}
-#s3 .alanes{position:absolute;left:0;top:0;width:128px;pointer-events:none;overflow:visible}
-#s3 .alanes path{fill:none;stroke-width:3;stroke-linecap:round}
-#s3 .alanes .grow{stroke-dasharray:var(--l) var(--l);stroke-dashoffset:var(--l);animation:draw .6s cubic-bezier(.45,0,.25,1) forwards}
-@keyframes draw{to{stroke-dashoffset:0}}
-#s3 .alanes .grow.late{animation-delay:.5s}
-#s3 .ar{position:relative;isolation:isolate;display:grid;grid-template-columns:128px minmax(0,1fr) 76px;padding:12px 0}
-#s3 .ar::before{content:"";position:absolute;z-index:-1;left:116px;right:-10px;top:3px;bottom:3px;border-radius:14px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.04);opacity:0;transition:opacity .15s}
-#s3 .ar.ev:hover::before,#s3 .ar.ev:focus-within::before{opacity:1}
-#s3 .ar .g{position:relative}
-#s3 .ar .an{position:absolute;top:16px;transform:translate(-50%,-50%);display:grid;place-items:center}
-#s3 .ar.fj .an{top:12px}
-#s3 .ar.tail .an{top:18px}
+/* 时间轴 */
+#s3 .track-shell{padding-bottom:88px}
+#s3 .alist{position:relative;padding-top:48px}
+#s3 .alanes{position:absolute;left:0;top:0;width:var(--pl,136px);pointer-events:none;overflow:visible}
+#s3 .alanes .ln{fill:none;stroke-width:3;stroke-linecap:round}
+#s3 .ar{position:relative;isolation:isolate;display:grid;grid-template-columns:var(--pl,136px) minmax(0,1fr) 72px;padding:10px 0 22px}
+#s3 .ar::before{content:"";position:absolute;z-index:-1;left:calc(var(--pl,136px) + 16px);right:-16px;top:8px;bottom:12px;border-radius:14px;background:#ffffff;opacity:0;transition:opacity .15s}
+#s3 .ar.ev:not(.is-now):hover::before,#s3 .ar.ev:not(.is-now):focus-within::before{opacity:1}
+#s3 .tm{color:var(--p-sub);line-height:38px;white-space:nowrap}
+#s3 .ar.end .tm{color:var(--p-ok)}
+#s3 .bd{min-width:0;padding-left:32px}
+#s3 .at{font-size:16px;font-weight:500;line-height:38px;min-height:38px;color:var(--p-ink)}
+#s3 .at code,#s3 .pill code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:15px;font-weight:inherit}
+#s3 .ad{display:flex;align-items:flex-start;gap:8px;margin-top:4px;color:var(--p-sub)}
+#s3 .ad .ex,#s3 .hoff .ex{flex:none;margin-top:1px}
+#s3 .ad.w{color:var(--p-warn)}
+#s3 .ad svg.i{width:16px;height:16px;margin:3px 2px 0;flex:none}
+#s3 .toks{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;color:var(--p-sub)}
+#s3 .hoff{display:inline-flex;align-items:center;gap:8px;margin-right:8px}
+#s3 .hoff .ex{margin-top:0}
+#s3 .hoff svg.i{width:16px;height:16px}
+#s3 .tok{height:24px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:8px;background:#e9e9ec;font-size:12px;font-weight:500;color:#4b4b50}
+#s3 .tok svg.i{width:12px;height:12px}
+/* 右缘一列：平时是用时，鼠标移上来换成「原会话」，两者占同一个位置，不互相压 */
+#s3 .oc{position:relative;text-align:right;line-height:38px;color:var(--p-sub);white-space:nowrap}
+#s3 .oc .du{transition:opacity .15s}
+#s3 .orig{position:absolute;right:0;top:7px;height:24px;line-height:24px;display:inline-flex;align-items:center;gap:4px;color:var(--p-ink);opacity:0;transition:opacity .15s}
+#s3 .orig svg.i{width:12px;height:12px}#s3 .orig:hover{text-decoration:underline;text-underline-offset:3px}
+#s3 .ar:hover .orig,#s3 .ar:focus-within .orig{opacity:1}
+#s3 .ar:hover .orig+.du,#s3 .ar:focus-within .orig+.du{opacity:0}
+/* 步骤小标题 */
+#s3 .ar.stp{padding:10px 0 2px}
+#s3 .ar.stp .bd{grid-column:2/4}
+#s3 .stl{width:100%;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;line-height:24px;color:var(--p-sub);white-space:nowrap;text-align:left;border-radius:8px}
+#s3 .stl b{font-weight:500;color:var(--p-sub)}
+#s3 .stl:hover b{color:var(--p-ink)}
+#s3 .stl .ru{flex:1;height:1px;background:var(--p-line)}
+#s3 .stl .cs{color:var(--p-warn)}#s3 .stl .cr{color:var(--p-ind)}
+/* 等你确认：卡片往左探 16，里面的字仍和标题对齐 */
+#s3 .cpa{margin:8px 0 0 -16px;padding:16px;border-radius:14px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08)}
+#s3 .cpa .cq{margin:0;font-size:16px;line-height:24px;font-weight:500}
+#s3 .cpa ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;color:var(--p-sub)}
+#s3 .cpa li{display:flex;align-items:center;gap:8px}
+#s3 .cpa li svg.i{width:16px;height:16px;color:var(--p-ok)}
+#s3 .cpa .cfoot{display:flex;align-items:center;gap:8px;margin-top:16px}
+#s3 .cpa .cfoot button{height:36px;padding:0 16px;border-radius:8px;font-size:14px}
 
-/* 节点：完成=浅灰外圈+深灰内圈；分支=靛蓝实心；进行中=靛蓝+光晕；完成态=绿色粗环白心 */
-#s3 .nd{display:block;width:32px;height:32px;border-radius:50%;background:#dcdce0;position:relative;flex:none}
-#s3 .nd::after{content:"";position:absolute;inset:8.5px;border-radius:50%;background:#8c8c90}
-#s3 .nd.b{width:17px;height:17px;background:#5856d6;box-shadow:0 0 12px 2px rgba(88,86,214,.26)}
-#s3 .nd.hd{width:12px;height:12px;background:#5856d6;box-shadow:0 0 15px 5px rgba(88,86,214,.42)}
-#s3 .nd.hd.ps{background:#aeaeb2;box-shadow:none}
-#s3 .nd.b::after,#s3 .nd.hd::after,#s3 .nd.g::after{display:none}
-#s3 .nd.g{width:42px;height:42px;background:#ffffff;border:9px solid #34c759;box-sizing:border-box}
-@keyframes ndPop{0%{transform:scale(.3);opacity:0}55%{transform:scale(1.14);opacity:1}100%{transform:scale(1);opacity:1}}
-#s3 .ar.fresh{animation:none}
-#s3 .ar.fresh .nd{animation:ndPop .42s var(--ease) .5s both}
-#s3 .ar.fresh>div:nth-child(n+2){animation:rise .45s var(--ease) .15s both}
-#s3 .ar.tail.fresh .nd{animation:ndPop .36s var(--ease) .55s both}
-
-#s3 .at{font-size:14px;font-weight:500;line-height:32px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--ink)}
-#s3 .ar.ms .at{font-weight:600}
-#s3 .ad{margin-top:-2px;font-size:13px;color:#6c6c70;line-height:1.55}
-#s3 .ad.w{color:var(--warn-t);font-weight:500}
-#s3 .ad svg.i{width:14px;height:14px;vertical-align:-2px;margin-right:4px}
-#s3 .ad .wh{color:var(--ink);font-weight:500}#s3 .ad .dt{margin:0 5px;color:#8e8e93}
-#s3 .hoff{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
-#s3 .hoff svg.i{width:14px;height:14px;color:#8e8e93}
-#s3 .toks{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-#s3 .tok{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:999px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.05);font-size:12px;color:#46464f}
-#s3 .tok svg.i{width:12px;height:12px;color:#8e8e93}
-#s3 .xbox{margin:6px 0 0;padding:12px 15px;border-radius:14px;background:var(--warn-bg);border:1px solid var(--warn-bd);display:flex;flex-direction:column;gap:4px}
-#s3 .xbox .ad{margin:0;color:var(--ink-2)}
-#s3 .xbox .nx{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--warn-t)}
-#s3 .xbox .nx svg.i{width:14px;height:14px}
-#s3 .tm{text-align:right;font-size:13px;color:#8e8e93;line-height:32px;display:flex;flex-direction:column;align-items:flex-end}
-#s3 .ar.end .tm .num{color:#1f9d43}
-#s3 .orig{min-height:24px;font-size:12px;color:#8e8e93;display:inline-flex;align-items:center;gap:4px;opacity:0;transition:opacity .15s,color .15s;white-space:nowrap;line-height:1}
-#s3 .orig svg.i{width:12px;height:12px}#s3 .orig:hover,#s3 .orig:focus-visible{color:var(--ink)}
-#s3 .ar:hover .orig,#s3 .ar:focus-within .orig,#s3 .orig:focus,#s3 .orig:focus-visible{opacity:1}
-#s3 .ar.fj{padding:10px 0}
-#s3 .ar.fj .at{font-size:12px;font-weight:400;color:#8e8e93;gap:6px;line-height:24px}
-#s3 .ar.fj .at .hoff{gap:4px;color:#46464f}
-#s3 .ar.fj .tm{line-height:24px}
-#s3 .ar.stp{padding:22px 0 0}
-#s3 .ar.stp:first-of-type{padding-top:12px}
-#s3 .stl{width:100%;background:none;border:0;padding:0;font:inherit;text-align:left;display:flex;align-items:center;gap:10px;font-size:12px;color:#8e8e93;line-height:24px;white-space:nowrap;cursor:pointer;border-radius:8px}
-#s3 .stl .sn{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;letter-spacing:.04em}
-#s3 .stl b{font-size:12.5px;font-weight:600;color:var(--ink)}
-#s3 .stl:hover b{text-decoration:underline;text-underline-offset:3px}
-#s3 .stl .cs{color:var(--warn-t);font-weight:500}#s3 .stl .cr{color:#5856d6;font-weight:500}
-#s3 .stl::after{content:"";flex:1;height:1px;background:rgba(20,20,28,.08)}
-
-#s3 .cpa{position:relative;margin-top:6px;padding:18px 20px;border-radius:18px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.05),0 10px 26px -12px rgba(88,86,214,.22);animation:rise .4s var(--ease)}
-#s3 .cpa .lb{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:#5856d6}
-#s3 .cpa .cq{margin:7px 0 0;font-size:15px;line-height:1.45;font-weight:600;color:var(--ink)}
-#s3 .cpa ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:5px}
-#s3 .cpa li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
-#s3 .cpa li svg.i{width:14px;height:14px;color:#1f9d43;stroke-width:2}
-#s3 .cpa .cfoot{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-#s3 .cpa .b1{height:34px;padding:0 15px;border-radius:9px;font-size:13.5px}
-#s3 .cpa .b2{height:34px;padding:0 12px;border-radius:9px;font-size:13.5px}
-#s3 .ar.cpw{padding-bottom:16px}
-
-/* 状态药丸：白色圆角药丸 + 状态点 + 指向节点的小三角；换字时旧字糊掉、新字从模糊淡入 */
+/* 状态药丸：全程只有一颗，小尖指着当前节点或线头，跟着走。宽度、文字、状态点由脚本逐帧给 */
 #s3 .ar.tail{padding:10px 0 8px}
-#s3 .pill{position:relative;display:inline-flex;align-items:center;gap:10px;height:36px;padding:0 18px 0 14px;border-radius:999px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.05),0 8px 20px -8px rgba(0,0,0,.16);font-size:13.5px;color:var(--ink)}
-#s3 .pill::before{content:"";position:absolute;left:-4px;top:50%;width:9px;height:9px;background:#ffffff;border-radius:2px 0 0 2px;transform:translateY(-50%) rotate(45deg);box-shadow:-2px 2px 3px -2px rgba(0,0,0,.08)}
-#s3 .pill .pd{width:8px;height:8px;border-radius:50%;background:#5856d6;flex:none}
-#s3 .pill.ps .pd{background:#aeaeb2}
-#s3 .pill .pt b{font-weight:600}
-@keyframes pillIn{from{opacity:0;filter:blur(6px);transform:translateY(2px)}to{opacity:1;filter:blur(0);transform:none}}
-#s3 .pill .pt{animation:pillIn .36s var(--ease) both}
-#s3 .ar.tail .tm .num{color:#8e8e93}
+#s3 .ar.tail .bd{min-height:38px}
+#s3 .pill{position:absolute;left:var(--pl,136px);top:0;z-index:3;height:38px;border-radius:19px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09);font-size:16px;font-weight:500;line-height:38px;color:var(--p-ink);white-space:nowrap;pointer-events:none;will-change:transform}
+#s3 .pill .pn{position:absolute;left:-9px;top:7px;width:18px;height:24px}
+#s3 .pill .pn .f{fill:#ffffff}#s3 .pill .pn .l{fill:none;stroke:rgba(0,0,0,.12);stroke-width:.75}
+#s3 .pill .pc{position:absolute;inset:0;border-radius:19px;overflow:hidden}
+#s3 .pill .pd{position:absolute;left:14px;top:14.6px;width:8.8px;height:8.8px;border-radius:50%}
+#s3 .pill .pt,#s3 .pill .df{position:absolute;left:32px;top:0}
+#s3 .pill .pt.fin{color:var(--p-ok)}
+#s3 .pill .df{left:0}
+#s3 .dfn{display:inline-flex;gap:8px;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:14px;font-weight:400}
+#s3 .dfn i{font-style:normal;color:var(--p-ok)}#s3 .dfn b{font-weight:400;color:#c4001a}
 
-/* ================= 右侧吸顶实时掌控舱 ================= */
-.rc-card{border-radius:14px;background:#ffffff;border:1px solid #e6e6ec;box-shadow:0 1px 2px rgba(0,0,0,.02);overflow:hidden}
-.rc-card.wait-focus{border-color:rgba(178,106,0,.38);box-shadow:0 0 0 3px rgba(178,106,0,.06),0 12px 28px -12px rgba(178,106,0,.18)}
-.rc-card.done-focus{border-color:rgba(26,155,83,.28)}
-.rc-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:#fafafc;border-bottom:1px solid #ededf2}
-.rc-hd h4{margin:0;font-size:13px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:7px}
-.rc-hd .meta{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--ink-3)}
-.rc-bd{padding:16px}
+/* 右栏：和时间轴同一块底，不再套卡片；三段之间一条细线，字和色都取上面的参数表 */
+#s3 .rb{padding:20px 0;border-top:1px solid var(--p-line)}
+#s3 .rb:first-child{padding-top:0;border-top:0}
+#s3 .rb:last-child{padding-bottom:0}
+#s3 .rb h4{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
+#s3 .rb h4 span{font-weight:400}
+/* 「现在」：白色在这页只表示「正在发生」（状态药丸、等你确认的卡、这块），日志也收在里面，阴影和确认卡同一套；进度用首页那套字符铺成三行 */
+#s3 .nowc{margin:0 -16px;padding:8px 16px 16px;border-radius:14px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08)}
+#s3 .rb:has(.nowc)+.rb{border-top:0;padding-top:4px}
+#s3 .hr3{position:relative}
+#s3 .h1{display:flex;align-items:center;gap:8px;min-height:34px;font-size:16px;line-height:24px}
+#s3 .h1 b{flex:1;min-width:0;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#s3 .h1>span:last-child{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--p-sub)}
+#s3 .h1>span:last-child::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--g)}
+#s3 .h2{display:flex;align-items:baseline;justify-content:space-between;margin-top:4px}
+#s3 .h2>:first-child{font-size:32px;line-height:40px;font-weight:500}
+#s3 .h2>:last-child{font-size:12px;color:var(--p-sub)}
+#s3 .h3{display:block;width:100%;height:42px;margin-top:12px}
+#s3 .hr3 .act{display:flex;gap:8px;margin-top:16px}
+#s3 .hr3 .act button{height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;background:#f0f0f3;color:var(--p-ink);transition:background .15s}
+#s3 .hr3 .act button:hover{background:#e6e6ea}
+#s3 .hr3 .act .pr{background:var(--p-ink);color:#fff}#s3 .hr3 .act .pr:hover{background:#3a3a3e}
 
-/* 掌控舱：确认点直达决策卡 */
-.cp-side-q{margin:0;font-size:15px;line-height:1.45;font-weight:600;color:var(--ink)}
-.cp-side-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px}
-.cp-side-list li{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
-.cp-side-list li svg.i{width:13px;height:13px;margin-top:3px;color:var(--ok-t);stroke-width:2.2}
-.cp-side-act{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid #f0f0f4}
-.cp-side-act .b1{flex:1;height:36px;font-size:13.5px}
-.cp-side-act .b2{height:36px;padding:0 13px;font-size:13px}
-
-/* 掌控舱：实时执行流脉冲控制台 */
-.live-ag-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.live-ag-who{display:flex;align-items:center;gap:9px;min-width:0}
-.live-ag-name{font-size:13.5px;font-weight:600;color:var(--ink);line-height:1.2}
-.live-ag-act{font-size:12px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.live-term{border-radius:10px;background:#fafafc;border:1px solid #eaeaf0;padding:11px 12px;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.58;color:var(--ink-2);display:flex;flex-direction:column;gap:6px}
-.live-term .ln{display:flex;align-items:flex-start;gap:7px;word-break:break-word}
-.live-term .ln .lp{color:var(--ink-3);flex:none;width:10px;text-align:center;font-weight:600}
-.live-term .ln.ok .lp{color:var(--ok-t)}
-.live-term .ln.warn .lp{color:var(--warn-t)}
-.live-term .ln.now{color:var(--ink);font-weight:500}
-.live-term .ln.now .lp{color:var(--ink)}
-.live-term .cur-blk{display:inline-block;width:6px;height:12px;background:var(--ink);vertical-align:-2px;margin-left:3px;animation:blink 1s steps(1) infinite}
-
-/* 掌控舱：实时产物与代码变更卡 */
-.art-grid{display:grid;gap:10px}
-.art-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px}
-.art-row .k{color:var(--ink-3);display:inline-flex;align-items:center;gap:6px}
-.art-row .k svg.i{width:13px;height:13px}
-.art-row .v{font-weight:500;color:var(--ink);display:inline-flex;align-items:center;gap:6px}
-.art-mono{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;padding:1px 6px;border-radius:5px;background:var(--soft);color:var(--ink)}
-.diff-box{margin-top:2px;padding-top:10px;border-top:1px solid #f0f0f4}
-.diff-top{display:flex;align-items:center;justify-content:space-between;font-size:12px;margin-bottom:6px}
-.diff-top .add{color:var(--ok-t);font-weight:600}.diff-top .del{color:var(--stop);font-weight:600;margin-left:5px}
-.diff-bar{height:6px;border-radius:999px;background:#efeff4;overflow:hidden;display:flex;gap:2px}
-.diff-bar .da{background:#1a9b53;border-radius:999px 0 0 999px;transition:width .45s var(--ease)}
-.diff-bar .dd{background:#d94841;border-radius:0 999px 999px 0;transition:width .45s var(--ease)}
-
-/* 掌控舱：6 步里程碑快速索引 */
-.ms-list{display:flex;flex-direction:column;gap:2px}
-.ms-item{width:100%;height:32px;padding:0 10px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--ink-2);transition:background .15s,color .15s}
-.ms-item:hover{background:var(--surface);color:var(--ink)}
-.ms-item.on{background:var(--soft);color:var(--ink);font-weight:600}
-.ms-item-l{display:inline-flex;align-items:center;gap:8px;min-width:0}
-.ms-dot{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:600;flex:none}
-.ms-dot.done{background:var(--ok-bg);color:var(--ok-t)}
-.ms-dot.done svg.i{width:10px;height:10px;stroke-width:2.5}
-.ms-dot.run{background:var(--ink);color:#ffffff}
-.ms-dot.wait{background:var(--warn-bg);color:var(--warn-t);box-shadow:inset 0 0 0 1.2px var(--warn)}
-.ms-dot.pend{background:var(--soft);color:var(--ink-3)}
-.ms-item-r{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--ink-3)}
-.ms-item-r.w{color:var(--warn-t);font-family:inherit;font-weight:500}
-.ms-item-r.r{color:var(--ok-t);font-family:inherit;font-weight:500}
+#s3 .rlog,#s3 .rln{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:4px}
+#s3 .rlog{color:var(--p-sub)}
+#s3 .rlog li{display:grid;grid-template-columns:8px minmax(0,1fr);gap:12px}
+#s3 .rlog li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#s3 .rlog li::before{content:"";width:6px;height:6px;margin:8px 1px;border-radius:50%;background:#c4c4c9}
+#s3 .rlog li.warn{color:var(--p-warn)}#s3 .rlog li.warn::before{background:#e8930c}
+#s3 .rlog li.now{color:var(--p-ink)}#s3 .rlog li.now::before{background:var(--p-ind);box-shadow:0 0 8px 3px rgba(88,86,214,.22)}
+#s3 .lc{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+#s3 .lc.no{background:none;box-shadow:inset 0 0 0 1.5px #c4c4c9}
+#s3 .rln li{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:12px;align-items:center}
+#s3 .rln li>span:last-child,#s3 .rln li.fin{color:var(--p-sub)}
+#s3 .rkv{display:grid;gap:4px;margin:0}
+#s3 .rkv div{display:flex;justify-content:space-between;gap:16px}
+#s3 .rkv dt{color:var(--p-sub)}#s3 .rkv dd{margin:0;text-align:right}
+/* 矮窗口里右栏要整列看得见：日志只留最近两条 */
+@media (max-height:860px){#s3 .rlog li:nth-child(-n+2){display:none}#s3 .ms-item{height:26px!important}}
+/* 步骤：小号的时间轴，节点画法和左边一致 */
+#s3 .rst{display:grid;margin:0 -8px}
+#s3 .ms-item{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:12px;align-items:center;height:28px;padding:0 8px;border-radius:8px;font-size:14px;color:var(--p-ink);text-align:left;transition:background .15s}
+#s3 .ms-item:hover{background:#ebebee}
+#s3 .ms-item.on{background:#e4e4e8}
+#s3 .ms-item:not(:last-child)::after{content:"";position:absolute;left:14px;top:23px;height:10px;width:2px;border-radius:2px;background:#c9c9cd}
+#s3 .ms-item.k-pend{color:var(--p-sub)}#s3 .ms-item.k-pend::after{background:#e0e0e4}
+#s3 .ms-dot{width:14px;height:14px;border-radius:50%;background:#dcdce0;display:grid;place-items:center}
+#s3 .ms-dot::after{content:"";width:6px;height:6px;border-radius:50%;background:#8c8c90}
+#s3 .ms-dot.k-pend{background:none;box-shadow:inset 0 0 0 2px #dcdce0}#s3 .ms-dot.k-pend::after{display:none}
+#s3 .ms-dot.k-run{background:none}#s3 .ms-dot.k-run::after{width:8px;height:8px;background:var(--p-ind);box-shadow:0 0 8px 3px rgba(88,86,214,.26)}
+#s3 .ms-dot.k-wait{background:none}#s3 .ms-dot.k-wait::after{width:8px;height:8px;background:#e8930c;box-shadow:0 0 8px 3px rgba(232,147,12,.24)}
+#s3 .ms-dot.k-last{background:#34c759}#s3 .ms-dot.k-last::after{background:#fff}
+#s3 .ms-item-r{color:var(--p-sub)}
+#s3 .ms-item-r.w{color:var(--p-warn)}#s3 .ms-item-r.r{color:var(--p-ind)}
+/* 顶栏吸在离窗口顶 16 处，滚动的内容会从那条缝里露出来：过程页滚动时把缝和两个圆角补成页面外框的颜色 */
+html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:"";position:absolute;left:-72px;right:0;top:-16px;height:32px;pointer-events:none;background:linear-gradient(#eeeff2,#eeeff2) 0 0/100% 16px no-repeat,radial-gradient(circle at 100% 100%,transparent 15.5px,#eeeff2 16px) 0 16px/16px 16px no-repeat,radial-gradient(circle at 0 100%,transparent 15.5px,#eeeff2 16px) 100% 16px/16px 16px no-repeat}
 
 /* ================= ④ 报告（定稿方案 A：精装交付书 · 单轴纵览 — 居中 860px 独立报告纸框 + 3 大高留白主章 + 74 分钟多 Agent 协作时长带） ================= */
 .s4{display:none;min-height:calc(100*var(--vh) - 64px);padding:34px 0 88px;background:#f7f7f9}
@@ -797,8 +759,8 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .ra-seg.review{background:#f5f8ff;border-color:rgba(29,95,230,.24)}
 .ra-seg span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ra-seg small{margin-left:auto;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11px;color:#686872;font-weight:400;flex:none}
-.ra-av{width:22px;height:22px;border-radius:50%;background:#ffffff;border:1px solid rgba(20,20,28,.11);display:inline-grid;place-items:center;overflow:hidden;flex:none}
-.ra-av img{width:64%;height:64%;object-fit:contain;display:block}
+.ra-av{width:20px;height:20px;display:inline-grid;place-items:center;flex:none}
+.ra-av img{width:100%;height:100%;object-fit:contain;display:block}
 .ra-turns{margin-top:16px;padding-top:14px;border-top:1px solid #ebebf1;display:grid;grid-template-columns:1fr 1fr;gap:20px}
 .ra-turn{display:flex;gap:10px;align-items:baseline;font-size:13px}
 .ra-turn time{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#686872;flex:none}
@@ -982,7 +944,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
     </div>
   </section>
 
-  <!-- ② 设置（B 版：和首页同一套骨架——居中标题 + 一块带终端框角的主面板；面板就是首页输入框那套部件，宽度、框角、煤球怪位置都一样） -->
+  <!-- ② 设置：居中标题 + 一块浅灰底；左选工作流，右看它怎么走、什么时候等你 -->
   <section class="s2" id="s2">
     <div class="s2b">
       <header class="s2b-head">
@@ -991,50 +953,41 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
       </header>
 
       <div class="composer s2b-panel" id="s2Panel">
-        <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <div class="cmp-surface s2b-surface">
+        <div class="s2b-surface">
           <div class="s2b-body">
-            <!-- 左：工作流列表（常用置顶在前，可搜索） -->
             <div class="wfl">
-              <div class="wfl-head">
-                <span class="wfl-title">工作流</span>
-                <span class="wfl-count num" id="wfCountMeta"></span>
-              </div>
               <label class="wfl-search">
                 <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
                 <input type="search" id="wfSearch" placeholder="搜索名称、步骤或执行方" aria-label="搜索工作流" autocomplete="off">
+                <span class="wfl-count num" id="wfCountMeta" aria-live="polite"></span>
               </label>
               <div class="wfl-list" id="wfGallery" role="radiogroup" aria-label="工作流"></div>
             </div>
-            <!-- 右：选中工作流的结构图与说明 -->
             <div class="wfd">
-              <div class="wfd-in" id="wfDetail" aria-live="polite"></div>
-              <!-- 选夜间托管时出现：可选预检（托管时段和队列在底栏摘要里）；结构图让出高度，面板外形不变 -->
+              <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
+              <div class="wfv" id="wfViz" role="img"></div>
+              <!-- 选夜间托管时出现：可选预检 -->
               <div class="host" id="host">
-                <div class="q">
-                  <p class="q-head">预检（可选，不答也能排入今晚）</p>
-                  <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
-                  <p class="q-sub">推荐：按新首页的风格。不定的话，夜里会停在这一步。</p>
-                  <div class="q-act">
-                    <button type="button" class="b2" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
-                    <button type="button" class="b2" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填写</button>
-                    <div class="custom-ans" id="customAnsBox">
-                      <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
-                      <button type="button" class="b2" id="customAnsSave">确定</button>
-                    </div>
+                <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
+                <div class="q-act">
+                  <p class="q-sub">推荐按新首页的风格。可以不答，早上再问你</p>
+                  <div class="custom-ans" id="customAnsBox">
+                    <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
+                    <button type="button" id="customAnsSave">确定</button>
                   </div>
+                  <button type="button" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
+                  <button type="button" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- 底栏：协作方式（和首页 TODO / NEXT / TRIGGER 同一种灰轨白块）＋ 摘要 ＋ 唯一主按钮 -->
           <div class="s2b-bar">
             <div class="mode-seg" role="radiogroup" aria-label="协作方式">
               <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
-              <button type="button" class="mode-opt" role="radio" aria-checked="false" data-m="host">夜间托管</button>
+              <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
             </div>
-            <span class="s2b-sum" id="footHint"></span>
+            <span class="s2b-sum num" id="footHint"></span>
             <button type="button" class="s2b-go" id="start">开始推进</button>
           </div>
         </div>
@@ -1043,6 +996,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
   </section>
 
   <!-- ③ 过程（竖向时间线 + 实时掌控舱） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="tlmb" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0 0"/></filter></svg>
   <section class="s3" id="s3">
     <div class="s3-wrap">
       <div class="live3" id="s3live"></div>
@@ -1158,7 +1112,7 @@ function fill(t,p){
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const RM=matchMedia('(prefers-reduced-motion: reduce)');let reduce=RM.matches;RM.addEventListener('change',e=>{reduce=e.matches;});
 function pool(){if(active>=0)return SRC[active].items.map(x=>[active,...x]);const order=[1,0,2],o=[];for(let j=0;j<3;j++)for(const k of order)o.push([k,...SRC[k].items[j]]);return o}
 let idx=0;
 async function run(){
@@ -1239,14 +1193,16 @@ function submit(instant=false){
     ip('setState','idle');
     mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','设置中',new Date(DEMO_NOW).toISOString()];
     renderRunSide();$('#navNew').removeAttribute('aria-current');setStepRail(1);
-    if(instant){$('#s1').classList.add('done');$('#s2').classList.add('show');scrollTo(0,0);}
+    if(instant){$('#s1').classList.add('done');$('#s2').classList.add('show');autoTo(0);}
     else advance($('#s1'),'done',$('#s2'));
   };
-  if(instant)finishSubmit(); else setTimeout(finishSubmit,620);
+  const k=NAV;if(instant)finishSubmit(); else setTimeout(()=>{if(k===NAV)finishSubmit();else comp.classList.remove('think');},620);
 }
 
+/* 每次换阶段加一：还在半路的切换、延迟滚动醒来时发现号变了就作废 */
+let NAV=0;
 function goBackToStep1(){
-  clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
+  NAV++;GL++;clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.seen=null;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
   $('#s1').classList.remove('done');$('#s2').classList.remove('show','done');
   $('#s3').classList.remove('show','done');$('#s4').classList.remove('show');
   $('#newpill').classList.remove('show');$('#start').disabled=false;
@@ -1257,98 +1213,179 @@ function goBackToStep1(){
 }
 $('#backToStep1').addEventListener('click',()=>{goBackToStep1();setTimeout(()=>ta.focus(),220);});
 
-/* ================= ② 设置：工作流列表（常用置顶在前 + 搜索）＋ 选中项的结构图与说明 ================= */
-/* 每条工作流只描述流程：flow 是从左到右的列，同一列多个节点表示并行；a 是执行方，cp 表示这一步要你确认；loop 是失败时退回的虚线 */
+/* ================= ② 设置：左边选工作流（常用在前，可搜索），右边画它怎么走、什么时候等你 ================= */
+/* flow 是从左到右的列，同一列多个节点表示并行，a 是执行方；cps 是确认点：after 指在第几列之后停下，t 是什么时候、ask 是要你看什么；
+   loop 是没通过时退回的回路 */
 const WORKFLOWS=[
-  {id:'dev',name:'一次做完',slug:'paios-dev',steps:4,cp:1,cpText:'合并前',eta:'约 25 分钟',tag:'开发',pinned:true,who:['claude','codex','sys'],
-   desc:'一天内能闭环的单线改动，直接实现、审查并开 PR 合入',
-   flow:[[{t:'实现',a:'claude'}],[{t:'审查',a:'codex'}],[{t:'合并',a:'sys',cp:1}],[{t:'主干检查',a:'sys'}]]},
-  {id:'task',name:'分步推进',slug:'paios-task',steps:6,cp:2,cpText:'拆解后、合并前',eta:'约 45 分钟',tag:'并行',pinned:true,who:['claude','gpt','ag','codex'],
-   desc:'拆解大需求、方案评审后多条线并行实现，再汇合审查合并',
-   flow:[[{t:'拆解',a:'claude',cp:1}],[{t:'方案评审',a:'gpt'}],[{t:'接口线',a:'claude'},{t:'界面线',a:'ag'}],[{t:'汇合审查',a:'codex'}],[{t:'合并',a:'sys',cp:1}]]},
-  {id:'research',name:'调研与方案',slug:'paios-research',steps:3,cp:1,cpText:'定稿前',eta:'约 15 分钟',tag:'调研',pinned:false,who:['claude','gpt'],
-   desc:'多源资料并行取证、交叉反驳后产出结构化决策文档',
-   flow:[[{t:'代码库',a:'claude'},{t:'文档检索',a:'claude'},{t:'外部基准',a:'gpt'}],[{t:'交叉反驳',a:'gpt'}],[{t:'决策简报',a:'claude',cp:1}]]},
-  {id:'hotfix',name:'紧急修 Bug',slug:'paios-fix',steps:3,cp:1,cpText:'合入前',eta:'约 12 分钟',tag:'开发',pinned:false,who:['claude','codex'],
-   desc:'先写失败复现测试，做最小范围止血修复并验证无回归',
-   flow:[[{t:'复现定位',a:'claude'}],[{t:'最小修复',a:'claude'}],[{t:'回归验证',a:'codex',cp:1}]],loop:{from:2,to:1,label:'没通过就退回'}},
-  {id:'ui',name:'界面精修与验收',slug:'paios-ui',steps:4,cp:1,cpText:'视觉验收',eta:'约 30 分钟',tag:'开发',pinned:false,who:['ag','codex'],
-   desc:'双宽（1440 / 1280）实机渲染截屏对比、对比度与对齐终检',
-   flow:[[{t:'改稿',a:'ag'}],[{t:'1440 截图',a:'ag'},{t:'1280 截图',a:'ag'}],[{t:'对齐终检',a:'codex'}],[{t:'视觉放行',a:'sys',cp:1}]]},
-  {id:'sweep',name:'规则与清理巡检',slug:'paios-sweep',steps:3,cp:0,cpText:'无需中断',eta:'约 8 分钟',tag:'自动运维',pinned:false,who:['claude','sys'],
-   desc:'自动扫描旧 worktree、失效任务与定时脚本健康度并出摘要',
-   flow:[[{t:'worktree',a:'sys'},{t:'失效任务',a:'sys'},{t:'定时脚本',a:'sys'}],[{t:'健康汇总',a:'claude'}],[{t:'出摘要',a:'sys'}]]}
+  {id:'dev',name:'一次做完',slug:'paios-dev',eta:'约 25 分钟',tag:'开发',pinned:true,use:'一天内做得完的单线改动',
+   flow:[[{t:'实现',a:'claude'}],[{t:'审查',a:'codex'}],[{t:'合并',a:'sys'}],[{t:'主干检查',a:'sys'}]],
+   cps:[{after:1,t:'合并前',ask:'看审查结果，定合不合'}]},
+  {id:'task',name:'分步推进',slug:'paios-task',eta:'约 45 分钟',tag:'并行',pinned:true,use:'大需求拆开，几条线同时做',
+   flow:[[{t:'拆解',a:'claude'}],[{t:'方案评审',a:'gpt'}],[{t:'接口线',a:'claude'},{t:'界面线',a:'ag'}],[{t:'汇合审查',a:'codex'}],[{t:'合并',a:'sys'}],[{t:'主干检查',a:'sys'}]],
+   cps:[{after:0,t:'拆解后',ask:'看怎么拆，定做不做'},{after:3,t:'合并前',ask:'看审查结果，定合不合'}]},
+  {id:'research',name:'调研与方案',slug:'paios-research',eta:'约 15 分钟',tag:'调研',pinned:false,use:'多方查证、互相反驳后给方案',
+   flow:[[{t:'代码库',a:'claude'},{t:'文档检索',a:'claude'},{t:'外部基准',a:'gpt'}],[{t:'交叉反驳',a:'gpt'}],[{t:'决策简报',a:'claude'}]],
+   cps:[{after:2,t:'定稿前',ask:'看结论和依据'}]},
+  {id:'hotfix',name:'紧急修 Bug',slug:'paios-fix',eta:'约 12 分钟',tag:'开发',pinned:false,use:'先复现再修，只动必要的地方',
+   flow:[[{t:'复现定位',a:'claude'}],[{t:'最小修复',a:'claude'}],[{t:'回归验证',a:'codex'}]],loop:{from:2,to:1,label:'没通过就退回'},
+   cps:[{after:2,t:'合并前',ask:'看回归结果'}]},
+  {id:'ui',name:'界面精修与验收',slug:'paios-ui',eta:'约 30 分钟',tag:'开发',pinned:false,use:'两种宽度截图，逐处比对齐',
+   flow:[[{t:'改稿',a:'ag'}],[{t:'1440 截图',a:'ag'},{t:'1280 截图',a:'ag'}],[{t:'对齐终检',a:'codex'}]],
+   cps:[{after:2,t:'放行前',ask:'看两种宽度的截图'}]},
+  {id:'sweep',name:'规则与清理巡检',slug:'paios-sweep',eta:'约 8 分钟',tag:'自动运维',pinned:false,use:'清点旧工作区和失效的任务',
+   flow:[[{t:'旧工作区',a:'sys'},{t:'失效任务',a:'sys'},{t:'定时脚本',a:'sys'}],[{t:'健康汇总',a:'claude'}],[{t:'出摘要',a:'sys'}]],cps:[]}
 ];
 
 const WF_UI={selected:'dev',q:'',mode:'on'};
 const getSelWf=()=>WORKFLOWS.find(w=>w.id===WF_UI.selected)||WORKFLOWS[0];
 const PIN_SVG='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
+/* 搜索范围和输入框里写的一致：名称、步骤、执行方（显示名），另加编号和用途 */
+const wfText=w=>[w.name,w.slug,w.use,w.tag,...w.flow.flat().flatMap(n=>[n.t,AG[n.a].n])].join(' ').toLowerCase();
 
 function renderWfRow(w){
-  const sel=WF_UI.selected===w.id;
+  const sel=WF_UI.selected===w.id,pin=w.pinned?'取消常用':'设为常用';
   return `<div class="wfr" role="radio" tabindex="${sel?0:-1}" aria-checked="${sel}" data-wf="${w.id}">
-    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-slug">${esc(w.slug)}</span></span>
-    <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" aria-label="${w.pinned?'取消常用':'设为常用'}" title="${w.pinned?'取消常用':'设为常用'}">${PIN_SVG}</button>
+    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-use">${esc(w.use)}</span></span>
+    <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" aria-label="${pin}" title="${pin}">${PIN_SVG}</button>
   </div>`;
 }
+
+/* 流程图：一条主线一步连一步，并行时往下分线，等你确认时拐上去停在「你」那颗胶囊。超过 4 步折成两行，第二行接着往回走。
+   m：1 在场（拐上去停），0 托管（落回线上、不停）；切换时从一头走到另一头，所有位置由它插值 */
+const FLOW={id:'',m:1,w:0,h:0,raf:0};
+/* h 胶囊高，turn 留给折返弯的宽度，r 弯的圆角；P 并行间距、R 升起高度都是 [最紧, 最松]，HOST_H 预检卡占的高度 */
+const CAP={h:44,turn:28,r:16,P:[54,64],R:[54,76]};
+const HOST_H=112;
+function flowBuild(w,play){
+  const box=$('#wfViz'),c=i=>`--c:${i}`;
+  box.innerHTML=`<svg class="fls" aria-hidden="true"><g class="lns"></g><g class="top"></g></svg>`
+    +w.flow.map((f,i)=>f.map(n=>`<div class="cap" data-i="${i}" style="${c(i*2)}">${ex(n.a,20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
+    +w.cps.map(k=>`<div class="cq" style="${c(k.after*2+1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" style="${c(k.after*2+1)}">${esc(k.ask)}</span>`).join('')
+    +(w.loop?`<span class="lpl" style="${c(w.flow.length*2)}">${esc(w.loop.label)}</span>`:'');
+  FLOW.id=w.id;FLOW.cw=null;box.classList.remove('play');
+  if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),w.flow.length*120+400);}
+}
+/* 超过 4 步折成两行，返回第一行放几步；折弯处不能正好是确认点，第二行也不能从并行开始，从中间往两边找第一个合适的 */
+function flowFold(w){
+  const n=w.flow.length;if(n<5)return 0;
+  return w.flow.map((_,i)=>i).filter(i=>i>1&&i<n-1&&w.flow[i].length===1&&!w.cps.some(c=>c.after===i-1)).sort((a,b)=>Math.abs(a-n/2)-Math.abs(b-n/2))[0]||Math.ceil(n/2);
+}
+/* 竖向：每一行占「确认说明 + 升起 + 并行」这么高；放得下就舒展，放不下按比例收 */
+function flowRows(w,rows,on,H){
+  const h=CAP.h,up=r=>on&&r.some(i=>w.cps.some(c=>c.after===i)),lanes=r=>Math.max(...r.map(i=>w.flow[i].length))-1,lerp=(a,k)=>a[0]+(a[1]-a[0])*k;
+  const need=k=>rows.reduce((s,r)=>s+(up(r)?28+h/2+lerp(CAP.R,k):h/2)+lanes(r)*lerp(CAP.P,k)+h/2,0)+(rows.length-1)*lerp([on?0:18,36],k)+(w.loop?46:0);
+  const k=Math.max(0,Math.min(1,(H-need(0))/(need(1)-need(0)||1))),R=lerp(CAP.R,k),P=lerp(CAP.P,k);
+  let y=10+Math.max(0,(H-need(k))*.46);
+  const ys=rows.map(r=>{y+=up(r)?28+h/2+R:h/2;const at=y;y+=lanes(r)*P+h/2+lerp([on?0:18,36],k);return at;});
+  return {R,P,ys};
+}
+function flowPlace(){
+  const box=$('#wfViz'),w=getSelWf(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
+  FLOW.w=W;FLOW.h=H;
+  const caps=[...box.querySelectorAll('.cap')],cqs=[...box.querySelectorAll('.cq')],n=w.flow.length,h=CAP.h,m=FLOW.m,mix=(a,b)=>b+(a-b)*m;
+  if(!FLOW.cw){caps.forEach(e=>e.style.width='');
+    FLOW.cw=w.flow.map((_,i)=>Math.ceil(Math.max(...caps.filter(e=>+e.dataset.i===i).map(e=>e.getBoundingClientRect().width))));
+    FLOW.qw=cqs.map(e=>Math.ceil(e.firstElementChild.offsetWidth));}
+  const all=w.flow.map((_,i)=>i),half=flowFold(w),rows=half?[all.slice(0,half),all.slice(half)]:[all],two=rows.length>1,Wi=W-(two?CAP.turn:0);
+  const A=flowRows(w,rows,true,H-24),B=flowRows(w,rows,false,H-16-HOST_H-16),R=A.R*m,P=mix(A.P,B.P),ys=rows.map((_,r)=>mix(A.ys[r],B.ys[r]));
+  const cp=i=>w.cps.findIndex(c=>c.after===i),qw=FLOW.qw.map(v=>mix(v,66)),qh=mix(h,28),X=[],Q=[];
+  /* 横向：胶囊按文字宽度，剩下的宽度平均分给线；第二行镜像，从右往左 */
+  rows.forEach((r,ri)=>{
+    let fix=0,wt=0;
+    r.forEach((i,j)=>{fix+=FLOW.cw[i];const q=cp(i),tail=j===r.length-1;if(q>=0){fix+=qw[q];wt+=tail?1:2;}else if(!tail)wt+=1.4;});
+    const u=wt?(Wi-fix)/wt:0;let x=0;
+    const put=(v,wd)=>ri?Wi-v-wd:v;
+    r.forEach((i,j)=>{X[i]={x:put(x,FLOW.cw[i]),w:FLOW.cw[i],y:ys[ri],d:ri?-1:1,r:ri};x+=FLOW.cw[i];const q=cp(i),tail=j===r.length-1;
+      if(q>=0){x+=u;Q[q]={x:put(x,qw[q]),w:qw[q],y:ys[ri]-R};x+=qw[q]+(tail?0:u);}else if(!tail)x+=1.4*u;});
+  });
+  const S=[],line=(d,cls,c)=>S.push([d,cls,c]);
+  const out=b=>b.d>0?b.x+b.w:b.x,inn=b=>b.d>0?b.x:b.x+b.w;
+  const bend=(xa,ya,xb,yb)=>{const dy=yb-ya,s=Math.sign(dy),t=Math.sign(xb-xa),mx=(xa+xb)/2,r=Math.min(Math.abs(dy)/2,Math.abs(xb-xa)/2,CAP.r);
+    return Math.abs(dy)<.5?`M${xa} ${ya}H${xb}`:`M${xa} ${ya}H${mx-t*r}Q${mx} ${ya} ${mx} ${ya+s*r}V${yb-s*r}Q${mx} ${yb} ${mx+t*r} ${yb}H${xb}`;};
+  /* 并行的线：从自己那一行拐上来，碰到主线为止 */
+  const side=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),CAP.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0+r}Q${at} ${y0} ${at+t*r} ${y0}`;};
+  /* 并行紧挨着确认点：支线接到主线拐上去（或拐下来）的那段竖线上，一起走 */
+  const join=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),CAP.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0-Math.min(R/2,r)}`;};
+  for(let i=0;i<n-1;i++){
+    const a=X[i],b=X[i+1],la=w.flow[i].length,lb=w.flow[i+1].length,q=cp(i),c=i*2+1,xa=out(a),xb=inn(b),t=a.d;
+    if(a.r!==b.r){const x=W-1,r=CAP.r;
+      for(let j=la-1;j>0;j--)line(`M${xa} ${a.y+j*P}H${x-r}Q${x} ${a.y+j*P} ${x} ${a.y+j*P+r}`,`ln l${j}`,c);
+      line(`M${xa} ${a.y}H${x-r}Q${x} ${a.y} ${x} ${a.y+r}V${b.y-r}Q${x} ${b.y} ${x-r} ${b.y}H${xb}`,'ln',c);continue;}
+    const mid=(xa+xb)/2,gap=t*12;
+    if(q<0)for(let j=Math.max(la,lb)-1;j>0;j--)line(la>1?side(xa,a.y+j*P,mid+(j-1)*gap,a.y,t):side(xb,a.y+j*P,mid-(j-1)*gap,a.y,-t),`ln l${j}`,c);
+    if(q<0)line(`M${xa} ${a.y}H${xb}`,'ln',c);
+    else{const k={...Q[q],d:t};
+      for(let j=la-1;j>0;j--)line(join(xa,a.y+j*P,(xa+inn(k))/2,a.y,t),`ln l${j}`,c);
+      for(let j=lb-1;j>0;j--)line(join(xb,a.y+j*P,(out(k)+xb)/2,a.y,-t),`ln l${j}`,c);
+      line(bend(xa,a.y,inn(k),k.y),'ln',c);line(bend(out(k),k.y,xb,a.y),'ln',c+.6);}
+  }
+  const e=cp(n-1);if(e>=0){const a=X[n-1],k={...Q[e],d:a.d};
+    for(let j=w.flow[n-1].length-1;j>0;j--)line(join(out(a),a.y+j*P,(out(a)+inn(k))/2,a.y,a.d),`ln l${j}`,n*2-1);
+    line(bend(out(a),a.y,inn(k),k.y),'ln',n*2-1);}
+  const T=[];
+  /* 折回的第二行从右往左：在折弯和最后一段线上各放一个小箭头指方向 */
+  if(two){const b=X[half],a=X[half-1],x=W-1,lo=a.y+(w.flow[half-1].length-1)*P,y=(lo+b.y)/2+4,z=4,c=`style="--c:${n*2}"`;
+    T.push(`<path class="dir" ${c} d="M${x-z} ${y-z/2}L${x} ${y+z/2}L${x+z} ${y-z/2}"/>`);
+    const p=X[n-2],e2=X[n-1],v=(p.x+e2.x+e2.w)/2;if(cp(n-2)<0)T.push(`<path class="dir" ${c} d="M${v+z/2} ${e2.y-z}L${v-z/2} ${e2.y}L${v+z/2} ${e2.y+z}"/>`);}
+  if(w.loop){const a=X[w.loop.from],b=X[w.loop.to],xa=a.x+a.w/2,xb=b.x+b.w/2,y=a.y+h/2+6,z=y+16;
+    T.push(`<path class="lp" style="--c:${n*2}" d="M${xa} ${y}V${z-10}Q${xa} ${z} ${xa-10} ${z}H${xb+10}Q${xb} ${z} ${xb} ${z-10}V${y+4}"/><path class="lpt" style="--c:${n*2}" d="M${xb-5} ${y+6}L${xb} ${y}L${xb+5} ${y+6}"/>`);
+    const l=box.querySelector('.lpl');l.style.translate=`${(xa+xb)/2-l.offsetWidth/2}px ${z+4}px`;}
+  const g=box.querySelector('.lns');
+  if(g.childElementCount!==S.length)g.innerHTML=S.map(([,cls,c])=>`<path class="${cls}" style="--c:${c}" pathLength="1"/>`).join('');
+  S.forEach(([d],i)=>g.children[i].setAttribute('d',d));
+  box.querySelector('.top').innerHTML=T.join('');
+  let z=0;w.flow.forEach((f,i)=>f.forEach((_,j)=>{const s=caps[z++].style;s.width=X[i].w+'px';s.translate=`${X[i].x}px ${X[i].y+j*P-h/2}px`;}));
+  const on=Math.max(0,m*2-1),off=Math.max(0,1-m*2);
+  cqs.forEach((el,i)=>{const k=Q[i],a=el.nextElementSibling;
+    el.style.cssText=`--c:${w.cps[i].after*2+1};--o:${(1-m).toFixed(3)};width:${k.w}px;height:${qh}px;translate:${k.x}px ${k.y-qh/2}px`;
+    el.children[0].style.opacity=on;el.children[1].style.opacity=off;
+    a.style.translate=`${Math.max(0,Math.min(W-a.offsetWidth,k.x+k.w/2-a.offsetWidth/2))}px ${k.y-h/2-28}px`;a.style.opacity=on;});
+}
+/* 字体晚到时按新的文字宽度重排 */
+document.fonts?.ready.then(()=>{FLOW.cw=null;flowPlace();});
+function flowMode(on){
+  cancelAnimationFrame(FLOW.raf);const from=FLOW.m,to=on?1:0;
+  if(reduce||!$('#wfViz').clientWidth||from===to){FLOW.m=to;flowPlace();return;}
+  const t0=performance.now();
+  const f=t=>{const p=Math.max(0,Math.min(1,(t-t0)/380)),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;FLOW.m=from+(to-from)*e;flowPlace();if(p<1)FLOW.raf=requestAnimationFrame(f);};
+  FLOW.raf=requestAnimationFrame(f);
+}
 function renderWfDetail(){
-  const w=getSelWf();
-  $('#wfDetail').innerHTML=`<div class="wfd-viz" id="wfViz" role="img" aria-label="${esc(w.name)}的流程：${esc(w.flow.map(c=>c.map(n=>n.t).join(' 与 ')).join('，然后 '))}"></div>
-    <div class="wfd-head"><h3>${esc(w.name)}</h3><span class="wfd-slug">${esc(w.slug)} · ${w.steps} 步</span></div>
-    <p class="wfd-desc">${esc(w.desc)}</p>
-    <dl class="wfd-meta">
-      <div><dt>执行方</dt><dd><span class="wfd-avs">${w.who.map(a=>ex(a,20)).join('')}</span></dd></div>
-      <div><dt>确认点</dt><dd>${w.cp?`${w.cp} 处 · ${esc(w.cpText)}`:'自动闭环'}</dd></div>
-      <div><dt>预计</dt><dd class="num">${esc(w.eta)}</dd></div>
-    </dl>`;
-  drawWfViz();
+  const w=getSelWf(),h=WF_UI.mode==='host',n=w.cps.length,end=n&&w.cps.every(c=>c.after===w.flow.length-1);
+  $('#wfSay').textContent=!n?'全程自动，不用等你':h?'夜里不等你，代你定的写进早报':`${end?'最后':'中途'}等你确认 ${n} 次`;
+  /* 选中的那条被搜索筛掉时，左边看不到名字，在这里补上 */
+  $('#wfMeta').textContent=`${$('#wfGallery').classList.contains('none')?w.name+' · ':''}${w.flow.length} 步 · ${w.eta} · ${w.slug}`;
+  $('#wfViz').setAttribute('aria-label',`${w.name}的流程：${w.flow.map((f,i)=>f.map(x=>x.t).join('与')+w.cps.filter(k=>k.after===i).map(k=>`，${k.t}${h?'代你定':'等你确认'}`).join('')).join('，然后')}`);
+  if(FLOW.id!==w.id){flowBuild(w,!reduce&&!!$('#wfViz').clientWidth);flowPlace();}
 }
-/* 结构图：按容器实际尺寸排版。节点 120×40、圆角 10；列均分宽度，同一列并行节点上下间隔 16；相邻两列全连接（并行分叉、汇合）；
-   要你确认的节点右上角挂一个黄色菱形（黄色只表示「这里要你拍板」）；loop 画成节点下方的虚线回路 */
-const NODE_W=120;
-function drawWfViz(){
-  const box=$('#wfViz');if(!box)return;
-  const w=getSelWf(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
-  /* 图例在右上角；上下各留 16。放不下并行节点时换紧凑尺寸（高 32、间隔 8），保证节点不出框 */
-  const n=w.flow.length,padX=32+NODE_W/2,top=40,bottom=16,avail=H-top-bottom,maxK=Math.max(...w.flow.map(c=>c.length));
-  const sm=avail<maxK*40+(maxK-1)*16,NODE_H=sm?32:40,NODE_GAP=sm?8:16,midY=top+avail/2;
-  const colX=i=>n===1?W/2:padX+i*(W-2*padX)/(n-1);
-  const pos=w.flow.map((col,i)=>col.map((nd,j)=>({...nd,x:colX(i),y:midY+(j-(col.length-1)/2)*(NODE_H+NODE_GAP)})));
-  const edge=(p,q)=>{const x1=p.x+NODE_W/2,x2=q.x-NODE_W/2,mx=(x1+x2)/2;return `<path d="M${x1} ${p.y}C${mx} ${p.y} ${mx} ${q.y} ${x2} ${q.y}"/>`;};
-  let paths='';
-  for(let i=0;i<n-1;i++)for(const p of pos[i])for(const q of pos[i+1])paths+=edge(p,q);
-  let loop='',loopLabel='';
-  if(w.loop){const a=pos[w.loop.from][0],b=pos[w.loop.to][0],y=Math.max(a.y,b.y)+NODE_H/2,dy=26;
-    loop=`<path class="lp" d="M${a.x} ${y}C${a.x} ${y+dy} ${b.x} ${y+dy} ${b.x} ${y+4}"/><path class="lp-tip" d="M${b.x-4} ${y+9}L${b.x} ${y+3}L${b.x+4} ${y+9}"/>`;
-    loopLabel=`<span class="wfv-loop" style="left:${(a.x+b.x)/2}px;top:${y+dy-2}px">${esc(w.loop.label)}</span>`;}
-  const nodes=pos.flat().map(p=>`<div class="wfn${p.cp?' cp':''}${sm?' sm':''}" style="left:${p.x-NODE_W/2}px;top:${p.y-NODE_H/2}px">${ex(p.a,18)}<span>${esc(p.t)}</span>${p.cp?'<i class="wfn-cp" aria-hidden="true"></i>':''}</div>`).join('');
-  const legend=w.cp?'<span class="wfv-legend"><i class="wfn-cp" aria-hidden="true"></i>要你确认</span>':'<span class="wfv-legend">全程自动，不停下等你</span>';
-  box.innerHTML=`<svg class="wfv-edges" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${paths}${loop}</svg>${loopLabel}${nodes}${legend}`;
-}
-new ResizeObserver(()=>drawWfViz()).observe($('#wfDetail'));
+/* 尺寸变了重排；从别的阶段切过来（原来宽度是 0）时从头画一遍 */
+new ResizeObserver(()=>{const b=$('#wfViz');if(!b.clientWidth){FLOW.w=0;return;}if(b.clientWidth===FLOW.w&&b.clientHeight===FLOW.h)return;
+  if(!FLOW.w&&!reduce)flowBuild(getSelWf(),true);flowPlace();}).observe($('#wfViz'));
 function renderWfGallery(){
-  const q=WF_UI.q.trim().toLowerCase();
-  const list=[...WORKFLOWS.filter(w=>w.pinned),...WORKFLOWS.filter(w=>!w.pinned)]
-    .filter(w=>!q||(w.name+w.slug+w.desc+w.tag+w.who.join(' ')).toLowerCase().includes(q));
-  const pinCnt=WORKFLOWS.filter(w=>w.pinned).length;
-  $('#wfCountMeta').textContent=q?`${list.length} / ${WORKFLOWS.length}`:`${WORKFLOWS.length} 条 · ${pinCnt} 条常用`;
-  $('#wfGallery').innerHTML=list.length?list.map(renderWfRow).join('')
+  const q=WF_UI.q.trim().toLowerCase(),box=$('#wfGallery');
+  const list=[...WORKFLOWS.filter(w=>w.pinned),...WORKFLOWS.filter(w=>!w.pinned)].filter(w=>!q||wfText(w).includes(q));
+  $('#wfCountMeta').textContent=q?`${list.length} / ${WORKFLOWS.length}`:'';
+  box.innerHTML=list.length?list.map(renderWfRow).join('')
     :`<p class="wfl-empty">没有匹配「${esc(WF_UI.q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  const i=list.findIndex(w=>w.id===WF_UI.selected);
+  box.classList.toggle('none',i<0);if(i>=0)box.style.setProperty('--i',i);
+  /* 选中的那条被筛掉时，键盘从第一条结果进列表 */
+  else box.querySelector('.wfr')?.setAttribute('tabindex','0');
   renderWfDetail();
   syncS2Footer();
 }
 function syncS2Footer(){
-  const w=getSelWf(),h=WF_UI.mode==='host';
-  $('#footHint').innerHTML=h?'今晚 23:00 — 明早 07:00 托管 · 队列第 <b class="num">2</b> 件（前面 1 件）'
-    :`关键节点停下等你拍板 · <span class="num">${esc(w.eta)}</span>`;
+  const h=WF_UI.mode==='host';
+  $('#footHint').textContent=h?'今晚 23:00 到明早 07:00，排在第 2 件':'';
   $('#start').innerHTML=(h?'排入今晚托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
   $('#start').disabled=false;
 }
-function selectWorkflow(id){WF_UI.selected=id;renderWfGallery();}
+function selectWorkflow(id,focus){WF_UI.selected=id;renderWfGallery();if(focus)$(`.wfr[data-wf="${id}"]`)?.focus();}
 function setMode(h){
   WF_UI.mode=h?'host':'on';
-  document.querySelectorAll('.mode-opt').forEach(x=>x.setAttribute('aria-checked',String((x.dataset.m==='host')===h)));
+  document.querySelectorAll('.mode-opt').forEach(x=>{const on=(x.dataset.m==='host')===h;x.setAttribute('aria-checked',String(on));x.tabIndex=on?0:-1;});
   $('#host').classList.toggle('show',h);
+  renderWfDetail();flowMode(!h);
   syncS2Footer();
 }
 
@@ -1361,13 +1398,14 @@ $('#wfGallery').addEventListener('click',e=>{
 });
 $('#wfGallery').addEventListener('keydown',e=>{
   const row=e.target.closest('.wfr');if(!row||e.target.closest('.wfl-pin'))return;
-  if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWorkflow(row.dataset.wf);return;}
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWorkflow(row.dataset.wf,true);return;}
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
     e.preventDefault();const rows=[...document.querySelectorAll('.wfr')],i=rows.indexOf(row),n=rows[(i+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length];
-    selectWorkflow(n.dataset.wf);requestAnimationFrame(()=>document.querySelector(`.wfr[data-wf="${n.dataset.wf}"]`)?.focus());
+    selectWorkflow(n.dataset.wf,true);
   }
 });
 document.querySelectorAll('.mode-opt').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m==='host')));
+$('.mode-seg').addEventListener('keydown',e=>{if(!/^Arrow/.test(e.key))return;e.preventDefault();setMode(WF_UI.mode!=='host');$('.mode-opt[aria-checked=true]').focus();});
 $('#ansRec').addEventListener('click',()=>{$('#ansRec').setAttribute('aria-pressed','true');$('#ansCustomBtn').setAttribute('aria-pressed','false');$('#customAnsBox').classList.remove('show');toast('已按推荐：按新首页的风格');});
 $('#ansCustomBtn').addEventListener('click',()=>{$('#ansCustomBtn').setAttribute('aria-pressed','true');$('#ansRec').setAttribute('aria-pressed','false');$('#customAnsBox').classList.add('show');$('#customAnsInput').focus();});
 $('#customAnsSave').addEventListener('click',()=>{const v=$('#customAnsInput').value.trim();if(!v){$('#customAnsInput').focus();return;}toast('预检决定已保存');});
@@ -1401,7 +1439,7 @@ const I={
   zap:'<path d="M8.8 2.2 4.2 8.6h3.6l-.6 5.2 4.6-6.4H8.2z"/>',
   term:'<path d="M3.5 5 6.8 8 3.5 11M8.2 11h4.3"/>'
 };
-const AG={claude:{n:'Claude',ic:'icons/claude.png',c:'#d97757'},codex:{n:'Codex',ic:'icons/codex.png',c:'#6b5cf5'},ag:{n:'Antigravity',ic:'icons/antigravity.png',c:'#3b9ae8'},gpt:{n:'GPT',ic:'icons/gpt.png',c:'#3c3c44'},sys:{n:'工作台',c:'#8e8e98'},you:{n:'等你',c:'#b26a00'}};
+const AG={claude:{n:'Claude',ic:'icons/claude.svg',c:'#d97757'},codex:{n:'Codex',ic:'icons/codex.png',c:'#6b5cf5'},ag:{n:'Antigravity',ic:'icons/antigravity.png',c:'#3b9ae8'},gpt:{n:'GPT',ic:'icons/gpt.svg',c:'#3c3c44'},sys:{n:'工作台',c:'#8e8e98'},you:{n:'等你',c:'#b26a00'}};
 const tint=a=>`color-mix(in srgb, ${AG[a].c} 82%, #fff)`;
 const ex=(a,z=24)=>a==='sys'?`<span class="ex sys" style="--z:${z}px" title="工作台">${ic(I.git)}</span>`:`<span class="ex" style="--z:${z}px" title="${AG[a].n}"><img src="${AG[a].ic}" alt="${AG[a].n}"></span>`;
 renderWfGallery();
@@ -1675,9 +1713,9 @@ function report(D){
       <div class="ra-gantt">
         <div class="ra-gantt-head"><span>${hm('20:05')} 启动</span><span>${hm('20:26')} 拆解完成</span><span>${hm('20:42')} 自动换家</span><span>${hm('21:04')} 复审补测</span><span>${hm('21:19')} 合并</span></div>
         <div class="ra-track">
-          <div class="ra-seg"><span class="ra-av"><img src="icons/claude.png" alt=""></span><span>Claude 拆解</span><small>21m</small></div>
+          <div class="ra-seg"><span class="ra-av"><img src="icons/claude.svg" alt=""></span><span>Claude 拆解</span><small>21m</small></div>
           <div class="ra-seg handoff"><span class="ra-av"><img src="icons/antigravity.png" alt=""></span><span>AG 实现</span><small>16m</small></div>
-          <div class="ra-seg"><span class="ra-av"><img src="icons/claude.png" alt=""></span><span>Claude 接力</span><small>18m</small></div>
+          <div class="ra-seg"><span class="ra-av"><img src="icons/claude.svg" alt=""></span><span>Claude 接力</span><small>18m</small></div>
           <div class="ra-seg review"><span class="ra-av"><img src="icons/codex.png" alt=""></span><span>Codex 审查</span><small>19m</small></div>
         </div>
         <div class="ra-turns">
@@ -1725,34 +1763,62 @@ const STEPS=[{n:'拆解',who:['claude']},{n:'方案评审',who:['gpt']},{n:'实�
 const BASE=[
  {t:'20:05',s:0,a:'sys',k:'start',ti:'工程开始',r:'分步推进 v1 · 共 6 步',nx:['claude','在拆解']},
  {t:'20:06',s:0,a:'claude',k:'ev',ti:'开始拆解',r:'读了 PRD 第 6 节和待处理现有的 3 个文件',nx:['claude','在拆解']},
- {t:'20:14',s:0,a:'claude',k:'ms',ti:'拆解完成',r:'拆成 2 条并行线：数据与接口、界面；定了 4 个检查项',d:'8 分钟'},
- {t:'20:14',s:0,a:'you',k:'cp',id:1,ti:'拆解后确认',q:'按这个拆法往下做吗？',ans:'按这个拆',alt:'再拆一次',at:'20:17',dg:'按这个拆法往下做',why:'拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤',undo:'报告里点「撤回」，回到拆解重做',
+ {t:'20:14',s:0,a:'claude',k:'ms',ti:'拆解完成',r:'拆成 2 条并行线：数据与接口、界面；定了 4 个检查项',d:'8 分钟',nw:['claude','在整理确认项']},
+ {t:'20:14',s:0,a:'you',k:'cp',id:1,ti:'拆解后确认',q:'按这个拆法往下做吗？',ans:'按这个拆',alt:'再拆一次',at:'20:17',dg:'按这个拆法往下做',why:'拆法和 PRD 第 6 节一致，没有删数据、花钱这类要先问的步骤',undo:'报告里点「撤回」，回到拆解重做',nw:['claude','在准备评审材料'],
    facts:['拆成 2 条并行线：数据与接口、界面','定了 4 个检查项','没有删数据、花钱这类要先问的步骤']},
  {t:'20:17',s:1,a:'claude',k:'ho',to:'gpt',ti:'交给 GPT 做方案评审',r:'拆解方案和 PRD 第 6 节',gv:['拆解方案','PRD 第 6 节'],nx:['gpt','在评审方案']},
  {t:'20:23',s:1,a:'gpt',k:'ev',ok:1,ti:'方案评审通过，附 1 条建议',r:'「回了就消失」以服务端记录为准，页面不自己删',d:'6 分钟',nx:['claude','在分线']},
- {t:'20:24',s:2,a:'sys',k:'fork',ti:'分成 2 条线同时做',lanes:[['claude','数据与接口'],['ag','界面']]},
- {t:'20:24',s:2,ln:1,a:'claude',k:'ev',ti:'开始做数据与接口',r:'拆解的第 1、2 项'},
- {t:'20:24',s:2,ln:2,a:'ag',k:'ev',ti:'开始做界面',r:'拆解的第 3、4 项',nx:['ag','在做界面']},
- {t:'20:33',s:2,ln:2,a:'ag',k:'err',ti:'Antigravity 额度用完',r:'界面做了一半，已推到分支',nx:'接下来：换 Claude 接着做，不重来'},
+ {t:'20:24',s:2,a:'sys',k:'fork',ti:'分成 2 条线同时做',op:[2],lanes:[['claude','数据与接口'],['ag','界面']],nw:['claude','在开工']},
+ {t:'20:24',s:2,ln:2,a:'ag',k:'ev',ti:'开始做界面',r:'拆解的第 3、4 项',nx:['claude','在开工做接口']},
+ {t:'20:24',s:2,ln:1,a:'claude',k:'ev',ti:'开始做数据与接口',r:'拆解的第 1、2 项',nx:['ag','在做界面']},
+ {t:'20:33',s:2,ln:2,a:'ag',k:'err',to:'claude',ti:'Antigravity 额度用完',r:'界面做了一半，已推到分支',nx:'接下来：换 Claude 接着做，不重来',nw:['claude','在接手界面线']},
  {t:'20:34',s:2,ln:2,a:'ag',k:'ho',to:'claude',ti:'界面线交给 Claude',r:'半成品分支和剩下的 3 项',gv:['半成品分支','剩下的 3 项'],nx:['claude','在做界面']},
  {t:'20:41',s:2,ln:1,a:'claude',k:'ev',ok:1,ti:'数据与接口做完',r:'待处理表和 3 个接口，测试 18 条通过',d:'17 分钟',nx:['claude','在做界面']},
- {t:'20:52',s:2,ln:2,a:'claude',k:'ev',ok:1,ti:'界面做完',r:'顶行、确认点、报告三处读同一份数据',d:'18 分钟'},
- {t:'20:52',s:2,a:'sys',k:'join',ti:'两条线汇合',nx:['sys','在开 PR']},
- {t:'20:53',s:2,a:'sys',k:'ms',ti:'开了 PR #31',r:'改了 14 个文件，+612 −87'},
+ {t:'20:52',s:2,ln:2,a:'claude',k:'ev',ok:1,ti:'界面做完',r:'顶行、确认点、报告三处读同一份数据',d:'18 分钟',nw:['sys','在汇合两条线']},
+ {t:'20:52',s:2,a:'sys',k:'join',cl:[2],ti:'两条线汇合',nx:['sys','在开 PR']},
+ {t:'20:53',s:2,a:'sys',k:'ms',ti:'开了 PR #31',r:'改了 14 个文件，+612 −87',nw:['claude','在准备审查材料']},
  {t:'20:53',s:3,a:'claude',k:'ho',to:'codex',ti:'交给 Codex 审查',r:'PR #31 和 4 个检查项',gv:['PR #31','4 个检查项'],nx:['codex','正在审查 PR #31']},
- {t:'21:02',s:3,a:'codex',k:'ev',warn:1,ti:'审查退回 2 条',r:'确认后会重复提交；有一处时间没走统一函数',d:'9 分钟'},
+ {t:'21:02',s:3,a:'codex',k:'ev',warn:1,ti:'审查退回 2 条',r:'确认后会重复提交；有一处时间没走统一函数',d:'9 分钟',nw:['codex','在整理退回的问题']},
  {t:'21:03',s:3,a:'codex',k:'ho',to:'claude',ti:'退回给 Claude 修',r:'2 条问题和复现步骤',gv:['2 条问题','复现步骤'],nx:['claude','正在修退回的 2 条']},
  {t:'21:09',s:3,a:'claude',k:'ev',ok:1,ti:'2 条都修完',r:'补了 2 条测试，20 条全部通过',d:'6 分钟',nx:['codex','正在复审']},
- {t:'21:14',s:3,a:'codex',k:'ms',ti:'审查通过',r:'第 2 轮，没有新问题',d:'5 分钟'},
- {t:'21:14',s:4,a:'you',k:'cp',id:2,ti:'合并前确认',q:'PR #31 审查通过、检查全绿，现在合并吗？',ans:'合并',alt:'先不合',at:'21:16',dg:'合并 PR #31',why:'审查第 2 轮通过，3 项检查全绿',undo:'报告里点「撤回」，会开一个回滚 PR',
+ {t:'21:14',s:3,a:'codex',k:'ms',ti:'审查通过',r:'第 2 轮，没有新问题',d:'5 分钟',nw:['codex','在跑合并前检查']},
+ {t:'21:14',s:4,a:'you',k:'cp',id:2,ti:'合并前确认',q:'PR #31 审查通过、检查全绿，现在合并吗？',ans:'合并',alt:'先不合',at:'21:16',dg:'合并 PR #31',why:'审查第 2 轮通过，3 项检查全绿',undo:'报告里点「撤回」，会开一个回滚 PR',nw:['sys','在合并 PR #31'],
    facts:['审查第 2 轮通过，没有新问题','3 项检查全绿','改了 14 个文件，+612 −87']},
  {t:'21:16',s:4,a:'sys',k:'ms',ti:'已合并',r:'PR #31 合进 main',nx:['sys','在跑主干检查']},
- {t:'21:19',s:5,a:'sys',k:'ms',ti:'主干检查通过',r:'main 上 3 项检查全过',d:'3 分钟'},
+ {t:'21:19',s:5,a:'sys',k:'ms',ti:'主干检查通过',r:'main 上 3 项检查全过',d:'3 分钟',nw:['sys','在生成报告']},
  {t:'21:19',s:5,a:'sys',k:'end',ti:'收工',r:'报告已生成，同时发了一份到飞书'}
 ];
 
-const PLAY=new URLSearchParams(location.search).get('play')==='1';
-const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,user:false,unseen:0,speed:1,phase:0};
+/* 每条线：车道号 → 名字、谁先做。1 是主线，其余是分支 */
+const LANE={1:{n:'数据与接口',a:'claude'},2:{n:'界面',a:'ag'}};
+/* 三条线的示例（地址加 lanes=3）：两条分支在主线的不同时候分出去，也在不同时候并回来。
+   op / cl 写在主线的事件上，表示这一刻开了哪条车道、收了哪条车道。lanes=3x 是先开的先回来，外道要从内道底下穿过去 */
+const DEMO3=new URLSearchParams(location.search).get('lanes');
+if(DEMO3==='3'||DEMO3==='3x'){
+  Object.assign(LANE,{2:{n:'补测试',a:'codex'},3:{n:'界面',a:'ag'}});
+  const x=DEMO3==='3x',at=t=>BASE.findIndex(e=>e.ti===t),set=(t,o)=>Object.assign(BASE[at(t)],o);
+  BASE.forEach(e=>{const f=v=>v.replace('拆成 2 条并行线：数据与接口、界面','拆成 3 块：数据与接口、界面、测试');if(e.r)e.r=f(e.r);if(e.facts)e.facts=e.facts.map(f);});
+  set('分成 2 条线同时做',{ti:'分出界面线',op:[3],lanes:[['ag','界面']]});
+  ['开始做界面','Antigravity 额度用完','界面线交给 Claude','界面做完'].forEach(t=>set(t,{ln:3}));
+  set('界面线交给 Claude',{nx:['claude','在定接口']});
+  set('数据与接口做完',{r:'待处理表和 3 个接口都写完',nx:['codex','在补测试']});
+  const fk={t:'20:36',s:2,a:'sys',k:'fork',op:[2],ti:'接口定稿，分出测试线',lanes:[['codex','补测试']],nw:['codex','在开工补测试']},
+    b1={t:'20:36',s:2,ln:2,a:'codex',k:'ev',ti:'开始补测试',r:'先写待处理和确认点的用例',nx:['claude','在写接口']},
+    b2={t:'20:43',s:2,ln:2,a:'codex',k:'ev',ok:1,ti:'测试补完',r:'18 条用例全部通过',d:'7 分钟',nw:['sys','在并回测试线']},
+    jn={t:'20:43',s:2,a:'sys',k:'join',cl:[2],ti:'测试线并回主线',nw:['claude','在做界面']};
+  BASE.splice(at('数据与接口做完'),0,fk,b1);
+  if(x){set('界面做完',{t:'20:42',d:'8 分钟',nw:['sys','在并回界面线']});set('两条线汇合',{t:'20:42',cl:[3],ti:'界面线并回主线',nx:['codex','在补测试']});
+    b2.t=jn.t='20:52';b2.d='16 分钟';jn.nw=['sys','在开 PR'];BASE.splice(at('界面线并回主线')+1,0,b2,jn);}
+  else{set('界面做完',{nw:['sys','在并回界面线']});set('两条线汇合',{cl:[3],ti:'界面线并回主线'});BASE.splice(at('数据与接口做完')+1,0,b2,jn);}
+}
+/* 车道数从拆解方案就知道，开工时把位置定好，中途不左右挪：两条线间距 40，三条线收到 32，正文整体右移 24。
+   先开的分支走外道、后开的走内道：后开的先回来时一次交叉都没有 */
+const NL=Object.keys(LANE).length,XL=NL>2?[72,104,136]:[72,112],PL=XL[NL-1]+24;
+/* 颜色只用来认线：第一条分支靛蓝，第二条石板蓝灰。两者对底色的对比接近（5.2、5.1），轻重一样；避开绿（完成）、琥珀（等你、异常）、红（删除） */
+const LC=NL>2?['#8c8c90','#56698f','#5856d6']:['#8c8c90','#5856d6'];
+const openOf=L=>{const o=new Set();L.forEach(e=>{(e.op||[]).forEach(i=>o.add(i));(e.cl||[]).forEach(i=>o.delete(i));});return o;};
+const PLAY=new URLSearchParams(location.search).get('play')==='1',AT=PLAY?Math.max(0,parseInt(new URLSearchParams(location.search).get('at'),10)||0):0;
+const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,seen:null,vis:[],speed:1,phase:0};
 function evAll(){const host=RUN.mode==='host';return BASE.map(e=>e.k!=='cp'?e:host?{...e,k:'dg'}:{...e,st:RUN.ans[e.id]?'done':'wait'});}
 const shownEv=()=>evAll().slice(0,RUN.n);
 function state(L){
@@ -1760,25 +1826,20 @@ function state(L){
   if(!last)return {k:'run',s:0,last:null,a:'claude',t:'在准备'};
   if(last.k==='end')return {k:'end',s:5,last};
   if(last.k==='cp'&&last.st==='wait')return {k:'wait',s:last.s,last};
-  let nx=Array.isArray(last.nx)?last.nx:null;
+  let nx=last.nw||(Array.isArray(last.nx)?last.nx:null);
   if(!nx){const nxt=BASE[BASE.findIndex(b=>b.t===last.t&&b.ti===last.ti)+1];nx=[nxt&&nxt.a!=='sys'&&nxt.a!=='you'?nxt.a:'claude','在做下一步'];}
   return {k:'run',s:last.s,last,a:nx[0],t:nx[1]};
 }
 const title=st=>st.k==='wait'?(st.last.id===1?'等你确认拆法':'等你确认合并'):st.k==='end'?'全部步骤已完成':`${AG[st.a].n} ${st.t}`;
 function stepRange(L,i){const ev=L.filter(e=>e.s===i);if(!ev.length)return null;const a=ev[0].t;let b=ev[ev.length-1].t;ev.forEach(e=>{if(e.k==='cp'&&e.st==='done'&&e.at>b)b=e.at});return [a,b]}
-const sub=e=>{
-  if(e.k==='ho')return `交了：${esc(e.r)}`;
-  if(e.k==='cp'&&e.st==='done')return `你选了「${esc(e.ans)}」 · 等了 ${mins(e.t,e.at)} 分钟`;
-  if(e.k==='dg')return `理由：${esc(e.why)}。撤回：${esc(e.undo)}`;
-  let s=esc(e.r||'');if(e.d)s+=` · ${e.d}`;return s;
-};
-const ttl=e=>e.k==='dg'?`代你定了：${esc(e.dg)}`:e.k==='ho'?`<span class="hoff">${ex(e.a,18)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to,18)}${AG[e.to].n}</span>`:esc(e.ti);
+/* 说明文字；用时单独放到右缘那一列 */
+const sub=e=>e.k==='cp'&&e.st==='done'?`你选了「${esc(e.ans)}」`:e.k==='dg'?`理由：${esc(e.why)}。撤回：${esc(e.undo)}`:esc(e.r||'');
+const took=e=>e.k==='cp'&&e.st==='done'?`等 ${mins(e.t,e.at)} 分钟`:e.d||'';
 
-const L0=36,L1=88;
 const keyA=e=>['start','ms','cp','dg','ho','err','fork','join','end'].includes(e.k)||e.warn;
 const errA=e=>e.k==='err'||e.warn||e.k==='fork'||e.k==='join';
 const tokIc=t=>/PR #|分支/.test(t)?I.git:/项|条|步骤/.test(t)?I.list:I.doc;
-const whoA=e=>(e.a==='sys'||e.a==='you'||e.k==='dg'||e.k==='cp')?'':`<span class="wh">${AG[e.a].n}</span><span class="dt">·</span>`;
+const whoA=e=>(e.a==='sys'||e.a==='you'||e.k==='dg'||e.k==='cp')?'':ex(e.a,20);
 
 /* ================= 实时计时器与遥测流日志 ================= */
 const pad2=n=>String(n).padStart(2,'0');
@@ -1801,116 +1862,59 @@ function startClock(baseMin){
 }
 
 const STREAM_LOGS=[
-  [['$', '读取 PRD 第 6 节与待处理模块索引'],['·', '扫描 src/store/wait.ts, topbar.ts, report.ts'],['✓', '已识别 3 处数据源分叉点', 'ok'],['›', '正在生成 2 条并行任务切片与 4 个检查项', 'now']],
-  [['$', '已将拆解方案交由 GPT 进行边界评审'],['·', '校验：确认点回执是否与服务端记录一致'],['✓', '评审通过 · 附 1 条状态权威建议', 'ok'],['›', '准备切出双并行分支 paios/31-api / ui', 'now']],
-  [['$', '并行线 1 (Claude) · 写入 wait_items 统一表'],['✓', '接口 /api/wait/sync 单元测试 18/18 通过', 'ok'],['!', '并行线 2 (Antigravity) 额度 100% · 已推送半成品', 'warn'],['›', 'Claude 已无缝接手界面线，继续完成剩余 3 项', 'now']],
-  [['$', 'Codex 正在逐行审查 PR #31 (+612 −87 · 14 文件)'],['!', '发现 2 处问题：重复提交风险、时间未走统一函数', 'warn'],['✓', 'Claude 补齐 2 条回归测试 · 20/20 全通过', 'ok'],['›', 'Codex 正在进行第 2 轮复审确认', 'now']],
-  [['$', 'git merge --squash paios/31 → main'],['✓', 'PR #31 已合入主干 · 无冲突', 'ok'],['·', '触发 GitHub Actions 主干 3 项验证'],['›', '等待 CI 终检与报告生成', 'now']],
-  [['$', '核对脚本比对 GitHub 与 T3 独立日志'],['✓', '7 项指标完全一致 · 主干 3 项全绿', 'ok'],['✓', '交付报告已生成并推送至飞书', 'ok'],['✓', '本次工程圆满收工', 'ok']]
+  [['$', '读 PRD 第 6 节和待处理模块'],['·', '扫了 wait.ts、topbar.ts、report.ts'],['✓', '找到 3 处数据源分叉', 'ok'],['›', '正在切任务，定 4 个检查项', 'now']],
+  [['$', '拆解方案交给 GPT 评审'],['·', '核对确认点和服务端记录'],['✓', '评审通过，附 1 条建议', 'ok'],['›', '准备开分支 paios/31', 'now']],
+  [['$', '写入 wait_items 统一表'],['✓', '/api/wait/sync 测试 18/18', 'ok'],['!', 'Antigravity 额度用完', 'warn'],['›', 'Claude 接手界面线，剩 3 项', 'now']],
+  [['$', 'Codex 逐行看 PR #31'],['!', '重复提交、时间没走统一函数', 'warn'],['✓', '补了 2 条测试，20/20 通过', 'ok'],['›', '正在做第 2 轮复审', 'now']],
+  [['$', 'paios/31 合进 main'],['✓', 'PR #31 已合并，没有冲突', 'ok'],['·', '触发主干 3 项检查'],['›', '等检查结果和报告', 'now']],
+  [['$', '核对 GitHub 和 T3 日志'],['✓', '7 项一致，主干检查全过', 'ok'],['✓', '报告已生成并发到飞书', 'ok'],['✓', '收工', 'ok']]
 ];
 
 /* ================= 右侧吸顶实时掌控舱 ================= */
 function buildInspector(L,st){
   const cs=st.k==='end'?6:st.s;
   const hasPr=L.some(e=>e.ti==='开了 PR #31');
-  const lane1Done=L.some(e=>e.ti==='数据与接口做完');
+  const lane1Done=L.some(e=>e.ti===(NL>2?'测试补完':'数据与接口做完'));
   const revFixed=L.some(e=>e.ti==='2 条都修完');
   const revPassed=L.some(e=>e.ti==='审查通过');
   const isMerged=L.some(e=>e.ti==='已合并');
   const isDone=st.k==='end';
 
-  /* 卡 1：优先操作卡（确认点直达拍板 / 实时脉冲流终端 / 完成跳报告） */
-  let card1='';
+  /* 第一段：现在在做什么；等你确认时换成问题和按钮，收工后换成去看报告 */
+  const n=L.length,sum=BASE.filter(e=>e.k!=='fork'&&e.k!=='join').length,did=L.filter(e=>e.k!=='fork'&&e.k!=='join').length,pct=Math.round(n/BASE.length*1000)/10;
+  const used=n?mins('20:05',st.k==='wait'?st.last.t:L[n-1].t):0,tone=isDone?'#34c759':st.k==='wait'?'#e8930c':RUN.paused?'#b4b4b9':'#5856d6';
+  const hero=(ti,tag,act='')=>`<section class="hr3" data-p="${pct}" style="--g:${tone}">
+      <div class="h1">${st.k==='run'?ex(st.a,20):''}<b>${ti}</b><span>${tag}</span></div>
+      <div class="h2"><span class="num" id="execClock">${fmtClock(used,RUN.secBump)}</span><span class="num">${did} / ${sum} 件事</span></div>
+      <canvas class="h3" aria-hidden="true"></canvas>${act?`<div class="act">${act}</div>`:''}</section>`;
+  let now='';
   if(st.k==='wait'){
     const e=st.last;
-    card1=`<div class="rc-card wait-focus">
-      <div class="rc-hd">
-        <h4><i class="dm pend" style="width:8px;height:8px"></i>待你拍板 · ${esc(e.ti.replace('确认',''))}</h4>
-        <span class="meta num">${hm(e.t)}</span>
-      </div>
-      <div class="rc-bd">
-        <p class="cp-side-q">${esc(e.q)}</p>
-        <ul class="cp-side-list">${e.facts.map(x=>`<li>${ic(I.check)}<span>${esc(x)}</span></li>`).join('')}</ul>
-        <div class="cp-side-act">
-          <button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button>
-          <button type="button" class="b1" data-cpok="${e.id}">${esc(e.ans)}${ic(I.arrow)}</button>
-        </div>
-      </div>
-    </div>`;
+    now=hero(esc(title(st)),`${hm(e.t)} 起`,`<button type="button" data-cpok="${e.id}">${esc(e.ans)}</button><button type="button" data-cpno="${e.id}">${esc(e.alt)}</button>`);
   }else if(isDone){
-    card1=`<div class="rc-card done-focus">
-      <div class="rc-hd">
-        <h4><span class="okc" style="width:16px;height:16px">${ic(I.check)}</span>执行已闭环</h4>
-        <span class="meta num">6 / 6 步</span>
-      </div>
-      <div class="rc-bd">
-        <p class="cp-side-q">PR #31 已合入 main，主干 3 项检查全绿</p>
-        <div class="cp-side-act">
-          <button type="button" class="b1" data-goto-report>查看交付报告${ic(I.arrow)}</button>
-        </div>
-      </div>
-    </div>`;
+    now=hero('PR #31 已合并','已收工','<button type="button" class="pr" data-goto-report>查看报告</button>');
   }else{
-    const logs=STREAM_LOGS[Math.min(st.s,5)];
-    card1=`<div class="rc-card">
-      <div class="rc-hd">
-        <h4>${ic(I.term)}实时执行流</h4>
-        <span class="meta">${RUN.paused?'PAUSED':'LIVE'}</span>
-      </div>
-      <div class="rc-bd">
-        <div class="live-ag-bar">
-          <div class="live-ag-who">${ex(st.a,28)}<div style="min-width:0"><div class="live-ag-name">${AG[st.a].n}</div><div class="live-ag-act">${esc(st.t)}…</div></div></div>
-          <span class="ag-st run" style="--ac:${AG[st.a].c}"><span class="eq"><i></i><i></i><i></i></span>运行中</span>
-        </div>
-        <div class="live-term">
-          ${logs.map(([p,t,cls])=>`<div class="ln ${cls||''}"><span class="lp">${p}</span><span>${esc(t)}${cls==='now'&&!RUN.paused?'<span class="cur-blk"></span>':''}</span></div>`).join('')}
-        </div>
-      </div>
-    </div>`;
+    /* 三条线时，并行期间日志换成每条线各是谁、做到哪；顺序按开工先后 */
+    const on=openOf(L),par=NL>2&&on.size>0,ids=[1,...BASE.flatMap(e=>e.op||[])];
+    now=hero(`${AG[st.a].n} ${esc(st.t)}`,RUN.paused?'已暂停':'实时')+(par?`<ul class="rln">${ids.map(i=>{const m=L.filter(e=>e.ln===i),z=m[m.length-1],who=z?(z.k==='ho'?z.to:z.a):LANE[i].a,gone=L.some(e=>(e.cl||[]).includes(i)),yet=i>1&&!on.has(i)&&!gone;
+      return `<li class="${gone||yet||(z&&z.ok)?'fin':''}"><i class="lc${yet?' no':''}" style="--c:${LC[i-1]}"></i><span>${LANE[i].n}</span><span>${gone?'已并回':yet?'还没分出来':z&&z.ok?'做完了':`${AG[who].n} ${!z?'准备开工':z.k==='err'?'停了':'在做'}`}</span></li>`;}).join('')}</ul>`
+      :`<ul class="rlog">${STREAM_LOGS[Math.min(st.s,5)].map(([,t,cls])=>`<li class="${cls||''}" title="${esc(t)}"><span>${esc(t)}</span></li>`).join('')}</ul>`);
   }
+  const prSt=isMerged?'已合并':revPassed?'审查通过':hasPr?'审查中':'还没开';
+  const addN=hasPr?612:lane1Done?418:cs>=2?186:0,delN=hasPr?87:lane1Done?52:cs>=2?24:0,filesN=hasPr?14:lane1Done?9:cs>=2?4:0;
+  const testStr=revFixed?'20 / 20 通过':lane1Done?'18 / 20 通过':cs>=2?'在跑':'还没跑';
+  const revStr=revPassed?'第 2 轮通过':L.some(e=>e.ti==='审查退回 2 条')?'第 1 轮退回 2 条':cs>=3?'第 1 轮进行中':'还没开始';
+  const art=`<section class="rb"><h4>产物</h4><dl class="rkv">
+    <div><dt>PR</dt><dd>${hasPr?'#31 · ':''}${prSt}</dd></div>
+    <div><dt>改动</dt><dd>${filesN?`${filesN} 个文件　<span class="dfn"><i>+${addN}</i><b>−${delN}</b></span>`:'还没有'}</dd></div>
+    <div><dt>测试</dt><dd class="num">${testStr}</dd></div>
+    <div><dt>审查</dt><dd class="num">${revStr}</dd></div></dl></section>`;
+  const steps=`<section class="rb"><h4>步骤<span class="num">${Math.min(cs,6)} / 6</span></h4><div class="rst">${STEPS.map((x,i)=>{
+      const k=i<cs?'done':i===cs?(st.k==='wait'?'wait':'run'):'pend',rg=stepRange(L,i);
+      const right=k==='done'&&rg?dur(mins(rg[0],rg[1])):k==='wait'?'等你确认':k==='run'?'进行中':'';
+      return `<button type="button" class="ms-item k-${k} ${RUN.focusStage===i?'on':''}" data-dag-stage="${i}"><span class="ms-dot k-${isDone&&i===5?'last':k}"></span><span>${x.n}</span><span class="ms-item-r num ${k==='wait'?'w':k==='run'?'r':''}">${right}</span></button>`;}).join('')}</div></section>`;
 
-  /* 卡 2：实时产物与代码变更指标 */
-  const prSt=isMerged?['已合并','var(--ok-t)','var(--ok-bg)']:revPassed?['审查通过','var(--ok-t)','var(--ok-bg)']:hasPr?['审查中','#4f3fd6','#f2f0ff']:['实现中','var(--ink-3)','var(--soft)'];
-  const addN=hasPr?612:lane1Done?418:cs>=2?186:0;
-  const delN=hasPr?87:lane1Done?52:cs>=2?24:0;
-  const filesN=hasPr?14:lane1Done?9:cs>=2?4:0;
-  const totDiff=Math.max(1,addN+delN);
-  const testStr=revFixed?'20 / 20 全过':lane1Done?'18 / 20 通过':cs>=2?'运行中…':'待执行';
-
-  const card2=`<div class="rc-card">
-    <div class="rc-hd"><h4>实时产物</h4><span class="meta">paios/31</span></div>
-    <div class="rc-bd">
-      <div class="art-grid">
-        <div class="art-row"><span class="k">${ic(I.git)}Pull Request</span><span class="v"><span class="art-mono">${hasPr?'PR #31':'待创建'}</span><span class="stag" style="--c:${prSt[1]};--bg-p:${prSt[2]};height:20px;padding:0 7px;font-size:11px">${prSt[0]}</span></span></div>
-        <div class="art-row"><span class="k">${ic(I.check)}自动化测试</span><span class="v num">${testStr}</span></div>
-        <div class="art-row"><span class="k">${ic(I.list)}审查轮次</span><span class="v">${revPassed?'第 2 轮通过':L.some(e=>e.ti==='审查退回 2 条')?'第 1 轮退回 2 条':cs>=3?'第 1 轮进行中':'待开始'}</span></div>
-        <div class="diff-box">
-          <div class="diff-top num"><span>代码改动 · ${filesN} 个文件</span><span><span class="add">+${addN}</span><span class="del">−${delN}</span></span></div>
-          <div class="diff-bar"><i class="da" style="width:${addN?Math.round(addN/totDiff*100):0}%"></i><i class="dd" style="width:${delN?Math.round(delN/totDiff*100):0}%"></i></div>
-        </div>
-      </div>
-    </div>
-  </div>`;
-
-  /* 卡 3：6 步阶段快速索引（点击联动聚焦轨道） */
-  const card3=`<div class="rc-card">
-    <div class="rc-hd"><h4>阶段索引</h4><span class="meta num">${Math.min(cs,6)} / 6</span></div>
-    <div class="rc-bd" style="padding:8px">
-      <div class="ms-list">
-        ${STEPS.map((s,i)=>{
-          const k=i<cs?'done':i===cs?(st.k==='wait'?'wait':'run'):'pend';
-          const r=stepRange(L,i);
-          const right=k==='done'&&r?dur(mins(r[0],r[1])).replace(' 分钟',' 分'):k==='wait'?'等你确认':k==='run'?'进行中':'—';
-          return `<button type="button" class="ms-item ${RUN.focusStage===i?'on':''}" data-dag-stage="${i}">
-            <span class="ms-item-l"><span class="ms-dot ${k}">${k==='done'?ic(I.check):k==='wait'?'<i class="dm" style="width:6px;height:6px;background:var(--warn)"></i>':i+1}</span><span>${s.n}</span></span>
-            <span class="ms-item-r ${k==='wait'?'w':k==='run'?'r':''}">${right}</span>
-          </button>`;
-        }).join('')}
-      </div>
-    </div>
-  </div>`;
-
-  return `<aside class="exec-rail">${card1}${card2}${card3}</aside>`;
+  return `<aside class="exec-rail"><div class="rb"><div class="nowc">${now}</div></div>${art}${steps}</aside>`;
 }
 
 function rA(L,st){
@@ -1921,41 +1925,41 @@ function rA(L,st){
     return f==='all'||(f==='key'?keyA(e):errA(e));
   };
   const cs=st.k==='end'?6:st.s;
-  const node=e=>e.k==='end'?'<i class="nd g"></i>':(e.k==='cp'&&e.st==='wait')?'<i class="nd hd"></i>':e.ln===2?'<i class="nd b"></i>':'<i class="nd"></i>';
-  const card=e=>`<div class="cpa"><div class="lb"><i class="dm pend" style="width:9px;height:9px"></i>确认点 · ${esc(e.ti.replace('确认',''))}</div><p class="cq">${esc(e.q)}</p><ul>${e.facts.map(x=>`<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>
-    <div class="cfoot"><button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button><button type="button" class="b1" data-cpok="${e.id}">${esc(e.ans)}${ic(I.arrow)}</button></div></div>`;
+  const card=e=>`<div class="cpa"><p class="cq">${esc(e.q)}</p><ul>${e.facts.map(x=>`<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>
+    <div class="cfoot"><button type="button" class="b1" data-cpok="${e.id}">${esc(e.ans)}</button><button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button></div></div>`;
   const row=e=>{
-    const x=e.ln===2?L1:L0,wait=e.k==='cp'&&e.st==='wait';
-    const cls=e.k==='fork'||e.k==='join'?'fj':e.k==='end'?'ev ms end':['ms','start'].includes(e.k)?'ev ms':wait?'cpw':'ev';
+    const wait=e.k==='cp'&&e.st==='wait';
+    const cls=e.k==='end'?'ev ms end':['ms','start'].includes(e.k)?'ev ms':wait?'cpw':'ev';
     let body;
-    if(e.k==='fork')body=`<div class="at">分成 ${e.lanes.length} 条线同时做${e.lanes.map(([a,n])=>`<span class="hoff">${ex(a,18)}${n}</span>`).join('<span>·</span>')}</div>`;
-    else if(e.k==='join'){const fk=L.find(z=>z.k==='fork');body=`<div class="at">两条线汇合${fk?` · 并行 ${dur(mins(fk.t,e.t))}`:''}</div>`;}
-    else if(wait)body=`<div class="at">${esc(e.ti)}</div>${card(e)}`;
-    else if(e.k==='err')body=`<div class="at">${esc(e.ti)}</div><div class="xbox"><div class="ad">${whoA(e)}${esc(e.r)}</div><div class="nx">${ic(I.arrow)}${esc(e.nx.replace('接下来：',''))}</div></div>`;
-    else if(e.k==='ho')body=`<div class="at">${ttl(e)}</div><div class="toks">${(e.gv||[e.r]).map(t=>`<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
-    else{const sb=sub(e);body=`<div class="at">${ttl(e)}</div>${sb?`<div class="ad${e.warn?' w':''}">${e.warn?ic(I.warn):whoA(e)}${sb}</div>`:''}`;}
-    return `<div class="ar ${cls}" data-ln="${e.ln||0}" data-k="${e.k}"${wait?' data-st="wait"':''}><div class="g"><span class="an" style="left:${x}px">${node(e)}</span></div><div>${body}</div><div class="tm"><span class="num">${hm(e.t)}</span>${orig(e)}</div></div>`;
+    if(e.k==='fork')body=`<div class="toks">${e.lanes.map(([a,n])=>`<span class="hoff">${ex(a,20)}${n}</span>`).join('')}</div>`;
+    else if(e.k==='join'){const fk=L.find(z=>z.op&&z.op.includes(e.cl[0]));body=fk?`<div class="ad">并行 ${dur(mins(fk.t,e.t))}</div>`:'';}
+    else if(wait)body=card(e);
+    else if(e.k==='err')body=`<div class="ad w">${ic(I.warn)}<span>${esc(e.r)}</span></div><div class="ad">${ex(e.to,20)}<span>${esc(e.nx.replace('接下来：',''))}</span></div>`;
+    else if(e.k==='ho')body=`<div class="toks"><span class="hoff">${ex(e.a,20)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to,20)}${AG[e.to].n}</span>${(e.gv||[e.r]).map(t=>`<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
+    else{const sb=sub(e);body=sb?`<div class="ad${e.warn?' w':''}">${e.warn?ic(I.warn):whoA(e)}<span>${sb}</span></div>`:'';}
+    const tt=e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti);
+    return `<div class="ar ${cls}" data-ln="${e.ln||0}"${e.fin?' data-fin="1"':''} data-k="${e.k}"${e.op?` data-op="${e.op}"`:''}${e.cl?` data-cl="${e.cl}"`:''}${wait?' data-st="wait"':''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${orig(e)}<span class="du">${took(e)}</span></div></div>`;
   };
   const stepRow=i=>{
     const r=stepRange(L,i),now=i===cs;
-    const note=i<cs&&r?`<span>${dur(mins(r[0],r[1]))}</span>`:now?(st.k==='wait'?'<span class="cs">等你确认</span>':'<span class="cr">进行中</span>'):'';
-    return `<div class="ar stp" data-ln="0" data-k="stp"><div class="g"></div><div><button type="button" class="stl" data-dag-stage="${i}"><span class="sn">${pad2(i+1)}</span><b>${STEPS[i].n}</b>${note}</button></div><div class="tm"></div></div>`;
+    const note=i<cs&&r?`<span class="num">${dur(mins(r[0],r[1]))}</span>`:now?(st.k==='wait'?'<span class="cs">等你确认</span>':'<span class="cr">进行中</span>'):'';
+    return `<div class="ar stp" data-ln="0" data-k="stp"><div></div><div class="bd"><button type="button" class="stl" data-dag-stage="${i}"><b>第 ${i+1} 步　${STEPS[i].n}</b><i class="ru"></i>${note}</button></div></div>`;
   };
-  let html='',ls=-1;
-  L.forEach(e=>{if(!show(e))return;if(e.k!=='start'&&e.s!==ls){ls=e.s;html+=stepRow(e.s);}html+=row(e);});
+  let html='',ls=-1;RUN.vis=[];
+  L.forEach((e,i)=>{if(!show(e))return;RUN.vis.push(i);if(e.k!=='start'&&e.s!==ls){ls=e.s;html+=stepRow(e.s);}html+=row(e);});
   if(st.k==='run'&&(RUN.focusStage===null||RUN.focusStage===st.s)){
-    const open=L.some(e=>e.k==='fork')&&!L.some(e=>e.k==='join'),ps=RUN.paused?' ps':'';
-    html+=`<div class="ar tail" data-ln="${open?2:0}" data-k="tail"><div class="g"><span class="an" style="left:${open?L1:L0}px"><i class="nd hd${ps}"></i></span></div><div><div class="pill${ps}"><i class="pd"></i><span class="pt"><b>${AG[st.a].n}</b> ${esc(st.t)}…</span></div></div><div class="tm"><span class="num">${RUN.paused?'已暂停':'刚刚'}</span></div></div>`;
+    /* 线头要停的位置：下一件事落地时正好在同一高度，所以跨阶段时先把阶段标题排出来 */
+    const nxE=evAll()[L.length];
+    if(nxE&&nxE.k!=='start'&&nxE.s!==ls&&f==='all'&&RUN.focusStage===null)html+=stepRow(nxE.s);
+    html+=`<div class="ar tail" data-ln="0" data-k="tail" data-nk="${nxE?nxE.k:''}"${nxE&&nxE.cl?` data-cl="${nxE.cl}"`:''}><div></div><div class="bd"></div><div></div></div>`;
   }
   if(!html)html='<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';
 
   /* 顶部指挥台 + 下半双栏执行工作区（时间线 + 掌控舱） */
-  const elapsedMin=L.length?mins('20:05',st.k==='wait'?st.last.t:L[L.length-1].t):0;
   const pillCls=st.k==='wait'?'wait':st.k==='end'?'done':'run';
   const pillIco=st.k==='wait'?'<i class="dm pend" style="width:7px;height:7px"></i>':st.k==='end'?ic(I.check):'<span class="eq"><i></i><i></i><i></i></span>';
   const pillTxt=st.k==='wait'?'等你确认':st.k==='end'?'已完成':RUN.paused?'已暂停':'执行中';
   const isStreaming=st.k==='run'&&!RUN.paused;
-  const pctDone=st.k==='end'?100:Math.round((Math.min(L.length,BASE.length)/BASE.length)*100);
   const w=getSelWf();
 
   const header=`<div class="exec-head">
@@ -1968,13 +1972,11 @@ function rA(L,st){
         <span><b>${esc(w.name)}</b> · ${RUN.mode==='host'?'夜间托管':'在场协作'}</span>
         <span class="sep">·</span>
         <span class="num">第 <b>${Math.min(cs,5)+1}</b> / 6 步 · ${STEPS[Math.min(st.s,5)].n}</span>
-        <span class="sep">·</span>
-        <span class="exec-clock num" id="execClock">${fmtClock(elapsedMin,RUN.secBump)}</span>
       </div>
     </div>
     <div class="exec-ctrl">
       ${st.k==='run'?`<button type="button" class="ctrl-btn" data-toggle-play>${ic(isStreaming?I.pause:I.play)}${isStreaming?'暂停':'继续'}</button>`:''}
-      <button type="button" class="ctrl-btn ${st.k!=='run'?'primary':''}" data-replay>${ic(I.replay)}重播动态执行</button>
+      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播动态执行</button>
       <div class="spd-seg" role="group" aria-label="回放速度">
         <button type="button" data-spd="1" aria-pressed="${RUN.speed===1}">1×</button>
         <button type="button" data-spd="3" aria-pressed="${RUN.speed===3}">3×</button>
@@ -1982,88 +1984,310 @@ function rA(L,st){
     </div>
   </div>`;
 
-  const focusPill=RUN.focusStage!==null?`<button type="button" class="stage-chip" data-clear-stage>已聚焦：0${RUN.focusStage+1} ${STEPS[RUN.focusStage].n}${ic(I.x)}</button>`:'';
+  const focusPill=RUN.focusStage!==null?`<button type="button" class="stage-chip" data-clear-stage>只看第 ${RUN.focusStage+1} 步 ${STEPS[RUN.focusStage].n}${ic(I.x)}</button>`:'';
 
-  return `${header}
+  const top=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="fseg" role="group" aria-label="事件筛选">${[['all','全部'],['key','要点'],['err','异常']].map(([k,n])=>`<button type="button" data-fa="${k}" aria-pressed="${f===k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>`;
+  return {header,top,rows:html,rail:buildInspector(L,st)};
+}
+/* 进度字符：三行，纹理固定不闪；走过的密而深，前沿几格由密变疏，没到的疏而浅 */
+function drawField(cv,pct){
+  const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(3,devicePixelRatio||1);if(!w)return;
+  if(cv.width!==Math.round(w*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);}
+  const x=cv.getContext('2d'),R=3,N=Math.round(w/9.6),cw=w/N,at=pct/100*N;
+  x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);x.font='500 12px "SF Mono",ui-monospace,Menlo,monospace';x.textAlign='center';x.textBaseline='middle';
+  for(let j=0;j<R;j++)for(let i=0;i<N;i++){
+    const n=(Math.sin(i*.55+j*1.3)+Math.sin(i*.21-j*.9+2))/4+.5,k=c01((at-i)/5+.5),v=k*(.62+n*.38)+(1-k)*(n*.34);
+    x.fillStyle=mixC('#d2d2d7','#5c5c63',k);x.fillText('-~=+*%'[Math.min(5,Math.floor(v*6))],(i+.5)*cw,(j+.5)*h/R);
+  }
+}
+/* 页面骨架只搭一次，之后每来一件事只换里面的内容：轨道和药丸要一直在场，动画才接得上 */
+function paint(box,L,st){
+  const v=rA(L,st);box.style.setProperty('--pl',PL+'px');
+  if(!box.querySelector('.alist'))box.innerHTML=`<div data-sl="head"></div>
     <div class="exec-body">
-      <div class="exec-main">
-        <div class="track-card">
-          <div class="track-top">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="fseg" role="group" aria-label="事件筛选">${[['all','全部'],['key','要点'],['err','异常']].map(([k,n])=>`<button type="button" data-fa="${k}" aria-pressed="${f===k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>
-            <span class="track-prog${st.k==='end'?' end':''}"><i><b style="width:${pctDone}%"></b></i><span class="num">${pctDone}% · ${L.filter(e=>e.k!=='fork'&&e.k!=='join').length} / ${BASE.filter(e=>e.k!=='fork'&&e.k!=='join').length} 事件</span></span>
-          </div>
-          <div class="track-shell"><div class="alist"><svg class="alanes" aria-hidden="true"></svg>${html}</div></div>
-        </div>
-      </div>
-      ${buildInspector(L,st)}
+      <div class="exec-main"><div class="track-card"><div class="track-top"></div><div class="track-shell"><div class="alist"><svg class="alanes" aria-hidden="true"></svg><div class="rows"></div>
+        <div class="pill" aria-hidden="true"><svg class="pn" viewBox="-9 -12 18 24"><path class="f" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5L8 11.5V-11.5Z"/><path class="l" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5"/></svg><div class="pc"><i class="pd"></i><span class="pt pa"></span><span class="pt pb"></span><span class="pt mz" style="visibility:hidden"></span><span class="df dfn"><i>+612</i><b>−87</b></span></div></div></div></div></div></div>
+      <div data-sl="rail" style="display:contents"></div>
     </div>`;
+  box.querySelector('[data-sl=head]').innerHTML=v.header;box.querySelector('.track-top').innerHTML=v.top;
+  box.querySelector('[data-sl=rail]').innerHTML=v.rail;
+  const hr=box.querySelector('.hr3'),cv=hr.querySelector('canvas'),to=+hr.dataset.p,from=RUN.pct??to;RUN.pct=to;
+  if(reduce||from>=to)drawField(cv,to);
+  else{const t0=performance.now(),ms=900/RUN.speed,f=t=>{if(!cv.isConnected)return;const p=c01((t-t0)/ms);drawField(cv,from+(to-from)*eTrip(p));if(p<1)requestAnimationFrame(f);};drawField(cv,from);requestAnimationFrame(f);}
+  return v.rows;
 }
 
-function drawA(box,quiet){
-  const list=box&&box.querySelector('.alist');if(!list||!list.offsetHeight)return;
-  const svg=list.querySelector('.alanes'),rows=[...list.querySelectorAll('.ar:not(.stp)')];
-  if(rows.length<1){svg.innerHTML='';return;}
-  const GRAY='#aeaeb2',IND='#5856d6',GRN='#34c759',DY=37;
-  const cy=r=>r.offsetTop+(r.classList.contains('fj')?22:28),RAD=16;
-  let defs='',p='',gi=0;
-  const grad=(x,y1,y2,c1,o1,c2,o2)=>{const id='lg'+(gi++);defs+=`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x}" y1="${y1}" x2="${x}" y2="${y2}"><stop offset="0" stop-color="${c1}" stop-opacity="${o1}"/><stop offset="1" stop-color="${c2}" stop-opacity="${o2}"/></linearGradient>`;return `url(#${id})`;};
-  const path=(d,stroke,fresh,late)=>{p+=`<path d="${d}" style="stroke:${stroke}"${fresh?(late?' class="grow late"':' class="grow"'):''}/>`;};
-  const ind=n=>n.dataset.k==='tail'||n.dataset.st==='wait'||n.dataset.ln==='2';
-  const lane=(arr,x)=>{for(let i=0;i<arr.length-1;i++){const b=arr[i+1],y1=cy(arr[i]),y2=cy(b);
-    path(`M${x} ${y1}V${y2}`,b.dataset.k==='end'?grad(x,y1,y2,GRAY,1,GRN,1):ind(b)?IND:GRAY,b.classList.contains('fresh'),b.dataset.k==='tail');}};
-  const main=rows.filter(r=>r.dataset.ln!=='2'),l2=rows.filter(r=>r.dataset.ln==='2');
-  if(main.length){const y=cy(main[0]);path(`M${L0} ${y-52}V${y}`,grad(L0,y-52,y,GRAY,0,GRAY,1),false);}
-  lane(main,L0);
-  const fk=rows.find(r=>r.dataset.k==='fork'),jn=rows.find(r=>r.dataset.k==='join');
-  if(fk&&l2.length){
-    const yf=cy(fk)+RAD,dy=Math.min(DY,cy(l2[0])-yf),k=dy*.55;
-    path(`M${L0} ${yf}C${L0} ${yf+k} ${L1} ${yf+dy-k} ${L1} ${yf+dy}V${cy(l2[0])}`,IND,l2[0].classList.contains('fresh'));
-    lane(l2,L1);
-    if(jn){const yj=cy(jn)-RAD,yl=cy(l2[l2.length-1]),d2=Math.min(DY,yj-yl),k2=d2*.55;
-      path(`M${L1} ${yl}V${yj-d2}C${L1} ${yj-d2+k2} ${L0} ${yj-k2} ${L0} ${yj}`,IND,jn.classList.contains('fresh'));}
-  }
-  svg.setAttribute('height',list.offsetHeight);svg.setAttribute('viewBox',`0 0 128 ${list.offsetHeight}`);
-  const old=[...svg.querySelectorAll('path')];
-  if(quiet&&old.length&&old.length===(p.match(/<path /g)||[]).length){
-    /* 静默重画：只改坐标，不动正在播的生长动画 */
-    const tmp=document.createElementNS('http://www.w3.org/2000/svg','svg');tmp.innerHTML=`<defs>${defs}</defs>${p}`;
-    svg.querySelector('defs').innerHTML=tmp.querySelector('defs').innerHTML;
-    [...tmp.querySelectorAll('path')].forEach((n,i)=>{old[i].setAttribute('d',n.getAttribute('d'));old[i].setAttribute('style',n.getAttribute('style'));if(old[i].classList.contains('grow'))old[i].style.setProperty('--l',Math.ceil(old[i].getTotalLength())+'px');});
-  }else{
-    svg.innerHTML=`<defs>${defs}</defs>${p}`;
-    svg.querySelectorAll('.grow').forEach(el=>el.style.setProperty('--l',Math.ceil(el.getTotalLength())+'px'));
-  }
-  /* 字体晚到、窗口缩放会让行高变，线跟着重画（静默，不重放生长动画） */
-  if(!list._ro&&window.ResizeObserver){let t,h0=list.offsetHeight;list._ro=new ResizeObserver(()=>{if(list.offsetHeight===h0)return;h0=list.offsetHeight;cancelAnimationFrame(t);t=requestAnimationFrame(()=>drawA(box,true));});list._ro.observe(list);}
+/* ================= 过程页时间线引擎（照参考视频转置复刻） =================
+   时间单位 = 视频帧（1/60 秒），1× 就是视频原速；长度 = 视频 1080 帧像素 × K。下面的表和曲线都是从视频逐帧量出来的。
+   线程模型：灰色主线、靛蓝分支各画一条独立的线，永远不换色；同一时刻所有线头走到同一高度，线用一个裁切框跟着线头露出来；
+   节点四周用遮罩挖出一圈缝（半径随节点缩放），线和线头都从缝外冒出来。 */
+const K=.34,XM=72,GR='#aeaeb2',IN='#5856d6',GN='#34c759',DOTG='#8c8c90';
+const ND={g:{r:41*K,m:55.5*K},b:{r:21*K,m:37.5*K},e:{r:43*K,m:57.5*K}};
+/* 节点弹出：每帧的缩放。灰、紫冲到 1.14 回落；绿环冲到 1.24 回落 */
+const POP=[0,.22,.43,.59,.71,.82,.93,1,1.05,1.09,1.12,1.14,1.14,1.14,1.12,1.11,1.1,1.08,1.06,1.045,1.03,1.02,1.01,1];
+const POPE=[0,.1,.22,.35,.49,.63,.75,.87,.96,1.03,1.1,1.15,1.19,1.22,1.24,1.24,1.24,1.22,1.2,1.18,1.145,1.12,1.1,1.07,1.05,1.03,1.02,1.01,1];
+const bz=(p1,p2,t)=>3*(1-t)*(1-t)*t*p1+3*(1-t)*t*t*p2+t*t*t;
+const inv=(p1,p2,x)=>{let a=0,b=1,m=.5;for(let i=0;i<22;i++){m=(a+b)/2;bz(p1,p2,m)<x?a=m:b=m;}return m;};
+const c01=x=>x<0?0:x>1?1:x;
+const eTrip=x=>x<=0?0:x>=1?1:bz(0,1,inv(.65,.35,x));   /* 线头行走：cubic-bezier(.65,0,.35,1) */
+const eWid=x=>x<=0?0:x>=1?1:bz(0,1,inv(.55,.4,x));     /* 药丸宽度：cubic-bezier(.55,0,.4,1) */
+const eCam=x=>x<=0?0:x>=1?1:bz(0,1,inv(.4,.6,x));      /* 镜头平移：cubic-bezier(.4,0,.6,1)，26 帧 */
+const lut=(T,f)=>{if(f<=0)return 0;if(f>=T.length-1)return 1;const i=Math.floor(f);return T[i]+(T[i+1]-T[i])*(f-i);};
+const mixC=(a,b,p)=>{const h=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),x=h(a),y=h(b);return `rgb(${x.map((v,i)=>Math.round(v+(y[i]-v)*p)).join(',')})`;};
+
+const TL={clk:0,due:0,raf:0,last:0,box:null,g:null,trs:[],fade:null,pop:null,row:null,title:null,txt:[],cam:[],settled:true,endAt:0};
+
+/* 药丸内容：e 是刚落地的事件；没有 e 就是「正在做」 */
+const mono=t=>esc(t).replace(/(PR #\d+|\bmain\b)/g,'<code>$1</code>');
+const diffOn=n=>BASE.findIndex(e=>e.ti==='开了 PR #31')<n;
+function pillOf(L,st,landed){
+  const e=st.last,n=L.length,nx=evAll()[n],open=openOf(L).size>0,df=n>0&&diffOn(n);
+  if(st.k==='wait')return {h:esc(title(st)),c:'#e8930c',df};
+  if(landed||st.k==='end')return {h:e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti),c:e.k==='end'?GN:e.ln>1?LC[e.ln-1]:DOTG,df,fin:e.k==='end'};
+  return {h:`${AG[st.a].n} ${mono(st.t)}…`,c:nx&&nx.k==='end'?GN:open&&nx&&nx.k!=='join'?(NL>2?LC[(nx.ln||1)-1]:IN):DOTG,df};
 }
 
-/* 仅首页聊天框保留煤球怪 IP，其余页面不展示 IP */
-function botToLayer(){}
+/* 读一遍行高，得到每个节点的中心高度；行高变了再读 */
+function tlMeasure(){
+  const list=TL.box&&TL.box.querySelector('.alist');if(!list||!list.offsetHeight)return null;
+  const R=[...list.querySelectorAll('.ar:not(.stp)')].map(el=>({el,k:el.dataset.k,ln:+el.dataset.ln,op:(el.dataset.op||'').split(',').map(Number),cl:(el.dataset.cl||'').split(',').map(Number),fin:el.dataset.fin==='1',wait:el.dataset.st==='wait',y:el.offsetTop+29}));
+  const tail=R.find(r=>r.k==='tail')||null,ev=R.filter(r=>r!==tail),last=ev[ev.length-1]||null;
+  const nodes=ev.filter(r=>!r.wait).map(r=>({y:r.y,t:r.k==='end'?'e':r.ln>1?'b':'g',x:r.ln>1?XL[r.ln-1]:XM,c:LC[r.ln>1?r.ln-1:0],row:r}));
+  return TL.g={list,svg:list.querySelector('.alanes'),pill:list.querySelector('.pill'),ev,tail,last,nodes,
+    stp:tail&&tail.el.previousElementSibling&&tail.el.previousElementSibling.classList.contains('stp')?tail.el.previousElementSibling:null,
+    br:XL.slice(1).map((x,i)=>{const n=i+2,fk=ev.find(r=>r.op.includes(n))||null,jn=ev.find(r=>r.cl.includes(n))||null;return {x,fk,jn,open:!!fk&&!jn,back:!!tail&&tail.cl.includes(n),rows:ev.filter(r=>r.ln===n)};}),H:list.offsetHeight,nk:tail?tail.el.dataset.nk:''};
+}
+/* 搭轨道骨架：三条线、三个线头、每个节点一组圆和一块遮罩 */
+function tlBuild(){
+  const g=TL.g;if(!g)return;
+  const glow=(id,c)=>`<radialGradient id="${id}">${[[0,.3],[.26,.26],[.3,.235],[.4,.18],[.5,.13],[.6,.085],[.7,.05],[.8,.025],[.9,.007],[1,0]].map(([o,a])=>`<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</radialGradient>`;
+  const head=(c,gl,col)=>`<g class="${c}" opacity="0"><circle r="${50*K}" fill="url(#${gl})"/><circle r="${12.2*K}" fill="${col}"/></g>`;
+  g.svg.setAttribute('height',g.H);g.svg.setAttribute('viewBox',`0 0 ${PL} ${g.H}`);
+  g.svg.innerHTML=`<defs>${glow('gwG','#8e8e96')}${glow('gwN',GN)}
+    <linearGradient id="lgB" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${GR}" stop-opacity="0"/><stop offset="1" stop-color="${GR}"/></linearGradient>
+    <linearGradient id="lgN" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset=".1" stop-color="${GR}"/><stop offset=".86" stop-color="${GN}"/></linearGradient>
+    <clipPath id="tlc"><rect x="-20" y="-200" width="200" height="0"/></clipPath>${XL.slice(1).map((_,i)=>`<clipPath id="tlc${i+1}"><rect x="-20" y="-200" width="200" height="0"/></clipPath><linearGradient id="lgP${i+1}" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${LC[i+1]}" stop-opacity="0"/><stop offset="1" stop-color="${LC[i+1]}"/></linearGradient>${glow('gwI'+(i+1),LC[i+1])}`).join('')}
+    ${XL.length>2?`<mask id="tlx" maskUnits="userSpaceOnUse" x="-20" y="-200" width="200" height="${g.H+400}"><rect x="-20" y="-200" width="200" height="${g.H+400}" fill="#fff"/><line id="tlxl" x1="${XL[1]}" x2="${XL[1]}" y1="0" y2="0" stroke="#000" stroke-width="13"/></mask>`:''}<mask id="tlm" maskUnits="userSpaceOnUse" x="-20" y="-200" width="200" height="${g.H+400}"><rect x="-20" y="-200" width="200" height="${g.H+400}" fill="#fff"/>${g.nodes.map(n=>`<circle cx="${n.x}" cy="${n.y}" r="${ND[n.t].m}" fill="#000"/>`).join('')}</mask></defs>
+    <g mask="url(#tlm)"><g clip-path="url(#tlc)"><path class="ln lb" stroke="url(#lgB)"/><path class="ln lm" stroke="${GR}"/><path class="ln lg" stroke="url(#lgN)"/></g>${XL.slice(1).map((_,i)=>`<g clip-path="url(#tlc${i+1})"${i?' mask="url(#tlx)"':''}><path class="ln lp0" stroke="url(#lgP${i+1})"/><path class="ln lp" stroke="${LC[i+1]}"/></g>`).join('')}
+    ${head('hm','gwG',GR)}${XL.slice(1).map((_,i)=>head('hp','gwI'+(i+1),LC[i+1])).join('')}${head('hg','gwN',GN)}</g>
+    <g class="ns">${g.nodes.map(n=>n.t==='b'?`<g class="n"><circle cx="${n.x}" cy="${n.y}" fill="${n.c}"/></g>`:n.t==='e'?`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="${GN}"/><circle cx="${XM}" cy="${n.y}" fill="#fff"/></g>`:`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="#dcdce0"/><circle cx="${XM}" cy="${n.y}" fill="${DOTG}"/></g>`).join('')}</g>`;
+  const q=c=>g.svg.querySelector(c);
+  g.q={clip:q('#tlc rect'),lb:q('.lb'),lm:q('.lm'),gap:q('#tlxl'),br:[...g.svg.querySelectorAll('.hp')].map((h,i)=>({h,clip:q(`#tlc${i+1} rect`),grad:q(`#lgP${i+1}`),lp0:g.svg.querySelectorAll('.lp0')[i],lp:g.svg.querySelectorAll('.lp')[i]})),lg:q('.lg'),hm:q('.hm'),hg:q('.hg'),b:q('#lgB'),n:q('#lgN'),mk:[...g.svg.querySelectorAll('mask circle')],ns:[...g.svg.querySelectorAll('.n')]};
+  g.nodes.forEach((n,i)=>tlNode(i,1,1));
+}
+function tlNode(i,s,o){
+  const g=TL.g,n=g.nodes[i],c=g.q.ns[i].children,r=ND[n.t].r*s;
+  g.q.mk[i].setAttribute('r',ND[n.t].m*s);c[0].setAttribute('r',r);
+  if(c[1])c[1].setAttribute('r',r*(n.t==='e'?.6:.44));
+  g.q.ns[i].setAttribute('opacity',o);
+}
+/* S 形：离主线节点中心 50 处离开（或落回），142 处到分支车道，两端切线都沿车道方向 */
+const SA=50*K,SB=142*K,SK=(SB-SA)*.57;
+const sOut=(y,X)=>`M${XM} ${y+SA}C${XM} ${y+SA+SK} ${X} ${y+SB-SK} ${X} ${y+SB}`;
+const sIn=(y,X)=>`V${y-SB}C${X} ${y-SB+SK} ${XM} ${y-SA-SK} ${XM} ${y-SA}`;
+const sMix=p=>bz(0,1,inv(.57,.43,c01(p)));
+/* 分支线头在高度 y 处的横坐标 */
+function brX(y,fy,jy,X){
+  if(fy!=null&&y<fy+SB)return XM+(X-XM)*sMix((y-fy-SA)/(SB-SA));
+  if(jy!=null&&y>jy-SB)return X+(XM-X)*sMix((y-jy+SB)/(SB-SA));
+  return X;
+}
+const setD=(el,d)=>{if(el._d!==d){el._d=d;el.setAttribute('d',d);}};
+function tlWidth(p){
+  const b=TL.g.pill,m=b.querySelector('.mz');m.className='pt mz'+(p.fin?' fin':'');m.innerHTML=p.h;p.w=m.offsetWidth;m.innerHTML='';
+  p.dw=b.querySelector('.df').offsetWidth;p.W=32+p.w+(p.df?10+p.dw:0)+17;return p;
+}
 
-function glide(target,ms=750){
+/* 画一帧：只由 TL.clk 和各条轨的起点决定，任意时刻都能直接算出来 */
+function tlDraw(){
+  const g=TL.g;if(!g||!g.q)return;const f=TL.clk,q=g.q;
+  /* 1 线头走到哪 */
+  const yOf=k=>k==='tail'?(g.tail?g.tail.y:g.last?g.last.y:0):k==='birth'?yOf('tail')-184*K:k==='prev'?(g.ev.length>1?g.ev[g.ev.length-2].y:yOf('last')-184*K):g.last?g.last.y:yOf('tail');
+  let tr=null;for(const t of TL.trs)if(t.t0<=f)tr=t;
+  const go=tr?tr.to==='tail':TL.settled&&!!g.tail;
+  const goal=tr?yOf(tr.to):yOf(go?'tail':'last'),p=tr?eTrip((f-tr.t0)/tr.D):1,from=tr?yOf(tr.from):goal,y=from+(goal-from)*p;
+  /* 2 三条线的完整走向 */
+  const first=g.ev[0]?g.ev[0].y:goal,lastN=g.nodes[g.nodes.length-1],nk=go?g.nk:g.last?g.last.k:'',toEnd=nk==='end';
+  const prevN=toEnd?(go?lastN:g.nodes[g.nodes.length-2]):null,y0=first-160*K,mEnd=toEnd?(prevN?prevN.y:y0):goal;
+  if(q._y0!==y0){q._y0=y0;q.b.setAttribute('y1',y0);q.b.setAttribute('y2',y0+53*K);}
+  setD(q.lb,`M${XM} ${y0}V${Math.min(mEnd,y0+53*K)}`);setD(q.lm,mEnd>y0+53*K?`M${XM} ${y0+53*K-.5}V${mEnd}`:'');
+  /* 每条分支各画各的，起点是放出它的那个主线节点，终点是收它的那个。先做完还没收的停在自己最后一个点上，要收的时候从那里接着走 */
+  const brs=g.br.map((b,n)=>{
+    const u=q.br[n],X=b.x,lr=b.rows[b.rows.length-1]||null,fin=!!lr&&lr.fin,o={...b,u,on:false,y:0,end:0},fy=b.fk?b.fk.y:null,jy=b.jn?b.jn.y:go&&b.back?goal:null;
+    const joining=(go&&b.back)||(!go&&!!tr&&!!b.jn&&g.last===b.jn);
+    if(!(b.fk?b.fk!==g.last||go:b.rows.length)){setD(u.lp0,'');setD(u.lp,'');return o;}
+    const end=jy!=null?jy-SA:fin?lr.y:(go&&b.open)||(g.last&&fy!=null&&!g.filtered)?goal:lr?lr.y:goal;
+    if(fy==null){const a=b.rows[0].y-SB,ya=a+53*K;u.grad.setAttribute('y1',a);u.grad.setAttribute('y2',ya);setD(u.lp0,`M${X} ${a}V${Math.min(ya,end)}`);setD(u.lp,`M${X} ${ya-.5}`+(jy!=null?sIn(jy,X):`V${Math.max(ya,end)}`));}
+    else{setD(u.lp0,'');setD(u.lp,sOut(fy,X)+(jy!=null?sIn(jy,X):end>fy+SB?`V${end}`:''));}
+    const fr=joining&&fin?lr.y+(goal-lr.y)*p:y;
+    u.clip.setAttribute('height',Math.max(0,200+fr+(p>=1||fr>=goal-.3?20:0)));
+    o.y=Math.min(fr,end);o.X=brX(o.y,fy,jy,X);
+    /* 这条线竖着走的那一段，给外道的线让缝用 */
+    o.v0=fy!=null?fy+SB:b.rows[0].y-SB;o.v1=Math.min(fr,jy!=null?jy-SB:end);
+    o.on=joining||(fin?!go&&g.last===lr:(go&&b.open)||(!go&&!!g.last&&!b.jn&&end>=goal-SA-1));
+    o.k=jy!=null?c01((jy-SA*.55-fr)/4):1;return o;
+  });
+  /* 外道的线横穿内道时从底下过：交叉处留一道和节点四周一样的缝 */
+  if(q.gap&&brs[0]){const i=brs[0];q.gap.setAttribute('y1',i.v0||0);q.gap.setAttribute('y2',Math.max(i.v0||0,i.v1||0));}
+  const gEnd=goal-SA;
+  if(toEnd&&prevN){q.n.setAttribute('y1',prevN.y+SA);q.n.setAttribute('y2',gEnd);setD(q.lg,`M${XM} ${prevN.y}V${gEnd}`);}else setD(q.lg,'');
+  q.clip.setAttribute('height',Math.max(0,200+y+(p>=1||y>=goal-.3?20:0)));
+  /* 3 线头：走的时候带恒定光晕，8 帧浮现；到站后 10 帧淡出；分支和绿线的头到了线端就收掉 */
+  let op=g.tail||(g.last&&g.last.wait)?1:0;
+  if(tr)op=c01((f-tr.t0)/8);else if(TL.trs.length)op=0;
+  if(TL.fade&&f>=TL.fade.t0&&(!tr||tr.t0<=TL.fade.t0))op=1-c01((f-TL.fade.t0)/10);
+  const hd=(el,x,yy,o)=>{el.setAttribute('transform',`translate(${x} ${yy})`);el.setAttribute('opacity',o);};
+  hd(q.hm,XM,y,toEnd?0:op);
+  brs.forEach(o=>o.on?hd(o.u.h,o.X,o.y,op*o.k):o.u.h.setAttribute('opacity',0));
+  hd(q.hg,XM,Math.min(y,gEnd),toEnd&&go?op*c01((gEnd+5-y)/4):0);
+  /* 4 节点弹出 */
+  if(TL.pop){const i=g.nodes.length-1,n=g.nodes[i],d=f-TL.pop.t0;if(n){tlNode(i,lut(n.t==='e'?POPE:POP,d),d<=0?0:n.t==='e'?c01(d/5):1);if(d>30)TL.pop=null;}}
+  /* 5 时间和正文：和节点同时从模糊淡入；标题等药丸走开再露出来 */
+  const blurIn=(el,d,n,dx)=>{if(!el)return;if(d>=n){el.style.opacity=el.style.filter=el.style.transform='';return;}const v=Math.pow(1-c01(d/n),2);el.style.opacity=d<=0?0:1-Math.pow(1-d/n,2.2);el.style.filter=`blur(${(3.2*v).toFixed(2)}px)`;el.style.transform=dx?`translateX(${(dx*3.7*v).toFixed(2)}px)`:`translateY(${(3.7*v).toFixed(2)}px)`;};
+  const le=g.last&&g.last.el;
+  if(le&&TL.row){const d=f-TL.row.t0;blurIn(le.querySelector('.tm'),d,12,-1);le.querySelectorAll('.bd>:not(.at)').forEach(x=>blurIn(x,d-2,12));if(d>16)TL.row=null;}
+  /* 药丸往下走会经过说明文字：碰到之前先淡掉，走过去再露出来，不让两层字叠在一起 */
+  if(le&&tr&&go&&!TL.row)le.querySelectorAll('.bd>:not(.at)').forEach(x=>{const t=le.offsetTop+x.offsetTop,gap=Math.max(t-(y+19),y-19-t-x.offsetHeight);x.style.opacity=p>=1||gap>=3?'':c01((gap+9)/12);});
+  const at=le&&le.querySelector('.at');if(le)le.classList.toggle('is-now',TL.txt.length>0&&!go);
+  if(at&&!TL.txt.length)at.style.opacity='';else if(at){const away=go&&y-(g.last?g.last.y:0)>19;if(!away&&!(TL.settled&&go)){at.style.opacity=0;TL.title=null;}else if(TL.settled&&!TL.title)at.style.opacity='';else{if(!TL.title)TL.title={t0:f};blurIn(at,f-TL.title.t0,12);}}
+  /* 下一阶段的小标题：线头走到它跟前才露出来 */
+  if(g.stp){const sy=g.stp.offsetTop+20;if(TL.settled)blurIn(g.stp,99,12);else if(!go||y<sy+26){TL.stp=null;g.stp.style.opacity=0;}else{if(!TL.stp)TL.stp={t0:f};blurIn(g.stp,f-TL.stp.t0,12);}}
+  /* 6 药丸 */
+  const b=g.pill;if(!TL.txt.length){b.style.display='none';}else{
+    b.style.display='';b.style.transform=`translate3d(0,${(y-19).toFixed(2)}px,0)`;
+    let i=0;while(i<TL.txt.length-1&&TL.txt[i+1].t0<=f)i++;
+    const cur=TL.txt[i],prev=TL.txt[i-1]||null,d=f-cur.t0,A=b.querySelector('.pa'),B=b.querySelector('.pb'),D=b.querySelector('.df');
+    const put=(el,c)=>{const k=c?c.h:'';if(el._h!==k){el._h=k;el.innerHTML=k;}el.className='pt '+(el===A?'pa':'pb')+(c&&c.fin?' fin':'');};
+    put(A,prev&&d<6?prev:null);put(B,cur);
+    const inAt=cur.prog?11:4,inN=cur.prog?8:12,u=c01((d-inAt)/inN),v=Math.pow(1-u,2);
+    A.style.opacity=1-c01(d/6);
+    if(!prev||u>=1){B.style.opacity=1;B.style.filter=B.style.transform='';}
+    else{B.style.opacity=u<=0?0:1-Math.pow(1-u,2.2);B.style.transform=`translateY(${(3.7*v).toFixed(2)}px)`;B.style.filter=cur.prog?'':`blur(${(3.2*v).toFixed(2)}px)`;}
+    const wp=prev?eWid((d-(cur.prog?4:2))/(cur.prog?22:20)):1,W=prev?prev.W+(cur.W-prev.W)*wp:cur.W;
+    b.style.width=W.toFixed(2)+'px';
+    b.querySelector('.pd').style.background=prev?mixC(prev.c,cur.c,u):cur.c;
+    const was=prev?prev.df:cur.df;
+    if(!cur.df&&!was)D.style.visibility='hidden';
+    else{D.style.visibility='';const right=W-17-cur.dw;D.style.opacity=was?1:c01((d-5)/6);D.style.transform=`translateX(${(was?right:Math.max(right,32+cur.w*c01(wp*1.6)+10*wp)).toFixed(2)}px)`;}
+  }
+}
+/* 谁在滚：程序每次滚动都记下滚到哪（AUTO），实际位置对不上就是使用者在动，滚轮、触摸、翻页键、拖滚动条都一样。
+   使用者一动，正在跑的自动滚动让位（GL 换号作废），要不要继续跟随看他停在哪。
+   手势信号比页面真正动起来早一点，这时新开一段自动滚动会把手势冲掉，所以动手后 0.25 秒内（HOLD）不开新的 */
+let AUTO=0,GL=0,HOLD=0,GLA=0,holdT=0,ACK=0;
+const gesture=()=>{GL++;ACK=scrollY;HOLD=performance.now()+250;clearTimeout(holdT);holdT=setTimeout(syncFollow,270);};
+const autoTo=y=>{scrollTo(0,y);AUTO=scrollY;},moved=()=>Math.abs(scrollY-AUTO)>2;
+/* 镜头：线头走的时候页面平滑跟下去，整层叠一个只沿运动方向的模糊，强度跟速度走（视频里平移时就是这样糊的） */
+const mbEl=()=>$('#tlmb feGaussianBlur');
+function camGoal(){
+  const g=TL.g;if(!g)return scrollY;const z=parseFloat(document.documentElement.style.zoom)||1,top=g.list.getBoundingClientRect().top+scrollY;
+  const t=g.tail?g.tail:g.last;if(!t)return scrollY;
+  let y=top+t.y*z-innerHeight*.6;if(t.wait)y=Math.max(y,top+(t.el.offsetTop+t.el.offsetHeight)*z-innerHeight+40);
+  return Math.max(0,Math.min(y,document.documentElement.scrollHeight-innerHeight));
+}
+function tlCam(dt){
+  const c=TL.cam[0],g=TL.g;if(!c||TL.clk<c.t0)return;
+  const stop=()=>{g.list.style.filter='';TL.cam.shift();syncFollow();};
+  if(c.from==null){if(performance.now()<HOLD){c.t0=TL.clk;return;}AUTO=c.from=c.y=scrollY;c.k=GL;c.to=camGoal();if(c.to-c.from<6)return stop();}
+  if(moved())gesture();
+  if(!RUN.follow||c.k!==GL)return stop();
+  const p=(TL.clk-c.t0)/26,ny=c.from+(c.to-c.from)*eCam(p),v=Math.abs(ny-c.y)/Math.max(dt,.5);c.y=ny;
+  autoTo(ny);if(p>=1)return stop();
+  const s=Math.min(2.6,v*.24);mbEl().setAttribute('stdDeviation',`0 ${s.toFixed(2)}`);g.list.style.filter=s>.25?'url(#tlmb)':'';
+}
+const tlBusy=()=>!TL.settled&&(TL.clk<TL.endAt||TL.cam.length>0);
+function tlTick(now){
+  TL.raf=0;const dt=Math.min(6,Math.max(0,(now-TL.last)*.06))*RUN.speed;TL.last=now;
+  if(RUN.phase!==2||RUN.paused||!TL.g||!TL.g.list.isConnected)return;
+  TL.clk+=dt;tlDraw();tlCam(dt);
+  if(tlBusy())TL.raf=requestAnimationFrame(tlTick);else tlSettle();
+}
+/* 暂停就停住这一帧，继续时从这一帧接着走 */
+function tlRun(){if(!TL.raf&&!TL.settled){TL.last=performance.now();TL.raf=requestAnimationFrame(tlTick);}}
+/* 收尾：所有轨归位到静止画面 */
+function tlSettle(){
+  if(TL.settled)return;const camWas=TL.cam.length;TL.settled=true;TL.trs=[];TL.fade=TL.pop=TL.row=TL.title=null;TL.cam=[];if(camWas)syncFollow();TL.txt=TL.txt.slice(-1);TL.txt.forEach(t=>t.t0=-99);
+  if(TL.g){TL.g.list.style.filter='';TL.g.nodes.forEach((n,i)=>tlNode(i,1,1));tlDraw();}
+}
+/* 静态画面：筛选、聚焦、减少动效、初次打开都走这里 */
+function tlStill(box,L,st){
+  cancelAnimationFrame(TL.raf);TL.raf=0;TL.box=box;TL.cam=[];TL.settled=false;TL.trs=[];TL.txt=[];TL.due=TL.endAt=TL.clk;
+  const g=tlMeasure();if(!g){TL.settled=true;return;}
+  g.filtered=RUN.fA!=='all'||RUN.focusStage!==null;tlBuild();
+  if(g.tail||(g.last&&(g.last.wait||g.last.k==='end')))TL.txt=[tlWidth({...pillOf(L,st,false),t0:-99})];
+  tlSettle();tlDraw();tlWatch(g.list);
+}
+/* 新事件：线头淡出 → 旧字淡出 → 节点弹出，同时时间、正文、药丸新字从模糊淡入 → 停一会 → 药丸换成「正在做」→ 线头出发 */
+const tripLen=d=>Math.max(30,Math.min(58,32+(d/K-184)*.163));
+function tlPlay(box,L,st,how){
+  const prevTr=TL.trs[TL.trs.length-1],prevTx=TL.txt[TL.txt.length-1],fresh=TL.settled;
+  cancelAnimationFrame(TL.raf);TL.raf=0;TL.box=box;const f=TL.clk=Math.max(TL.clk,TL.due);
+  const g=tlMeasure();if(!g)return;
+  tlWatch(g.list);g.filtered=false;tlBuild();TL.settled=false;TL.title=TL.stp=null;TL.cam=TL.cam.filter(c=>c.from!=null);TL.row=null;TL.pop=null;TL.fade=null;TL.last=0;
+  if(how==='birth'){
+    TL.txt=[tlWidth({...pillOf(L,st,false),t0:-99})];const D=32;
+    TL.trs=[{t0:f+6,D,from:'birth',to:'tail'}];TL.due=f+6+D*.86;TL.endAt=f+44;tlRun();return;
+  }
+  const old=prevTx?tlWidth({...prevTx,t0:-99}):tlWidth({...pillOf(L,st,true),t0:-99}),tail=g.tail,last=g.last;
+  /* 上一段还差最后几帧：接着走完，不跳 */
+  TL.trs=prevTr&&!fresh&&f<prevTr.t0+prevTr.D?[{...prevTr,from:'prev',to:'last'}]:[];
+  if(st.k==='wait'){
+    /* 等你确认：节点不落地，线头带光晕停着，药丸换字，卡片淡入 */
+    TL.txt=[old,tlWidth({...pillOf(L,st,false),t0:f+4,prog:1})];TL.row={t0:f+15};TL.cam.push({t0:f+15});TL.due=TL.endAt=f+46;tlRun();return;
+  }
+  const end=last.k==='end',tx=f+(end?2:g.ev.length===1?7:12),pop=tx+(end?1:2.5);
+  TL.fade={t0:f};TL.pop={t0:pop};TL.row={t0:pop};tlNode(g.nodes.length-1,0,0);
+  TL.txt=[old,tlWidth({...pillOf(L,st,true),t0:tx})];
+  if(!tail){TL.due=TL.endAt=pop+40;tlRun();return;}
+  const pr=pop+55,dep=pr+21,D=tripLen(tail.y-last.y);
+  TL.txt.push(tlWidth({...pillOf(L,st,false),t0:pr,prog:1}));
+  TL.trs.push({t0:dep,D,from:'last',to:'tail'});TL.cam.push({t0:dep+12});
+  TL.due=dep+D*.86;TL.endAt=dep+Math.max(D,40)+2;tlRun();
+}
+/* 字体晚到、窗口缩放会让行高变：重新量一遍，正在播的接着播 */
+function tlWatch(list){
+  list._h=list.offsetHeight;if(list._ro||!window.ResizeObserver)return;
+  list._ro=new ResizeObserver(()=>{if(list.offsetHeight===list._h||!list.offsetHeight||!list.isConnected)return;list._h=list.offsetHeight;tlRefit();});list._ro.observe(list);
+}
+function tlRefit(){const was=TL.g;if(RUN.phase!==2||!was)return;const g=tlMeasure();if(!g)return;g.filtered=was.filtered;tlBuild();TL.txt.forEach(tlWidth);if(TL.pop)tlNode(g.nodes.length-1,0,0);tlDraw();}
+
+/* keep：跟随用，等的时候或半路上不再跟随就停 */
+function glide(target,ms=750,keep=()=>true){
+  const k=++GL;
   const goal=()=>{const t=typeof target==='function'?target():target;return Math.max(0,Math.min(t,document.documentElement.scrollHeight-innerHeight));};
-  if(reduce){scrollTo(0,goal());return Promise.resolve();}
-  const from=scrollY,t0=performance.now();
-  return new Promise(res=>{const f=now=>{const p=Math.min(1,(now-t0)/ms),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;scrollTo(0,from+(goal()-from)*e);p<1?requestAnimationFrame(f):res();};requestAnimationFrame(f);});
+  let from=AUTO=scrollY,t0=performance.now();GLA=k;
+  return new Promise(res=>{
+    const done=()=>{if(GLA===k)GLA=0;syncFollow();res();};
+    const f=now=>{
+      if(k!==GL||!keep())return done();
+      if(performance.now()<HOLD){from=AUTO=scrollY;t0=now;requestAnimationFrame(f);return;}
+      if(moved()){gesture();return done();}
+      if(reduce){autoTo(goal());return done();}
+      const p=Math.max(0,Math.min(1,(now-t0)/ms)),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;autoTo(from+(goal()-from)*e);
+      p<1?requestAnimationFrame(f):done();
+    };
+    if(reduce&&performance.now()>=HOLD)f(t0);else requestAnimationFrame(f);
+  });
 }
 
 /* 干净单阶段切换：不保留上一步折叠摘要，丝滑淡出再展新画布 */
 async function advance(from,cls,to){
-  const live=from.querySelector('.live-part,.live2,.live3');
+  const k=NAV,live=from.querySelector('.live-part,.live2,.live3');
   if(!reduce&&live){
     live.style.transition='opacity .18s ease,transform .18s ease';
     live.style.opacity='0';live.style.transform='translateY(-8px)';
     await sleep(180);
     live.style.transition=live.style.opacity=live.style.transform='';
+    if(k!==NAV)return false;
   }
   from.classList.add(cls);
   to.classList.add('show');
-  scrollTo(0,0);
+  autoTo(0);
+  return true;
 }
 
 const CP3={0:'拆解后',4:'合并前'};
 const plan3=()=>`<div class="plan3"><div class="ph">今晚会这样走 · 分步推进 6 步</div>${STEPS.map((s,i)=>`<div class="pr3"><span class="stn">${i+1}</span><span class="pn">${s.n}</span><span class="pw">${s.who.map(a=>ex(a,20)).join('')}</span>${CP3[i]!=null?`<span class="pc"><i class="dm auto"></i>确认点（${CP3[i]}）· 按推荐代定</span>`:''}</div>`).join('')}</div>`;
-const gapMs=()=>Math.round(920/RUN.speed);
 
 function chrome(){
   const L=shownEv(),st=state(L),wait=st.k==='wait';
@@ -2079,51 +2303,72 @@ function renderRun(isNew){
       <div class="queue"><div><b>今晚 ${hm('20:05')} 开工 · 托管队列第 2 件</b><p>前面 1 件做完即开；确认点按推荐代定，结果写进报告。</p></div><button type="button" class="b1" data-ff>快进到开工${ic(I.arrow)}</button></div>${plan3()}`;
     chrome();return;
   }
-  box.innerHTML=rA(L,st);
-  if(isNew){const rows=box.querySelectorAll('.ar:not(.tail):not(.stp)');if(rows.length)rows[rows.length-1].classList.add('fresh');const tl=box.querySelector('.ar.tail');if(tl)tl.classList.add('fresh');}
-  drawA(box);chrome();
+  const rows=paint(box,L,st);
+  box.querySelector('.rows').innerHTML=rows;chrome();
+  /* 有筛选、聚焦，或系统要求减少动效：直接给最终画面 */
+  const plain=reduce||!isNew||RUN.fA!=='all'||RUN.focusStage!==null;
+  if(plain)tlStill(box,L,st);else tlPlay(box,L,st,isNew);
+  /* 静态画面没有镜头跟随，这里直接把最新一件带进视野 */
+  if(plain&&isNew&&RUN.follow)glide(camGoal,400,()=>RUN.follow);
   const baseMin=L.length?mins('20:05',st.k==='wait'?st.last.t:L[L.length-1].t):0;
   if(st.k==='run'&&!RUN.paused)startClock(baseMin); else stopClock();
-  if(isNew){
-    if(RUN.follow){/* 镜头跟随：最新节点掉到视口下沿时，平滑往下带 */const t=box.querySelector('.ar.tail')||[...box.querySelectorAll('.ar')].pop();if(t){const over=t.getBoundingClientRect().bottom-(innerHeight-120);if(over>0)glide(scrollY+over,650);}}
-    else{RUN.unseen++;const p=$('#newpill');p.querySelector('span').textContent=`${RUN.unseen} 条新事件`;p.classList.add('show');}
-  }
+  syncFollow();
 }
-const liveTop=()=>{const s=$('#s3');return s.getBoundingClientRect().bottom+scrollY+24-innerHeight;};
-const nearBottom=()=>scrollY>=liveTop()-160;
+/* 只换顶部和右栏，不动时间线：暂停、倍速用 */
+function renderChrome(){const L=shownEv(),st=state(L);paint($('#s3live'),L,st);chrome();if(st.k==='run'&&!RUN.paused)startClock(L.length?mins('20:05',L[L.length-1].t):0);else stopClock();}
+const nearBottom=()=>scrollY>=camGoal()-160;
+/* 「几条新事件」不单独记账：只记看到第几件（RUN.seen），每次滚动、来新事件、自动滚动停下、手势结束都重新算一遍。
+   停在最新处、手也停了才算看到，而且只算当前筛选下真的显示出来的（RUN.vis）；没在最新处又没有自动滚动在路上，就亮提示 */
+function syncFollow(){
+  if(RUN.phase!==2||!$('#s3').classList.contains('show'))return;
+  if(RUN.seen==null)RUN.seen=RUN.n;
+  /* 拖滚动条没有自己的信号，从位置对不上认出来，和滚轮一样算手势；同一个位置只算一次，停住就不再续 */
+  if(moved()&&scrollY!==ACK)gesture();
+  const vis=RUN.vis,near=vis.length>0&&nearBottom();if(vis.length&&moved())RUN.follow=near;if(near)RUN.follow=true;
+  const going=RUN.follow&&(GLA>0||TL.cam.length>0);
+  if(near&&!going&&performance.now()>=HOLD)RUN.seen=Math.max(RUN.seen,vis[vis.length-1]+1);
+  const n=vis.filter(i=>i>=RUN.seen).length,p=$('#newpill'),on=n>0&&!near&&!going;
+  if(on)p.querySelector('span').textContent=`${n} 条新事件`;p.classList.toggle('show',on);
+}
 function step(){
   if(RUN.paused)return false;
   const all=evAll(),L=all.slice(0,RUN.n),last=L[L.length-1];
   if(last&&last.k==='cp'&&last.st==='wait')return false;
   if(RUN.n>=all.length)return false;
-  RUN.n++;RUN.secBump=0;renderRun(true);
-  if(all[RUN.n-1].k==='end'){setTimeout(()=>{if(RUN.phase!==2)return;if(PLAY){RUN.n=1;RUN.ans={1:true,2:true};renderRun(false);scrollTo(0,0);loop();}else finish(false);},PLAY?Math.round(4200/RUN.speed):Math.round(1600/RUN.speed));return false;}
+  RUN.n++;RUN.secBump=0;renderRun('new');
+  if(all[RUN.n-1].k==='end'){RUN.timer=setTimeout(()=>{if(RUN.phase!==2)return;if(PLAY)replay();else finish(false);},Math.round((PLAY?4200:2400)/RUN.speed));return false;}
   return true;
 }
-function loop(){clearTimeout(RUN.timer);if(RUN.paused)return;RUN.timer=setTimeout(()=>{if(step())loop();},gapMs());}
-function answerCp(id){if(RUN.ans[id])return;RUN.ans[id]=true;RUN.paused=false;renderRun(false);loop();}
+/* 下一件事什么时候到：线头快走到站的时候 */
+function loop(){clearTimeout(RUN.timer);if(RUN.paused)return;const f=TL.settled?55:Math.max(0,TL.due-TL.clk);RUN.timer=setTimeout(()=>{if(step())loop();},reduce?Math.round(2000/RUN.speed):f/.06/RUN.speed);}
+/* 从头播：先只有药丸，灰点浮出来往下走，身后拖出第一段线 */
+function begin(){RUN.n=RUN.seen=0;RUN.paused=false;RUN.secBump=0;RUN.follow=true;TL.trs=[];TL.txt=[];TL.settled=true;renderRun('birth');loop();}
+function replay(){clearTimeout(RUN.timer);RUN.phase=2;RUN.ans=PLAY?{1:true,2:true}:{};RUN.focusStage=null;RUN.fA='all';GL++;autoTo(0);
+  /* 演示用：at=n 从第 n 件事之后开始播 */
+  if(AT){RUN.n=Math.min(AT,evAll().length-1);RUN.seen=null;RUN.paused=false;RUN.follow=true;renderRun(false);const k=NAV;setTimeout(()=>{if(k===NAV)autoTo(camGoal());},60);loop();}else begin();}
+function answerCp(id){if(RUN.ans[id])return;RUN.ans[id]=true;RUN.paused=false;renderRun('ans');loop();}
 
 async function startRun(instant=false){
   const host=WF_UI.mode==='host',w=getSelWf();
-  RUN.mode=host?'host':'on';OFF=host?180:0;RUN.phase=host?1:2;RUN.n=host?0:1;RUN.ans={};RUN.focusStage=null;RUN.paused=false;RUN.secBump=0;RUN.follow=true;
+  RUN.mode=host?'host':'on';OFF=host?180:0;RUN.phase=host?1:2;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;RUN.secBump=0;RUN.follow=true;
   $('#start').disabled=true;
   if(mine){mine[2]=w.name;mine[3]=host?'托管':'在场';}
   $('#stRunCnt').textContent='2 个';
   $('#stHostTxt').textContent=host?'已排入今晚（23:00–07:00）':'未开';
   renderRun(false);setStepRail(2);
-  if(instant){$('#s2').classList.add('done');$('#s3').classList.add('show');scrollTo(0,0);}
-  else{await advance($('#s2'),'done',$('#s3'));if(!host)loop();}
+  if(instant){$('#s2').classList.add('done');$('#s3').classList.add('show');autoTo(0);}
+  else if(await advance($('#s2'),'done',$('#s3'))&&!host)begin();
 }
 
 async function finish(instant=false){
-  RUN.phase=3;clearTimeout(RUN.timer);stopClock();
+  RUN.phase=3;GL++;clearTimeout(RUN.timer);stopClock();
   RS.mode=RUN.mode;RS.ans={};RS.expPend={};RS.rollbacks={};RS.oosTodo={};RS.postLogs=[];RS.acceptance={status:'pending',time:'',note:''};
   renderReport();$('#newpill').classList.remove('show');
   if(mine){ENG.hist.unshift([mine[0],mine[1],'分步推进',mine[3],'已合并',new Date(DEMO_NOW).toISOString()]);mine=null;renderRunSide();renderProjSide();}
   $('#navNew').setAttribute('aria-current','page');
   $('#stRunCnt').textContent='1 个';
   setStepRail(3);
-  if(instant){$('#s3').classList.add('done');$('#s4').classList.add('show');scrollTo(0,0);}
+  if(instant){$('#s3').classList.add('done');$('#s4').classList.add('show');autoTo(0);}
   else{await advance($('#s3'),'done',$('#s4'));}
 }
 
@@ -2131,7 +2376,7 @@ function renderReport(){
   const D=buildReportData(),keep=scrollY;
   $('#s4live').innerHTML=report(D);
   if(tipEl&&!tipEl.isConnected)hideTip();
-  scrollTo(0,keep);renderWait();
+  autoTo(keep);renderWait();
 }
 
 /* 真实异步执行回执流：点击 -> 执行中 -> 后端回读确认 -> 更新状态 + 同步全局待处理 + 记入工作账本 */
@@ -2169,13 +2414,13 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-fa]'))){RUN.fA=x.dataset.fa;renderRun(false);return;}
   if((x=t.closest('[data-dag-stage]'))){const s=+x.dataset.dagStage;RUN.focusStage=RUN.focusStage===s?null:s;renderRun(false);return;}
   if((x=t.closest('[data-clear-stage]'))){RUN.focusStage=null;renderRun(false);return;}
-  if((x=t.closest('[data-replay]'))){clearTimeout(RUN.timer);RUN.phase=2;RUN.n=1;RUN.ans={};RUN.focusStage=null;RUN.paused=false;RUN.secBump=0;renderRun(false);loop();toast('已开始动态重播全过程');return;}
-  if((x=t.closest('[data-toggle-play]'))){RUN.paused=!RUN.paused;renderRun(false);if(!RUN.paused)loop();return;}
-  if((x=t.closest('[data-spd]'))){RUN.speed=+x.dataset.spd;renderRun(false);if(!RUN.paused&&state(shownEv()).k==='run')loop();return;}
+  if((x=t.closest('[data-replay]'))){replay();toast('已开始动态重播全过程');return;}
+  if((x=t.closest('[data-toggle-play]'))){RUN.paused=!RUN.paused;renderChrome();$('#s3 [data-toggle-play]')?.focus({preventScroll:true});clearTimeout(RUN.timer);if(!RUN.paused){tlRun();loop();}return;}
+  if((x=t.closest('[data-spd]'))){RUN.speed=+x.dataset.spd;renderChrome();$(`#s3 [data-spd="${RUN.speed}"]`)?.focus({preventScroll:true});if(!RUN.paused&&state(shownEv()).k==='run')loop();return;}
   if((x=t.closest('[data-goto-report]'))){finish(false);return;}
   if((x=t.closest('[data-orig]'))){e.preventDefault();toast(`打开 ${x.dataset.orig} 原会话`);return;}
-  if((x=t.closest('[data-ff]'))){RUN.phase=2;RUN.n=1;RUN.paused=false;renderRun(false);loop();return;}
-  if((x=t.closest('#newpill'))){RUN.follow=true;RUN.unseen=0;x.classList.remove('show');glide(liveTop(),550);return;}
+  if((x=t.closest('[data-ff]'))){RUN.phase=2;begin();return;}
+  if((x=t.closest('#newpill'))){RUN.follow=true;glide(camGoal,550);syncFollow();return;}
   /* ④ 报告 V2.0 交互 */
   if((x=t.closest('[data-exp-pend]'))){RS.expPend[x.dataset.expPend]=true;renderReport();return;}
   if((x=t.closest('[data-pend-act]'))){executePendingAction(x.dataset.pendAct,x.dataset.choice);return;}
@@ -2212,14 +2457,15 @@ document.addEventListener('mouseover',e=>{const x=tipTrigger(e.target);if(x)show
 document.addEventListener('focusin',e=>{const x=tipTrigger(e.target);if(x)showTip(x);});
 document.addEventListener('focusout',e=>{if(tipEl&&!tipTrigger(e.relatedTarget))hideTip();});
 
-['wheel','touchstart','keydown'].forEach(ty=>addEventListener(ty,()=>{RUN.user=true;},{passive:true}));
+const SCROLL_KEYS=['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '];
+['wheel','touchstart','touchmove'].forEach(ty=>addEventListener(ty,gesture,{passive:true}));
+addEventListener('keydown',e=>{const t=e.target.tagName;if(SCROLL_KEYS.includes(e.key)&&t!=='INPUT'&&t!=='TEXTAREA'&&!(t==='BUTTON'&&e.key===' '))gesture();});
 addEventListener('scroll',()=>{
   tr.classList.toggle('scrolled',scrollY>6);hideTip();
   if(RUN.phase!==2)return;
-  const nb=nearBottom();if(RUN.user){RUN.follow=nb;RUN.user=false;}
-  if(nb){RUN.follow=true;RUN.unseen=0;$('#newpill').classList.remove('show');}
+  syncFollow();
 },{passive:true});
-addEventListener('resize',()=>{if(RUN.phase>=2)drawA($('#s3live'));});
+addEventListener('resize',()=>{if(RUN.phase===2)tlRefit();});
 
 /* 弹层定位（支持向下展开与侧栏底部向上展开） */
 const popPairs=[['#projPop','#projBtn'],['#waitPop','#waitBtn'],['#statusPop','#acctBtn']].map(([p,b])=>[$(p),$(b)]);
@@ -2300,9 +2546,9 @@ function jumpToStep(key,opts={}){
   const isHost=opts.mode==='host';
   setMode(isHost);startRun(true);
   if(key==='3'){
-    if(opts.play){RUN.ans={1:true,2:true};RUN.n=1;RUN.paused=false;renderRun(false);requestAnimationFrame(()=>drawA($('#s3live')));loop();return;}
-    if(opts.live){RUN.ans={1:true};RUN.n=11;RUN.paused=false;renderRun(false);requestAnimationFrame(()=>drawA($('#s3live')));setTimeout(()=>{const t=$('#s3live .ar.tail');if(t){const over=t.getBoundingClientRect().bottom-(innerHeight-120);if(over>0)scrollTo(0,scrollY+over);}},120);return;}
-    RUN.ans={1:true};RUN.n=21;renderRun(false);requestAnimationFrame(()=>drawA($('#s3live')));return;
+    if(opts.play){replay();return;}
+    if(opts.live){RUN.ans={1:true};RUN.n=11;RUN.paused=false;renderRun(false);const k=NAV;setTimeout(()=>{if(k===NAV)autoTo(camGoal());},120);return;}
+    RUN.ans={1:true};RUN.n=BASE.findLastIndex(e=>e.k==='cp')+1;renderRun(false);return;
   }
   if(key==='4'){
     RUN.ans={1:true,2:true};RUN.n=BASE.length;
