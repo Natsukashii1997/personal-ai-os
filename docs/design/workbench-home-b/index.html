@@ -1541,7 +1541,8 @@ function reportSpans(t1,host){
       if(e.k==='cp'&&e.at<=t1){if(!host)put('you',e.t,e.at);cur=e.at;}
     });
     const l=L[L.length-1];
-    if(l&&cur<to)put(l.k==='ho'?l.to:l.a,cur,to);
+    /* 停在还没过的确认点上：在场算你在等，托管没有人在等，不记到谁名下 */
+    if(l&&cur<to&&!(l.k==='cp'&&(host||l.at<=t1)))put(l.k==='ho'?l.to:l.a,cur,to);
   };
   walk(ev.filter(e=>(e.ln||1)===1),'20:05',t1);
   Object.keys(LANE).map(Number).filter(i=>i>1).forEach(i=>{
@@ -1554,14 +1555,16 @@ function reportSpans(t1,host){
 
 /* 怎么做完的：一张图说完。一行一家，横向是真实时间；同一家同时做两件事时上下分成两条 */
 const YOU='<i class="you">N</i>',WHO=['claude','gpt','ag','codex','you'];
-const sumBy=D=>D.spans.reduce((o,s)=>(o[s.a]=(o[s.a]||0)+mins(s.from,s.to),o),{});
+/* 报告里的时长都用它算：只有时分，止比起早就是过了零点 */
+const lasts=(a,b)=>(mins(a,b)+1440)%1440;
+const sumBy=D=>D.spans.reduce((o,s)=>(o[s.a]=(o[s.a]||0)+lasts(s.from,s.to),o),{});
 function reportChart(D,sum){
-  const W=608,tot=mins(D.t0,D.t1),x=t=>W*mins(D.t0,t)/tot,at=px=>`--at:${Math.round(px/W*700)}ms`,hit=(a,b)=>a!==b&&a.a===b.a&&a.from<b.to&&b.from<a.to;
+  const W=608,tot=lasts(D.t0,D.t1),x=t=>W*lasts(D.t0,t)/tot,at=px=>`--at:${Math.round(px/W*700)}ms`,hit=(a,b)=>a!==b&&a.a===b.a&&x(a.from)<x(b.to)&&x(b.from)<x(a.to);
   /* 步骤名挨得太近就并成一个，靠右放不下就贴右缘 */
   const st=[];D.steps.forEach(([n,t])=>{const p=st[st.length-1],w=n.length*12;if(p&&x(t)<p.x+p.n.length*12+4)p.n+='、'+n;else st.push({n,x:x(t)});});
   const head=st.map(s=>`<span style="${s.x+s.n.length*12>W?'right:0':`left:${s.x.toFixed(1)}px`}">${s.n}</span>`).join(''),grid=st.slice(1).map(s=>`<i style="left:${(s.x-5).toFixed(1)}px"></i>`).join('');
   const rows=WHO.filter(a=>sum[a]).map(a=>{
-    const L=D.spans.filter(s=>s.a===a),lo=x(L.reduce((m,s)=>s.from<m?s.from:m,'99')),hi=x(L.reduce((m,s)=>s.to>m?s.to:m,'00')),note=D.note[a];
+    const L=D.spans.filter(s=>s.a===a),lo=Math.min(...L.map(s=>x(s.from))),hi=Math.max(...L.map(s=>x(s.to))),note=D.note[a];
     const bars=L.map(s=>{const o=L.filter(b=>hit(s,b)),k=o.length?(o.some(b=>L.indexOf(b)<L.indexOf(s))?' lo':' hi'):'';return `<i class="${k}" style="left:${x(s.from).toFixed(1)}px;width:${Math.max(4,x(s.to)-x(s.from)-2).toFixed(1)}px;${at(x(s.from))}" title="${hm(s.from)}–${hm(s.to)}"></i>`;}).join('');
     return `<div class="rp-ln" style="--c:${a==='you'?'#ffd966':AG[a].c}"><span class="who">${a==='you'?YOU:ex(a,20)}<span>${a==='you'?'你':AG[a].n}<small${/用完/.test(D.quota[a])?' class="w"':''}>${D.quota[a]}</small></span></span>
       <span class="trk">${bars}${note?`<em style="${W-hi>lo?`left:${(hi+8).toFixed(1)}px`:`right:${(W-lo+8).toFixed(1)}px`}">${note}</em>`:''}</span><b>${sum[a]} 分钟</b></div>`;}).join('');
@@ -1570,7 +1573,7 @@ function reportChart(D,sum){
 
 function report(D){
   const acc=RS.acceptance,left=D.pending.filter(p=>RS.ans[p.id]?.status!=='done'),cur=left.find(p=>p.id===RS.open)||left[0];
-  const bad=D.check.filter(([,a,b])=>b&&b!==a).length,tone={ok:['var(--p-ind)','var(--p-ind)'],warn:['var(--p-warn)','#e8930c'],neu:['var(--p-ink)','#8c8c90']}[D.c];
+  const diff=D.check.filter(([,a,b])=>b&&b!==a),bad=diff.length,tone={ok:['var(--p-ind)','var(--p-ind)'],warn:['var(--p-warn)','#e8930c'],neu:['var(--p-ink)','#8c8c90']}[D.c];
   const sum=sumBy(D),ai=WHO.reduce((n,a)=>n+(a==='you'?0:sum[a]||0),0);
 
   const ask=D.pending.map(p=>{
@@ -1590,7 +1593,7 @@ function report(D){
   return `<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
     <header class="rp-top"><span>工程报告 · ${D.wf} · ${D.host?'夜间托管':'在场协作'}</span>
       <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
-    <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(mins(D.t0,D.t1))}</span>${left.length&&D.ok?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
+    <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(lasts(D.t0,D.t1))}</span>${left.length&&D.ok?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
     <p class="rp-lead">${et(D.lead)}${bad?`<span class="b">独立核对有 ${bad} 项对不上。</span>`:''}</p>
     <div class="rp-fig num${RS.seen?'':' play'}">${[[ai,'分钟','AI 替你干的活',sum.you?`你只花了 ${sum.you} 分钟`:'你一分钟没花',[[ai,'g'],...(sum.you?[[sum.you,'y']]:[])]],...D.fig].map(([v,u,k,d,c])=>`<div><b><span data-n="${v}">${v}</span><small>${u}</small></b><div class="rp-cells" aria-hidden="true">${c.map(([w,x],i)=>`<i class="${x}" style="flex:${w};--n:${i}"></i>`).join('')}</div><p>${k}</p><span>${d}</span></div>`).join('')}</div>
@@ -1602,7 +1605,7 @@ ${D.ok?made+asks:asks+made}
       ${D.handled.map(h=>{const u=h.id&&RS.rollbacks[h.id];return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div>${esc(h.q)}<p>${esc(u?h.undo:h.r)}</p></div>${h.id?`<button type="button" class="bt" data-rollback="${h.id}" data-k="rb-${h.id}"${u?' disabled':''}>${u?'已撤回':'撤回'}</button>`:''}</div>`;}).join('')}</section>
 
     <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad?' b':''}">${bad?`${bad} 项对不上`:`${D.check.length} 项全部一致`}</span></div>
-      <div class="rp-row"><div>报告里的数，又从${/^[A-Z]/.test(D.src)?' ':''}${D.src}单独算了一遍<p>${bad?'测试数对不上：报告写 20 条通过，单独查到 18 条':`比了${/^[A-Z]/.test(D.check[0][0])?' ':''}${D.check.map(c=>c[0]).join('、')}`}</p></div>${D.cmd?`<button type="button" class="rp-copy" data-copy-cmd="${D.cmd}" data-k="cp" aria-label="复制命令 ${D.cmd}"><code>${D.cmd}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>`:''}<button type="button" class="bt" data-toggle-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen?'收起':'展开'}</button></div>
+      <div class="rp-row"><div>报告里的数，又从${/^[A-Z]/.test(D.src)?' ':''}${D.src}单独算了一遍<p>${bad?esc(diff.map(([n,a,b])=>`${n}对不上：报告写 ${a}，单独查到 ${b}`).join('；')):`比了${/^[A-Z]/.test(D.check[0][0])?' ':''}${D.check.map(c=>c[0]).join('、')}`}</p></div>${D.cmd?`<button type="button" class="rp-copy" data-copy-cmd="${D.cmd}" data-k="cp" aria-label="复制命令 ${D.cmd}"><code>${D.cmd}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>`:''}<button type="button" class="bt" data-toggle-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen?'收起':'展开'}</button></div>
       ${RS.evOpen?`<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n,a,b=a])=>`<tr><th scope="row">${n}</th><td>${esc(a)}</td><td${b!==a?' class="b"':''}>${esc(b)}</td><td${b!==a?' class="b"':''}>${b!==a?'对不上':'一致'}</td></tr>`).join('')}</tbody></table>`:''}
       ${D.aside.map(o=>{const d=RS.oosTodo[o.id];return `<div class="rp-row"><div>${esc(o.q)}<p>${esc(o.r)}</p></div><button type="button" class="bt" data-oos-todo="${o.id}" data-k="oos"${d?' disabled':''}>${d?'已进待办':'留待下次'}</button></div>`;}).join('')}</section>
 
