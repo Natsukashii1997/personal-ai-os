@@ -10,7 +10,7 @@ export const WORKFLOWS = [
   {
     id: 'task', name: '分步推进', slug: 'paios-task', use: '大需求先拆成几步，一步一个 PR',
     flow: [[{ t: '拆解', a: 'plan' }], [{ t: '实现', a: 'impl' }], [{ t: '审查', a: 'review' }], [{ t: '合并与检查', a: 'sys' }]],
-    cps: [], loop: { from: 3, to: 1, label: '每一步走一遍，直到做完' },
+    cps: [{ after: 0, t: '拆解后', ask: '看怎么拆，定做不做' }], loop: { from: 3, to: 1, label: '每一步走一遍，直到做完' },
   },
 ];
 export const WORKFLOW_BY_ID = Object.fromEntries(WORKFLOWS.map(w => [w.id, w]));
@@ -21,3 +21,5 @@ export const IMPLEMENTERS = ['claude', 'codex', 'antigravity'];
 export const whoDoes = (role, implementer) => role === 'sys' ? 'sys'
   : role === 'review' ? REVIEW_ORDER.find(x => x !== implementer)
     : implementer;
+// 提问里选了这些要写一句理由才答得出去（workflows/paios.ts 按它重做、重拆）
+export const NEED_REASON = { 换个做法: '写一句你想怎么做', 再拆一次: '写一句哪里拆得不对' };

@@ -154,7 +154,7 @@ function askEvents(s, { node, q, rec }, put, spans) {
 // 各步当前状态：做完的运行以返回值为准；在跑的照工作流同一套规则（scripts/paios-lib.mjs）从头推一遍
 export function taskSteps(run, steps, children) {
   if (run.result?.steps) return list(run.result.steps);
-  const plan = steps.findLast(s => /^plan(-2)?(-\d+)?$/.test(s.name) && s.status === 'completed' && s.result?.steps);
+  const plan = steps.findLast(s => /^plan/.test(s.name) && s.kind === 'agent' && s.status === 'completed' && s.result?.steps);
   if (!plan) return [];
   const v = validateSteps(plan.result.steps, { startN: 1, existing: 0 });
   const raw = (v.ok ? v.steps : list(plan.result.steps).map((s, i) => ({ dependsOn: [], refs: [], ...s, n: i + 1 })))
@@ -180,23 +180,31 @@ const stepNo = run => Number(String(run.input?.id ?? run.key ?? '').match(/-s(\d
 function taskEvents({ run, steps, children }) {
   const ev = [], spans = [], decisions = [], subs = {};
   const plan = taskSteps(run, steps, children);
+  const autoPass = run.version >= 3 && run.input?.autoloop !== false;
   const stage = n => plan.findIndex(s => s.n === n) + 1;
   const put = e => ev.push({ ...e, run: run.runId });
-  let lastStage = 0, asked = [];
+  let lastStage = 0, asked = [], titles = [];
   for (const s of steps) {
     const n = Number(s.name.match(/^step-(\d+)$/)?.[1] ?? 0);
     if (n) { lastStage = stage(n) || lastStage; continue; }
+    if (/^ask-plan-ok/.test(s.name)) {
+      askEvents(s, { node: '拆解', q: '按这个拆法往下做吗？', rec: '按这个拆' }, e => put({ ...e, s: 0, facts: titles.map((t, i) => `第 ${i + 1} 步　${t}`) }), spans);
+      continue;
+    }
     if (s.kind === 'ask') { const q = asked.shift(); askEvents(s, { node: '拆解', q: q?.q, rec: q?.recommendation }, e => put({ ...e, s: 0 }), spans); continue; }
     if (s.kind !== 'agent') continue;
     const a = s.who ?? 'sys', isPlan = /^plan/.test(s.name), base = { a, th: s.threadId, s: isPlan ? 0 : lastStage };
     spans.push({ a, from: s.startedAt, to: s.endedAt });
-    if (isPlan) put({ ...base, t: s.startedAt, k: 'ev', ti: /^plan-2/.test(s.name) ? '重新拆解' : '开始拆解', r: '' });
+    if (isPlan) put({ ...base, t: s.startedAt, k: 'ev', ti: /^plan-(2|r)/.test(s.name) ? '重新拆解' : '开始拆解', r: '' });
     if (!s.endedAt) continue;
     const t = s.endedAt, d = ms(s.endedAt) - ms(s.startedAt), v = s.result ?? {};
     if (s.status !== 'completed') { put({ ...base, t, d, k: 'err', to: null, ti: `${WHO_NAME[a]} 没做完`, r: failText(s.detail), nx: '' }); continue; }
     if (isPlan) {
       asked = list(v.questions);
-      put({ ...base, t, d, k: 'ms', ti: '拆解完成', r: list(v.steps).length ? `拆成 ${v.steps.length} 步：${v.steps.map(x => x.title).join('、')}` : '没有拆出步骤' });
+      titles = list(v.steps).map(x => x.title);
+      put({ ...base, t, d, k: 'ms', ti: '拆解完成', r: titles.length ? `拆成 ${titles.length} 步：${titles.join('、')}` : '没有拆出步骤' });
+      // 托管时拆解后的确认点自动通过，照样记一笔代定
+      if (autoPass && titles.length) { const x = `按这个拆法往下做，${titles.length} 步`; decisions.push({ t, what: x }); put({ ...base, t, k: 'dg', dg: x, ti: x, r: '', full: x }); }
     } else {
       put({ ...base, t, d, k: 'ev', ti: '看了一眼整体进度', r: brief(v.summary), full: v.summary });
       for (const x of list(v.decisions)) { decisions.push({ t, what: x }); put({ ...base, t, k: 'dg', dg: clip(x, 30), ti: clip(x, 30), r: x.length > 30 ? clip(x, 120) : '', full: x }); }

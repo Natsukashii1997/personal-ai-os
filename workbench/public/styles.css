@@ -844,6 +844,8 @@ button.s2b-sum:disabled{cursor:default}
 button.s2b-sum:not(:disabled):hover{color:var(--p-ink)}
 button.s2b-sum.err{color:var(--p-warn)}
 .wfv button.cap{cursor:pointer}
+/* 还没做的入口：留着位置，灰着，点不了 */
+.nav-item:disabled{opacity:.42;cursor:not-allowed;background:none!important}
 /* 弹层里的小件：时段、队列、确认 */
 .fld{display:flex;align-items:center;gap:8px;padding:4px 10px 8px;font-size:13px;color:var(--ink-3)}
 .fld input{flex:1;min-width:0;height:32px;padding:0 8px;border:0;border-radius:8px;background:var(--soft);font:inherit;color:var(--ink)}

@@ -130,6 +130,20 @@ test('等你定：工作流停下提问时，过程停在这一条，推荐和�
   assert.deepEqual([done.st, done.ti, done.ans], ['done', '用弹窗还是侧栏？', '换个做法：用整页']);
 });
 
+test('拆解后确认：在场时过程停在这一条，列出拆成哪几步；托管时自动通过，记成代定', t => {
+  const runs = nightRuns(), job = runs.find(r => r.id === 'job');
+  Object.assign(job, { version: 3, parent: null, status: 'running', to: undefined, result: null, steps: [job.steps[0], ['ask-plan-ok-0', 'ask', at('0:05')]], input: { ...job.input, night: undefined, autoloop: false } });
+  const w = buildWork(load(t, { runs: [job] }).work('job')), e = w.events.at(-1);
+  assert.deepEqual([e.k, e.st, e.q, e.facts], ['cp', 'wait', '按这个拆法往下做吗？', ['第 1 步　改甲页', '第 2 步　改乙页', '第 3 步　改丙页']]);
+  assert.equal(w.steps[0].state, 'done');
+
+  const night = nightRuns();
+  night.find(r => r.id === 'job').version = 3;
+  const hosted = buildWork(load(t, { runs: night }).work('job'));
+  assert.ok(hosted.events.some(x => x.k === 'dg' && x.ti === '按这个拆法往下做，3 步'));
+  assert.ok(hosted.report.handled.some(h => h.q === '代你定了：按这个拆法往下做，3 步'));
+});
+
 test('停止原因翻成人话；正在跑的命令只留看得懂的那一行；文字版报告能直接发', t => {
   assert.equal(reasonText('放一边：返修 2 次仍未通过审查，PR 保留 https://github.com/a/b/pull/52。最后一轮意见：x'), '返修 2 次仍未通过审查，PR #52 还留着。最后一轮意见：x');
   assert.deepEqual(activityLine({ type: 'command_execution', status: 'running', input: '/bin/zsh -lc \'A="x"\ncd /tmp\nnode --test tests/*.mjs\'' }), { text: 'node --test tests/*.mjs', cls: 'now' });

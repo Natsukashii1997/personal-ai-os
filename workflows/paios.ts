@@ -3,8 +3,8 @@
 //   paios-night      夜班：按队列和「可以交给 AI」的待办取活，同时 2 件，到点或没活结束，出报告、私发飞书
 //   paios-night-tick 每 5 分钟看一次夜班开关，开着且今晚还没开班就开一班
 //   paios-task       分步推进：拆成几步，每步交 paios-dev，做完一步看一眼整体进度（指派模式，接口约定第 5 节）
-// 版本：paios-dev 7（4、5 是原样副本，带 V4 后缀的辅助函数同理；5 只给夜班测试模式用）、paios-night 5（3 保留）、paios-review 3、
-//   paios-precheck 3（2 保留、无定时）、paios-task 2、paios-precheck-assigned 1。
+// 版本：paios-dev 8（4、5 是原样副本，带 V4 后缀的辅助函数同理；5 只给夜班测试模式用；7 和 8 共用 devBody，只差报告字段）、paios-night 5（3 保留）、paios-review 3、
+//   paios-precheck 3（2 保留、无定时）、paios-task 3（2 和 3 共用 taskBody，3 多了拆解后确认）、paios-precheck-assigned 1。
 //   12-08 防空转这一批（dev 7、task 2、night 5）是原地升版，没有留上一版的副本：重新加载前先确认没有还在跑的旧版运行。
 //   夜里要常浩确认的事按 @paios-lib 的确认点分类表（CONFIRM_POINTS）分两类：A 类 AI 代定直接做，B 类只挂起那一处（不执行、不开 PR）、不挡整步（接口约定第 5.7 节）。
 // 纯函数（额度解析、检查归类、PR 归属核对、分步推进的步骤和依赖、预检边界、早报）在 @paios-lib 段，scripts/paios-lib.mjs 有同样一份供测试，改一边必须改另一边。
@@ -1415,6 +1415,24 @@ const devV5 = workflow(
 
 
 const ImplV7 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, question: Schema.optional(Schema.String), recommendation: Schema.optional(Schema.String), pending: Schema.optional(Schema.Array(PendingItem)), tuned: Schema.optional(Schema.Array(PendingItem)) });
+// 第 8 版起实现方、返修方按固定字段交回报告：工作台的报告页和飞书只认这些字段，缺了就按步骤记录拼（docs/接口约定.md 第 5.8 节）
+const ReportOut = Schema.Struct({
+  headline: Schema.Array(Schema.String), // 三段：前两段普通字，第三段是重点
+  lead: Schema.String,
+  gain: Schema.Array(Schema.Struct({ what: Schema.String, before: Schema.String, after: Schema.String })),
+  figs: Schema.optional(Schema.Array(Schema.Struct({ value: Schema.Number, unit: Schema.optional(Schema.String), label: Schema.String, note: Schema.optional(Schema.String) }))),
+});
+const ImplV8 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, question: Schema.optional(Schema.String), recommendation: Schema.optional(Schema.String), pending: Schema.optional(Schema.Array(PendingItem)), tuned: Schema.optional(Schema.Array(PendingItem)), report: Schema.optional(ReportOut) });
+const FixV8 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, pending: Schema.optional(Schema.Array(PendingItem)), report: Schema.optional(ReportOut) });
+const DevResultV8 = Schema.Struct({ prUrl: Schema.String, verdict: Schema.String, merged: Schema.String, implementer: Schema.String, reviewer: Schema.String, pending: Schema.optional(Schema.Array(PendingItem)), report: Schema.optional(ReportOut) });
+const reportBrief = `
+
+## 报告（交回的 report 字段）
+写给不懂技术的常浩看：他打开报告，先想知道这件事对他有什么变化。不写文件名、函数名、编号和流程话，不夸，没有依据的不写。
+- headline：三段字符串，连起来是一句话，说这件事做成以后他能怎样；第三段放最要紧的几个字。例：["以后同一件事，", "你", "只用回一次"]，中间那段可以是空字符串。每段不超过 14 个字。
+- lead：一两句话，原来哪里不顺、现在怎样，不超过 80 个字。
+- gain：一件一行，最多 4 行。what 是什么事，before 是原来怎样，after 是现在怎样，每格不超过 14 个字。只写使用者看得到的变化；纯内部改动写它避免了什么。
+- figs：最多 2 个真的数过的数字，value 是数，unit 是单位，label 是名称，note 是一句说明。例：新补的测试、处理了几条数据。代码行数、审查轮数、用时不用写，工作台自己会算。没有合适的就给空数组。`;
 const FixV7 = Schema.Struct({ prUrl: Schema.String, summary: Schema.String, blocked: Schema.String, pending: Schema.optional(Schema.Array(PendingItem)) });
 // autoloop=false（白天有人在线）：实现方遇到要选的事不自己定，写进 question / recommendation，由工作流用 ask 停下问常浩
 const implBriefFor = (task: string, id: string, branch: string, auto: boolean) => {
@@ -1460,10 +1478,9 @@ const DevPayloadV7 = Schema.Struct({
 // 返修没推提交按没改算；返修后的那一轮做复核，之后 head 再变就重新完整审查（审查循环的判定都在 @paios-lib 段：reviewMode、reviewNext、reviewAfter、reviewRestart、extraFixOk）。
 // 返修上限可传（fixes），超过 MAX_FIXES 的要有进展、离收工够才给。要常浩确认的事按确认点分类表分两类：A 类直接做；B 类只挂起那一处（不执行、不开任何 PR，
 // 写清建议怎么改），这一步其余部分照常审查合并。挂起项和直接改了的已定内容经返回值的 pending 带回，同时存一份在 paios/pending/<编号>（步骤停下也读得到）
-const dev = workflow(
-  "paios-dev",
-  { version: 7, payload: DevPayloadV7, returns: DevResult, concurrency: 4, asks: { decide: "要常浩定的选择" } },
-  Effect.fn(function* (p, run) {
+// v 为 8 时多收一份报告字段（report），其余和第 7 版一字不差；第 7 版留着，给还没结束的旧运行重放
+const devBody = (v: 7 | 8) =>
+  Effect.fn(function* (p: any, run: any) {
     const implementer: Who = p.implementer ?? "claude";
     const branch = `paios/${p.id}`;
     yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
@@ -1487,7 +1504,7 @@ const dev = workflow(
     const touched: Who[] = []; // 派过实现的执行方（含失败、换家前可能留下提交的）；审查方要排除他们全部
     for (let q = 0; q < 4; q++) {
       im = yield* tryAgents(q === 0 ? "impl" : `impl-q${q}`, [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
-        project: p.project, brief: implBriefFor(task, p.id, branch, auto), returns: ImplV7, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
+        project: p.project, brief: implBriefFor(task, p.id, branch, auto) + (v === 8 ? reportBrief : ""), returns: v === 8 ? ImplV8 : ImplV7, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
       }), opts);
       for (const x of im.ran ?? []) if (!touched.includes(x)) touched.push(x);
       impl = im.r;
@@ -1511,6 +1528,7 @@ const dev = workflow(
     // 每次有变化就存一次（实现方说这一步做不了、要停下之前也先存）
     const maxFixes = Math.min(MAX_FIXES_BLOCKER, Math.max(1, p.fixes ?? MAX_FIXES));
     let state = reviewInit(maxFixes);
+    let report: any = impl.value.report; // 返修改了使用者看得到的结果时，以返修方重写的那份为准
     const reported: any[] = [...(impl.value.pending ?? []), ...(impl.value.tuned ?? []).map((x: any) => ({ ...x, kind: "tuned" }))];
     const allPending = () => normPending([...reported, ...state.suggest.map((what: string) => ({ what, recommend: "只是建议，没有改动；要做就回一句" }))]);
     const savePending = (name: string) => step(name, { returns: Schema.Void }, Effect.suspend(() => pendStore.set(allPending())));
@@ -1533,7 +1551,7 @@ const dev = workflow(
     //    之前命中的改动行还在 diff 里就不会通过（除非审查方独立核对后撤销误判）；返修次数用完仍碰着才等常浩。返修没有推任何提交：不再派审查，上一轮的意见按没改算
     const result = (merged: string, rev: string) => {
       const pending = allPending();
-      return { prUrl, verdict, merged, implementer: who, reviewer: rev, ...(pending.length ? { pending } : {}) };
+      return { prUrl, verdict, merged, implementer: who, reviewer: rev, ...(pending.length ? { pending } : {}), ...(report ? { report } : {}) };
     };
     let verdict = "未审";
     let reviewedBy = "";
@@ -1602,14 +1620,15 @@ const dev = workflow(
       }
       if (nx.action === "fix") {
         const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
-          project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: FixV7,
-          brief: fixBriefV7(task, branch, prUrl, reviewedBy, nx.issues, nx.hard),
+          project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: v === 8 ? FixV8 : FixV7,
+          brief: fixBriefV7(task, branch, prUrl, reviewedBy, nx.issues, nx.hard) + (v === 8 ? `${reportBrief}\n返修没有改变使用者看得到的结果时，report 不用交。` : ""),
         }), opts);
         if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
         if ((fx.r.value.pending ?? []).length) {
           for (const x of fx.r.value.pending ?? []) reported.push(x);
           yield* savePending(`pend-f${r}`);
         }
+        if (fx.r.value.report) report = fx.r.value.report;
         for (const x of [...(fx.ran ?? []), fx.who]) if (!touched.includes(x)) touched.push(x);
         if (fx.r.value.blocked) return yield* stop(`等常浩：PR ${prUrl} 。${fx.r.value.blocked}`);
         continue;
@@ -1693,8 +1712,9 @@ const dev = workflow(
     if (watch.kind === "green") return result(alreadyMerged ? "已被合并" : "已合并", reviewedBy);
     if (watch.kind === "unknown") return result(`已合并，但${watch.text}，夜班已停班`, reviewedBy);
     return yield* stop(`放一边：合并后主干检查变红，${watch.text}。PR ${prUrl}`);
-  }),
-);
+  });
+const devV7 = workflow("paios-dev", { version: 7, payload: DevPayloadV7, returns: DevResult, concurrency: 4, asks: { decide: "要常浩定的选择" } }, devBody(7));
+const dev = workflow("paios-dev", { version: 8, payload: DevPayloadV7, returns: DevResultV8, concurrency: 4, asks: { decide: "要常浩定的选择" } }, devBody(8));
 
 // ───────────────────────── paios-night ─────────────────────────
 
@@ -2476,10 +2496,10 @@ ${steps.filter((s) => s.status !== "replaced").map((s) => `- 第 ${s.n} 步「${
   · 新步骤不能硬依赖没做成的步骤。有步骤因为硬依赖它被跳过、而不靠它合并也能做的（自己补截图、读它 PR 分支上的材料），可以改成用 refs 引它或干脆不引；离了它做不了的就不要排。
   · 原计划还能照做时不要调整。`;
 
-const taskWf = workflow(
-  "paios-task",
-  { version: 2, payload: TaskPayload, returns: TaskResult, concurrency: 2, asks: { decide: "要常浩定的选择" } },
-  Effect.fn(function* (p, run) {
+// v 为 3 时：在场（autoloop 为 false）拆解后停一次，等常浩看过拆法再开工（常浩 2026-12-10 定「只在拆解后停」，合并前不停）；每一步走 paios-dev 第 8 版。
+// 第 2 版留着，给还没结束的旧运行重放
+const taskBody = (v: 2 | 3) =>
+  Effect.fn(function* (p: any, _run: any) {
     const implementer: Who = p.implementer ?? "claude";
     const auto = p.autoloop !== false;
     yield* title(`${p.id} 分步：${p.task.split("\n")[0].slice(0, 70)}`);
@@ -2551,6 +2571,27 @@ const taskWf = workflow(
     }
     steps = pq.steps;
 
+    // 拆解后确认。选「再拆一次」要写一句哪里不对，照着重拆，最多重拆 2 次
+    if (v === 3 && !auto) {
+      for (let k = 0; ; k++) {
+        const ans = yield* ask(`ask-plan-ok-${k}`, { title: "按这个拆法往下做吗？", choices: ["按这个拆", "再拆一次"], kind: "decide", data: { question: "按这个拆法往下做吗？", recommendation: "按这个拆", id: p.id }, timeout: "12 hours" });
+        if (Option.isNone(ans)) { blockers.push(`拆成了 ${steps.length} 步，等常浩看过拆法（没人答复）`); return finish("等常浩确认拆法", "waiting-owner") as any; }
+        if (ans.value.choice === "按这个拆") break;
+        const why = String(ans.value.reason ?? "").trim();
+        if (!why || k === 2) { blockers.push(why ? `重拆了 2 次还不合适：${why}` : "选了「再拆一次」但没写哪里不对"); return finish("等常浩确认拆法", "waiting-owner") as any; }
+        task = `${task}\n\n常浩看过上一次的拆法，要求重拆：${why}\n上一次拆成：${steps.map((x: any) => `${x.n}. ${x.title}`).join("；")}`;
+        const again = yield* tryAgents(`plan-r${k}`, order, () => ({
+          project: p.project, brief: planBrief(task), returns: PlanOut, workspace: ws, runtimeMode: "full-access", timeout: "1 hour",
+        }), opts);
+        if (again.r.outcome === "failed") return yield* stop(`放一边：重新拆解失败（${again.r.reason}）`);
+        const rv = validateSteps(again.r.value.steps, { startN: 1, existing: 0 });
+        const rq = applyPlanQuestions(rv.ok ? rv.steps.map((x: any) => ({ ...x, status: "pending", prUrl: "", merged: "", reason: "" })) : [], again.r.value.questions);
+        if (!rv.ok || rq.whole) { blockers.push(rv.ok ? rq.blockers.join("；") || "重拆没有拆出步骤" : `重拆的结果不合格：${rv.why}`); return finish("等常浩确认拆法", "waiting-owner") as any; }
+        for (const x of rq.blockers) blockers.push(x);
+        steps = rq.steps;
+      }
+    }
+
     // 2. 逐步做。每步开始前在同一个 step 里查截止、停班、开关；到点就在两步之间停
     let adjusts = 0;
     let asked = ""; // 上次叫进度员时的步骤局面：同一个局面只问一次
@@ -2585,7 +2626,7 @@ const taskWf = workflow(
         return { go: !why, why };
       }));
       if (!g.go) { ended = `第 ${s.n} 步开始前停下：${g.why}`; break; }
-      const res = yield* invoke(`step-${s.n}`, dev, {
+      const res = yield* invoke(`step-${s.n}`, v === 3 ? dev : devV7, {
         project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, night: p.night, autoloop: auto, fixes: fixBudget(steps, s.n), softUntil: p.until,
       }, { key: `dev/${p.id}-s${s.n}/` });
       // 没做成时，这一步的 PR 按它自己的分支查（停止原因里先出现的链接可能是它引用的别的 PR），查不到就留空；
@@ -2606,9 +2647,9 @@ const taskWf = workflow(
       }
     }
     return finish(ended);
-  }),
-);
-
+  });
+workflow("paios-task", { version: 2, payload: TaskPayload, returns: TaskResult, concurrency: 2, asks: { decide: "要常浩定的选择" } }, taskBody(2));
+const taskWf = workflow("paios-task", { version: 3, payload: TaskPayload, returns: TaskResult, concurrency: 2, asks: { decide: "要常浩定的选择" } }, taskBody(3));
 
 // ───────────────────────── paios-precheck-assigned ─────────────────────────
 // 指派任务的睡前预检（工作台开班前手动触发）：读队列里这些任务，只读判断要常浩本人定的事，写 paios/precheck/<id>，不发飞书。

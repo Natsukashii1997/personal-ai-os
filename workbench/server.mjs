@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
 import { createMarks } from './marks.mjs';
 import { createFeishu, createWatch } from './notify.mjs';
-import { IMPLEMENTERS as IMPLEMENTER_LIST } from './public/workflows.js';
+import { IMPLEMENTERS as IMPLEMENTER_LIST, NEED_REASON } from './public/workflows.js';
 import {
   defaultAutoloopUntil,
   defaultHostFrom,
@@ -926,8 +926,8 @@ export function createWorkbenchApi(options = {}) {
     if (q.choices.length && !q.choices.some(c => c.value === choice)) {
       throw new HttpError(400, 'INVALID_CHOICE', '答复不在这个问题的可选项里');
     }
-    if (choice === '换个做法' && !reason) {
-      throw new HttpError(400, 'REASON_REQUIRED', '选「换个做法」要写一句具体怎么做');
+    if (NEED_REASON[choice] && !reason) {
+      throw new HttpError(400, 'REASON_REQUIRED', `选「${choice}」要${NEED_REASON[choice]}`);
     }
     const value = reason ? { choice, reason } : { choice };
     // 同一个问题重发用同一个 id，T3 当成同一次答复，不会答两遍

@@ -131,11 +131,11 @@ function renderWait() {
   c.textContent = L.length;
   c.style.display = L.length ? '' : 'none';
 }
-// 能一键按推荐回的：工作流里有「按推荐」这个选项的提问
-const quick = w => w.kind === 'ask' && w.choices.some(c => c.value === '按推荐');
+// 能一键按推荐回的：工作流的提问，第一个选项就是推荐
+const quick = w => w.kind === 'ask' && w.choices.length > 0;
 async function byRec(list) {
   for (const w of list) {
-    try { await api('/api/questions/answer', { runId: w.runId, wait: w.wait, choice: '按推荐' }); } catch (err) { toast(err.message, 4000); await refresh(); return; }
+    try { await api('/api/questions/answer', { runId: w.runId, wait: w.wait, choice: w.choices[0].value }); } catch (err) { toast(err.message, 4000); await refresh(); return; }
   }
   toast(list.length > 1 ? `${list.length} 件都按推荐回了` : '已按推荐回复');
   await refresh();

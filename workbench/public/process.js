@@ -1,5 +1,6 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
+import { NEED_REASON } from './workflows.js';
 import { $, AG, I, api, c01, dur, esc, ex, hm, ic, minsOf, motion, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
@@ -99,7 +100,7 @@ function buildInspector(L, st) {
 
   const finished = w.steps.filter((s, i) => (full ? s.state === 'done' : i < st.s)).length;
   const steps = `<section class="rb"><h4>步骤<span class="num">${finished} / ${N}</span></h4><div class="rst">${w.steps.map((x, i) => {
-    const k = full ? (x.state === 'run' && st.k === 'wait' ? 'wait' : x.state) : i < st.s ? 'done' : i === st.s ? 'run' : 'pend';
+    const k = full ? (st.k === 'wait' && i === st.s ? 'wait' : x.state) : i < st.s ? 'done' : i === st.s ? 'run' : 'pend';
     const rg = stepRange(L, i), m = rg ? minsOf(...rg) : null;
     const right = k === 'wait' ? '等你定' : k === 'run' ? '进行中' : k === 'gap' ? '没走' : k === 'skip' ? '跳过' : k === 'stop' ? (x.status === 'waiting' ? '等你定' : '没做成') : k === 'done' && m !== null ? (m >= 60 ? `${(m / 60).toFixed(1)} 小时` : m < 1 ? '1 分内' : `${m} 分钟`) : '';
     return `<button type="button" class="ms-item k-${k} ${RUN.focusStage === i ? 'on' : ''}" data-stage="${i}" title="${esc(x.n)}"><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>`;
@@ -111,9 +112,9 @@ function view(L, st) {
   const w = RUN.w, f = RUN.fA, real = L.filter(e => e.k !== 'fork' && e.k !== 'join');
   const cnt = { all: real.length, key: real.filter(keyA).length, err: real.filter(errA).length };
   const show = e => (RUN.focusStage === null || e.s === RUN.focusStage) && (f === 'all' || (f === 'key' ? keyA(e) : errA(e)));
-  const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${e.rec ? `<p class="crec">推荐：${esc(e.rec)}</p>` : ''}
+  const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${e.facts?.length ? `<ul>${e.facts.map(x => `<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>` : ''}${e.rec && !e.facts ? `<p class="crec">推荐：${esc(e.rec)}</p>` : ''}
     <div class="cfoot">${choiceButtons(e, ['b1', 'b2'])}</div>
-    <div class="cown${RUN.own ? ' show' : ''}"><input type="text" id="cpOwn" placeholder="写一句你想怎么做" aria-label="你的做法" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div></div>`;
+    <div class="cown${RUN.own ? ' show' : ''}"><input type="text" id="cpOwn" placeholder="${esc(NEED_REASON[RUN.own] ?? '')}" aria-label="你的答复" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div></div>`;
   const row = e => {
     const wait = e.k === 'cp' && e.st === 'wait';
     const cls = e.k === 'end' ? 'ev ms end' : ['ms', 'start'].includes(e.k) ? 'ev ms' : wait ? 'cpw' : 'ev';
@@ -562,13 +563,14 @@ export function initProcess({ finished, answered, gotoReport }) {
     const hit = s => e.target.closest(s);
     let x;
     if ((x = hit('[data-cp]'))) {
-      if (x.dataset.cp !== '换个做法') { answer(x.dataset.cp); return; }
-      RUN.own = true;
+      if (!NEED_REASON[x.dataset.cp]) { answer(x.dataset.cp); return; }
+      RUN.own = x.dataset.cp;
       $('#s3 .cown').classList.add('show');
+      $('#cpOwn').placeholder = NEED_REASON[RUN.own];
       $('#cpOwn').focus();
     } else if (hit('[data-cpown]')) {
       const v = $('#cpOwn').value.trim();
-      if (v) answer('换个做法', v); else $('#cpOwn').focus();
+      if (v) answer(RUN.own, v); else $('#cpOwn').focus();
     } else if ((x = hit('[data-fa]'))) { RUN.fA = x.dataset.fa; renderRun(false); } else if ((x = hit('[data-stage]'))) {
       const s = Number(x.dataset.stage);
       RUN.focusStage = RUN.focusStage === s ? null : s;
