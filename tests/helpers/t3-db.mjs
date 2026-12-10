@@ -19,7 +19,7 @@ export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
     db.prepare('INSERT INTO workflow_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(r.id, r.workflow, r.version ?? 7, r.key ?? `${r.workflow}/${r.id}/`, r.title ?? r.id, r.status ?? 'completed', r.detail ?? null, json(r.result), json(r.input), r.from, r.to ?? r.from, r.to ?? null, r.parent ?? null);
     for (const [name, kind, from, to, result, extra = {}] of r.steps ?? []) {
       const thread = kind === 'agent' ? `th-${r.id}-${name}` : null;
-      if (thread) db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?)').run(thread, PROVIDER[extra.who]);
+      if (thread) db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?)').run(thread, PROVIDER[extra.who] ?? "unknown");
       db.prepare('INSERT INTO workflow_steps VALUES (?,?,?,?,?,?,?,?,?)').run(r.id, name, kind, extra.failed ? 'failed' : to ? 'completed' : 'running', extra.failed ?? null, thread, from, to ?? null, json(result));
     }
     for (const p of r.prs ?? []) db.prepare('INSERT INTO workflow_run_references VALUES (?,?,?,?,?,?)').run(r.id, 'pullRequest', p.title, p.url, 'open', p.at);

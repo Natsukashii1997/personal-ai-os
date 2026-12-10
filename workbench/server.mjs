@@ -1137,6 +1137,21 @@ export function createWorkbenchApi(options = {}) {
     await marks.update(workId, m => { (m.answers ??= {})[pendId] = { choice, at: now().toISOString(), ...(runId ? { runId } : {}) }; });
   }
 
+  // 同一个 PR 分支同一时间只让一件活改。查有没有人在改、登记自己，中间没有等待，两件同时点也只有一件过得去。
+  // 刚派出去、运行记录里还没冒出来的靠这份登记认（没有回音的也算，最多等一分钟；T3 明说没收下的不算）。own 是这次自己的编号：重点同一处不算别人
+  const resumed = new Map();
+  async function resumeOn(branch, own, num, start) {
+    const all = readDb(db => db.works()).map(t => t.run), last = resumed.get(branch);
+    const other = all.some(r => isRunning(r) && r.input?.id !== own && [r.input?.id, r.input?.resume?.id].includes(branch));
+    const fresh = last && last.id !== own && !all.some(r => r.input?.id === last.id) && now().getTime() < last.until;
+    if (other || fresh) throw new HttpError(409, 'PR_BUSY', `还有一件活正在 PR #${num} 上改，等它做完再点`);
+    resumed.set(branch, { id: own, until: now().getTime() + 60_000 });
+    try { return await start(); } catch (err) {
+      if (/No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) resumed.delete(branch);
+      throw err;
+    }
+  }
+
   // 报告里的操作。answer：回一件「等你定」，同意的当场派活；undo：撤回替他定的一处，派一件小活改回来；aside：留到下次；
   // sign：签收 / 有条件 / 打回（当场派一件返修）/ 重新选；feishu：发一份到自己的飞书。派活的编号由哪件工程、哪个动作、哪一条定死：
   // 同一处点两次不会派出两件，别的工程里写得一样的一条也不会被当成同一件
@@ -1148,15 +1163,17 @@ export function createWorkbenchApi(options = {}) {
     const send = async (tag, key, task, prUrl = null) => {
       const all = work.art.prs.filter(p => prUrl === null || p.url === prUrl), open = all.filter(p => p.state === 'OPEN');
       if (all.some(p => !p.state)) throw new HttpError(502, 'PR_STATE_UNKNOWN', `没查到 ${all.filter(p => !p.state).map(p => `PR #${p.num}`).join('、')} 现在合没合并，先没有派活，稍后再点一次`);
-      const extra = work.merge ? {} : { merge: false };
+      const extra = work.merge ? {} : { merge: false }, own = `${tag}-${shortId(`${id}|${key}`)}`;
+      let at = null;
       if (open.length === 1) {
-        const at = String(open[0].head ?? '').match(/^paios\/([A-Za-z0-9-]{1,64})$/)?.[1];
+        at = String(open[0].head ?? '').match(/^paios\/([A-Za-z0-9-]{1,64})$/)?.[1];
         if (!at) throw new HttpError(409, 'PR_BRANCH_FOREIGN', `PR #${open[0].num} 的分支不是工作台开的，接不了，到 T3 里处理`);
-        if (readDb(db => db.works()).some(t => isRunning(t.run) && [t.run.input?.id, t.run.input?.resume?.id].includes(at))) throw new HttpError(409, 'PR_BUSY', `还有一件活正在 PR #${open[0].num} 上改，等它做完再点`);
+        if (!open[0].by) throw new HttpError(409, 'PR_ACTORS_UNKNOWN', `PR #${open[0].num} 之前是哪几家改的，运行记录里查不全，没法保证审查的不是改过它的，所以没有派。到 T3 里处理`);
         extra.resume = { id: at, touched: open[0].by };
       }
-      const now = all.map(p => (p.state === 'MERGED' ? `PR #${p.num} 已经合并，在最新的 main 上接着改。` : p.state === 'CLOSED' ? `PR #${p.num} 已经关闭、没有合并，它的改动不在 main 上。` : extra.resume ? `PR #${p.num} 还开着：接着它做，不要另开 PR。` : `PR #${p.num} 还开着，里面的改动不要重做。`));
-      return dispatchNow({ project: work.project, workflow: 'dev', id: `${tag}-${shortId(`${id}|${key}`)}`, implementer: work.implementer ?? undefined, task: `${task}${now.length ? `\n\n之前的 PR：\n${now.join('\n')}` : ''}` }, extra);
+      const note = all.map(p => (p.state === 'MERGED' ? `PR #${p.num} 已经合并，在最新的 main 上接着改。` : p.state === 'CLOSED' ? `PR #${p.num} 已经关闭、没有合并，它的改动不在 main 上。` : extra.resume ? `PR #${p.num} 还开着：接着它做，不要另开 PR。` : `PR #${p.num} 还开着，里面的改动不要重做。`));
+      const start = () => dispatchNow({ project: work.project, workflow: 'dev', id: own, implementer: work.implementer ?? undefined, task: `${task}${note.length ? `\n\n之前的 PR：\n${note.join('\n')}` : ''}` }, extra);
+      return at ? resumeOn(at, own, open[0].num, start) : start();
     };
     if (body.kind === 'answer') {
       const item = work.report.pending.find(p => p.id === body.id);

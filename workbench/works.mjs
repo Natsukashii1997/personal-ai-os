@@ -83,8 +83,9 @@ function devEvents({ run, steps, refs }, stageOf) {
   const url = [run.result?.prUrl, refs.at(-1)?.url, ...agents.map(s => s.result?.prUrl).reverse()].map(prUrlOf).find(Boolean) ?? '';
   const pr = prNum(url) ? `PR #${prNum(url)}` : 'PR';
   const ref = refs.find(r => r.url?.toLowerCase() === url.toLowerCase());
-  // 动过这个 PR 的执行方：接着它做的时候，这几家不能当审查方
-  const by = [...new Set([...list(run.input?.resume?.touched), ...agents.filter(s => phaseOf(s.name).p !== 'review').map(s => s.who)].filter(Boolean))];
+  // 动过这个 PR 的执行方：接着它做的时候，这几家不能当审查方。有一处说不清是谁，就整个当不知道（null），不当成没人动过
+  const hands = [...list(run.input?.resume?.touched), ...agents.filter(s => phaseOf(s.name).p !== 'review').map(s => s.who)];
+  const by = hands.length && hands.every(Boolean) ? [...new Set(hands)] : null;
   let opened = false, editor = null, issues = [], question = null;
   const put = e => ev.push({ ...e, s: stageOf(e.node), run: run.runId });
   const openPr = t => {
@@ -340,7 +341,7 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   // 分步推进里某一步的运行记录丢了时，用父运行记下的 PR 和合没合并补上，不当成没有
   const parts = task ? task.plan.map(s => task.subs[s.n] ?? { ev: [], gaps: [], url: prUrlOf(s.prUrl), merged: saysMerged(s.merged) }) : [dev];
   const urls = [...new Set(parts.map(x => x.url).filter(Boolean))];
-  const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u, by: parts.find(x => x.url === u)?.by ?? [] }));
+  const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u, by: parts.find(x => x.url === u)?.by ?? null }));
   ev[0].r = `${sum.wfName} v${run.version}${stages.length > 1 ? ` · 共 ${stages.length} 步` : ''}`;
   // 「开了 PR」那一条写改了多少，用 GitHub 查到的数；没查到就留着 PR 标题
   for (const e of ev) { const p = /^开了 PR/.test(e.ti) && pulls.find(x => x.url === e.url); if (p?.additions !== undefined) e.r = `改了 ${p.files} 个文件，+${p.additions} −${p.deletions}`; }

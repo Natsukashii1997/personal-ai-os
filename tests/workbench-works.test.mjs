@@ -526,8 +526,52 @@ test('原来的 PR 还开着就接着它做：同一个分支、不另开，动�
   await assert.rejects(go({ ...open, head: 'someone/else' }), { code: 'PR_BRANCH_FOREIGN' });
   const busy = { id: 'busy', workflow: 'paios-dev', version: 8, status: 'running', from: at('0:50'), prs: [], steps: [], input: { project: '/repo/demo', task: '接着改', id: 'go-x', resume: { id: 'old-1', touched: [] } } };
   await assert.rejects(go(open, [stopped(), busy]), { code: 'PR_BUSY' });
+  // 之前动过它的是谁说不全，不当成没人动过
+  const lost = stopped();
+  lost.steps = lost.steps.map(x => (x[0] === 'impl-0' ? [...x.slice(0, 5), { who: 'someone' }] : x));
+  await assert.rejects(go(open, [lost]), { code: 'PR_ACTORS_UNKNOWN' });
   // 原来说好只审不合的，接着做也不合
   assert.equal((await go(open, [stopped({ input: { ...devRun().input, id: 'old-1', merge: false } })])).merge, false);
+});
+
+test('分步推进里子运行的记录丢了：PR 还开着也不接，说清查不全是谁改的', async t => {
+  const runs = nightRuns().filter(r => r.id !== 'job-1'), job = runs.find(r => r.id === 'job');
+  job.result = { ...job.result, steps: job.result.steps.map(s => (s.n === 1 ? { ...s, status: 'waiting', merged: '', reason: '等常浩：要你定版式' } : s)) };
+  const { api, started } = makeApi(t, { runs, github: { issues: async () => [], prs: async () => ({ [PR(1).toLowerCase()]: { state: 'OPEN', head: 'paios/x-s1', main: null } }) } });
+  const item = (await api.getWork('job')).work.report.pending.find(p => p.act === 'resume');
+  await assert.rejects(api.act('job', { kind: 'answer', id: item.id, choice: 'yes' }), { code: 'PR_ACTORS_UNKNOWN' });
+  assert.equal(started.length, 0);
+});
+
+test('同一个 PR 上两件同时点：只派出一件；没有回音的先当正在改；派出去没记上的重点一次认得出是自己', async t => {
+  const hold = what => ({ kind: 'hold', what, why: '太长', recommend: '换' });
+  const run = devRun({ status: 'stopped', result: { pending: [hold('甲'), hold('乙')] }, detail: '等常浩：要你定版式', input: { ...devRun().input, id: 'old-1' } });
+  const open = { issues: async () => [], prs: async () => ({ [PR(7).toLowerCase()]: { state: 'OPEN', head: 'paios/old-1', main: null } }) };
+  const setup = () => { const t3 = liveT3([]); return { t3, ...makeApi(t, { runs: [run], github: open, runT3: args => t3.runT3(args) }) }; };
+  const yes = (api, id) => api.act('dev-ok', { kind: 'answer', id, choice: 'yes' });
+
+  const both = setup();
+  const ids = (await both.api.getWork('dev-ok')).work.report.pending.filter(p => p.act === 'change').map(p => p.id);
+  assert.equal(ids.length, 2);
+  const got = await Promise.allSettled(ids.map(id => yes(both.api, id)));
+  assert.deepEqual(got.map(x => x.status), ['fulfilled', 'rejected']);
+  assert.equal(got[1].reason.code, 'PR_BUSY');
+  assert.equal(both.t3.started.length, 1);
+
+  // 派出去了、没记上：再点同一条不会被自己挡住，也不派第二件
+  const again = setup(), tmpMarks = path.join(again.dir, 'data/workbench/marks.json.tmp');
+  fs.mkdirSync(tmpMarks, { recursive: true });
+  await assert.rejects(yes(again.api, ids[0]));
+  fs.rmdirSync(tmpMarks);
+  assert.ok((await yes(again.api, ids[0])).work.marks.answers[ids[0]]);
+  assert.equal(again.t3.started.length, 1);
+
+  // 启动没有回音：另一条先不派
+  const mute = setup(), real = mute.t3.runT3;
+  mute.t3.runT3 = args => { if (args[1] === 'start') throw new Error('调用 t3 超时'); return real(args); };
+  await assert.rejects(yes(mute.api, ids[0]), /超时/);
+  mute.t3.runT3 = real;
+  await assert.rejects(yes(mute.api, ids[1]), { code: 'PR_BUSY' });
 });
 
 test('额度余量：取最紧的窗口；过了重置时间的、超过一天没更新的不作数；不带出账号', () => {
