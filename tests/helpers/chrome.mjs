@@ -13,10 +13,10 @@ export async function openPage(t, { width = 1440, height = 900 } = {}) {
   const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', '--force-prefers-reduced-motion', 'about:blank'], { stdio: 'ignore', detached: true });
   t.after(async () => {
     // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同整组一起关，再等目录删得掉
-    const gone = new Promise(r => proc.once('exit', r));
-    try { process.kill(-proc.pid, 'SIGKILL'); } catch { proc.kill('SIGKILL'); }
+    const gone = proc.exitCode !== null || proc.signalCode !== null ? null : new Promise(r => proc.once('exit', r));
+    try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* 已经自己退了 */ }
     await gone;
-    for (let i = 0; i < 50; i += 1) { try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await sleep(100); } }
+    for (let i = 0; ; i += 1) { try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (err) { if (i === 50) throw err; await sleep(100); } }
   });
   const portFile = path.join(dir, 'DevToolsActivePort');
   let target;

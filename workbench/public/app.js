@@ -99,7 +99,7 @@ function fromHash() {
 
 /* ───── 侧栏 ───── */
 
-const END = { done: '做完', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错' };
+const END = { done: '做完', review: '审完没合', unknown: '没确认', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错' };
 const openProj = new Set(keep.get('folders', []));
 const steps = w => (w.totalSteps ? `${Math.min(w.doneSteps + 1, w.totalSteps)}/${w.totalSteps}` : '进行中');
 const tipOf = w => [en(projectOf(w.project)?.name), w.wfName, w.mode === 'host' ? '托管' : '在场', when(w.startedAt)].filter(Boolean).join(' · ');

@@ -148,6 +148,11 @@ export function isRunActive(run) {
   return !TERMINAL_RUN_STATUSES.has(status);
 }
 
+// 运行列表里哪一条是用这个编号启动的：有键看键，没有看标题（标题以任务编号开头）
+function isRunOf(r, { workflow, key, id }) {
+  return Boolean(r) && r.workflow === workflow && (r.idempotencyKey === key || (Boolean(id) && typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `))));
+}
+
 export function isActivePaiosRun(run) {
   return Boolean(run) && typeof run.workflow === 'string' && run.workflow.startsWith('paios') && isRunActive(run);
 }
@@ -332,6 +337,7 @@ export function createWorkbenchApi(options = {}) {
   const readDb = options.readDb ?? (fn => readT3(t3DbPath, fn));
   const github = options.github ?? createGithub();
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
+  const settleMs = options.settleMs ?? 1500;
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
@@ -351,6 +357,11 @@ export function createWorkbenchApi(options = {}) {
   let hostGeneration = 0;
   // 已经发给 T3、还没回来的启动：全部停止要等它们落地再清点，不然刚起的那一件会漏在「都停了」外面
   const starting = new Set();
+  // 发出去了却没有回音的启动（超时、回包里没有编号）：不知道起没起，一分钟内全部停止都不能说「都停了」
+  const unsure = [];
+  const UNSURE_MS = 60_000;
+  let stopping = 0;
+  let closing = 0;
   function notSince(then, current, message) {
     if (current() > then) throw new HttpError(409, 'CONTROL_SUPERSEDED', message);
   }
@@ -598,14 +609,20 @@ export function createWorkbenchApi(options = {}) {
 
   // 启动一个运行，拿不到运行编号返回 null。since 是请求进门时的停止代次
   async function startRun(workflow, input, key, since) {
+    if (stopping) throw new HttpError(409, 'STOPPING', '正在全部停止，停完再开始');
     notSince(since, () => stopGeneration, '刚点过全部停止，这一件没有开始');
     const going = runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
     starting.add(going);
     let stdout;
-    try { ({ stdout } = await going); } finally { starting.delete(going); }
+    const lost = () => unsure.push({ workflow, key, id: input.id, at: now().getTime() });
+    try { ({ stdout } = await going); } catch (err) {
+      // 这两句说明 T3 根本没收下；别的失败都可能是收下了、只是没等到回话
+      if (!/No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) lost();
+      throw err;
+    } finally { starting.delete(going); }
     let run = null;
     try { run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start')); } catch { /* 回包读不懂，当没拿到编号 */ }
-    if (!run?.runId) return null;
+    if (!run?.runId) { lost(); return null; }
     // 启动的同一刻点了全部停止：那边正等着这一件落地，由它取消、核对，停不掉也由它报
     notSince(since, () => stopGeneration, '刚点过全部停止，刚启动的这一件也交给它停');
     return run;
@@ -622,10 +639,7 @@ export function createWorkbenchApi(options = {}) {
 
     if (clientSuppliedId) {
       const existingRuns = await fetchAllRuns();
-      const dup = existingRuns.find(r => r && r.workflow === workflowName && (
-        r.idempotencyKey === key
-        || (typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `)))
-      ));
+      const dup = existingRuns.find(r => isRunOf(r, { workflow: workflowName, key, id }));
       if (dup) {
         return { id, key, payload, run: dup, deduplicated: true };
       }
@@ -1022,11 +1036,12 @@ export function createWorkbenchApi(options = {}) {
   // 关掉托管：不看运行列表、不改结束时间，T3 的运行列表读不到时也要关得掉。开和改时间都走 startAssigned
   async function closeHosting() {
     hostGeneration += 1;
+    closing += 1;
     return withControlLock(async () => {
       const value = buildAutoloopValue(extractRawAutoloop(await listStore('paios/autoloop')), { on: false, until: undefined });
       await setStore('paios/autoloop', value);
       return { autoloop: value };
-    });
+    }).finally(() => { closing -= 1; });
   }
 
   async function stopAll(body) {
@@ -1037,6 +1052,8 @@ export function createWorkbenchApi(options = {}) {
     stopGeneration += 1;
     hostGeneration += 1;
     const inFlight = [...starting];
+    stopping += 1;
+    closing += 1;
 
     return withControlLock(async () => {
       const existingEntries = await listStore('paios/autoloop');
@@ -1050,8 +1067,11 @@ export function createWorkbenchApi(options = {}) {
       const cancelled = [];
       const errors = [];
       const cancelledIds = new Set();
+      const seen = [];
       for (let round = 0; round < STOP_ALL_MAX_ROUNDS; round += 1) {
-        const active = (await fetchAllRuns()).filter(isActivePaiosRun);
+        const all = await fetchAllRuns();
+        seen.push(...all);
+        const active = all.filter(isActivePaiosRun);
         if (active.length === 0) break;
         for (const run of active) {
           try {
@@ -1064,6 +1084,8 @@ export function createWorkbenchApi(options = {}) {
             errors.push({ runId: run.runId, message: err.message });
           }
         }
+        // 夜班的定时检查可能正好在开夜班：等它落地再清点一轮（晚于这一轮才冒出来的夜班，开关已关，一件活也不会取）
+        if (active.some(r => r.workflow === 'paios-night-tick')) await new Promise(resolve => setTimeout(resolve, settleMs));
       }
 
       // 回读确认：开关已关闭，且全部 paios 运行（不只是第一次列出的那些）都已停止
@@ -1080,8 +1102,13 @@ export function createWorkbenchApi(options = {}) {
         throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `全部停止未完全生效：${detailParts.join('，')}，请到 T3 检查`);
       }
 
+      const silent = unsure.filter(u => now().getTime() - u.at < UNSURE_MS && !seen.some(r => isRunOf(r, u)));
+      if (silent.length) {
+        throw new HttpError(502, 'STOP_ALL_INCOMPLETE', `托管关了，看得到的都停了；但刚才有 ${silent.length} 件启动没有回音，可能稍后才冒出来，过一分钟再点一次全部停止`);
+      }
+
       return { autoloop: verifiedAutoloop, cancelled, errors, verified: true };
-    });
+    }).finally(() => { stopping -= 1; closing -= 1; });
   }
 
   // ───── 页面读的：整体状态、一件工程、任务推荐 ─────
@@ -1264,7 +1291,7 @@ export function createWorkbenchApi(options = {}) {
     const out = { item, id: item.id, position, deduplicated };
     const runs = await fetchAllRuns();
     // 已经开着、这一班还会开工（或正在跑）的，直接排进去，不改已经定好的时段
-    if (hostingOf(entries, runs.filter(r => r?.workflow === 'paios-night')).willStart && hostGeneration === since) return { ...out, armed: true };
+    if (hostingOf(entries, runs.filter(r => r?.workflow === 'paios-night')).willStart && hostGeneration === since && !closing) return { ...out, armed: true };
     try { return { ...out, armed: true, ...(await startAssigned({ from: body.from, until: body.until }, since)) }; } catch (err) { return { ...out, armed: false, message: err.message }; }
   }
 

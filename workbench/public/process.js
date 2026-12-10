@@ -33,7 +33,7 @@ function stateOf(L) {
   const [a, t] = doing(E()[L.length], last);
   return { k: 'run', s, last, a, t };
 }
-const END_TITLE = { done: '全部步骤已完成', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被停下了', fail: '出错了' };
+const END_TITLE = { done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被停下了', fail: '出错了' };
 const titleOf = st => (st.k === 'wait' ? '等你定一件事' : st.k === 'end' ? END_TITLE[RUN.w.outcome] : `${AG[st.a].n} ${st.t}`);
 
 // 耗时：给右缘那一列用短的写法
@@ -152,10 +152,10 @@ function view(L, st) {
   }
   if (!html) html = '<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';
 
-  const bad = st.k === 'end' && w.outcome !== 'done';
+  const bad = st.k === 'end' && !['done', 'review'].includes(w.outcome);
   const pillCls = st.k === 'wait' || bad ? 'wait' : st.k === 'end' ? 'done' : 'run';
   const pillIco = st.k === 'wait' ? '<i class="dm pend" style="width:7px;height:7px"></i>' : bad ? ic(I.warn) : st.k === 'end' ? ic(I.check) : '<span class="eq"><i></i><i></i><i></i></span>';
-  const pillTxt = st.k === 'wait' ? '等你定' : bad ? '没做完' : st.k === 'end' ? '已完成' : RUN.replay ? (RUN.paused ? '已暂停' : '重播中') : '执行中';
+  const pillTxt = st.k === 'wait' ? '等你定' : bad ? (w.outcome === 'unknown' ? '没确认' : '没做完') : st.k === 'end' ? '已完成' : RUN.replay ? (RUN.paused ? '已暂停' : '重播中') : '执行中';
   const header = `<div class="exec-head">
     <div class="exec-hl">
       <div class="exec-title-row"><span class="exec-pill ${pillCls}">${pillIco}${pillTxt}</span><h2 class="exec-h">${esc(titleOf(st))}</h2></div>

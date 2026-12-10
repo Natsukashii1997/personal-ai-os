@@ -29,6 +29,15 @@ export function failText(detail) {
   if (/cancel/i.test(t)) return '被停下';
   return t || '没有写原因';
 }
+// T3 的 completed 只表示这一轮跑完，不等于做完，更不等于合并了。合没合并只认明确的记录，依次是：
+// 合并后的回读；运行交回的结果里写着「已合并」；没有回读的旧版本停在合并以后的，看合并命令自己报的成功。都没有就是没有
+const saysMerged = t => /^已(被)?合并/.test(String(t ?? ''));
+function mergeOf(run, steps) {
+  const read = steps.findLast(s => s.name === 'merged-verify-final' && s.endedAt);
+  if (read) return read.result?.state === 'MERGED' ? read : null;
+  if (run.status === 'completed') return saysMerged(run.result?.merged) ? steps.findLast(s => /^merge/.test(s.name) && s.endedAt) ?? { startedAt: run.endedAt, endedAt: run.endedAt } : null;
+  return steps.findLast(s => /^merge(-executor)?$/.test(s.name) && s.endedAt && s.result?.code === 0 && s.result.merged !== false) ?? null;
+}
 // 停止原因：去掉「放一边：/等常浩：」的记号和整串链接，留给人看的那句
 export function reasonText(reason) {
   return String(reason || '').replace(/^(放一边|等常浩)：/, '')
@@ -115,9 +124,7 @@ function devEvents({ run, steps, refs }, stageOf) {
     }
   }
 
-  // 合并：以「合进去了」的回读为准；没有回读的旧版本看运行结果
-  const done = steps.find(s => s.name === 'merged-verify-final' && s.result?.state === 'MERGED')
-    ?? (run.status === 'completed' && !/^按要求不合并/.test(run.result?.merged ?? '') ? steps.findLast(s => /^merge/.test(s.name) && s.endedAt) : null);
+  const done = mergeOf(run, steps);
   const merged = Boolean(done);
   if (merged) {
     const at = steps.filter(s => /^merge/.test(s.name) && s.endedAt && s.startedAt <= done.startedAt).at(-1)?.endedAt ?? done.endedAt;
@@ -138,7 +145,8 @@ function devEvents({ run, steps, refs }, stageOf) {
     nodes: seen.filter(x => x.t),
     // 跳过：后面的走了、它没走（顺序不对的也会落在这里）；miss：还没走到的
     gaps: seen.filter((x, i) => !x.t && i < far).map(x => x.n),
-    miss: seen.slice(far + 1).map(x => x.n),
+    // 到了「合并」这一步但没合进去的（比如检查没过），合并也算没走完
+    miss: seen.slice(merged ? far + 1 : Math.min(far + 1, 2)).map(x => x.n),
   };
 }
 
@@ -204,6 +212,12 @@ function taskEvents({ run, steps, children }) {
     if (isPlan) {
       asked = list(v.questions);
       titles = list(v.steps).map(x => x.title);
+      // 重拆的不合格，工作流没有采用它：照实写，不当成新的拆法
+      const rv = validateSteps(list(v.steps), { startN: 1, existing: 0 });
+      if (/^plan-r/.test(s.name) && (!rv.ok || applyPlanQuestions(rv.steps, asked).whole)) {
+        put({ ...base, t, d, k: 'err', to: null, ti: '重拆的没有采用', r: titles.length ? `拆成 ${titles.length} 步：${titles.join('、')}` : '没有拆出步骤', nx: '' });
+        continue;
+      }
       put({ ...base, t, d, k: 'ms', ti: '拆解完成', r: titles.length ? `拆成 ${titles.length} 步：${titles.join('、')}` : '没有拆出步骤' });
       // 托管时拆解后的确认点自动通过，照样记一笔代定
       if (autoPass && titles.length) { const x = `按这个拆法往下做，${titles.length} 步`; decisions.push({ t, what: x }); put({ ...base, t, k: 'dg', dg: x, ti: x, r: '', full: x }); }
@@ -230,8 +244,8 @@ function taskEvents({ run, steps, children }) {
 
 // ───── 合成一件工程 ─────
 
-// done 做完 / parked 放一边 / owner 等常浩 / time 到点收工 / stop 被停下 / fail 出错 / run 在跑
-export function outcomeOf(run) {
+// done 做完并且合并了 / review 按要求只审不合 / unknown 跑完了但没交回能认的结果 / parked 放一边 / owner 等常浩 / time 到点收工 / stop 被停下 / fail 出错 / run 在跑
+export function outcomeOf(run, steps = []) {
   if (isRunning(run)) return 'run';
   if (run.status === 'cancelled') return 'stop';
   if (run.status === 'failed') return 'fail';
@@ -240,11 +254,11 @@ export function outcomeOf(run) {
     if (/到点|截止|收工/.test(run.result.ended ?? '')) return 'time';
     return run.result.outcome === 'waiting-owner' ? 'owner' : 'parked';
   }
-  if (run.status === 'completed') return 'done';
+  if (run.status === 'completed') return run.workflow === 'paios-dev' && mergeOf(run, steps) ? 'done' : /^按要求不合并/.test(run.result?.merged ?? '') ? 'review' : 'unknown';
   if (/^等常浩/.test(run.detail ?? '')) return 'owner';
   return /截止时间/.test(run.detail ?? '') ? 'time' : 'parked';
 }
-export const OUTCOME_TEXT = { done: '做完', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错', run: '进行中' };
+export const OUTCOME_TEXT = { done: '做完', review: '审完，按要求不合并', unknown: '没交回结果', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错', run: '进行中' };
 
 export function nightDateOf(night) {
   return night ? (String(night.key ?? '').match(/^night\/([^/]+)\//)?.[1] ?? null) : null;
@@ -267,7 +281,7 @@ function nowOf(tree) {
 // 侧栏一行要的
 export function summarizeWork(tree, { waiting = new Set() } = {}) {
   const { run, night } = tree;
-  const outcome = outcomeOf(run);
+  const outcome = outcomeOf(run, tree.steps);
   const asks = [run.runId, ...tree.children.map(c => c.run.runId)].some(id => waiting.has(id));
   const kind = KIND[run.workflow];
   const plan = kind === 'task' ? taskSteps(run, tree.steps, tree.children) : [];
@@ -297,7 +311,9 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   }
   const outcome = sum.outcome;
   if (ended) {
-    if (!task && outcome !== 'done') ev.push({ t: run.endedAt, s: ev.at(-1).s, a: 'sys', k: 'err', to: null, ti: outcome === 'owner' ? '停下，等你定' : OUTCOME_TEXT[outcome], r: brief(reasonText(run.detail), 90), full: reasonText(run.detail), nx: '' });
+    if (!task && outcome === 'review') ev.push({ t: run.endedAt, s: ev.at(-1).s, a: 'sys', k: 'ms', ti: '按要求不合并', r: '审查通过，改动留在 PR 上' });
+    else if (!task && outcome === 'unknown') ev.push({ t: run.endedAt, s: ev.at(-1).s, a: 'sys', k: 'err', to: null, ti: '跑完了，没交回结果', r: '运行记录里没写合没合并', nx: '' });
+    else if (!task && outcome !== 'done') ev.push({ t: run.endedAt, s: ev.at(-1).s, a: 'sys', k: 'err', to: null, ti: outcome === 'owner' ? '停下，等你定' : OUTCOME_TEXT[outcome], r: brief(reasonText(run.detail), 90), full: reasonText(run.detail), nx: '' });
     // 做成了才是绿色的收工点；没做成的收工是一个普通节点
     ev.push({ t: run.endedAt, s: ev.at(-1).s, a: 'sys', ...(outcome === 'done' ? { k: 'end' } : { k: 'ms', last: 1 }), ti: '收工', r: '报告已经生成' });
   }
@@ -305,7 +321,9 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
 
   const now = ended ? null : nowOf(tree);
   const stages = task ? taskStages(task, ev, ended) : devStages(dev, ev, outcome, ended, now);
-  const urls = [...new Set((task ? Object.values(task.subs) : [dev]).map(x => x.url).filter(Boolean))];
+  // 分步推进里某一步的运行记录丢了时，用父运行记下的 PR 和合没合并补上，不当成没有
+  const parts = task ? task.plan.map(s => task.subs[s.n] ?? { ev: [], gaps: [], url: prUrlOf(s.prUrl), merged: saysMerged(s.merged) }) : [dev];
+  const urls = [...new Set(parts.map(x => x.url).filter(Boolean))];
   const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u }));
   const spans = (task ?? dev).spans.map(s => ({ ...s, to: s.to ?? run.endedAt ?? new Date().toISOString() }));
   const work = {
@@ -313,15 +331,15 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
     gaps: task ? Object.entries(task.subs).flatMap(([n, x]) => x.gaps.map(g => `第 ${n} 步的${g}`)) : dev.gaps,
     steps: stages, events: ev, now, art: artifacts(pulls, ev),
   };
-  return { ...work, report: ended ? buildReport({ tree, work, task, dev, pulls, spans, held, verify }) : null };
+  return { ...work, report: ended ? buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify }) : null };
 }
 
 function devStages(dev, ev, outcome, ended, now) {
   const cur = now ? Math.max(0, ...ev.map(e => e.s ?? 0)) : -1;
   return DEV_NODES.map((n, i) => {
     const own = ev.filter(e => e.s === i && e.k !== 'start' && e.ti !== '收工'), reached = dev.nodes.some(x => x.n === n);
-    const state = !reached ? (dev.gaps.includes(n) ? 'gap' : i === cur ? 'run' : 'pend') : i === cur ? 'run'
-      : ended && outcome !== 'done' && dev.nodes.at(-1).n === n ? 'stop' : 'done';
+    const state = i >= 2 && outcome === 'review' ? 'skip' : i >= 2 && outcome === 'unknown' ? 'pend' : !reached ? (dev.gaps.includes(n) ? 'gap' : i === cur ? 'run' : 'pend') : i === cur ? 'run'
+      : ended && !['done', 'review'].includes(outcome) && dev.nodes.at(-1).n === n ? 'stop' : 'done';
     return { n, state, from: own[0]?.t ?? null, to: own.length ? (own.at(-1).at ?? own.at(-1).t) : null };
   });
 }
@@ -350,24 +368,27 @@ function artifacts(pulls, ev) {
 
 const bar = (g, w = 0, n = 0) => [['g', g], ['w', w], ['n', n]].flatMap(([c, k]) => Array.from({ length: k }, () => [1, c]));
 
-function buildReport({ tree, work, task, dev, pulls, spans, held, verify }) {
+function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify }) {
   const { run, night } = tree;
   const o = work.outcome, ok = o === 'done';
-  const subs = task ? Object.values(task.subs) : [dev];
+  const subs = parts;
   const given = [run.result?.report, ...tree.children.map(c => c.run.result?.report)].filter(Boolean);
-  const own = run.result?.report ?? (given.length === 1 ? given[0] : null);
+  // 执行方写的标题说的是「做成以后怎样」：没做成、没合并的不用，免得一步的成果当成整件的
+  const own = ok ? run.result?.report ?? (given.length === 1 ? given[0] : null) : null;
   const summary = [...tree.steps, ...tree.children.flatMap(c => c.steps)].findLast(s => s.kind === 'agent' && /^impl/.test(s.name) && s.result?.summary)?.result.summary ?? '';
   const total = task ? task.plan.length : DEV_NODES.length;
-  const done = task ? task.plan.filter(s => s.status === 'done').length : dev.nodes.length - (ok ? 0 : 1);
+  const done = task ? task.plan.filter(s => s.status === 'done').length : o === 'review' ? dev.nodes.filter(x => DEV_NODES.indexOf(x.n) < 2).length : dev.nodes.length - (ok ? 0 : 1);
   const prs = pulls.map(p => `PR #${p.num}`);
 
   const h = own?.headline?.length === 3 ? own.headline
-    : ok ? (task ? [`${total} 步都做完，`, '', '全部合并'] : ['做完了，', prs[0] ? `${prs[0]} ` : '', '已经合并'])
+    : ok ? (task ? [`${total} 步都做完，`, '', task.plan.every(s => saysMerged(s.merged)) ? '全部合并' : `合并了 ${task.plan.filter(s => saysMerged(s.merged)).length} 步`] : ['做完了，', prs[0] ? `${prs[0]} ` : '', '已经合并'])
+      : o === 'review' ? ['审查通过了，', prs[0] ? `${prs[0]} ` : '', '按要求没有合并']
+      : o === 'unknown' ? ['跑完了，', '', task ? '没有交回结果' : '合没合并没有记录']
       : o === 'owner' ? (task ? [`${total} 步里做完 ${done} 步，`, '', '有事等你定'] : ['做到一半，', '', '等你定一件事'])
         : task ? (total ? [`${total} 步里做完 ${done} 步，`, '', done === total ? '已经合并' : '其余放在一边'] : ['没有拆出步骤，', '', '放在一边'])
           : ['没有做成，', prs[0] ? `${prs[0]} ` : '', prs[0] ? '没有合并' : '没有开 PR'];
   const stuck = task?.plan.filter(s => ['waiting', 'parked'].includes(s.status)).map(s => `第 ${s.n} 步${reasonText(s.reason)}`).join('；');
-  const lead = own?.lead || (ok ? brief(summary, 110) : clip(stuck || (task ? list(run.result?.blockers)[0] : reasonText(run.detail)), 110));
+  const lead = own?.lead || (ok || o === 'review' ? brief(summary, 110) : o === 'unknown' ? `运行记录里没有交回能认的结果。${pulls[0]?.state ? `GitHub 上 PR #${pulls[0].num} ${pulls[0].state === 'MERGED' ? '已经合并' : '还没有合并'}。` : '到 T3 或 GitHub 看一眼。'}` : clip(stuck || (task ? list(run.result?.blockers)[0] : reasonText(run.detail)), 110));
 
   const diff = work.art.diff;
   const rounds = work.events.filter(e => e.verdict), back = rounds.filter(e => e.verdict === 'fix'), caught = back.reduce((n, e) => n + e.n, 0);
@@ -375,12 +396,12 @@ function buildReport({ tree, work, task, dev, pulls, spans, held, verify }) {
   const fig = [...list(own?.figs).slice(0, 2).map(f => [f.value, f.unit ?? '', f.label, f.note ?? '', bar(1)])];
   if (diff) fig.push([`+${diff.add}`, `−${diff.del}`, '代码改动', `${diff.files} 个文件，${prs.length > 1 ? `合并 ${mergedPrs} / ${prs.length} 个 PR` : `${prs[0]} ${mergedPrs ? '已合并' : '没有合并'}`}`, [[Math.max(1, diff.add), 'g'], [diff.del, 'n']].filter(x => x[0])]);
   if (rounds.length) fig.push([caught, '条', '审查退回的问题', `审了 ${rounds.length} 轮${rounds.at(-1).verdict === 'pass' ? '，最后一轮通过' : '，最后一轮没过'}`, bar(rounds.length - back.length, back.length)]);
-  fig.push([done, `/ ${total}`, '走完的步骤', ok ? '一步没落' : task ? `${total - done} 步没做成` : dev.miss.length ? `没走到${dev.miss[0]}` : '', bar(done, 0, total - done)]);
+  fig.push([done, `/ ${total}`, '走完的步骤', ok ? '一步没落' : task ? `${total - done} 步没做成` : o === 'review' ? '按要求不合并' : dev.miss.length ? `没走到${dev.miss[0]}` : '', bar(done, 0, total - done)]);
 
   // 「原来 / 现在」只认执行方按固定字段交回的；没有就列做成了什么
   const gain = given.flatMap(g => list(g.gain)).map(g => [g.what, g.before, g.after]);
   const out = task ? task.plan.filter(s => s.status === 'done').map(s => `${s.title}${s.prUrl ? `（PR #${prNum(s.prUrl)} ${s.merged || ''}）` : ''}`)
-    : ok ? [pulls[0]?.title || work.title] : prs.length ? [`改动留在 ${prs.join('、')} 上，修好可以接着走`] : [];
+    : ok ? [pulls[0]?.title || work.title] : o === 'review' ? [`改动在 ${prs.join('、')} 上，审查通过，没有合并`] : o === 'unknown' ? [] : prs.length ? [`改动留在 ${prs.join('、')} 上，修好可以接着走`] : [];
 
   const holds = list(run.result?.pending).length ? run.result.pending : list(held);
   const pending = holds.filter(x => x.kind !== 'tuned' && x.what).map(x => ({
@@ -408,22 +429,22 @@ function buildReport({ tree, work, task, dev, pulls, spans, held, verify }) {
     if (bad) note[a] = bad.r; else if (n) note[a] = `退回 ${n} 条`;
   }
   return {
-    wf: work.wfName, host: work.mode === 'host', t0: run.startedAt, t1: run.endedAt, st: { done: '已做完', parked: '没做成', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错了' }[o],
-    c: ok ? 'ok' : o === 'time' ? 'neu' : 'warn', ok, h, lead, fig: fig.slice(0, 3), gain, out,
-    live: subs.filter(s => s.merged).length ? '已经合进 main' : '没有合并', n: done,
+    wf: work.wfName, host: work.mode === 'host', t0: run.startedAt, t1: run.endedAt, st: { done: '已做完', parked: '没做成', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错了', review: '审完了', unknown: '没确认' }[o],
+    c: ok ? 'ok' : ['time', 'review'].includes(o) ? 'neu' : 'warn', ok, h, lead, fig: fig.slice(0, 3), gain, out,
+    live: subs.some(s => s.merged) ? '已经合进 main' : o === 'unknown' ? '合没合并没有记录' : '没有合并', n: done,
     steps: (task ? [{ n: '拆解', from: run.startedAt }, ...work.steps.slice(1).map(s => ({ n: `第 ${s.no} 步`, from: s.from }))] : work.steps).filter(s => s.from).map(s => [s.n, s.from]),
-    miss: task ? task.plan.filter(s => s.status !== 'done').map(s => `第 ${s.n} 步`) : ok ? [] : dev.miss, gaps: work.gaps,
+    miss: task ? task.plan.filter(s => s.status !== 'done').map(s => `第 ${s.n} 步`) : ok ? [] : o === 'review' ? DEV_NODES.slice(2) : dev.miss, gaps: work.gaps,
     spans, note, you, pending: [...owners, ...pending], handled, aside,
-    check: checkRows({ run, night, pulls, subs, verify }), src: 'GitHub 和 T3 的记录', cmd: prs.length ? `gh pr view ${pulls.at(-1).num} -R ${parsePrUrl(pulls.at(-1).url).full}` : '',
+    check: checkRows({ run, night, pulls, subs, verify, unknown: o === 'unknown' }), src: 'GitHub 和 T3 的记录', cmd: prs.length ? `gh pr view ${pulls.at(-1).num} -R ${parsePrUrl(pulls.at(-1).url).full}` : '',
   };
 }
 
 // 独立核对：左边是工作流自己记的，右边是从 GitHub 现查的、或核对脚本单独算的。右边查不到、检查还在跑给 null，不算一致也不算对不上
-function checkRows({ run, night, pulls, subs, verify }) {
+function checkRows({ run, night, pulls, subs, verify, unknown }) {
   const rows = [];
   for (const p of pulls) {
     const s = subs.find(x => x.url === p.url);
-    rows.push([`PR #${p.num}`, s.merged ? '已合并' : '没合并', p.state ? (p.state === 'MERGED' ? '已合并' : '没合并') : null]);
+    rows.push([`PR #${p.num}`, s.merged ? '已合并' : unknown ? '没有记录' : '没合并', p.state ? (p.state === 'MERGED' ? '已合并' : '没合并') : null]);
     const m = s.ev.findLast(e => e.node === '主干检查');
     if (m) rows.push([`#${p.num} 主干检查`, m.ok ? '通过' : '没通过', { passing: '通过', failing: '没通过' }[p.main] ?? null]);
   }

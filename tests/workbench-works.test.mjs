@@ -259,6 +259,88 @@ test('报告里回「改」还在查记录时点了全部停止：这一件不�
   assert.equal((await api.getState()).waits.length, 1);
 });
 
+// 报告和过程里凡是说「已经合并」的地方，凑成一段来查
+const claims = w => [w.report.h.join(''), w.report.lead, w.report.live, ...w.report.out, ...w.report.fig.flat(), ...w.events.map(e => `${e.ti} ${e.r ?? ''}`)].join('｜');
+const noMerge = steps => steps.filter(([n]) => !/^(merge|main-check)/.test(n));
+
+test('跑完不等于合并：按要求只审不合的，写审查通过、没有合并，不写做完', t => {
+  const run = devRun();
+  run.input = { ...run.input, merge: false };
+  run.result = { ...run.result, merged: '按要求不合并（PR 状态 OPEN，head abc）', report: { headline: ['导出的时候，', '你', '看得到进度了'], lead: '现在有进度了。', gain: [] } };
+  run.steps = noMerge(run.steps);
+  const tree = load(t, { runs: [run] }).work('dev-ok'), w = buildWork(tree);
+  assert.equal(w.outcome, 'review');
+  assert.equal(w.report.ok, false);
+  assert.equal(w.report.h.join(''), '审查通过了，PR #7 按要求没有合并');
+  assert.equal(w.report.live, '没有合并');
+  assert.deepEqual(w.steps.map(s => s.state), ['done', 'done', 'skip', 'skip']);
+  assert.deepEqual([w.report.n, w.report.miss], [2, ['合并', '主干检查']]);
+  assert.doesNotMatch(claims(w), /已合并|已经合/);
+  assert.ok(!w.events.some(e => e.k === 'end' || e.k === 'err'));
+});
+
+test('跑完不等于合并：结果没交回、回读不是已合并、合并命令没成功，都写没法确认，不写做完也不写合并', t => {
+  const full = devRun(), set = (name, result) => full.steps.map(x => (x[0] === name ? [...x.slice(0, 4), result, x[5]] : x));
+  const cases = {
+    '没有结果、没有合并步骤': { result: null, steps: noMerge(full.steps) },
+    '没有结果，合并命令跑过但没有回读': { result: null, steps: full.steps.filter(([n]) => !/^(merged-verify|main-check)/.test(n)) },
+    '结果里没写合没合并': { result: { prUrl: PR(7), verdict: '通过' }, steps: noMerge(full.steps) },
+    '结果写已合并，回读说没有': { steps: set('merged-verify-final', { ok: true, state: 'OPEN' }) },
+    '回读没拿到结果': { steps: set('merged-verify-final', null) },
+  };
+  for (const [name, over] of Object.entries(cases)) {
+    const w = buildWork(load(t, { runs: [devRun(over)] }).work('dev-ok'));
+    assert.equal(w.outcome, 'unknown', name);
+    assert.equal(w.report.h.join(''), '跑完了，合没合并没有记录', name);
+    assert.equal(w.report.live, '合没合并没有记录', name);
+    assert.deepEqual(w.steps.slice(2).map(s => s.state), ['pend', 'pend'], name);
+    assert.doesNotMatch(claims(w), /已合并|已经合/, name);
+  }
+  // GitHub 查得到就把查到的告诉他
+  const found = buildWork(load(t, { runs: [devRun({ result: null, steps: noMerge(full.steps) })] }).work('dev-ok'), { prs: { [PR(7).toLowerCase()]: { state: 'MERGED', main: null } } });
+  assert.match(found.report.lead, /GitHub 上 PR #7 已经合并/);
+  assert.deepEqual(found.report.check[0], ['PR #7', '没有记录', '已合并']);
+});
+
+test('合并的依据：旧版本没有回读，看运行交回的「已合并」；停在合并以后的看合并命令的成功；命令被拒的不算', t => {
+  const full = devRun(), old = full.steps.filter(([n]) => !/^merged-verify/.test(n));
+  assert.equal(buildWork(load(t, { runs: [devRun({ steps: old })] }).work('dev-ok')).outcome, 'done');
+  const red = { status: 'stopped', result: null, detail: '放一边：合并后主干检查变红' };
+  const after = buildWork(load(t, { runs: [devRun({ ...red, steps: old })] }).work('dev-ok'));
+  assert.deepEqual([after.outcome, after.report.live], ['parked', '已经合进 main']);
+  const refused = old.map(x => (x[0] === 'merge-executor' ? [...x.slice(0, 4), { code: 3, out: '属于例外' }] : x)).filter(([n]) => !/^main/.test(n));
+  assert.equal(buildWork(load(t, { runs: [devRun({ ...red, steps: refused })] }).work('dev-ok')).report.live, '没有合并');
+});
+
+test('分步推进：子运行的记录丢了，用父运行记下的 PR 和合没合并；没做完时不拿一步的标题当整件的', t => {
+  const runs = nightRuns(), kept = runs.filter(r => r.id !== 'job-1');
+  const w = buildWork(load(t, { runs: kept }).work('job'), { prs: { [PR(1).toLowerCase()]: { state: 'MERGED', main: null } } });
+  assert.equal(w.report.live, '已经合进 main');
+  assert.deepEqual(w.report.check, [['PR #1', '已合并', '已合并']]);
+  assert.deepEqual(w.art.prs.map(p => p.num), ['1']);
+
+  runs.find(r => r.id === 'job-1').result.report = { headline: ['甲页的', '标题', '不折行了'], lead: '以后不折行。', gain: [] };
+  const one = buildWork(load(t, { runs }).work('job'));
+  assert.equal(one.report.h.join(''), '3 步里做完 1 步，其余放在一边');
+  assert.doesNotMatch(one.report.lead, /以后不折行/);
+
+  const bare = runs.find(r => r.id === 'job');
+  bare.result = null;
+  assert.equal(buildWork(load(t, { runs }).work('job')).outcome, 'unknown', '父运行没交回结果也不算做完');
+});
+
+test('重拆的不合格：过程里写没有采用，不当成新的拆法；合格的照常写拆解完成', t => {
+  const make = again => {
+    const job = nightRuns().find(r => r.id === 'job');
+    Object.assign(job, { version: 3, parent: null, input: { ...job.input, night: undefined, autoloop: false }, steps: [job.steps[0], ['ask-plan-ok-0', 'ask', at('0:05'), at('0:06'), { choice: '再拆一次', reason: '太粗' }], ['plan-r0', 'agent', at('0:06'), at('0:09'), again, { who: 'claude' }]] });
+    return buildWork(load(t, { runs: [job] }).work('job')).events.filter(e => e.t === at('0:09')).map(e => [e.k, e.ti]);
+  };
+  const good = nightRuns().find(r => r.id === 'job').steps[0][4];
+  assert.deepEqual(make(good), [['ms', '拆解完成']]);
+  assert.deepEqual(make({ steps: [], questions: [] }), [['err', '重拆的没有采用']]);
+  assert.deepEqual(make({ ...good, questions: [{ q: '先定哪个方向？', recommendation: '甲', blocksAll: true, steps: [] }] }), [['err', '重拆的没有采用']]);
+});
+
 test('PR 地址只认 GitHub 的 PR 链接：别的协议、别的网站、夹带东西的都不成链接，报告照样打得开', t => {
   const bad = ['javascript:alert(1)//github.com/a/b/pull/1', 'JavaScript:alert(1)', 'data:text/html,x', 'http://github.com/a/b/pull/1', 'https://github.com.evil.com/a/b/pull/1', 'https://evil.com/https://github.com/a/b/pull/1', 'https://github.com/a/b/issues/1', 'https://github.com/a/"onmouseover=x/pull/1'];
   for (const url of bad) {

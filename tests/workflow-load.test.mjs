@@ -373,3 +373,16 @@ test("第 3 版分步推进：在场时拆完停一次等常浩看；要重拆�
   assert.deepEqual(v2.asks, []);
   assert.equal(v2.child, 7);
 });
+
+test("开关已经关了才冒出来的夜班：一件活也不取，队列原样留着（全部停止以后就算漏了一班，也不会开工）", async () => {
+  for (const mode of ["assigned", undefined]) {
+    const item = { id: "k1", project: "/p", task: "精修设置页", implementer: "claude", workflow: "dev", order: 1, addedAt: "2026-12-08T12:00:00Z" };
+    const store = new Map([["paios/autoloop", { on: false, mode, until: "2099-01-01T07:00:00+08:00" }], ["paios/queue/k1", item]]);
+    const w = world();
+    const wf = loadWorkflows(FILE, { sh: (cmd, args) => (cmd === "gh" ? { code: 0, out: "[]" } : w.sh(cmd, args)), prWait: w.prWait, agent: w.agents({ impl: IMPL, review: PASS }) }, store);
+    const r = await wf.run("paios-night", { date: "2026-12-08", until: "2099-01-01T07:00:00+08:00", maxItems: 10, repos: ["o/r"], implementer: "claude" }).catch((e) => ({ outcome: "threw", reason: String(e) }));
+    assert.deepEqual(wf.log.filter((x) => /^(agent|invoke|ask) /.test(x)), [], JSON.stringify(r));
+    assert.ok(wf.log.some((x) => /^step (apick|pick)-/.test(x)), "真的走到取活那一步：" + wf.log.join("、"));
+    assert.deepEqual(store.get("paios/queue/k1"), item);
+  }
+});
