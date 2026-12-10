@@ -58,7 +58,7 @@
 
 - 现象：`paios-dev` 第 3 版把步骤改成 `impl-0`、`review-0-0`、`fix-0-1`，并按额度跳过某家；工作台仍按旧名（`impl`、`impl-fallback`）和派单时选的执行方推断，issue-2 实际是 Claude 在做，页面写 Antigravity；「当前步骤」也直接露出 `review-0-quota-wait-0` 这种原始名字。
 - 根因：工作台从 `t3 workflow show` 的步骤名反推执行方，和 `workflows/paios.ts` 的 `tryAgents` 命名是隐式约定，改一边另一边不会报错。
-- 正确做法：改 `workflows/paios.ts` 的步骤名或换家逻辑时，同时搜 `workbench/server.mjs` 的 `agentForStep` / `inferCurrentActor` 和 `workbench/public/app.js` 的 `translateStepName`，在 `tests/workbench.test.mjs` 补对应步骤名的用例。执行方以 `<棒>-avail-<n>` 步骤记下的可用名单为准，不以派单时选的为准。
+- 正确做法（2026-12-10 更新）：执行方不再从步骤名推断，工作台直接读线程记录里的执行方（`workbench/t3-db.mjs`）。步骤名仍用来分阶段：改 `workflows/paios.ts` 的步骤名时，同时改 `workbench/works.mjs` 的 `phaseOf`、`taskEvents`、`nowOf`，在 `tests/workbench-works.test.mjs` 补用例。
 - 证据：12-02 01:54 只读打开真实工作台，issue-2 一行「impl-0 | Antigravity」；修后同一行「实现中 | Claude」（证据目录 `issue-2-workbench/workbench-v3-real-readonly.png`）。
 - 升级：〔提醒〕未升级。
 
