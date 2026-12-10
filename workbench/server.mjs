@@ -349,6 +349,8 @@ export function createWorkbenchApi(options = {}) {
   // 中途点过「全部停止」的，不再启动新运行；点过「全部停止」或「关掉托管」的，不再把托管打开
   let stopGeneration = 0;
   let hostGeneration = 0;
+  // 已经发给 T3、还没回来的启动：全部停止要等它们落地再清点，不然刚起的那一件会漏在「都停了」外面
+  const starting = new Set();
   function notSince(then, current, message) {
     if (current() > then) throw new HttpError(409, 'CONTROL_SUPERSEDED', message);
   }
@@ -596,17 +598,16 @@ export function createWorkbenchApi(options = {}) {
 
   // 启动一个运行，拿不到运行编号返回 null。since 是请求进门时的停止代次
   async function startRun(workflow, input, key, since) {
-    const superseded = '刚点过全部停止，这一件没有开始';
-    notSince(since, () => stopGeneration, superseded);
-    const { stdout } = await runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
+    notSince(since, () => stopGeneration, '刚点过全部停止，这一件没有开始');
+    const going = runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
+    starting.add(going);
+    let stdout;
+    try { ({ stdout } = await going); } finally { starting.delete(going); }
     let run = null;
     try { run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start')); } catch { /* 回包读不懂，当没拿到编号 */ }
     if (!run?.runId) return null;
-    // 启动的同一刻点了全部停止：那边可能已经数完在跑的了，刚起的这一件由这里停掉
-    if (stopGeneration > since) {
-      await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
-      throw new HttpError(409, 'CONTROL_SUPERSEDED', superseded);
-    }
+    // 启动的同一刻点了全部停止：那边正等着这一件落地，由它取消、核对，停不掉也由它报
+    notSince(since, () => stopGeneration, '刚点过全部停止，刚启动的这一件也交给它停');
     return run;
   }
 
@@ -1035,12 +1036,15 @@ export function createWorkbenchApi(options = {}) {
     // 立即抬升代次，拦截在途或排队中的开启夜班请求
     stopGeneration += 1;
     hostGeneration += 1;
+    const inFlight = [...starting];
 
     return withControlLock(async () => {
       const existingEntries = await listStore('paios/autoloop');
       const existing = extractRawAutoloop(existingEntries);
       const nextAutoloop = buildAutoloopValue(existing, { on: false, until: undefined });
       await setStore('paios/autoloop', nextAutoloop);
+
+      await Promise.allSettled(inFlight);
 
       // 每轮重新列出全部在跑的 paios 运行再取消：两次查询之间新起的运行（例如夜班刚派出的子任务）也要停
       const cancelled = [];

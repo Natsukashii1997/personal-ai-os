@@ -80,6 +80,8 @@ async function withServer(options, fn) {
   try {
     await fn({ port, calls, tmpDir, dataDir, projectsPath });
   } finally {
+    // 断言失败时可能还有请求卡着没放行：直接断开，让测试变红而不是挂住
+    server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -1443,28 +1445,35 @@ test('排入托管做到一半时点了全部停止或关掉托管：后到的�
   }
 });
 
-test('现在做、预检：启动前点了全部停止就不启动；启动的同一刻点的，把刚起的这一件停掉', async () => {
+test('现在做、预检：启动前点了全部停止就不启动；启动的同一刻点的，全部停止等它落地再停，停不掉就报没停完', async () => {
   const item = ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }];
-  const cases = [
-    ['/api/dispatch', { id: 'now-race', project: PAIOS, task: '正在派的' }, args => args[1] === 'list', []],
-    ['/api/dispatch', { id: 'now-race', project: PAIOS, task: '正在派的' }, args => args[1] === 'start', ['fresh']],
-    ['/api/precheck', {}, args => args[2] === 'list', []],
-    ['/api/precheck', {}, args => args[1] === 'start', ['fresh']],
-  ];
-  for (const [url, body, when, cancelled] of cases) {
-    const calls = [];
-    const hold = holdAt(makeStoreT3({ store: new Map([item]), runs: [], calls, onStart: () => ({ stdout: JSON.stringify({ run: { runId: 'fresh' } }) }) }), when);
+  const requests = { '/api/dispatch': { id: 'now-race', project: PAIOS, task: '正在派的' }, '/api/precheck': {} };
+  for (const [url, body] of Object.entries(requests)) for (const moment of ['启动前', '启动的同一刻', '启动的同一刻、取消不掉']) {
+    const calls = [], runs = [], name = `${url} ${moment}`;
+    const onStart = () => { runs.push({ runId: 'fresh', workflow: 'paios-dev', title: '刚起的', status: 'running', endedAt: null }); return { stdout: JSON.stringify({ run: { runId: 'fresh' } }) }; };
+    const inner = makeStoreT3({ store: new Map([item]), runs, calls, onStart, onCancel: moment.endsWith('取消不掉') ? () => { throw new Error('取消失败'); } : null });
+    const before = url === '/api/dispatch' ? args => args[1] === 'list' : args => args[2] === 'list';
+    const hold = holdAt(inner, moment === '启动前' ? before : args => args[1] === 'start');
     await withServer({ runT3: hold.runT3 }, async ({ port }) => {
       const headers = { origin: `http://127.0.0.1:${port}` };
       const going = request(port, 'POST', url, { headers, body });
       await hold.reached;
-      assert.equal((await request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } })).status, 200);
+      let answered = false;
+      const stopping = request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } }).then(r => { answered = true; return r; });
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(answered, moment === '启动前', `${name}：有启动还没回来时，不能先报都停了`);
       hold.release();
-      const res = await going;
-      assert.equal(res.status, 409);
-      assert.equal(res.json.error.code, 'CONTROL_SUPERSEDED');
-      assert.equal(calls.filter(a => a[1] === 'start').length, cancelled.length);
-      assert.deepEqual(calls.filter(a => a[1] === 'cancel').map(a => a[2]), cancelled);
+      const [res, stop] = await Promise.all([going, stopping]);
+      assert.equal(res.json.error.code, 'CONTROL_SUPERSEDED', name);
+      assert.equal(calls.filter(a => a[1] === 'start').length, moment === '启动前' ? 0 : 1, name);
+      if (moment.endsWith('取消不掉')) {
+        assert.equal(stop.json.error.code, 'STOP_ALL_INCOMPLETE', name);
+        assert.match(stop.json.error.message, /刚起的/);
+      } else {
+        assert.equal(stop.json.verified, true, name);
+        assert.deepEqual(stop.json.cancelled.map(r => r.runId), moment === '启动前' ? [] : ['fresh'], name);
+        assert.ok(runs.every(r => r.status === 'cancelled'), name);
+      }
     });
   }
 });
