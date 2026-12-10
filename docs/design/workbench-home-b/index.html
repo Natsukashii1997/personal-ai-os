@@ -682,13 +682,13 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
 /* ================= ④ 报告：居中一张报告框，从上到下一条轴 =================
    质感照 质感标准.md：白画板 → 一块浅灰底 → 白色浮起只给正在等你定的那一件。
    字　32/600 结论和大数字 · 16/500 章节、问题、用时 · 14/400 正文 · 12/500 标签
-   色　灰主线 · 靛蓝、石板蓝灰分支 · 绿做完 · 琥珀等你定、异常 · 红只给核对对不上和删除的行数 · 黄是你 · 执行方原色只用在图标和用时条
+   色　靛蓝是重点（标题里那几个字、做完的条）· 黄是你 · 琥珀等你定、异常 · 红只给核对对不上 · 执行方原色只用在图标和它自己那一行 · 不用绿色
    距　4 8 12 16 24 32 48 64；圆角 24（底）14（浮起的卡）8（小件）
    样式一律写在 #s4 下面，不和过程页、设置页的类名相撞。 */
-.s4{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ok:#1a7f37;--p-warn:#9a5b00;--p-bad:#c4001a;display:none;min-height:calc(100*var(--vh) - 120px);padding:24px 0 48px;font-size:14px;line-height:22px;color:var(--p-ink)}
+.s4{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ind:#5856d6;--p-warn:#9a5b00;--p-bad:#c4001a;display:none;min-height:calc(100*var(--vh) - 120px);padding:24px 0 48px;font-size:14px;line-height:22px;color:var(--p-ink)}
 .s4.show{display:block;animation:slideIn .45s var(--ease) both}
 html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position:absolute;left:-72px;right:0;top:-16px;height:32px;pointer-events:none;background:linear-gradient(#eeeff2,#eeeff2) 0 0/100% 16px no-repeat,radial-gradient(circle at 100% 100%,transparent 15.5px,#eeeff2 16px) 0 16px/16px 16px no-repeat,radial-gradient(circle at 0 100%,transparent 15.5px,#eeeff2 16px) 100% 16px/16px 16px no-repeat}
-#s4 .rp{--c:var(--p-ok);--d:#34c759;position:relative;z-index:1;width:920px;margin:0 auto;transform:translateX(-36px);padding:32px 48px 0;border-radius:24px;background:#f5f5f5}
+#s4 .rp{position:relative;z-index:1;width:920px;margin:0 auto;transform:translateX(-36px);padding:32px 48px 0;border-radius:24px;background:#f5f5f5}
 #s4 :is(button,a):focus-visible{outline:2px solid var(--p-ink);outline-offset:2px}
 
 /* 报告抬头和结论 */
@@ -710,7 +710,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s4 .rp-h h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
 #s4 .rp-h::after{content:"";order:1;flex:1;height:1px;background:var(--p-line)}
 #s4 .rp-h span{order:2;color:var(--p-sub)}
-#s4 .w{color:var(--p-warn)!important}#s4 .b{color:var(--p-bad)!important}#s4 .g{color:var(--p-ok)!important}
+#s4 .w{color:var(--p-warn)!important}#s4 .b{color:var(--p-bad)!important}
 #s4 .rp-lb{margin:32px 0 8px;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
 
 /* 等你定：白卡只有一张，定完一件滑到下一件 */
@@ -720,7 +720,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s4 .rp-q.on{padding:24px}#s4 .rp-q.ok+.ok{padding-top:0}
 #s4 .rp-qh{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font-size:16px;line-height:24px;font-weight:500;border-radius:4px}
 #s4 .rp-qh i{width:8px;height:8px;border-radius:50%;background:#e8930c;flex:none}
-#s4 .rp-qh svg.i{width:16px;height:16px;margin:0 -4px;color:var(--p-ok)}
+#s4 .rp-qh svg.i{width:16px;height:16px;margin:0 -4px;color:var(--p-ind)}
 #s4 .rp-qh b{flex:1;font-weight:500}
 #s4 .rp-qh span{font-size:14px;font-weight:400;color:var(--p-sub)}
 #s4 button.rp-qh:hover span{color:var(--p-ink)}
@@ -751,72 +751,44 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s4 .rp-fig p{margin:12px 0 0;font-weight:500}
 #s4 .rp-fig p+span{font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
 #s4 .rp-cells{display:flex;gap:2px;height:8px;margin-top:12px}
-#s4 .rp-cells i{flex:1;border-radius:2px;background:#34c759}
-#s4 .rp-cells i.w{background:#e8930c}#s4 .rp-cells i.b{background:var(--p-bad)}#s4 .rp-cells i.y{background:#ffd966}#s4 .rp-cells i.n{background:#dcdce0}
+#s4 .rp-cells i{flex:1;border-radius:2px;background:var(--p-ind)}
+#s4 .rp-cells i.w{background:#e8930c}#s4 .rp-cells i.y{background:#ffd966}#s4 .rp-cells i.n{background:#dcdce0}
 #s4 .rp-fig.play .rp-cells i{animation:rpCell .24s var(--ease) calc(200ms + var(--n)*28ms) backwards}
 @keyframes rpCell{from{opacity:0;transform:scaleY(0)}to{opacity:1;transform:none}}
 
-/* 做成了什么：把做好的东西直接演一遍。点一处，顺着线传到另外两处 */
-#s4 .rp-demo{position:relative;height:168px;margin-top:24px}
-#s4 .rp-demo svg{position:absolute;inset:0;overflow:visible}
-#s4 .rp-demo path{fill:none;stroke-width:3;stroke-linecap:round;stroke:#c9c9ce}
-#s4 .rp-demo path.go{stroke:#34c759;stroke-dasharray:1 1.1;stroke-dashoffset:var(--o);opacity:0}
-#s4 .rp-demo.on path.go{stroke-dashoffset:0;opacity:1;transition:stroke-dashoffset .4s cubic-bezier(.4,0,.2,1) var(--at),opacity 0s var(--at)}
-#s4 .rp-cap{position:absolute;top:0;width:248px;height:52px;padding:0 20px;display:flex;align-items:center;gap:12px;border-radius:999px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09);transition:box-shadow .2s,transform .2s var(--ease)}
-#s4 .rp-cap:hover{transform:translateY(-1px);box-shadow:0 0 0 .75px rgba(0,0,0,.12),0 2px 3px rgba(0,0,0,.07),0 9px 20px -4px rgba(0,0,0,.13)}
-#s4 .rp-cap:active{transform:scale(.98)}
-#s4 .rp-cap b{flex:1;text-align:left;font-size:16px;font-weight:500}
-#s4 .rp-cap u{position:relative;width:16px;height:16px;text-decoration:none;flex:none}
-#s4 .rp-cap u::before{content:"";position:absolute;inset:4px;border-radius:50%;background:#e8930c}
-#s4 .rp-cap u svg.i{position:absolute;inset:0;padding:3px;border-radius:50%;background:#34c759;color:#fff;stroke-width:2.4;opacity:0;transform:scale(.4)}
-#s4 .rp-cap span{display:grid;justify-items:end;color:var(--p-warn)}
-#s4 .rp-cap span>*{grid-area:1/1;font-style:normal}
-#s4 .rp-cap span em{color:var(--p-ok);opacity:0;filter:blur(4px)}
-#s4 .rp-demo.on :is(.rp-cap u svg.i,.rp-cap span em){opacity:1;transform:none;filter:none;transition:opacity .24s var(--ease) var(--at),transform .24s var(--ease) var(--at),filter .24s var(--ease) var(--at)}
-#s4 .rp-demo.on .rp-cap span i{opacity:0;transition:opacity .12s var(--at)}
-#s4 .rp-hub{position:absolute;left:50%;top:124px;width:20px;height:20px;margin:-10px;border-radius:50%;background:#dcdce0;display:grid;place-items:center;box-shadow:0 0 0 4px #f5f5f5}
-#s4 .rp-hub::after{content:"";width:8px;height:8px;border-radius:50%;background:#8c8c90}
-#s4 .rp-demo.on .rp-hub{background:#34c759;transition:background .16s .5s}#s4 .rp-demo.on .rp-hub::after{background:#fff;transition:background .16s .5s}
-#s4 .rp-hubt{position:absolute;left:0;right:0;top:142px;text-align:center;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
-#s4 .rp-gain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px;margin-top:32px}
-#s4 .rp-gain b{font-size:16px;line-height:24px;font-weight:500}
-#s4 .rp-gain p{margin:4px 0 0;color:var(--p-sub)}
+/* 做成了什么：每件一行，原来怎样、现在怎样。什么任务都能这么写 */
+#s4 .rp-gain>div{display:grid;grid-template-columns:288px 224px minmax(0,1fr);align-items:baseline;padding:16px 0;border-top:1px solid var(--p-line);line-height:24px}
+#s4 .rp-gain>.hd{padding:0 0 8px;border-top:0;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
+#s4 .rp-gain>div:last-child{padding-bottom:0}
+#s4 .rp-gain span+span{color:var(--p-sub)}
+#s4 .rp-gain b{font-size:16px;font-weight:500;color:var(--p-ind)}
 #s4 .rp-out{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 
-/* 谁干了多少：一条按分钟分段的条，颜色是执行方图标的原色，黄色是你 */
-#s4 .rp-bar{display:flex;gap:2px;height:12px;margin-top:24px}
-#s4 .rp-bar i{background:var(--c);border-radius:2px}
-#s4 .rp-bar i:first-child{border-radius:6px 2px 2px 6px}#s4 .rp-bar i:last-child{border-radius:2px 6px 6px 2px}
 #s4 code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:14px}
 #s4 .rp-copy{display:inline-flex;align-items:center;gap:8px;border-radius:4px}
 #s4 .rp-copy svg.i{width:14px;height:14px;color:var(--p-sub);transition:color .15s}
 #s4 .rp-copy:hover svg.i{color:var(--p-ink)}
 
-/* 怎么做完的：把过程页那条轴横过来，横向按真实时间排 */
-#s4 .rp-axis{position:relative}
-#s4 .rp-axis svg.ax{position:absolute;inset:0;overflow:visible}
-#s4 .ax path{fill:none;stroke-width:3;stroke-linecap:round}
-#s4 .rp-axis>:not(svg){position:absolute}
-#s4 .rp-n{display:grid;place-items:center;width:24px;height:24px;margin:-12px;border-radius:50%;background:#f5f5f5}
-#s4 .rp-n:has(.dt){width:20px;height:20px;margin:-10px}
-#s4 .rp-n .you{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
-#s4 .rp-n .dt{width:14px;height:14px;border-radius:50%;background:#dcdce0;display:grid;place-items:center}
-#s4 .rp-n .dt::after{content:"";width:6px;height:6px;border-radius:50%;background:#8c8c90}
-#s4 .rp-n .dt.end{background:#34c759}#s4 .rp-n .dt.end::after{background:#fff}
-#s4 .rp-n .dt.stop{background:#fbe3bd}#s4 .rp-n .dt.stop::after{background:#e8930c}
-#s4 .rp-s{white-space:nowrap}
-#s4 .rp-s span,#s4 .rp-t{display:block;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub);white-space:nowrap}
-#s4 .rp-t{background:#f5f5f5}
-#s4 .rp-s.r{text-align:right}
-#s4 .rp-who{display:flex;justify-content:space-between;margin:16px 0 40px}
-#s4 .rp-who>div>span{display:flex;align-items:center;gap:8px;color:var(--p-sub)}
-#s4 .rp-who b{display:block;margin-top:8px;font-size:16px;line-height:24px;font-weight:500}
-#s4 .rp-who small{display:block;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
-#s4 .rp-who .you{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
-#s4 .rp-axis.wait :is(path,.rp-n,.rp-t){opacity:0}
-#s4 .rp-axis.play path{stroke-dasharray:1 1;animation:rpDraw var(--l) linear var(--at) backwards}
-#s4 .rp-axis.play :is(.rp-n,.rp-t){animation:rpIn .28s var(--ease) var(--at) backwards}
-@keyframes rpDraw{from{stroke-dashoffset:1.02}to{stroke-dashoffset:0}}
+/* 怎么做完的：一行一家，横向是真实时间，右边是用时 */
+#s4 .rp-chart{position:relative}
+#s4 .rp-steps{position:relative;height:20px;margin:0 88px 8px 128px;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
+#s4 .rp-steps span{position:absolute;z-index:1;white-space:nowrap;background:#f5f5f5}
+#s4 .rp-steps.ft{margin:8px 88px 0 128px}
+#s4 .rp-grid{position:absolute;left:128px;right:88px;top:4px;bottom:28px}
+#s4 .rp-grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--p-line)}
+#s4 .rp-ln{display:grid;grid-template-columns:128px minmax(0,1fr) 88px;align-items:center;height:52px}
+#s4 .rp-ln .who{display:flex;align-items:center;gap:12px}
+#s4 .rp-ln small{display:block;font-size:12px;line-height:16px;font-weight:500;color:var(--p-sub);white-space:nowrap}
+#s4 .rp-ln>b{text-align:right;font-size:16px;font-weight:500}
+#s4 .you{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
+#s4 .trk{position:relative;height:14px}
+#s4 .trk i{position:absolute;top:0;height:14px;border-radius:4px;background:var(--c)}
+#s4 .trk i.hi,#s4 .trk i.lo{height:6px;border-radius:3px}#s4 .trk i.lo{top:8px}
+#s4 .trk em{position:absolute;top:-3px;font-style:normal;font-size:12px;line-height:20px;font-weight:500;color:var(--p-warn);white-space:nowrap;background:#f5f5f5;padding:0 4px;margin:0 -4px}
+#s4 .rp-chart.wait .trk>*{opacity:0}
+#s4 .rp-chart.play .trk i{transform-origin:0 50%;animation:rpGrow .4s var(--ease) var(--at) backwards}
+#s4 .rp-chart.play .trk em{animation:rpIn .28s var(--ease) 1s backwards}
+@keyframes rpGrow{from{opacity:0;transform:scaleX(0)}to{opacity:1;transform:none}}
 @keyframes rpIn{from{opacity:0;filter:blur(6px)}to{opacity:1;filter:none}}
 
 /* 一行一件事：左边时间，中间说明，右边按钮 */
@@ -1479,33 +1451,62 @@ const ex=(a,z=24)=>a==='sys'?`<span class="ex sys" style="--z:${z}px" title="工
 renderWfGallery();
 
 /* ======================= ④ 报告 =======================
-   数字和时间只从过程的事件（BASE）和 FACT 取，页面不另写一份，免得和过程页对不上。 */
-const RS={end:'done',mode:'on',mismatch:false,ans:{},open:null,rollbacks:{},oosTodo:{},evOpen:false,acceptance:{status:'pending',time:''},played:false,seen:false,demo:null};
+   一套模板，换任务只换数据。report(D) 只认下面这些字段，不认具体是哪种任务：
+     wf 工作流名 · host 是否托管 · t0 t1 起止 · st c 状态和语气（ok / warn / neu）· ok 是否做成
+     h 标题三段，最后一段用重点色 · lead 一句话说清 · fig 三个数字（第一个数固定是 AI 用时，自动算）
+     gain 做成了什么：[什么事, 原来, 现在] · out 没做成时已经做好的部分 · live 上线情况
+     spans 谁从几点做到几点 · steps 步骤和开始时间 · miss 没走的步骤 · note 某一家的异常 · quota 额度
+     pending 等你定 · handled 已替你处理 · aside 放一边 · check 独立核对 · src 核对依据 · cmd 复核命令
+   分步推进这一份的时间从过程事件（BASE）推出来，免得和过程页对不上。 */
+const RS={job:'dev',end:'done',mode:'on',mismatch:false,ans:{},open:null,rollbacks:{},oosTodo:{},evOpen:false,acceptance:{status:'pending',time:''},played:false,seen:false};
 const tx=t=>OFF?String(t).replace(/(?<![\d:])([01]\d|2[0-3]):([0-5]\d)(?![\d:])/g,m=>hm(m)):t,et=t=>esc(tx(t));
 
-/* 四种结局各自的事实：完成判断、产物、交付说明 */
-/* fig：[数字, 单位, 名称, 说明, 色条]；色条里 g 通过、w 没过或在修、n 没轮到，size 是增删行数 */
-const cells=(g,w=0,n=0)=>['g'.repeat(g),'w'.repeat(w),'n'.repeat(n)].join('');
+/* fig：[数字, 单位, 名称, 说明, 色条]。色条按真实条数画：g 通过、w 没过或在修、n 没轮到；条数太多或要按比例时用 [份量, 记号] */
+const cells=(g,w=0,n=0)=>[['g',g],['w',w],['n',n]].flatMap(([c,k])=>Array(k).fill([1,c]));
+const SIZE=[[612,'g'],[87,'n']];
 const FACT={
-  done:{t1:'21:19',st:'已做完',c:'ok',steps:6,merged:true,tests:'20 / 20 通过',review:'第 2 轮通过',ci:'3 项通过',
+  done:{t1:'21:19',st:'已做完',c:'ok',n:6,ok:true,tests:'20 / 20 通过',review:'第 2 轮通过',ci:'3 项通过',
     h:['以后同一件事，','你','只用回一次'],lead:'顶栏、过程、报告原来各问各的，要回三遍。现在读同一份数据，回一处，另外两处一起消失。',
-    fig:[['+612','−87','代码改动','14 个文件，PR #31 已合并','size'],[20,'/ 20','测试全过','主干 3 项检查也过了',cells(20)],[2,'/ 2','问题拦在上线前','Codex 退回，Claude 修完',cells(2)]],
-    gain:[['不会算错','在哪一处回都算数'],['不会重复','确认后重复提交的毛病修掉了'],['睡前也管','21:30 预检筛出的事也进来']]},
-  fail:{t1:'20:56',st:'没做成',c:'warn',steps:3,tests:'18 条通过，1 条没过',review:'停在第 1 轮',ci:'没跑',
+    fig:[['+612','−87','代码改动','14 个文件，PR #31 已合并',SIZE],[20,'/ 20','测试全过','主干 3 项检查也过了',cells(20)],[2,'/ 2','问题拦在上线前','Codex 退回，Claude 修完',cells(2)]],
+    gain:[['同一件事要回几次','3 次','1 次'],['确认时连点两下','会提交两遍','只算一次'],['睡前预检筛出的事','要另开一处看','进同一个待处理']]},
+  fail:{t1:'20:56',st:'没做成',c:'warn',n:3,tests:'18 条通过，1 条没过',review:'停在第 1 轮',ci:'没跑',
     h:['联调时权限报错，','PR #31 ','没有合并'],lead:'停在第 4 步审查。两条线各自都做完了，合到一起时，界面取待处理被权限拦下。main 没有受影响。',
-    fig:[['+612','−87','代码改动','14 个文件，没有合并','size'],[18,'/ 19','测试通过','联调那 1 条没过',cells(18,1)],[3,'/ 6','走完的步骤','停在审查',cells(3,1,2)]],
+    fig:[['+612','−87','代码改动','14 个文件，没有合并',SIZE],[18,'/ 19','测试通过','联调那 1 条没过',cells(18,1)],[3,'/ 6','走完的步骤','停在审查',cells(3,1,2)]],
     out:['数据与接口做完，单独测试全部通过','界面做完，还取不到数据','改动都留在分支 paios/31 上，修好可以接着走']},
-  stop:{t1:'21:14',st:'被打断',c:'warn',steps:4,tests:'20 / 20 通过',review:'第 2 轮通过',ci:'没跑',
+  stop:{t1:'21:14',st:'被打断',c:'warn',n:4,tests:'20 / 20 通过',review:'第 2 轮通过',ci:'没跑',
     h:['审查已经通过，','PR #31 ','停在合并前'],lead:'第 2 轮审查没有新问题，合并之前工程被人工停下。main 没有变，随时可以接着合。',
-    fig:[['+612','−87','代码改动','14 个文件，没有合并','size'],[20,'/ 20','测试全过','主干检查还没跑',cells(20)],[4,'/ 6','走完的步骤','停在合并前',cells(4,1,1)]],
+    fig:[['+612','−87','代码改动','14 个文件，没有合并',SIZE],[20,'/ 20','测试全过','主干检查还没跑',cells(20)],[4,'/ 6','走完的步骤','停在合并前',cells(4,1,1)]],
     out:['三处的待处理已经改成读同一份数据，还没上线','审查退回的 2 条都修完了','改动都留在分支 paios/31 上']},
-  time:{t1:'21:05',st:'到点收工',c:'neu',steps:3,tests:'18 / 18 通过',review:'退回 2 条，在修',ci:'没跑',
+  time:{t1:'21:05',st:'到点收工',c:'neu',n:3,tests:'18 / 18 通过',review:'退回 2 条，在修',ci:'没跑',
     h:['只差退回的 2 条，','PR #31 ','留到下一班'],lead:'到了托管的收工时间，改动已经保存。main 没有变，接着修完就能复审。',
-    fig:[['+612','−87','代码改动','14 个文件，没有合并','size'],[18,'/ 18','测试全过','主干检查还没跑',cells(18)],[3,'/ 6','走完的步骤','审查退回 2 条，在修',cells(3,1,2)]],
+    fig:[['+612','−87','代码改动','14 个文件，没有合并',SIZE],[18,'/ 18','测试全过','主干检查还没跑',cells(18)],[3,'/ 6','走完的步骤','审查退回 2 条，在修',cells(3,1,2)]],
     out:['数据与接口、界面两条线都做完了，已开 PR #31','审查退回 2 条：确认后会重复提交；一处时间没走统一函数','改动都留在分支 paios/31 上']}
 };
 
+/* 另外两种任务的示例，用来验证模板不挑任务：一个修 Bug，一个不写代码的调研 */
+const span=t=>t.split(' ').map(x=>{const [a,f,to]=x.split(/[@-]/);return {a,from:f,to};});
+const JOBS={
+  bug:()=>({wf:'紧急修 Bug',t0:'14:02',t1:'14:31',st:'已做完',c:'ok',ok:true,live:'14:25 已上线',
+    h:['报告页打开','','不再白屏了'],lead:'没有数据的工程，报告页一打开就整页空白。补上了没有数据时的写法，别的地方没有动。',
+    fig:[['+18','−6','代码改动','2 个文件，PR #47 已合并',[[18,'g'],[6,'n']]],[176,'/ 176','测试全过','主干 3 项检查也过了',cells(20)],[1,'条','新补的测试','再坏，合并前就会报错',cells(1)]],
+    gain:[['打开没有数据的报告','整页空白','写明暂无数据'],['同样的问题再出现','要你自己发现','合并前就拦下']],
+    spans:span('claude@14:02-14:16 codex@14:16-14:24 you@14:24-14:25 sys@14:25-14:31'),steps:[['复现','14:02'],['修复','14:07'],['审查','14:16'],['合并','14:25'],['主干检查','14:27']],
+    note:{},quota:{claude:'额度用了 4%',codex:'额度用了 3%',you:'确认 1 次'},pending:[],handled:[],
+    aside:[{id:'empty',q:'数据页没有数据时也是空白',r:'同一类问题，不在这次范围里，没有动'}],
+    check:[['PR','#47 已合并'],['改动','2 个文件，+18 −6'],['测试','176 / 176 通过'],['主干检查','3 项通过'],['用时','29 分钟']],src:'GitHub 和 T3 的记录',cmd:'gh pr diff 47'}),
+  research:()=>({wf:'调研与方案',t0:'10:10',t1:'11:02',st:'已做完',c:'ok',ok:true,live:'结论可以直接用',
+    h:['数据存在本机就够，','两年内','不用换'],lead:'按现在的增长，两年后也只用到上限的一成。真到要换那天，大约两天能搬完。',
+    fig:[[23,'份','查过的资料','每份都附了原文链接',cells(23)],[3,'种','比过的做法','各自跑了一遍同样的数据',cells(3)],[4,'处','互相驳回的说法','重新查过才写进结论',cells(4)]],
+    gain:[['用哪种存储','三种说法打架','留在本机，不换'],['什么时候该换','没人说得清','单表过百万行再换'],['换一次要多久','估不出来','大约两天']],
+    spans:span('claude@10:10-10:32 gpt@10:10-10:30 ag@10:10-10:36 codex@10:36-10:48 claude@10:48-11:02'),steps:[['分头查资料','10:10'],['互相反驳','10:36'],['写结论','10:48']],
+    note:{codex:'驳回 4 处，都重新查过'},quota:{claude:'额度用了 11%',gpt:'额度用了 6%',ag:'额度用了 18%',codex:'额度用了 5%'},
+    pending:[{id:'adr',q:'把这条结论记成决定？',from:'Claude · 写完结论',why:'记下来以后，别的工程碰到同一个问题会直接照它办。',cost:'不记的话，下次还会重新查一遍。',yes:'记下',no:'先不',yesR:'记进了决策记录',noR:'先不记，报告里还能找到'}],handled:[],
+    aside:[{id:'backup',q:'本机数据还没有自动备份',r:'查资料时发现的，不属于这次的问题，没有做'}],
+    check:[['资料','23 份'],['原文能打开','23 份'],['做法对比','3 种'],['用时','52 分钟']],src:'原文链接和 T3 的记录'})
+};
+
 function buildReportData(){
+  if(JOBS[RS.job])return JOBS[RS.job]();
   const host=RS.mode==='host',f=FACT[RS.end],until=t=>t<=f.t1;
   const stale={id:'stale',q:'清掉 3 条失效的待处理？',from:'Claude · 实现时发现',why:'它们来自已经删除的工程，回不了，也不会自己消失。',cost:'不清的话，右上角的数字会一直多算 3 条。',yes:'清掉',no:'留着',yesR:'清掉了 3 条失效的待处理',noR:'3 条失效的待处理先留着'},
     ag={id:'ag',q:host?'明晚托管改由 Claude 主力？':'今晚托管改由 Claude 主力？',from:'工作台 · 额度用完',why:`Antigravity 今天的额度用完了，${host?'明晚':'今晚'} 23:00 那一班原定由它开工。`,cost:'不换的话，第一步就会停下。',yes:'换人',no:'照旧',yesR:'托管主力换成了 Claude',noR:'托管主力照旧，还是 Antigravity'};
@@ -1519,88 +1520,58 @@ function buildReportData(){
     {t:'21:09',q:'Codex 退回的 2 条，已经修完',r:'确认后会重复提交；有一处时间没走统一函数。补了 2 条测试'}
   ].filter(x=>until(x.t)&&!(RS.end==='stop'&&x.id==='cp2')).sort((a,b)=>a.t<b.t?-1:1);
   const aside=[{id:'oos_audit',q:'给每条回执记下处理人、入口和时间',r:'GPT 评审时提的。要多改一张表，超出这次的范围，没有做'}];
-  const size='14 个文件，+612 −87',row=(n,a,b=a,s='ok')=>[n,a,b,s];
-  const check=[row('PR',f.merged?'#31 已合并':'#31 没合并'),row('改动',size),row('测试',f.tests,RS.mismatch?'18 条通过，2 条跳过':f.tests,RS.mismatch?'bad':'ok'),row('审查',f.review),
-    row('主干检查',f.ci),row('步骤',`${f.steps} / 6`),row('用时',dur(mins('20:05',f.t1)))];
-  return {...f,host,pending,handled,aside,check};
+  const check=[['PR',f.ok?'#31 已合并':'#31 没合并'],['改动','14 个文件，+612 −87'],RS.mismatch?['测试',f.tests,'18 条通过，2 条跳过']:['测试',f.tests],['审查',f.review],
+    ['主干检查',f.ci],['步骤',`${f.n} / 6`],['用时',dur(mins('20:05',f.t1))]];
+  const spans=reportSpans(f.t1,host),L=evAll().filter(e=>until(e.t)),back=L.find(e=>e.warn&&e.t<f.t1),out=L.find(e=>e.k==='err'&&e.t<f.t1);
+  return {...f,wf:'分步推进',host,t0:'20:05',pending,handled,aside,check,spans,src:'GitHub 和 T3 的记录',cmd:'gh pr diff 31',
+    live:f.ok?`${hm('21:16')} 已上线`:'还没上线',miss:STEPS.slice(f.n).map(s=>s.n),
+    steps:STEPS.map((s,i)=>{const e=L.find(e=>e.s===i);return e&&(e.t<f.t1||f.ok)?[s.n,i===5?'21:16':e.t]:null;}).filter(Boolean),
+    note:{...(out?{ag:'额度用完，Claude 接着做'}:{}),...(back?{codex:f.t1>'21:09'?'退回 2 条，修完通过':'退回 2 条，还在修'}:{})},
+    quota:{claude:'额度用了 14%',gpt:'额度用了 2%',ag:'额度用完',codex:'额度用了 9%',you:`确认 ${spans.filter(s=>s.a==='you').length} 次`}};
 }
 
-/* 横过来的轴：从事件推出每条线上「谁从几点做到几点」 */
-function reportSpans(D){
-  const ev=BASE.filter(e=>e.t<=D.t1),on=i=>ev.filter(e=>(e.ln||1)===i&&!(e.ln===undefined&&i!==1)),lanes=[];
+/* 从过程事件推出谁从几点做到几点，并行的两条线各算各的 */
+function reportSpans(t1,host){
+  const ev=BASE.filter(e=>e.t<=t1),out=[];
   const walk=(L,from,to)=>{
-    const out=[],put=(a,x,y)=>{if(y<=x)return;const l=out[out.length-1];l&&l.a===a?l.to=y:out.push({a,from:x,to:y});};
-    let cur=from;
+    let cur=from,last=null;
+    const put=(a,x,y)=>{if(y<=x)return;if(last&&last.a===a&&last.to===x)last.to=y;else out.push(last={a,from:x,to:y});};
     L.forEach(e=>{
-      if(e.t>cur){if(e.k==='join')put('idle',cur,e.t);else if(e.a!=='sys'||e.s===5)put(e.a,cur,e.t);else if(mins(cur,e.t)>1)put(LANE[1].a,cur,e.t);cur=e.t;}
-      if(e.k==='cp'&&e.at<=D.t1){put(D.host?'dg':'you',e.t,e.at);cur=e.at;}
+      if(e.t>cur){if(e.k!=='join'){if(e.a!=='sys'||e.s===5)put(e.a,cur,e.t);else if(mins(cur,e.t)>1)put(LANE[1].a,cur,e.t);}cur=e.t;}
+      if(e.k==='cp'&&e.at<=t1){if(!host)put('you',e.t,e.at);cur=e.at;}
     });
     const l=L[L.length-1];
     if(l&&cur<to)put(l.k==='ho'?l.to:l.a,cur,to);
-    return out;
   };
-  lanes.push({i:1,from:'20:05',to:D.t1,s:walk(on(1),'20:05',D.t1)});
+  walk(ev.filter(e=>(e.ln||1)===1),'20:05',t1);
   Object.keys(LANE).map(Number).filter(i=>i>1).forEach(i=>{
-    const L=on(i);if(!L.length)return;
-    const join=ev.find(e=>e.k==='join'&&e.t>=L[L.length-1].t&&(!e.cl||e.cl.includes(i))),to=join?join.t:D.t1;
-    lanes.push({i,from:L[0].t,to,s:walk(L,L[0].t,to)});
+    const L=ev.filter(e=>e.ln===i);if(!L.length)return;
+    const join=ev.find(e=>e.k==='join'&&e.t>=L[L.length-1].t&&(!e.cl||e.cl.includes(i)));
+    walk(L,L[0].t,join?join.t:t1);
   });
-  return lanes;
-}
-const YOU='<i class="you">N</i>';
-function reportAxis(D,lanes){
-  const W=824,T0='20:05',tot=mins(T0,D.t1),x=t=>10+(W-17)*mins(T0,t)/tot,Y=i=>76+(i-1)*56,H=Y(lanes.length)+32,P=1000;
-  const at=px=>`${Math.round(px/W*P)}ms`,paths=[],el=[];
-  const node=(px,y,h,tip)=>el.push(`<span class="rp-n" style="left:${px.toFixed(1)}px;top:${y}px;--at:${at(px)}"${tip?` title="${esc(tip)}"`:''}>${h}</span>`);
-  const text=(px,y,t,c='')=>el.push(`<span class="rp-t ${c}" style="${px>W-64?'right:0':`left:${px.toFixed(1)}px`};top:${y}px;--at:${at(px)}">${t}</span>`);
-  const line=(d,c,a,b)=>paths.push(`<path d="${d}" pathLength="1" style="stroke:${c};--at:${at(a)};--l:${Math.max(80,Math.round((b-a)/W*P))}ms"/>`);
-  const main=lanes[0],mx=main.s.filter(s=>s.a!=='idle').map(s=>x(s.from));
-  line(`M10 ${Y(1)}H${W-7}`,'#aeaeb2',10,W-7);
-  main.s.filter(s=>s.a!=='idle').forEach(s=>{const px=x(s.from),t=`${hm(s.from)}–${hm(s.to)}`;if(s.a==='dg')text(px-7,Y(1)+12,'代你定');
-    node(px,Y(1),s.a==='you'?YOU:s.a==='dg'||s.a==='sys'?'<i class="dt"></i>':ex(s.a,20),s.a==='you'?`你确认 ${t}`:s.a==='dg'?`代你定 ${hm(s.from)}`:`${AG[s.a].n} ${t}`);});
-  lanes.slice(1).forEach(l=>{
-    const c=LC[l.i-1],y=Y(l.i),a=x(l.from),near=mx.find(m=>m>=x(l.to)&&m-x(l.to)<18),b=near||x(l.to),root=mx.some(m=>Math.abs(m-a)<2);
-    line(`M${a} ${Y(1)+(root?14:2)}V${y-14}Q${a} ${y} ${a+14} ${y}H${b-14}Q${b} ${y} ${b} ${y-14}V${Y(1)+(near?14:2)}`,c,a,b);
-    l.s.forEach((s,i)=>node(i?x(s.from):a+34,y,ex(s.a,20),`${AG[s.a].n} ${hm(s.from)}–${hm(s.to)}`));
-    text(a+52,y-26,esc(LANE[l.i].n));
-    const h=BASE.find(e=>e.k==='err'&&e.ln===l.i&&e.t<D.t1);if(h)text(x(add(h.t,1))-10,y+12,'额度用完，换 Claude','w');
-  });
-  if(lanes.length>1)text(x(lanes[1].from)+18,Y(1)-26,esc(LANE[1].n));
-  const back=BASE.find(e=>e.warn&&e.t<D.t1);if(back)text(x(add(back.t,1))-10,Y(1)+12,'退回 2 条','w');
-  node(W-7,Y(1),`<i class="dt ${D.merged?'end':'stop'}"></i>`,D.st);
-  /* 步骤名：太窄的末尾几步并成一格，靠右缘 */
-  const L=evAll().filter(e=>e.t<=D.t1);
-  let st=STEPS.map((s,i)=>{const r=stepRange(L,i);return r&&{n:s.n,a:r[0],b:r[1]>D.t1?D.t1:r[1]};}).filter(s=>s&&(s.a<D.t1||D.merged));
-  if(D.merged){const [m]=st.splice(-2);st.push({n:'合并与检查',a:m.a,b:D.t1});}
-  else st[st.length-1].b=D.t1;
-  st.forEach((s,i)=>{const r=i===st.length-1&&W-x(s.a)<88;el.push(`<div class="rp-s${r?' r':''}" style="top:0;${r?'right:0':`left:${(x(s.a)-10).toFixed(1)}px`}">${s.n}<span class="num">${mins(s.a,s.b)} 分钟</span></div>`);});
-  return `<div class="rp-axis${RS.played||reduce?'':' wait'}" style="height:${H}px"><svg class="ax" width="${W}" height="${H}" aria-hidden="true">${paths.join('')}</svg>${el.join('')}</div>`;
+  return out;
 }
 
-/* 演示：三处连着同一份数据。每段线从点的那一处出发，先到中间，再到另外两处 */
-const SPOT=['顶栏','过程','报告'];
-function reportDemo(){
-  const X=[124,412,700],Y=52,H=124,d=[`M124 ${Y}V${H-14}Q124 ${H} 138 ${H}H412`,`M412 ${Y}V${H}`,`M700 ${Y}V${H-14}Q700 ${H} 686 ${H}H412`],on=RS.demo!==null;
-  return `<div class="rp-demo${on?' on':''}" id="rpDemo"><svg width="824" height="168" aria-hidden="true">${d.map(p=>`<path d="${p}"/>`).join('')}${d.map((p,i)=>`<path class="go" d="${p}" pathLength="1" ${demoVar(i,RS.demo)}/>`).join('')}</svg>
-    ${SPOT.map((n,i)=>`<button type="button" class="rp-cap" data-demo="${i}" data-k="dm${i}" style="left:${X[i]-124}px;${demoVar(i,RS.demo,1).slice(7,-1)}"><u>${ic('<path d="m3.5 8.5 3 3 6-7"/>')}</u><b>${n}</b><span><i>合并 PR #31？</i><em>${i===RS.demo?'你回了':'一起消失'}</em></span></button>`).join('')}
-    <i class="rp-hub"></i><span class="rp-hubt">${on?'回了 1 次，三处都清了。点别处再试':'同一份数据。点任意一处试试'}</span></div>`;
-}
-const demoVar=(i,k,cap)=>`style="--o:${i===k?1:-1};--at:${i===k?(cap?0:.08):(cap?.86:.52)}s"`;
-function playDemo(k){
-  const el=$('#rpDemo');if(!el)return;
-  RS.demo=k;el.classList.remove('on');
-  [...el.querySelectorAll('.go')].forEach((p,i)=>{p.setAttribute('style',demoVar(i,k).slice(7,-1));});
-  [...el.querySelectorAll('.rp-cap')].forEach((c,i)=>{c.style.setProperty('--at',i===k?'0s':'.86s');c.querySelector('em').textContent=i===k?'你回了':'一起消失';});
-  el.querySelector('.rp-hubt').textContent='回了 1 次，三处都清了。点别处再试';
-  void el.offsetWidth;el.classList.add('on');
+/* 怎么做完的：一张图说完。一行一家，横向是真实时间；同一家同时做两件事时上下分成两条 */
+const YOU='<i class="you">N</i>',WHO=['claude','gpt','ag','codex','you'];
+const sumBy=D=>D.spans.reduce((o,s)=>(o[s.a]=(o[s.a]||0)+mins(s.from,s.to),o),{});
+function reportChart(D,sum){
+  const W=608,tot=mins(D.t0,D.t1),x=t=>W*mins(D.t0,t)/tot,at=px=>`--at:${Math.round(px/W*700)}ms`,hit=(a,b)=>a!==b&&a.a===b.a&&a.from<b.to&&b.from<a.to;
+  /* 步骤名挨得太近就并成一个，靠右放不下就贴右缘 */
+  const st=[];D.steps.forEach(([n,t])=>{const p=st[st.length-1],w=n.length*12;if(p&&x(t)<p.x+p.n.length*12+4)p.n+='、'+n;else st.push({n,x:x(t)});});
+  const head=st.map(s=>`<span style="${s.x+s.n.length*12>W?'right:0':`left:${s.x.toFixed(1)}px`}">${s.n}</span>`).join(''),grid=st.slice(1).map(s=>`<i style="left:${(s.x-5).toFixed(1)}px"></i>`).join('');
+  const rows=WHO.filter(a=>sum[a]).map(a=>{
+    const L=D.spans.filter(s=>s.a===a),lo=x(L.reduce((m,s)=>s.from<m?s.from:m,'99')),hi=x(L.reduce((m,s)=>s.to>m?s.to:m,'00')),note=D.note[a];
+    const bars=L.map(s=>{const o=L.filter(b=>hit(s,b)),k=o.length?(o.some(b=>L.indexOf(b)<L.indexOf(s))?' lo':' hi'):'';return `<i class="${k}" style="left:${x(s.from).toFixed(1)}px;width:${Math.max(4,x(s.to)-x(s.from)-2).toFixed(1)}px;${at(x(s.from))}" title="${hm(s.from)}–${hm(s.to)}"></i>`;}).join('');
+    return `<div class="rp-ln" style="--c:${a==='you'?'#ffd966':AG[a].c}"><span class="who">${a==='you'?YOU:ex(a,20)}<span>${a==='you'?'你':AG[a].n}<small${/用完/.test(D.quota[a])?' class="w"':''}>${D.quota[a]}</small></span></span>
+      <span class="trk">${bars}${note?`<em style="${W-hi>lo?`left:${(hi+8).toFixed(1)}px`:`right:${(W-lo+8).toFixed(1)}px`}">${note}</em>`:''}</span><b>${sum[a]} 分钟</b></div>`;}).join('');
+  return `<div class="rp-chart num${RS.played||reduce?'':' wait'}"><div class="rp-steps">${head}</div><div class="rp-grid" aria-hidden="true">${grid}</div>${rows}<div class="rp-steps ft"><span style="left:0">${hm(D.t0)}</span><span style="right:0">${hm(D.t1)}</span></div></div>`;
 }
 
 function report(D){
-  const t0='20:05',acc=RS.acceptance,left=D.pending.filter(p=>RS.ans[p.id]?.status!=='done'),cur=left.find(p=>p.id===RS.open)||left[0];
-  const bad=D.check.filter(r=>r[3]==='bad').length,tone={ok:['var(--p-ok)','#34c759'],warn:['var(--p-warn)','#e8930c'],neu:['var(--p-ink)','#8c8c90']}[D.c];
-  const lanes=reportSpans(D),sum={};lanes.forEach(l=>l.s.forEach(s=>sum[s.a]=(sum[s.a]||0)+mins(s.from,s.to)));
-  const quota={claude:'额度用了 14%',gpt:'额度用了 2%',ag:'额度用完',codex:'额度用了 9%',you:'确认 2 次'};
-  const ai=['claude','gpt','ag','codex'].reduce((n,a)=>n+(sum[a]||0),0),who=['claude','gpt','ag','codex','you'].filter(a=>sum[a]);
+  const acc=RS.acceptance,left=D.pending.filter(p=>RS.ans[p.id]?.status!=='done'),cur=left.find(p=>p.id===RS.open)||left[0];
+  const bad=D.check.filter(([,a,b])=>b&&b!==a).length,tone={ok:['var(--p-ind)','var(--p-ind)'],warn:['var(--p-warn)','#e8930c'],neu:['var(--p-ink)','#8c8c90']}[D.c];
+  const sum=sumBy(D),ai=WHO.reduce((n,a)=>n+(a==='you'?0:sum[a]||0),0);
 
   const ask=D.pending.map(p=>{
     const a=RS.ans[p.id],busy=a?.status==='busy';
@@ -1611,30 +1582,28 @@ function report(D){
   }).join('');
 
   const signed={pass:['已签收','已归档到结果里，这个工程关闭了'],cond:['有条件接收','已归档，没定的事留在待处理里'],reject:['已打回返修','开了返修线程，修完会再出一份报告']}[acc.status];
-  const made=`    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.merged?`${hm('21:16')} 已上线`:'还没上线'}</span></div>
-      ${D.merged?`${reportDemo()}<div class="rp-gain">${D.gain.map(([b,t])=>`<div><b>${b}</b><p>${esc(t)}</p></div>`).join('')}</div>`:`<ul class="rp-out">${D.out.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`}</section>
-`,asks=`    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length?'等你定':'都定好了'}</h2><span class="num">${left.length?`${left.length} 件`:`${D.pending.length} 件`}</span></div>
+  const made=`    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.live}</span></div>
+      ${D.ok?`<div class="rp-gain"><div class="hd"><span></span><span>原来</span><span>现在</span></div>${D.gain.map(([k,a,b])=>`<div><span>${esc(k)}</span><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`:`<ul class="rp-out">${D.out.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`}</section>
+`,asks=!D.pending.length?'':`    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length?'等你定':'都定好了'}</h2><span class="num">${left.length?`${left.length} 件`:`${D.pending.length} 件`}</span></div>
       <div class="rp-ask">${cur?'<div class="rp-sel"></div>':''}${ask}</div></section>
 `;
   return `<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
-    <header class="rp-top"><span>工程报告 · 分步推进 · ${D.host?'夜间托管':'在场协作'}</span>
+    <header class="rp-top"><span>工程报告 · ${D.wf} · ${D.host?'夜间托管':'在场协作'}</span>
       <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
-    <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(t0)}–${hm(D.t1)}，用了 ${dur(mins(t0,D.t1))}</span>${left.length&&D.merged?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
+    <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(mins(D.t0,D.t1))}</span>${left.length&&D.ok?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
     <p class="rp-lead">${et(D.lead)}${bad?`<span class="b">独立核对有 ${bad} 项对不上。</span>`:''}</p>
-    <div class="rp-fig num${RS.seen?'':' play'}">${[[ai,'分钟','AI 替你干的活',sum.you?`你只花了 ${sum.you} 分钟`:'你一分钟没花','time'],...D.fig].map(([v,u,k,d,c])=>`<div><b><span data-n="${v}">${v}</span><small>${u}</small></b><div class="rp-cells" aria-hidden="true">${c==='size'?'<i style="flex:612;--n:0"></i><i class="b" style="flex:87;--n:6"></i>':c==='time'?`<i style="flex:${ai};--n:0"></i>${sum.you?`<i class="y" style="flex:${sum.you};--n:6"></i>`:''}`:[...c].map((x,i)=>`<i class="${x}" style="--n:${i}"></i>`).join('')}</div><p>${k}</p><span>${d}</span></div>`).join('')}</div>
+    <div class="rp-fig num${RS.seen?'':' play'}">${[[ai,'分钟','AI 替你干的活',sum.you?`你只花了 ${sum.you} 分钟`:'你一分钟没花',[[ai,'g'],...(sum.you?[[sum.you,'y']]:[])]],...D.fig].map(([v,u,k,d,c])=>`<div><b><span data-n="${v}">${v}</span><small>${u}</small></b><div class="rp-cells" aria-hidden="true">${c.map(([w,x],i)=>`<i class="${x}" style="flex:${w};--n:${i}"></i>`).join('')}</div><p>${k}</p><span>${d}</span></div>`).join('')}</div>
 
-${D.merged?made+asks:asks+made}
-    <section class="rp-sec"><div class="rp-h"><h2>${D.merged?'怎么做完的':'走到了哪一步'}</h2><span class="num${D.steps<6?' w':''}">${D.steps<6?`走完 ${D.steps} 步，还差${STEPS.slice(D.steps).map(s=>s.n).join('、')}`:'6 步都走了，顺序没错'}</span></div>
-      <div class="rp-bar" aria-hidden="true">${who.map(a=>`<i style="flex:${sum[a]};--c:${a==='you'?'#ffd966':AG[a].c}"></i>`).join('')}</div>
-      <div class="rp-who num">${who.map(a=>`<div><span>${a==='you'?YOU:ex(a,20)}${a==='you'?'你':AG[a].n}</span><b>${sum[a]} 分钟</b><small class="${a==='ag'?'w':''}">${a==='you'?`确认 ${lanes[0].s.filter(s=>s.a==='you').length} 次`:quota[a]}</small></div>`).join('')}</div>
-      ${reportAxis(D,lanes)}
-      <p class="rp-lb">已替你处理，不用再看</p>
+${D.ok?made+asks:asks+made}
+    <section class="rp-sec"><div class="rp-h"><h2>${D.ok?'怎么做完的':'走到了哪一步'}</h2><span class="num${D.miss?.length?' w':''}">${D.miss?.length?`走完 ${D.n} 步，还差${D.miss.join('、')}`:`${D.steps.length} 步都走了，顺序没错`}</span></div>
+      ${reportChart(D,sum)}
+      ${D.handled.length?'<p class="rp-lb">已替你处理，不用再看</p>':''}
       ${D.handled.map(h=>{const u=h.id&&RS.rollbacks[h.id];return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div>${esc(h.q)}<p>${esc(u?h.undo:h.r)}</p></div>${h.id?`<button type="button" class="bt" data-rollback="${h.id}" data-k="rb-${h.id}"${u?' disabled':''}>${u?'已撤回':'撤回'}</button>`:''}</div>`;}).join('')}</section>
 
     <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad?' b':''}">${bad?`${bad} 项对不上`:`${D.check.length} 项全部一致`}</span></div>
-      <div class="rp-row"><div>报告里的数，又从 GitHub 和 T3 的记录单独算了一遍<p>${bad?'测试数对不上：报告写 20 条通过，单独查到 18 条':'比了 PR、改动、测试、审查、主干检查、步骤和用时'}</p></div><button type="button" class="rp-copy" data-copy-cmd="gh pr diff 31" data-k="cp" aria-label="复制命令 gh pr diff 31"><code>gh pr diff 31</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button><button type="button" class="bt" data-toggle-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen?'收起':'展开'}</button></div>
-      ${RS.evOpen?`<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n,a,b,s])=>`<tr><th scope="row">${n}</th><td>${esc(a)}</td><td${s==='bad'?' class="b"':''}>${esc(b)}</td><td class="${s==='bad'?'b':'g'}">${s==='bad'?'对不上':'一致'}</td></tr>`).join('')}</tbody></table>`:''}
+      <div class="rp-row"><div>报告里的数，又从${/^[A-Z]/.test(D.src)?' ':''}${D.src}单独算了一遍<p>${bad?'测试数对不上：报告写 20 条通过，单独查到 18 条':`比了${/^[A-Z]/.test(D.check[0][0])?' ':''}${D.check.map(c=>c[0]).join('、')}`}</p></div>${D.cmd?`<button type="button" class="rp-copy" data-copy-cmd="${D.cmd}" data-k="cp" aria-label="复制命令 ${D.cmd}"><code>${D.cmd}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>`:''}<button type="button" class="bt" data-toggle-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen?'收起':'展开'}</button></div>
+      ${RS.evOpen?`<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n,a,b=a])=>`<tr><th scope="row">${n}</th><td>${esc(a)}</td><td${b!==a?' class="b"':''}>${esc(b)}</td><td${b!==a?' class="b"':''}>${b!==a?'对不上':'一致'}</td></tr>`).join('')}</tbody></table>`:''}
       ${D.aside.map(o=>{const d=RS.oosTodo[o.id];return `<div class="rp-row"><div>${esc(o.q)}<p>${esc(o.r)}</p></div><button type="button" class="bt" data-oos-todo="${o.id}" data-k="oos"${d?' disabled':''}>${d?'已进待办':'留待下次'}</button></div>`;}).join('')}</section>
 
     <footer class="rp-sign" id="rAccept">${signed
@@ -2247,7 +2216,7 @@ async function startRun(instant=false){
 
 async function finish(instant=false){
   RUN.phase=3;GL++;clearTimeout(RUN.timer);stopClock();
-  Object.assign(RS,{mode:RUN.mode,ans:{},open:null,rollbacks:{},oosTodo:{},evOpen:RS.mismatch,acceptance:{status:'pending',time:''},played:false,seen:false,demo:null});
+  Object.assign(RS,{mode:RUN.mode,ans:{},open:null,rollbacks:{},oosTodo:{},evOpen:RS.mismatch,acceptance:{status:'pending',time:''},played:false,seen:false});
   renderReport();$('#newpill').classList.remove('show');
   if(mine){ENG.hist.unshift([mine[0],mine[1],'分步推进',mine[3],'已合并',new Date(DEMO_NOW).toISOString()]);mine=null;renderRunSide();renderProjSide();}
   $('#navNew').setAttribute('aria-current','page');
@@ -2282,12 +2251,9 @@ function renderReport(){
   live.innerHTML=report(buildReportData());
   if(f)live.querySelector(`[data-k="${f}"]:not(:disabled)`)?.focus({preventScroll:true});
   rpPlace(was);
-  /* 演示和时间轴滚到眼前才各播一次 */
-  const ax=live.querySelector('.rp-axis.wait'),dm=RS.demo===null&&!reduce&&live.querySelector('.rp-demo');rpIO?.disconnect();rpIO=null;
-  if(ax||dm){rpIO=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;rpIO.unobserve(e.target);
-    if(e.target===ax){RS.played=true;ax.classList.replace('wait','play');}
-    else{const k=NAV;setTimeout(()=>{if(k===NAV&&dm.isConnected&&RS.demo===null)playDemo(1);},700);}}),{threshold:.6});
-    [ax,dm].forEach(x=>x&&rpIO.observe(x));}
+  /* 图滚到眼前才播一次 */
+  const ax=live.querySelector('.rp-chart.wait');rpIO?.disconnect();rpIO=null;
+  if(ax){rpIO=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){rpIO.disconnect();RS.played=true;ax.classList.replace('wait','play');}},{threshold:.5});rpIO.observe(ax);}
   if(tipEl&&!tipEl.isConnected)hideTip();
   autoTo(keep);renderWait();
 }
@@ -2330,7 +2296,6 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-ff]'))){RUN.phase=2;begin();return;}
   if((x=t.closest('#newpill'))){RUN.follow=true;glide(camGoal,550);syncFollow();return;}
   /* ④ 报告 */
-  if((x=t.closest('[data-demo]'))){playDemo(+x.dataset.demo);return;}
   if(t.closest('[data-goto-pend]')){const el=$('#rpPend');glide(el.getBoundingClientRect().top+scrollY-110,650);return;}
   if((x=t.closest('[data-pend-open]'))){RS.open=x.dataset.pendOpen;renderReport();$('#s4 [data-k="yes"]')?.focus({preventScroll:true});return;}
   if((x=t.closest('[data-pend-act]'))){executePendingAction(x.dataset.pendAct,x.dataset.choice);return;}
@@ -2456,7 +2421,7 @@ function jumpToStep(key,opts={}){
   }
   if(key==='4'){
     RUN.ans={1:true,2:true};RUN.n=BASE.length;
-    RS.end=opts.end||'done';RS.mode=isHost?'host':'on';RS.mismatch=!!opts.mismatch;
+    RS.job=opts.job||'dev';RS.end=opts.end||'done';RS.mode=isHost?'host':'on';RS.mismatch=!!opts.mismatch;
     renderRun(false);finish(true);
   }
 }
@@ -2468,7 +2433,7 @@ window.__demo=(n,mode)=>jumpToStep(n===2&&mode==='host'?'2h':String(n),{mode});
 (()=>{
   const u=new URLSearchParams(location.search);
   const st=+u.get('step')||0,q=u.get('chip');
-  const opts={live:u.get('live')==='1',play:u.get('play')==='1',mode:u.get('mode')||'on',end:u.get('end')||'done',mismatch:u.get('mismatch')==='1'};
+  const opts={live:u.get('live')==='1',play:u.get('play')==='1',mode:u.get('mode')||'on',end:u.get('end')||'done',mismatch:u.get('mismatch')==='1',job:u.get('job')};
   if(st>1){jumpToStep(st===2&&opts.mode==='host'?'2h':String(st),opts);return;}
   if(q&&chips[+q])chips[+q].click();
   else setTimeout(run,420);
