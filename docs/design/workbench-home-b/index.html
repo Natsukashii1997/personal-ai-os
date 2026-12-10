@@ -2204,7 +2204,7 @@ function answerCp(id){if(RUN.ans[id])return;RUN.ans[id]=true;RUN.paused=false;re
 
 async function startRun(instant=false){
   const host=WF_UI.mode==='host',w=getSelWf();
-  RUN.mode=host?'host':'on';OFF=host?180:0;RUN.phase=host?1:2;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;RUN.secBump=0;RUN.follow=true;
+  Object.assign(RS,{job:'dev',end:'done',mismatch:false});RUN.mode=host?'host':'on';OFF=host?180:0;RUN.phase=host?1:2;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;RUN.secBump=0;RUN.follow=true;
   $('#start').disabled=true;
   if(mine){mine[2]=w.name;mine[3]=host?'托管':'在场';}
   $('#stRunCnt').textContent='2 个';
@@ -2223,7 +2223,7 @@ async function finish(instant=false){
   $('#stRunCnt').textContent='1 个';
   setStepRail(3);
   if(instant){$('#s3').classList.add('done');$('#s4').classList.add('show');autoTo(0);}
-  else{await advance($('#s3'),'done',$('#s4'));}
+  else if(!await advance($('#s3'),'done',$('#s4')))return;
   rpPlace();rpGreet();
 }
 
@@ -2262,12 +2262,13 @@ function renderReport(){
 function executePendingAction(id,choice){
   const p=buildReportData().pending.find(a=>a.id===id);
   if(!p||RS.ans[id])return;
+  const k=NAV,had=$('#s4live').contains(document.activeElement);
   RS.ans[id]={status:'busy'};renderReport();
-  const k=NAV;
   setTimeout(()=>{
     if(k!==NAV)return;
     RS.ans[id]={status:'done',receipt:choice==='yes'?p.yesR:p.noR,time:'刚刚'};ipMood();
     renderReport();
+    if(had)($('#s4 [data-k="yes"]')||$('#s4 [data-k="ps"]'))?.focus({preventScroll:true});
   },360);
 }
 
