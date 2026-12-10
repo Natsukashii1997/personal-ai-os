@@ -576,10 +576,10 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 /* 时间轴 */
 #s3 .track-shell{padding-bottom:88px}
 #s3 .alist{position:relative;padding-top:48px}
-#s3 .alanes{position:absolute;left:0;top:0;width:132px;pointer-events:none;overflow:visible}
+#s3 .alanes{position:absolute;left:0;top:0;width:var(--pl,136px);pointer-events:none;overflow:visible}
 #s3 .alanes .ln{fill:none;stroke-width:3;stroke-linecap:round}
-#s3 .ar{position:relative;isolation:isolate;display:grid;grid-template-columns:136px minmax(0,1fr) 72px;padding:10px 0 22px}
-#s3 .ar::before{content:"";position:absolute;z-index:-1;left:152px;right:-16px;top:8px;bottom:12px;border-radius:14px;background:#ffffff;opacity:0;transition:opacity .15s}
+#s3 .ar{position:relative;isolation:isolate;display:grid;grid-template-columns:var(--pl,136px) minmax(0,1fr) 72px;padding:10px 0 22px}
+#s3 .ar::before{content:"";position:absolute;z-index:-1;left:calc(var(--pl,136px) + 16px);right:-16px;top:8px;bottom:12px;border-radius:14px;background:#ffffff;opacity:0;transition:opacity .15s}
 #s3 .ar.ev:not(.is-now):hover::before,#s3 .ar.ev:not(.is-now):focus-within::before{opacity:1}
 #s3 .tm{color:var(--p-sub);line-height:38px;white-space:nowrap}
 #s3 .ar.end .tm{color:var(--p-ok)}
@@ -627,7 +627,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 /* 状态药丸：全程只有一颗，小尖指着当前节点或线头，跟着走。宽度、文字、状态点由脚本逐帧给 */
 #s3 .ar.tail{padding:10px 0 8px}
 #s3 .ar.tail .bd{min-height:38px}
-#s3 .pill{position:absolute;left:136px;top:0;z-index:3;height:38px;border-radius:19px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09);font-size:16px;font-weight:500;line-height:38px;color:var(--p-ink);white-space:nowrap;pointer-events:none;will-change:transform}
+#s3 .pill{position:absolute;left:var(--pl,136px);top:0;z-index:3;height:38px;border-radius:19px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09);font-size:16px;font-weight:500;line-height:38px;color:var(--p-ink);white-space:nowrap;pointer-events:none;will-change:transform}
 #s3 .pill .pn{position:absolute;left:-9px;top:7px;width:18px;height:24px}
 #s3 .pill .pn .f{fill:#ffffff}#s3 .pill .pn .l{fill:none;stroke:rgba(0,0,0,.12);stroke-width:.75}
 #s3 .pill .pc{position:absolute;inset:0;border-radius:19px;overflow:hidden}
@@ -651,6 +651,11 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 #s3 .rlog li::before{content:"";width:6px;height:6px;margin:8px 1px;border-radius:50%;background:#c4c4c9}
 #s3 .rlog li.warn{color:var(--p-warn)}#s3 .rlog li.warn::before{background:#e8930c}
 #s3 .rlog li.now{color:var(--p-ink)}#s3 .rlog li.now::before{background:var(--p-ind);box-shadow:0 0 8px 3px rgba(88,86,214,.22)}
+#s3 .lc{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+#s3 .lc.no{background:none;box-shadow:inset 0 0 0 1.5px #c4c4c9}
+#s3 .rln{display:grid;gap:4px;margin:0;padding:0;list-style:none}
+#s3 .rln li{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:12px;align-items:center}
+#s3 .rln li>span:last-child,#s3 .rln li.fin{color:var(--p-sub)}
 #s3 .rb .act{display:flex;gap:8px;margin-top:16px}
 #s3 .rkv{display:grid;gap:4px;margin:0}
 #s3 .rkv div{display:flex;justify-content:space-between;gap:16px}
@@ -1687,14 +1692,14 @@ const BASE=[
    facts:['拆成 2 条并行线：数据与接口、界面','定了 4 个检查项','没有删数据、花钱这类要先问的步骤']},
  {t:'20:17',s:1,a:'claude',k:'ho',to:'gpt',ti:'交给 GPT 做方案评审',r:'拆解方案和 PRD 第 6 节',gv:['拆解方案','PRD 第 6 节'],nx:['gpt','在评审方案']},
  {t:'20:23',s:1,a:'gpt',k:'ev',ok:1,ti:'方案评审通过，附 1 条建议',r:'「回了就消失」以服务端记录为准，页面不自己删',d:'6 分钟',nx:['claude','在分线']},
- {t:'20:24',s:2,a:'sys',k:'fork',ti:'分成 2 条线同时做',lanes:[['claude','数据与接口'],['ag','界面']],nw:['claude','在开工']},
+ {t:'20:24',s:2,a:'sys',k:'fork',ti:'分成 2 条线同时做',op:[2],lanes:[['claude','数据与接口'],['ag','界面']],nw:['claude','在开工']},
  {t:'20:24',s:2,ln:2,a:'ag',k:'ev',ti:'开始做界面',r:'拆解的第 3、4 项',nx:['claude','在开工做接口']},
  {t:'20:24',s:2,ln:1,a:'claude',k:'ev',ti:'开始做数据与接口',r:'拆解的第 1、2 项',nx:['ag','在做界面']},
  {t:'20:33',s:2,ln:2,a:'ag',k:'err',ti:'Antigravity 额度用完',r:'界面做了一半，已推到分支',nx:'接下来：换 Claude 接着做，不重来',nw:['claude','在接手界面线']},
  {t:'20:34',s:2,ln:2,a:'ag',k:'ho',to:'claude',ti:'界面线交给 Claude',r:'半成品分支和剩下的 3 项',gv:['半成品分支','剩下的 3 项'],nx:['claude','在做界面']},
  {t:'20:41',s:2,ln:1,a:'claude',k:'ev',ok:1,ti:'数据与接口做完',r:'待处理表和 3 个接口，测试 18 条通过',d:'17 分钟',nx:['claude','在做界面']},
  {t:'20:52',s:2,ln:2,a:'claude',k:'ev',ok:1,ti:'界面做完',r:'顶行、确认点、报告三处读同一份数据',d:'18 分钟',nw:['sys','在汇合两条线']},
- {t:'20:52',s:2,a:'sys',k:'join',ti:'两条线汇合',nx:['sys','在开 PR']},
+ {t:'20:52',s:2,a:'sys',k:'join',cl:[2],ti:'两条线汇合',nx:['sys','在开 PR']},
  {t:'20:53',s:2,a:'sys',k:'ms',ti:'开了 PR #31',r:'改了 14 个文件，+612 −87',nw:['claude','在准备审查材料']},
  {t:'20:53',s:3,a:'claude',k:'ho',to:'codex',ti:'交给 Codex 审查',r:'PR #31 和 4 个检查项',gv:['PR #31','4 个检查项'],nx:['codex','正在审查 PR #31']},
  {t:'21:02',s:3,a:'codex',k:'ev',warn:1,ti:'审查退回 2 条',r:'确认后会重复提交；有一处时间没走统一函数',d:'9 分钟',nw:['codex','在整理退回的问题']},
@@ -1708,7 +1713,35 @@ const BASE=[
  {t:'21:19',s:5,a:'sys',k:'end',ti:'收工',r:'报告已生成，同时发了一份到飞书'}
 ];
 
-const PLAY=new URLSearchParams(location.search).get('play')==='1';
+/* 每条线：车道号 → 名字、谁先做。1 是主线，其余是分支 */
+const LANE={1:{n:'数据与接口',a:'claude'},2:{n:'界面',a:'ag'}};
+/* 三条线的示例（地址加 lanes=3）：两条分支在主线的不同时候分出去，也在不同时候并回来。
+   op / cl 写在主线的事件上，表示这一刻开了哪条车道、收了哪条车道。lanes=3x 是先开的先回来，外道要从内道底下穿过去 */
+const DEMO3=new URLSearchParams(location.search).get('lanes');
+if(DEMO3==='3'||DEMO3==='3x'){
+  Object.assign(LANE,{2:{n:'补测试',a:'codex'},3:{n:'界面',a:'ag'}});
+  const x=DEMO3==='3x',at=t=>BASE.findIndex(e=>e.ti===t),set=(t,o)=>Object.assign(BASE[at(t)],o);
+  BASE.forEach(e=>{const f=v=>v.replace('拆成 2 条并行线：数据与接口、界面','拆成 3 块：数据与接口、界面、测试');if(e.r)e.r=f(e.r);if(e.facts)e.facts=e.facts.map(f);});
+  set('分成 2 条线同时做',{ti:'分出界面线',op:[3],lanes:[['ag','界面']]});
+  ['开始做界面','Antigravity 额度用完','界面线交给 Claude','界面做完'].forEach(t=>set(t,{ln:3}));
+  set('界面线交给 Claude',{nx:['claude','在定接口']});
+  set('数据与接口做完',{r:'待处理表和 3 个接口都写完',nx:['codex','在补测试']});
+  const fk={t:'20:36',s:2,a:'sys',k:'fork',op:[2],ti:'接口定稿，分出测试线',lanes:[['codex','补测试']],nw:['codex','在开工补测试']},
+    b1={t:'20:36',s:2,ln:2,a:'codex',k:'ev',ti:'开始补测试',r:'先写待处理和确认点的用例',nx:['claude','在写接口']},
+    b2={t:'20:43',s:2,ln:2,a:'codex',k:'ev',ok:1,ti:'测试补完',r:'18 条用例全部通过',d:'7 分钟',nw:['sys','在并回测试线']},
+    jn={t:'20:43',s:2,a:'sys',k:'join',cl:[2],ti:'测试线并回主线',nw:['claude','在做界面']};
+  BASE.splice(at('数据与接口做完'),0,fk,b1);
+  if(x){set('界面做完',{t:'20:42',d:'8 分钟',nw:['sys','在并回界面线']});set('两条线汇合',{t:'20:42',cl:[3],ti:'界面线并回主线',nx:['codex','在补测试']});
+    b2.t=jn.t='20:52';b2.d='16 分钟';jn.nw=['sys','在开 PR'];BASE.splice(at('界面线并回主线')+1,0,b2,jn);}
+  else{set('界面做完',{nw:['sys','在并回界面线']});set('两条线汇合',{cl:[3],ti:'界面线并回主线'});BASE.splice(at('数据与接口做完')+1,0,b2,jn);}
+}
+/* 车道数从拆解方案就知道，开工时把位置定好，中途不左右挪：两条线间距 40，三条线收到 32，正文整体右移 24。
+   先开的分支走外道、后开的走内道：后开的先回来时一次交叉都没有 */
+const NL=Object.keys(LANE).length,XL=NL>2?[72,104,136]:[72,112],PL=XL[NL-1]+24;
+/* 颜色只用来认线：第一条分支靛蓝，第二条石板蓝灰。两者对底色的对比接近（5.2、5.1），轻重一样；避开绿（完成）、琥珀（等你、异常）、红（删除） */
+const LC=NL>2?['#8c8c90','#56698f','#5856d6']:['#8c8c90','#5856d6'];
+const openOf=L=>{const o=new Set();L.forEach(e=>{(e.op||[]).forEach(i=>o.add(i));(e.cl||[]).forEach(i=>o.delete(i));});return o;};
+const PLAY=new URLSearchParams(location.search).get('play')==='1',AT=PLAY?+new URLSearchParams(location.search).get('at')||0:0;
 const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,user:false,unseen:0,speed:1,phase:0};
 function evAll(){const host=RUN.mode==='host';return BASE.map(e=>e.k!=='cp'?e:host?{...e,k:'dg'}:{...e,st:RUN.ans[e.id]?'done':'wait'});}
 const shownEv=()=>evAll().slice(0,RUN.n);
@@ -1765,7 +1798,7 @@ const STREAM_LOGS=[
 function buildInspector(L,st){
   const cs=st.k==='end'?6:st.s;
   const hasPr=L.some(e=>e.ti==='开了 PR #31');
-  const lane1Done=L.some(e=>e.ti==='数据与接口做完');
+  const lane1Done=L.some(e=>e.ti===(NL>2?'测试补完':'数据与接口做完'));
   const revFixed=L.some(e=>e.ti==='2 条都修完');
   const revPassed=L.some(e=>e.ti==='审查通过');
   const isMerged=L.some(e=>e.ti==='已合并');
@@ -1781,7 +1814,10 @@ function buildInspector(L,st){
     now=`<section class="rb"><h4>已收工<span class="num">6 / 6 步</span></h4><div class="rnow">PR #31 已合并，主干检查全过</div>
       <div class="act"><button type="button" class="b1" data-goto-report>查看报告</button></div></section>`;
   }else{
-    now=`<section class="rb"><h4>现在<span>${RUN.paused?'已暂停':'实时'}</span></h4><ul class="rlog">${STREAM_LOGS[Math.min(st.s,5)].map(([,t,cls])=>`<li class="${cls||''}"><span>${esc(t)}</span></li>`).join('')}</ul></section>`;
+    /* 三条线时，并行期间日志换成每条线各是谁、做到哪；顺序按开工先后 */
+    const on=openOf(L),par=NL>2&&on.size>0,ids=[1,...BASE.flatMap(e=>e.op||[])];
+    now=par?`<section class="rb"><h4>现在<span>${RUN.paused?'已暂停':'实时'}</span></h4><ul class="rln">${ids.map(i=>{const m=L.filter(e=>e.ln===i),z=m[m.length-1],who=z?(z.k==='ho'?z.to:z.a):LANE[i].a,gone=L.some(e=>(e.cl||[]).includes(i)),yet=i>1&&!on.has(i)&&!gone;
+      return `<li class="${gone||yet||(z&&z.ok)?'fin':''}"><i class="lc${yet?' no':''}" style="--c:${LC[i-1]}"></i><span>${LANE[i].n}</span><span>${gone?'已并回':yet?'还没分出来':z&&z.ok?'做完了':`${AG[who].n} ${!z?'准备开工':z.k==='err'?'停了':'在做'}`}</span></li>`;}).join('')}</ul></section>`:`<section class="rb"><h4>现在<span>${RUN.paused?'已暂停':'实时'}</span></h4><ul class="rlog">${STREAM_LOGS[Math.min(st.s,5)].map(([,t,cls])=>`<li class="${cls||''}"><span>${esc(t)}</span></li>`).join('')}</ul></section>`;
   }
   const prSt=isMerged?'已合并':revPassed?'审查通过':hasPr?'审查中':'还没开';
   const addN=hasPr?612:lane1Done?418:cs>=2?186:0,delN=hasPr?87:lane1Done?52:cs>=2?24:0,filesN=hasPr?14:lane1Done?9:cs>=2?4:0;
@@ -1814,14 +1850,14 @@ function rA(L,st){
     const wait=e.k==='cp'&&e.st==='wait';
     const cls=e.k==='end'?'ev ms end':['ms','start'].includes(e.k)?'ev ms':wait?'cpw':'ev';
     let body;
-    if(e.k==='fork')body=`<div class="toks">${e.lanes.map(([a,n])=>`<span class="hoff">${ex(a,18)}${n}</span>`).join('')}</div>`;
-    else if(e.k==='join'){const fk=L.find(z=>z.k==='fork');body=fk?`<div class="ad">并行 ${dur(mins(fk.t,e.t))}</div>`:'';}
+    if(e.k==='fork')body=`<div class="toks">${e.lanes.map(([a,n],i)=>`<span class="hoff">${NL>2?`<i class="lc" style="--c:${LC[e.op[i]-1]}"></i>`:''}${ex(a,18)}${n}</span>`).join('')}</div>`;
+    else if(e.k==='join'){const fk=L.find(z=>z.op&&z.op.includes(e.cl[0]));body=fk?`<div class="ad">并行 ${dur(mins(fk.t,e.t))}</div>`:'';}
     else if(wait)body=card(e);
     else if(e.k==='err')body=`<div class="xbox"><div class="ad">${whoA(e)}<span>${esc(e.r)}</span></div><div class="nx">${ic(I.arrow)}${esc(e.nx.replace('接下来：',''))}</div></div>`;
     else if(e.k==='ho')body=`<div class="toks"><span class="hoff">${ex(e.a,18)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to,18)}${AG[e.to].n}</span>${(e.gv||[e.r]).map(t=>`<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
     else{const sb=sub(e);body=sb?`<div class="ad${e.warn?' w':''}">${e.warn?ic(I.warn):whoA(e)}<span>${sb}</span></div>`:'';}
     const tt=e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti);
-    return `<div class="ar ${cls}" data-ln="${e.ln||0}" data-k="${e.k}"${wait?' data-st="wait"':''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${orig(e)}<span class="du">${took(e)}</span></div></div>`;
+    return `<div class="ar ${cls}" data-ln="${e.ln||0}"${e.fin?' data-fin="1"':''} data-k="${e.k}"${e.op?` data-op="${e.op}"`:''}${e.cl?` data-cl="${e.cl}"`:''}${wait?' data-st="wait"':''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${orig(e)}<span class="du">${took(e)}</span></div></div>`;
   };
   const stepRow=i=>{
     const r=stepRange(L,i),now=i===cs;
@@ -1832,9 +1868,9 @@ function rA(L,st){
   L.forEach(e=>{if(!show(e))return;if(e.k!=='start'&&e.s!==ls){ls=e.s;html+=stepRow(e.s);}html+=row(e);});
   if(st.k==='run'&&(RUN.focusStage===null||RUN.focusStage===st.s)){
     /* 线头要停的位置：下一件事落地时正好在同一高度，所以跨阶段时先把阶段标题排出来 */
-    const open=L.some(e=>e.k==='fork')&&!L.some(e=>e.k==='join'),nxE=evAll()[L.length];
+    const nxE=evAll()[L.length];
     if(nxE&&nxE.k!=='start'&&nxE.s!==ls&&f==='all'&&RUN.focusStage===null)html+=stepRow(nxE.s);
-    html+=`<div class="ar tail" data-ln="${open?2:0}" data-k="tail" data-nk="${nxE?nxE.k:''}"><div></div><div class="bd"></div><div></div></div>`;
+    html+=`<div class="ar tail" data-ln="0" data-k="tail" data-nk="${nxE?nxE.k:''}"${nxE&&nxE.cl?` data-cl="${nxE.cl}"`:''}><div></div><div class="bd"></div><div></div></div>`;
   }
   if(!html)html='<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';
 
@@ -1879,7 +1915,7 @@ function rA(L,st){
 }
 /* 页面骨架只搭一次，之后每来一件事只换里面的内容：轨道和药丸要一直在场，动画才接得上 */
 function paint(box,L,st){
-  const v=rA(L,st);
+  const v=rA(L,st);box.style.setProperty('--pl',PL+'px');
   if(!box.querySelector('.alist'))box.innerHTML=`<div data-sl="head"></div>
     <div class="exec-body">
       <div class="exec-main"><div class="track-card"><div class="track-top"></div><div class="track-shell"><div class="alist"><svg class="alanes" aria-hidden="true"></svg><div class="rows"></div>
@@ -1895,7 +1931,7 @@ function paint(box,L,st){
    时间单位 = 视频帧（1/60 秒），1× 就是视频原速；长度 = 视频 1080 帧像素 × K。下面的表和曲线都是从视频逐帧量出来的。
    线程模型：灰色主线、靛蓝分支各画一条独立的线，永远不换色；同一时刻所有线头走到同一高度，线用一个裁切框跟着线头露出来；
    节点四周用遮罩挖出一圈缝（半径随节点缩放），线和线头都从缝外冒出来。 */
-const K=.34,XM=72,XB=72+117.6*K,GR='#aeaeb2',IN='#5856d6',GN='#34c759',DOTG='#8c8c90';
+const K=.34,XM=72,GR='#aeaeb2',IN='#5856d6',GN='#34c759',DOTG='#8c8c90';
 const ND={g:{r:41*K,m:55.5*K},b:{r:21*K,m:37.5*K},e:{r:43*K,m:57.5*K}};
 /* 节点弹出：每帧的缩放。灰、紫冲到 1.14 回落；绿环冲到 1.24 回落 */
 const POP=[0,.22,.43,.59,.71,.82,.93,1,1.05,1.09,1.12,1.14,1.14,1.14,1.12,1.11,1.1,1.08,1.06,1.045,1.03,1.02,1.01,1];
@@ -1915,39 +1951,38 @@ const TL={clk:0,due:0,raf:0,last:0,box:null,g:null,trs:[],fade:null,pop:null,row
 const mono=t=>esc(t).replace(/(PR #\d+|\bmain\b)/g,'<code>$1</code>');
 const diffOn=n=>BASE.findIndex(e=>e.ti==='开了 PR #31')<n;
 function pillOf(L,st,landed){
-  const e=st.last,n=L.length,nx=evAll()[n],open=L.some(x=>x.k==='fork')&&!L.some(x=>x.k==='join'),df=n>0&&diffOn(n);
+  const e=st.last,n=L.length,nx=evAll()[n],open=openOf(L).size>0,df=n>0&&diffOn(n);
   if(st.k==='wait')return {h:esc(title(st)),c:'#e8930c',df};
-  if(landed||st.k==='end')return {h:e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti),c:e.k==='end'?GN:e.ln===2?IN:DOTG,df,fin:e.k==='end'};
-  return {h:`${AG[st.a].n} ${mono(st.t)}…`,c:nx&&nx.k==='end'?GN:open&&nx&&nx.k!=='join'?IN:DOTG,df};
+  if(landed||st.k==='end')return {h:e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti),c:e.k==='end'?GN:e.ln>1?LC[e.ln-1]:DOTG,df,fin:e.k==='end'};
+  return {h:`${AG[st.a].n} ${mono(st.t)}…`,c:nx&&nx.k==='end'?GN:open&&nx&&nx.k!=='join'?(NL>2?LC[(nx.ln||1)-1]:IN):DOTG,df};
 }
 
 /* 读一遍行高，得到每个节点的中心高度；行高变了再读 */
 function tlMeasure(){
   const list=TL.box&&TL.box.querySelector('.alist');if(!list||!list.offsetHeight)return null;
-  const R=[...list.querySelectorAll('.ar:not(.stp)')].map(el=>({el,k:el.dataset.k,ln:+el.dataset.ln,wait:el.dataset.st==='wait',y:el.offsetTop+29}));
+  const R=[...list.querySelectorAll('.ar:not(.stp)')].map(el=>({el,k:el.dataset.k,ln:+el.dataset.ln,op:(el.dataset.op||'').split(',').map(Number),cl:(el.dataset.cl||'').split(',').map(Number),fin:el.dataset.fin==='1',wait:el.dataset.st==='wait',y:el.offsetTop+29}));
   const tail=R.find(r=>r.k==='tail')||null,ev=R.filter(r=>r!==tail),last=ev[ev.length-1]||null;
-  const nodes=ev.filter(r=>!r.wait).map(r=>({y:r.y,t:r.k==='end'?'e':r.ln===2?'b':'g',row:r}));
+  const nodes=ev.filter(r=>!r.wait).map(r=>({y:r.y,t:r.k==='end'?'e':r.ln>1?'b':'g',x:r.ln>1?XL[r.ln-1]:XM,c:LC[r.ln>1?r.ln-1:0],row:r}));
   return TL.g={list,svg:list.querySelector('.alanes'),pill:list.querySelector('.pill'),ev,tail,last,nodes,
     stp:tail&&tail.el.previousElementSibling&&tail.el.previousElementSibling.classList.contains('stp')?tail.el.previousElementSibling:null,
-    fk:ev.find(r=>r.k==='fork')||null,jn:ev.find(r=>r.k==='join')||null,l2:ev.filter(r=>r.ln===2),H:list.offsetHeight,nk:tail?tail.el.dataset.nk:'',open:tail?tail.ln===2:false};
+    br:XL.slice(1).map((x,i)=>{const n=i+2,fk=ev.find(r=>r.op.includes(n))||null,jn=ev.find(r=>r.cl.includes(n))||null;return {x,fk,jn,open:!!fk&&!jn,back:!!tail&&tail.cl.includes(n),rows:ev.filter(r=>r.ln===n)};}),H:list.offsetHeight,nk:tail?tail.el.dataset.nk:''};
 }
 /* 搭轨道骨架：三条线、三个线头、每个节点一组圆和一块遮罩 */
 function tlBuild(){
   const g=TL.g;if(!g)return;
   const glow=(id,c)=>`<radialGradient id="${id}">${[[0,.3],[.26,.26],[.3,.235],[.4,.18],[.5,.13],[.6,.085],[.7,.05],[.8,.025],[.9,.007],[1,0]].map(([o,a])=>`<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</radialGradient>`;
   const head=(c,gl,col)=>`<g class="${c}" opacity="0"><circle r="${50*K}" fill="url(#${gl})"/><circle r="${12.2*K}" fill="${col}"/></g>`;
-  g.svg.setAttribute('height',g.H);g.svg.setAttribute('viewBox',`0 0 132 ${g.H}`);
-  g.svg.innerHTML=`<defs>${glow('gwG','#8e8e96')}${glow('gwI',IN)}${glow('gwN',GN)}
+  g.svg.setAttribute('height',g.H);g.svg.setAttribute('viewBox',`0 0 ${PL} ${g.H}`);
+  g.svg.innerHTML=`<defs>${glow('gwG','#8e8e96')}${glow('gwN',GN)}
     <linearGradient id="lgB" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${GR}" stop-opacity="0"/><stop offset="1" stop-color="${GR}"/></linearGradient>
-    <linearGradient id="lgP" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${IN}" stop-opacity="0"/><stop offset="1" stop-color="${IN}"/></linearGradient>
     <linearGradient id="lgN" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset=".1" stop-color="${GR}"/><stop offset=".86" stop-color="${GN}"/></linearGradient>
-    <clipPath id="tlc"><rect x="-20" y="-200" width="160" height="0"/></clipPath>
-    <mask id="tlm" maskUnits="userSpaceOnUse" x="-20" y="-200" width="160" height="${g.H+400}"><rect x="-20" y="-200" width="160" height="${g.H+400}" fill="#fff"/>${g.nodes.map(n=>`<circle cx="${n.t==='b'?XB:XM}" cy="${n.y}" r="${ND[n.t].m}" fill="#000"/>`).join('')}</mask></defs>
-    <g mask="url(#tlm)"><g clip-path="url(#tlc)"><path class="ln lb" stroke="url(#lgB)"/><path class="ln lm" stroke="${GR}"/><path class="ln lp0" stroke="url(#lgP)"/><path class="ln lp" stroke="${IN}"/><path class="ln lg" stroke="url(#lgN)"/></g>
-    ${head('hm','gwG',GR)}${head('hp','gwI',IN)}${head('hg','gwN',GN)}</g>
-    <g class="ns">${g.nodes.map(n=>n.t==='b'?`<g class="n"><circle cx="${XB}" cy="${n.y}" fill="${IN}"/></g>`:n.t==='e'?`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="${GN}"/><circle cx="${XM}" cy="${n.y}" fill="#fff"/></g>`:`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="#dcdce0"/><circle cx="${XM}" cy="${n.y}" fill="${DOTG}"/></g>`).join('')}</g>`;
+    <clipPath id="tlc"><rect x="-20" y="-200" width="200" height="0"/></clipPath>${XL.slice(1).map((_,i)=>`<clipPath id="tlc${i+1}"><rect x="-20" y="-200" width="200" height="0"/></clipPath><linearGradient id="lgP${i+1}" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${LC[i+1]}" stop-opacity="0"/><stop offset="1" stop-color="${LC[i+1]}"/></linearGradient>${glow('gwI'+(i+1),LC[i+1])}`).join('')}
+    ${XL.length>2?`<mask id="tlx" maskUnits="userSpaceOnUse" x="-20" y="-200" width="200" height="${g.H+400}"><rect x="-20" y="-200" width="200" height="${g.H+400}" fill="#fff"/><line id="tlxl" x1="${XL[1]}" x2="${XL[1]}" y1="0" y2="0" stroke="#000" stroke-width="13"/></mask>`:''}<mask id="tlm" maskUnits="userSpaceOnUse" x="-20" y="-200" width="200" height="${g.H+400}"><rect x="-20" y="-200" width="200" height="${g.H+400}" fill="#fff"/>${g.nodes.map(n=>`<circle cx="${n.x}" cy="${n.y}" r="${ND[n.t].m}" fill="#000"/>`).join('')}</mask></defs>
+    <g mask="url(#tlm)"><g clip-path="url(#tlc)"><path class="ln lb" stroke="url(#lgB)"/><path class="ln lm" stroke="${GR}"/><path class="ln lg" stroke="url(#lgN)"/></g>${XL.slice(1).map((_,i)=>`<g clip-path="url(#tlc${i+1})"${i?' mask="url(#tlx)"':''}><path class="ln lp0" stroke="url(#lgP${i+1})"/><path class="ln lp" stroke="${LC[i+1]}"/></g>`).join('')}
+    ${head('hm','gwG',GR)}${XL.slice(1).map((_,i)=>head('hp','gwI'+(i+1),LC[i+1])).join('')}${head('hg','gwN',GN)}</g>
+    <g class="ns">${g.nodes.map(n=>n.t==='b'?`<g class="n"><circle cx="${n.x}" cy="${n.y}" fill="${n.c}"/></g>`:n.t==='e'?`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="${GN}"/><circle cx="${XM}" cy="${n.y}" fill="#fff"/></g>`:`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="#dcdce0"/><circle cx="${XM}" cy="${n.y}" fill="${DOTG}"/></g>`).join('')}</g>`;
   const q=c=>g.svg.querySelector(c);
-  g.q={clip:q('#tlc rect'),lb:q('.lb'),lm:q('.lm'),lp0:q('.lp0'),lp:q('.lp'),lg:q('.lg'),hm:q('.hm'),hp:q('.hp'),hg:q('.hg'),b:q('#lgB'),p:q('#lgP'),n:q('#lgN'),mk:[...g.svg.querySelectorAll('mask circle')],ns:[...g.svg.querySelectorAll('.n')]};
+  g.q={clip:q('#tlc rect'),lb:q('.lb'),lm:q('.lm'),gap:q('#tlxl'),br:[...g.svg.querySelectorAll('.hp')].map((h,i)=>({h,clip:q(`#tlc${i+1} rect`),grad:q(`#lgP${i+1}`),lp0:g.svg.querySelectorAll('.lp0')[i],lp:g.svg.querySelectorAll('.lp')[i]})),lg:q('.lg'),hm:q('.hm'),hg:q('.hg'),b:q('#lgB'),n:q('#lgN'),mk:[...g.svg.querySelectorAll('mask circle')],ns:[...g.svg.querySelectorAll('.n')]};
   g.nodes.forEach((n,i)=>tlNode(i,1,1));
 }
 function tlNode(i,s,o){
@@ -1958,14 +1993,14 @@ function tlNode(i,s,o){
 }
 /* S 形：离主线节点中心 50 处离开（或落回），142 处到分支车道，两端切线都沿车道方向 */
 const SA=50*K,SB=142*K,SK=(SB-SA)*.57;
-const sOut=y=>`M${XM} ${y+SA}C${XM} ${y+SA+SK} ${XB} ${y+SB-SK} ${XB} ${y+SB}`;
-const sIn=y=>`V${y-SB}C${XB} ${y-SB+SK} ${XM} ${y-SA-SK} ${XM} ${y-SA}`;
+const sOut=(y,X)=>`M${XM} ${y+SA}C${XM} ${y+SA+SK} ${X} ${y+SB-SK} ${X} ${y+SB}`;
+const sIn=(y,X)=>`V${y-SB}C${X} ${y-SB+SK} ${XM} ${y-SA-SK} ${XM} ${y-SA}`;
 const sMix=p=>bz(0,1,inv(.57,.43,c01(p)));
 /* 分支线头在高度 y 处的横坐标 */
-function brX(y,fy,jy){
-  if(fy!=null&&y<fy+SB)return XM+(XB-XM)*sMix((y-fy-SA)/(SB-SA));
-  if(jy!=null&&y>jy-SB)return XB+(XM-XB)*sMix((y-jy+SB)/(SB-SA));
-  return XB;
+function brX(y,fy,jy,X){
+  if(fy!=null&&y<fy+SB)return XM+(X-XM)*sMix((y-fy-SA)/(SB-SA));
+  if(jy!=null&&y>jy-SB)return X+(XM-X)*sMix((y-jy+SB)/(SB-SA));
+  return X;
 }
 const setD=(el,d)=>{if(el._d!==d){el._d=d;el.setAttribute('d',d);}};
 function tlWidth(p){
@@ -1986,13 +2021,24 @@ function tlDraw(){
   const prevN=toEnd?(go?lastN:g.nodes[g.nodes.length-2]):null,y0=first-160*K,mEnd=toEnd?(prevN?prevN.y:y0):goal;
   if(q._y0!==y0){q._y0=y0;q.b.setAttribute('y1',y0);q.b.setAttribute('y2',y0+53*K);}
   setD(q.lb,`M${XM} ${y0}V${Math.min(mEnd,y0+53*K)}`);setD(q.lm,mEnd>y0+53*K?`M${XM} ${y0+53*K-.5}V${mEnd}`:'');
-  const join=go?nk==='join':false,jy=g.jn?g.jn.y:join?goal:null,fy=g.fk?g.fk.y:null,hasP=(fy!=null&&((g.last&&g.last.k!=='fork')||(g.open&&go)))||g.l2.length>0;
-  let pEnd=null;
-  if(hasP){
-    const a=fy!=null?fy+SA:g.l2[0].y-SB;pEnd=jy!=null?jy-SA:(go&&g.open)||(g.last&&!g.jn&&fy!=null&&!g.filtered)?goal:g.l2[g.l2.length-1].y;
-    if(fy==null){const ya=a+53*K;if(q._pa!==a){q._pa=a;q.p.setAttribute('y1',a);q.p.setAttribute('y2',ya);}setD(q.lp0,`M${XB} ${a}V${Math.min(ya,pEnd)}`);setD(q.lp,`M${XB} ${ya-.5}`+(jy!=null?sIn(jy):`V${Math.max(ya,pEnd)}`));}
-    else{setD(q.lp0,'');setD(q.lp,sOut(fy)+(jy!=null?sIn(jy):pEnd>fy+SB?`V${pEnd}`:''));}
-  }else{setD(q.lp0,'');setD(q.lp,'');}
+  /* 每条分支各画各的，起点是放出它的那个主线节点，终点是收它的那个。先做完还没收的停在自己最后一个点上，要收的时候从那里接着走 */
+  const brs=g.br.map((b,n)=>{
+    const u=q.br[n],X=b.x,lr=b.rows[b.rows.length-1]||null,fin=!!lr&&lr.fin,o={...b,u,on:false,y:0,end:0},fy=b.fk?b.fk.y:null,jy=b.jn?b.jn.y:go&&b.back?goal:null;
+    const joining=(go&&b.back)||(!go&&!!tr&&!!b.jn&&g.last===b.jn);
+    if(!(b.fk?b.fk!==g.last||go:b.rows.length)){setD(u.lp0,'');setD(u.lp,'');return o;}
+    const end=jy!=null?jy-SA:fin?lr.y:(go&&b.open)||(g.last&&fy!=null&&!g.filtered)?goal:lr?lr.y:goal;
+    if(fy==null){const a=b.rows[0].y-SB,ya=a+53*K;u.grad.setAttribute('y1',a);u.grad.setAttribute('y2',ya);setD(u.lp0,`M${X} ${a}V${Math.min(ya,end)}`);setD(u.lp,`M${X} ${ya-.5}`+(jy!=null?sIn(jy,X):`V${Math.max(ya,end)}`));}
+    else{setD(u.lp0,'');setD(u.lp,sOut(fy,X)+(jy!=null?sIn(jy,X):end>fy+SB?`V${end}`:''));}
+    const fr=joining&&fin?lr.y+(goal-lr.y)*p:y;
+    u.clip.setAttribute('height',Math.max(0,200+fr+(p>=1||fr>=goal-.3?20:0)));
+    o.y=Math.min(fr,end);o.X=brX(o.y,fy,jy,X);
+    /* 这条线竖着走的那一段，给外道的线让缝用 */
+    o.v0=fy!=null?fy+SB:b.rows[0].y-SB;o.v1=Math.min(fr,jy!=null?jy-SB:end);
+    o.on=joining||(fin?!go&&g.last===lr:(go&&b.open)||(!go&&!!g.last&&!b.jn&&end>=goal-SA-1));
+    o.k=jy!=null?c01((jy-SA*.55-fr)/4):1;return o;
+  });
+  /* 外道的线横穿内道时从底下过：交叉处留一道和节点四周一样的缝 */
+  if(q.gap&&brs[0]){const i=brs[0];q.gap.setAttribute('y1',i.v0||0);q.gap.setAttribute('y2',Math.max(i.v0||0,i.v1||0));}
   const gEnd=goal-SA;
   if(toEnd&&prevN){q.n.setAttribute('y1',prevN.y+SA);q.n.setAttribute('y2',gEnd);setD(q.lg,`M${XM} ${prevN.y}V${gEnd}`);}else setD(q.lg,'');
   q.clip.setAttribute('height',Math.max(0,200+y+(p>=1||y>=goal-.3?20:0)));
@@ -2002,8 +2048,7 @@ function tlDraw(){
   if(TL.fade&&f>=TL.fade.t0&&(!tr||tr.t0<=TL.fade.t0))op=1-c01((f-TL.fade.t0)/10);
   const hd=(el,x,yy,o)=>{el.setAttribute('transform',`translate(${x} ${yy})`);el.setAttribute('opacity',o);};
   hd(q.hm,XM,y,toEnd?0:op);
-  const pOn=hasP&&pEnd!=null&&((go&&g.open)||(!go&&g.last&&pEnd>=goal-SA-1&&(g.last.k==='join'||g.jn==null)));
-  hd(q.hp,brX(Math.min(y,pEnd??y),fy,jy),Math.min(y,pEnd??y),pOn?op*(jy!=null?c01((jy-SA*.55-y)/4):1):0);
+  brs.forEach(o=>o.on?hd(o.u.h,o.X,o.y,op*o.k):o.u.h.setAttribute('opacity',0));
   hd(q.hg,XM,Math.min(y,gEnd),toEnd&&go?op*c01((gEnd+5-y)/4):0);
   /* 4 节点弹出 */
   if(TL.pop){const i=g.nodes.length-1,n=g.nodes[i],d=f-TL.pop.t0;if(n){tlNode(i,lut(n.t==='e'?POPE:POP,d),d<=0?0:n.t==='e'?c01(d/5):1);if(d>30)TL.pop=null;}}
@@ -2173,7 +2218,9 @@ function step(){
 function loop(){clearTimeout(RUN.timer);if(RUN.paused)return;const f=TL.settled?55:Math.max(0,TL.due-TL.clk);RUN.timer=setTimeout(()=>{if(step())loop();},reduce?Math.round(2000/RUN.speed):f/.06/RUN.speed);}
 /* 从头播：先只有药丸，灰点浮出来往下走，身后拖出第一段线 */
 function begin(){RUN.n=0;RUN.paused=false;RUN.secBump=0;RUN.follow=true;TL.trs=[];TL.txt=[];TL.settled=true;renderRun('birth');loop();}
-function replay(){clearTimeout(RUN.timer);RUN.phase=2;RUN.ans=PLAY?{1:true,2:true}:{};RUN.focusStage=null;RUN.fA='all';scrollTo(0,0);begin();}
+function replay(){clearTimeout(RUN.timer);RUN.phase=2;RUN.ans=PLAY?{1:true,2:true}:{};RUN.focusStage=null;RUN.fA='all';scrollTo(0,0);
+  /* 演示用：at=n 从第 n 件事之后开始播 */
+  if(AT){RUN.n=AT;RUN.paused=false;RUN.follow=true;renderRun(false);setTimeout(()=>scrollTo(0,camGoal()),60);loop();}else begin();}
 function answerCp(id){if(RUN.ans[id])return;RUN.ans[id]=true;RUN.paused=false;renderRun('ans');loop();}
 
 async function startRun(instant=false){
