@@ -985,7 +985,7 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
           <div class="s2b-bar">
             <div class="mode-seg" role="radiogroup" aria-label="协作方式">
               <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
-              <button type="button" class="mode-opt" role="radio" aria-checked="false" data-m="host">夜间托管</button>
+              <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
             </div>
             <span class="s2b-sum num" id="footHint"></span>
             <button type="button" class="s2b-go" id="start">开始推进</button>
@@ -1202,7 +1202,7 @@ function submit(instant=false){
 /* 每次换阶段加一：还在半路的切换、延迟滚动醒来时发现号变了就作废 */
 let NAV=0;
 function goBackToStep1(){
-  NAV++;clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
+  NAV++;GL++;clearTimeout(RUN.timer);stopClock();RUN.phase=0;RUN.n=0;RUN.ans={};RUN.focusStage=null;RUN.paused=false;
   $('#s1').classList.remove('done');$('#s2').classList.remove('show','done');
   $('#s3').classList.remove('show','done');$('#s4').classList.remove('show');
   $('#newpill').classList.remove('show');$('#start').disabled=false;
@@ -2244,11 +2244,14 @@ function tlWatch(list){
 }
 function tlRefit(){const was=TL.g;if(RUN.phase!==2||!was)return;const g=tlMeasure();if(!g)return;g.filtered=was.filtered;tlBuild();TL.txt.forEach(tlWidth);if(TL.pop)tlNode(g.nodes.length-1,0,0);tlDraw();}
 
+/* 同一时刻只有一段自动滚动；使用者一滚轮、触摸或按键就让位，不把页面拽回去 */
+let GL=0;
 function glide(target,ms=750){
+  const k=++GL;
   const goal=()=>{const t=typeof target==='function'?target():target;return Math.max(0,Math.min(t,document.documentElement.scrollHeight-innerHeight));};
   if(reduce){scrollTo(0,goal());return Promise.resolve();}
   const from=scrollY,t0=performance.now();
-  return new Promise(res=>{const f=now=>{const p=Math.min(1,(now-t0)/ms),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;scrollTo(0,from+(goal()-from)*e);p<1?requestAnimationFrame(f):res();};requestAnimationFrame(f);});
+  return new Promise(res=>{const f=now=>{if(k!==GL)return res();const p=Math.min(1,(now-t0)/ms),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;scrollTo(0,from+(goal()-from)*e);p<1?requestAnimationFrame(f):res();};requestAnimationFrame(f);});
 }
 
 /* 干净单阶段切换：不保留上一步折叠摘要，丝滑淡出再展新画布 */
@@ -2425,7 +2428,7 @@ document.addEventListener('mouseover',e=>{const x=tipTrigger(e.target);if(x)show
 document.addEventListener('focusin',e=>{const x=tipTrigger(e.target);if(x)showTip(x);});
 document.addEventListener('focusout',e=>{if(tipEl&&!tipTrigger(e.relatedTarget))hideTip();});
 
-['wheel','touchstart','keydown'].forEach(ty=>addEventListener(ty,()=>{RUN.user=true;},{passive:true}));
+['wheel','touchstart','keydown'].forEach(ty=>addEventListener(ty,()=>{RUN.user=true;GL++;},{passive:true}));
 addEventListener('scroll',()=>{
   tr.classList.toggle('scrolled',scrollY>6);hideTip();
   if(RUN.phase!==2)return;
