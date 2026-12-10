@@ -66,6 +66,8 @@ test('独立核对：工作流说合并了、GitHub 说没合并，如实对不�
   const tree = load(t, { runs: [devRun()] }).work('dev-ok');
   const c = buildWork(tree, { prs: { [PR(7).toLowerCase()]: { state: 'OPEN', main: null } } }).report.check;
   assert.deepEqual(c[0], ['PR #7', '已合并', '没合并']);
+  const still = buildWork(tree, { prs: { [PR(7).toLowerCase()]: { state: 'MERGED', main: 'pending' } } }).report.check;
+  assert.deepEqual(still[1], ['#7 主干检查', '通过', null], '主干检查还在跑，不算对不上');
 });
 
 test('少走一步：没有审查就合并了，过程和报告都标出来', t => {

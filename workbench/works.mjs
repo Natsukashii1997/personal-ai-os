@@ -416,14 +416,14 @@ function buildReport({ tree, work, task, dev, pulls, spans, held, verify }) {
   };
 }
 
-// 独立核对：左边是工作流自己记的，右边是从 GitHub 现查的、或核对脚本单独算的。右边查不到给 null，不算一致也不算对不上
+// 独立核对：左边是工作流自己记的，右边是从 GitHub 现查的、或核对脚本单独算的。右边查不到、检查还在跑给 null，不算一致也不算对不上
 function checkRows({ run, night, pulls, subs, verify }) {
   const rows = [];
   for (const p of pulls) {
     const s = subs.find(x => x.url === p.url);
     rows.push([`PR #${p.num}`, s.merged ? '已合并' : '没合并', p.state ? (p.state === 'MERGED' ? '已合并' : '没合并') : null]);
     const m = s.ev.findLast(e => e.node === '主干检查');
-    if (m) rows.push([`#${p.num} 主干检查`, m.ok ? '通过' : '没通过', p.main ? (p.main === 'passing' ? '通过' : '没通过') : null]);
+    if (m) rows.push([`#${p.num} 主干检查`, m.ok ? '通过' : '没通过', { passing: '通过', failing: '没通过' }[p.main] ?? null]);
   }
   if (night && verify) {
     // 夜班派出的运行编号是 night-<日期>-<队列编号>，核对脚本按队列编号记

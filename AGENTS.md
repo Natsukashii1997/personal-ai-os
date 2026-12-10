@@ -23,7 +23,7 @@
 ## 运行
 
 ```sh
-node --test tests/*.test.mjs     # 交接格式、工作流纯函数、核对脚本、工作台
+node --test tests/*.test.mjs     # 交接格式、工作流纯函数、核对脚本、工作台（四页的真实点击要本机有 Chrome）
 node ~/Documents/ChatGPT/个人/work/agent-kit/git-hooks/check-rules.mjs .   # 通用规则检查（实现在 agent-kit，本仓库差异在 scripts/hooks.json）
 git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（转发到 agent-kit 共用实现；每个克隆、每台电脑各一次；不用 --no-verify 绕过）
 node scripts/ui-baseline.mjs shoot     # 网页项目：拍基线截图到 docs/design/baseline/
