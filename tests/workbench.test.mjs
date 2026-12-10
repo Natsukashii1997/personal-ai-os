@@ -1396,3 +1396,75 @@ test('回答提问：按 T3 的真实形状读出标题、选项、推荐；不�
     assert.equal(signals[1][7], signals[0][7]);
   });
 });
+
+// 在 t3 的某一次调用上卡住，等别的请求做完再放行
+function holdAt(inner, when) {
+  let entered, release;
+  const reached = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  let armed = true;
+  return {
+    reached, release,
+    runT3: async args => {
+      if (!armed || !when(args)) return inner(args);
+      armed = false;
+      // 先取结果再卡住：和真的一样，拿到的是停止之前的样子
+      const got = await inner(args);
+      entered();
+      await gate;
+      return got;
+    },
+  };
+}
+
+test('排入托管做到一半时点了全部停止或关掉托管：后到的那个胜出，不管卡在入队、读队列还是读运行列表', async () => {
+  const points = {
+    写队列: args => args[2] === 'set' && args[3] === 'paios/queue/q-race',
+    读队列和开关: args => args[2] === 'list' && args[3] === 'paios/',
+    读运行列表: args => args[1] === 'list',
+  };
+  const armed = { on: true, mode: 'assigned', until: '2026-12-02T07:00:00+08:00', by: 'workbench' };
+  for (const [where, when] of Object.entries(points)) for (const stopPath of ['/api/stop-all', '/api/hosting/close']) for (const before of [null, armed]) {
+    const store = new Map(before ? [['paios/autoloop', before]] : []);
+    const hold = holdAt(makeStoreT3({ store, runs: [] }), when);
+    await withServer({ runT3: hold.runT3 }, async ({ port }) => {
+      const headers = { origin: `http://127.0.0.1:${port}` };
+      const hosting = request(port, 'POST', '/api/host', { headers, body: { id: 'q-race', project: PAIOS, task: '正在排的', until: '2026-12-02T07:00' } });
+      await hold.reached;
+      const stop = await request(port, 'POST', stopPath, { headers, body: { confirm: true } });
+      assert.equal(stop.status, 200);
+      hold.release();
+      const res = await hosting, name = `${where} / ${stopPath} / ${before ? '原来开着' : '原来关着'}`;
+      assert.equal(store.get('paios/autoloop').on, false, `${name}：托管不能又被打开`);
+      assert.equal(res.json.armed, false, `${name}：不能说已经排好了会开工`);
+      assert.match(res.json.message, /刚点过全部停止或关掉托管/, name);
+      assert.ok(store.has('paios/queue/q-race'), `${name}：任务留在队列里`);
+    });
+  }
+});
+
+test('现在做、预检：启动前点了全部停止就不启动；启动的同一刻点的，把刚起的这一件停掉', async () => {
+  const item = ['paios/queue/q-aaaa', { id: 'q-aaaa', project: PAIOS, task: '任务甲', implementer: 'claude', workflow: 'dev', order: 1, answers: '', addedAt: '2026-12-01T15:00:00Z' }];
+  const cases = [
+    ['/api/dispatch', { id: 'now-race', project: PAIOS, task: '正在派的' }, args => args[1] === 'list', []],
+    ['/api/dispatch', { id: 'now-race', project: PAIOS, task: '正在派的' }, args => args[1] === 'start', ['fresh']],
+    ['/api/precheck', {}, args => args[2] === 'list', []],
+    ['/api/precheck', {}, args => args[1] === 'start', ['fresh']],
+  ];
+  for (const [url, body, when, cancelled] of cases) {
+    const calls = [];
+    const hold = holdAt(makeStoreT3({ store: new Map([item]), runs: [], calls, onStart: () => ({ stdout: JSON.stringify({ run: { runId: 'fresh' } }) }) }), when);
+    await withServer({ runT3: hold.runT3 }, async ({ port }) => {
+      const headers = { origin: `http://127.0.0.1:${port}` };
+      const going = request(port, 'POST', url, { headers, body });
+      await hold.reached;
+      assert.equal((await request(port, 'POST', '/api/stop-all', { headers, body: { confirm: true } })).status, 200);
+      hold.release();
+      const res = await going;
+      assert.equal(res.status, 409);
+      assert.equal(res.json.error.code, 'CONTROL_SUPERSEDED');
+      assert.equal(calls.filter(a => a[1] === 'start').length, cancelled.length);
+      assert.deepEqual(calls.filter(a => a[1] === 'cancel').map(a => a[2]), cancelled);
+    });
+  }
+});

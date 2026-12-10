@@ -345,7 +345,13 @@ export function createWorkbenchApi(options = {}) {
 
   // 串行协调夜班开关与全部停止的写入，防止先发出的开启请求在停止之后覆盖开关
   let controlChain = Promise.resolve();
+  // 一个请求可能跨几把锁、几次等待（先入队再开班）。进门时就记下代次，真要启动或打开之前再对一次：
+  // 中途点过「全部停止」的，不再启动新运行；点过「全部停止」或「关掉托管」的，不再把托管打开
   let stopGeneration = 0;
+  let hostGeneration = 0;
+  function notSince(then, current, message) {
+    if (current() > then) throw new HttpError(409, 'CONTROL_SUPERSEDED', message);
+  }
 
   function withControlLock(fn) {
     const run = controlChain.then(fn, fn);
@@ -588,8 +594,24 @@ export function createWorkbenchApi(options = {}) {
     return { task, project: matched.path, implementer, workflow, id, clientSuppliedId };
   }
 
+  // 启动一个运行，拿不到运行编号返回 null。since 是请求进门时的停止代次
+  async function startRun(workflow, input, key, since) {
+    const superseded = '刚点过全部停止，这一件没有开始';
+    notSince(since, () => stopGeneration, superseded);
+    const { stdout } = await runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
+    let run = null;
+    try { run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start')); } catch { /* 回包读不懂，当没拿到编号 */ }
+    if (!run?.runId) return null;
+    // 启动的同一刻点了全部停止：那边可能已经数完在跑的了，刚起的这一件由这里停掉
+    if (stopGeneration > since) {
+      await runT3(['workflow', 'cancel', run.runId, '--reason', '工作台全部停止', '--json']);
+      throw new HttpError(409, 'CONTROL_SUPERSEDED', superseded);
+    }
+    return run;
+  }
+
   // 白天「现在做」：常浩在场，autoloop:false，遇到要定的事工作流用提问停下，在「等你」里答
-  async function dispatchNow(body) {
+  async function dispatchNow(body, since = stopGeneration) {
     const { task, project, implementer, workflow, id, clientSuppliedId } = await validateTaskInput(body);
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
@@ -608,19 +630,8 @@ export function createWorkbenchApi(options = {}) {
       }
     }
 
-    const { stdout } = await runT3([
-      'workflow', 'start', workflowName,
-      '--input', JSON.stringify(payload),
-      '--key', key,
-      '--json',
-    ]);
-    let run = null;
-    try {
-      run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start'));
-    } catch {
-      run = null;
-    }
-    if (!run || !run.runId) {
+    const run = await startRun(workflowName, payload, key, since);
+    if (!run) {
       // 回包里没有运行编号：不知道有没有真的启动，不报成功；页面保留原任务和重试编号，重试时会按编号回读去重
       throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话再点一次开始`);
     }
@@ -727,6 +738,7 @@ export function createWorkbenchApi(options = {}) {
   const MIN_ASSIGNED_WINDOW_MS = 6 * 60 * 1000;
 
   async function startPrecheck() {
+    const since = stopGeneration;
     const entries = await listStore('paios/');
     const items = extractQueueItems(entries);
     if (!items.length) {
@@ -737,13 +749,7 @@ export function createWorkbenchApi(options = {}) {
     const key = `precheck-assigned/${ids.join('+')}/${stamp}`;
     let run = null;
     try {
-      const { stdout } = await runT3([
-        'workflow', 'start', PRECHECK_WORKFLOW,
-        '--input', JSON.stringify({ ids }),
-        '--key', key,
-        '--json',
-      ]);
-      run = unwrapStartedRun(parseJsonOutput(stdout, 't3 workflow start'));
+      run = await startRun(PRECHECK_WORKFLOW, { ids }, key, since);
     } catch (err) {
       if (isWorkflowMissingError(err, PRECHECK_WORKFLOW)) {
         // 预检工作流还没装上：按已有的 paios/precheck/<id> 读结果，页面写明「预检还没上线」（预检是可选的，不影响开班）
@@ -789,7 +795,7 @@ export function createWorkbenchApi(options = {}) {
 
   // 开班（指派模式）：把预检答复写进对应队列项的 answers，再写 paios/autoloop = { on, mode: "assigned", until, by }
   // body: { until?, answers: { <队列编号>: [{ q, choice: "recommend" | "custom", text? }] } }
-  async function startAssigned(body) {
+  async function startAssigned(body, since = hostGeneration) {
     if (body?.until !== undefined && body?.until !== null && body?.until !== '' && !normalizeBeijingUntil(body.until)) {
       throw new HttpError(400, 'INVALID_UNTIL', '结束时间格式不正确');
     }
@@ -798,11 +804,9 @@ export function createWorkbenchApi(options = {}) {
     if (body?.from && !from) throw new HttpError(400, 'INVALID_FROM', '开始时间格式不正确');
     const rawAnswers = body?.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
 
-    const requestStopGen = stopGeneration;
+    const stillWanted = () => notSince(since, () => hostGeneration, '刚点过全部停止或关掉托管，这次没有开');
     return withControlLock(() => withQueueLock(async () => {
-      if (stopGeneration > requestStopGen) {
-        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
-      }
+      stillWanted();
       const allRuns = await fetchAllRuns();
       if (getActiveNight(allRuns)) {
         throw new HttpError(409, 'NIGHT_ACTIVE', '夜班正在进行，这一班结束后才能重新开班');
@@ -891,9 +895,7 @@ export function createWorkbenchApi(options = {}) {
       // 这中间另一轮预检写进了新题目也不要紧：新题目是另一个版本，名下没有标记，页面照常会问
       const answeredAt = now().toISOString();
       await writeVerified(toMark.map(key => ({ key, value: { answeredAt }, check: v => v?.answeredAt === answeredAt })));
-      if (stopGeneration > requestStopGen) {
-        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
-      }
+      stillWanted();
       // 开关一写上定时检查就可能开班：写之前按这一刻再核一次时间窗口（前面写答复可能花掉了时间），不够就不写
       const late = assignedWindowProblem(untilMs, startMs(), nightRuns);
       if (late) throw late;
@@ -903,9 +905,7 @@ export function createWorkbenchApi(options = {}) {
       if (!sw || sw.on !== true || sw.mode !== 'assigned' || sw.until !== value.until) {
         throw new HttpError(502, 'START_UNVERIFIED', '回读发现开班没写成功，请刷新后重试或到 T3 检查');
       }
-      if (stopGeneration > requestStopGen) {
-        throw new HttpError(409, 'CONTROL_SUPERSEDED', '已触发全部停止，本次开班已取消');
-      }
+      stillWanted();
       return { autoloop: sw, answered: answerWrites.map(w => w.key.slice('paios/queue/'.length)), verified: true };
     }));
   }
@@ -1020,6 +1020,7 @@ export function createWorkbenchApi(options = {}) {
 
   // 关掉托管：不看运行列表、不改结束时间，T3 的运行列表读不到时也要关得掉。开和改时间都走 startAssigned
   async function closeHosting() {
+    hostGeneration += 1;
     return withControlLock(async () => {
       const value = buildAutoloopValue(extractRawAutoloop(await listStore('paios/autoloop')), { on: false, until: undefined });
       await setStore('paios/autoloop', value);
@@ -1033,6 +1034,7 @@ export function createWorkbenchApi(options = {}) {
     }
     // 立即抬升代次，拦截在途或排队中的开启夜班请求
     stopGeneration += 1;
+    hostGeneration += 1;
 
     return withControlLock(async () => {
       const existingEntries = await listStore('paios/autoloop');
@@ -1182,6 +1184,7 @@ export function createWorkbenchApi(options = {}) {
 
   // 报告里的操作。answer：回一件「等你定」（同意改的，当场派一件小活去改）；aside：留到下次；sign：签收 / 有条件 / 打回 / 重新选；feishu：发一份到自己的飞书
   async function act(id, body) {
+    const since = stopGeneration;
     const work = await loadWork(id);
     if (!work.report) throw new HttpError(409, 'NOT_FINISHED', '这件工程还没收工，没有报告');
     if (body.kind === 'answer') {
@@ -1193,7 +1196,7 @@ export function createWorkbenchApi(options = {}) {
         ({ run } = await dispatchNow({
           project: work.project, workflow: 'dev', id: `fix-${item.id}`, implementer: work.implementer ?? undefined,
           task: `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处，开一个 PR。`,
-        }));
+        }, since));
       } else if (body.choice !== 'no') throw new HttpError(400, 'INVALID_CHOICE', '答复只能是同意或不要');
       await markAnswer(id, item.id, body.choice, run?.runId);
     } else if (body.kind === 'aside') {
@@ -1250,14 +1253,15 @@ export function createWorkbenchApi(options = {}) {
 
   // 排入今晚托管：放进队列，再保证这一班真的会开。开不成（比如这一班已经开过）任务留在队列里，把原因带回去
   async function hostTask(body) {
+    const since = hostGeneration;
     const { item, deduplicated } = await enqueueTask(body);
     const entries = await listStore('paios/');
     const position = extractQueueItems(entries).findIndex(x => x.id === item.id) + 1;
     const out = { item, id: item.id, position, deduplicated };
     const runs = await fetchAllRuns();
     // 已经开着、这一班还会开工（或正在跑）的，直接排进去，不改已经定好的时段
-    if (hostingOf(entries, runs.filter(r => r?.workflow === 'paios-night')).willStart) return { ...out, armed: true };
-    try { return { ...out, armed: true, ...(await startAssigned({ from: body.from, until: body.until })) }; } catch (err) { return { ...out, armed: false, message: err.message }; }
+    if (hostingOf(entries, runs.filter(r => r?.workflow === 'paios-night')).willStart && hostGeneration === since) return { ...out, armed: true };
+    try { return { ...out, armed: true, ...(await startAssigned({ from: body.from, until: body.until }, since)) }; } catch (err) { return { ...out, armed: false, message: err.message }; }
   }
 
   // 给通知用：T3 在不在、有没有新问题、白天的活有没有做完（夜班的报告夜班自己发）

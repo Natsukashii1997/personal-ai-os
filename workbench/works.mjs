@@ -12,6 +12,8 @@ const TERMINAL = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skippe
 
 const ms = t => Date.parse(t);
 const shortId = text => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 10);
+// PR 地址是执行方自己填的字符串：只认 GitHub 的 PR 链接并重新拼一遍，别的（javascript: 之类）一律当没有，页面就不会生成链接
+const prUrlOf = url => { const m = String(url ?? '').trim().match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?!\w)/); return m ? `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}` : ''; };
 const prNum = url => parsePrUrl(url)?.num ?? '';
 const list = x => (Array.isArray(x) ? x : []);
 export const isRunning = run => !run.endedAt && !TERMINAL.has(run.status);
@@ -64,7 +66,7 @@ function devEvents({ run, steps, refs }, stageOf) {
   const ev = [];
   const spans = [];
   const agents = steps.filter(s => s.kind === 'agent' && phaseOf(s.name));
-  const url = run.result?.prUrl || refs.at(-1)?.url || agents.map(s => s.result?.prUrl).filter(Boolean).at(-1) || '';
+  const url = [run.result?.prUrl, refs.at(-1)?.url, ...agents.map(s => s.result?.prUrl).reverse()].map(prUrlOf).find(Boolean) ?? '';
   const pr = prNum(url) ? `PR #${prNum(url)}` : 'PR';
   const ref = refs.find(r => r.url?.toLowerCase() === url.toLowerCase());
   let opened = false, editor = null, issues = [], question = null;

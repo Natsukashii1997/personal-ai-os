@@ -242,6 +242,39 @@ test('报告里的操作：没派成就不记已回；没有的事、没收工�
   await assert.rejects(live.api.getWork('没有这件'), { code: 'INVALID_RUN_ID' });
 });
 
+test('报告里回「改」还在查记录时点了全部停止：这一件不派，也不记成已回', async t => {
+  let reached, release;
+  const asking = new Promise(r => { reached = r; }), gate = new Promise(r => { release = r; });
+  let hold = false;
+  const { api, started } = makeApi(t, { runs: nightRuns(), github: { issues: async () => [], prs: async () => { if (hold) { hold = false; reached(); await gate; } return {}; } } });
+  // 夹具里的运行停不掉，这里只要停止代次往前走
+  const [item] = (await api.getState()).waits;
+  hold = true;
+  const going = api.act('job', { kind: 'answer', id: item.pendId, choice: 'yes' });
+  await asking;
+  await api.stopAll({ confirm: true });
+  release();
+  await assert.rejects(going, { code: 'CONTROL_SUPERSEDED' });
+  assert.equal(started.length, 0);
+  assert.equal((await api.getState()).waits.length, 1);
+});
+
+test('PR 地址只认 GitHub 的 PR 链接：别的协议、别的网站、夹带东西的都不成链接，报告照样打得开', t => {
+  const bad = ['javascript:alert(1)//github.com/a/b/pull/1', 'JavaScript:alert(1)', 'data:text/html,x', 'http://github.com/a/b/pull/1', 'https://github.com.evil.com/a/b/pull/1', 'https://evil.com/https://github.com/a/b/pull/1', 'https://github.com/a/b/issues/1', 'https://github.com/a/"onmouseover=x/pull/1'];
+  for (const url of bad) {
+    const run = devRun({ prs: [{ url, title: '坏的', at: at('0:10') }] });
+    run.result = { ...run.result, prUrl: url };
+    run.steps = run.steps.map(([n, k, a, b, r, x]) => [n, k, a, b, r?.prUrl ? { ...r, prUrl: url } : r, x]);
+    const w = buildWork(load(t, { runs: [run] }).work('dev-ok'));
+    assert.deepEqual([w.events.filter(e => e.url).length, w.art.prs.length, w.report.cmd], [0, 0, ''], url);
+  }
+  // 填坏了一处、别处还有对的：用对的；后面带的东西去掉
+  const mixed = devRun();
+  mixed.result = { ...mixed.result, prUrl: 'javascript:alert(1)' };
+  mixed.prs = [{ url: `${PR(7)}/files?x=1#y`, title: '好的', at: at('0:10') }];
+  assert.deepEqual(buildWork(load(t, { runs: [mixed] }).work('dev-ok')).art.prs.map(p => p.url), [PR(7)]);
+});
+
 test('停下等你的，接着做的新活真的派出去了，原来那一件才记成已回', async t => {
   const stopped = devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式' });
   const { api } = makeApi(t, { runs: [stopped] });

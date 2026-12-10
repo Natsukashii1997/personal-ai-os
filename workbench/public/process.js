@@ -41,7 +41,8 @@ const took = e => { const m = e.k === 'cp' && e.st === 'done' ? minsOf(e.t, e.at
 const keyA = e => ['start', 'ms', 'cp', 'dg', 'ho', 'err', 'fork', 'join', 'end'].includes(e.k) || e.warn;
 const errA = e => e.k === 'err' || e.warn;
 const tokIc = t => (/PR #|分支/.test(t) ? I.git : /条|轮|步/.test(t) ? I.list : I.doc);
-const link = e => (e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener" class="orig">GitHub${ic(I.ext)}</a>` : '');
+// 转义挡不住 javascript: 这类地址，所以这里再认一次协议和域名
+const link = e => (/^https:\/\/github\.com\//.test(e.url ?? '') ? `<a href="${esc(e.url)}" target="_blank" rel="noopener" class="orig">GitHub${ic(I.ext)}</a>` : '');
 const mono = t => esc(t).replace(/(PR #\d+|\bmain\b)/g, '<code>$1</code>');
 const stageName = i => { const s = RUN.w.steps[i]; return s.no ? `第 ${s.no} 步　${s.n}` : RUN.w.workflow === 'task' ? s.n : `第 ${i + 1} 步　${s.n}`; };
 function stepRange(L, i) {
