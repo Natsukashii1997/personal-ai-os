@@ -679,135 +679,118 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 /* 顶栏吸在离窗口顶 16 处，滚动的内容会从那条缝里露出来：过程页滚动时把缝和两个圆角补成页面外框的颜色 */
 html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:"";position:absolute;left:-72px;right:0;top:-16px;height:32px;pointer-events:none;background:linear-gradient(#eeeff2,#eeeff2) 0 0/100% 16px no-repeat,radial-gradient(circle at 100% 100%,transparent 15.5px,#eeeff2 16px) 0 16px/16px 16px no-repeat,radial-gradient(circle at 0 100%,transparent 15.5px,#eeeff2 16px) 100% 16px/16px 16px no-repeat}
 
-/* ================= ④ 报告（定稿方案 A：精装交付书 · 单轴纵览 — 居中 860px 独立报告纸框 + 3 大高留白主章 + 74 分钟多 Agent 协作时长带） ================= */
-.s4{display:none;min-height:calc(100*var(--vh) - 64px);padding:34px 0 88px;background:#f7f7f9}
+/* ================= ④ 报告：居中一张报告框，从上到下一条轴 =================
+   质感照 质感标准.md：白画板 → 一块浅灰底 → 白色浮起只给正在等你定的那一件。
+   字　32/600 结论 · 16/500 章节、问题、用时 · 14/400 正文 · 12/500 标签
+   色　灰主线 · 靛蓝、石板蓝灰分支 · 绿做完 · 琥珀等你定、异常 · 红只给核对对不上
+   距　4 8 12 16 24 32 48 64；圆角 24（底）14（浮起的卡）8（小件）
+   样式一律写在 #s4 下面，不和过程页、设置页的类名相撞。 */
+.s4{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ok:#1a7f37;--p-warn:#9a5b00;--p-bad:#c4001a;display:none;min-height:calc(100*var(--vh) - 120px);padding:24px 0 48px;font-size:14px;line-height:22px;color:var(--p-ink)}
 .s4.show{display:block;animation:slideIn .45s var(--ease) both}
-.s4-wrap{width:min(860px,calc(100% - 64px));margin:0 auto}
-#s4 a{color:inherit;text-decoration:none}
+html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position:absolute;left:-72px;right:0;top:-16px;height:32px;pointer-events:none;background:linear-gradient(#eeeff2,#eeeff2) 0 0/100% 16px no-repeat,radial-gradient(circle at 100% 100%,transparent 15.5px,#eeeff2 16px) 0 16px/16px 16px no-repeat,radial-gradient(circle at 0 100%,transparent 15.5px,#eeeff2 16px) 100% 16px/16px 16px no-repeat}
+#s4 .rp{width:920px;margin:0 auto;transform:translateX(-36px);padding:32px 48px 0;border-radius:24px;background:#f5f5f5}
+#s4 :is(button,a):focus-visible{outline:2px solid var(--p-ink);outline-offset:2px}
 
-.ra-sheet{background:#ffffff;border:1px solid #e6e6ee;border-radius:16px;box-shadow:0 1px 2px rgba(20,20,28,.025),0 20px 44px -28px rgba(20,20,28,.09);overflow:hidden;display:flex;flex-direction:column}
+/* 报告抬头和结论 */
+#s4 .rp-top{display:flex;align-items:center;gap:16px;color:var(--p-sub);font-size:12px;font-weight:500}
+#s4 .rp-top>:first-child{flex:1}
+#s4 .rp-top button{height:24px;display:inline-flex;align-items:center;gap:4px;border-radius:4px;transition:color .15s}
+#s4 .rp-top button:hover{color:var(--p-ink)}
+#s4 .rp-top svg.i{width:12px;height:12px}
+#s4 .rp-st{display:flex;align-items:center;gap:8px;margin-top:32px;font-weight:500;color:var(--c)}
+#s4 .rp-st i{width:8px;height:8px;border-radius:50%;background:var(--d)}
+#s4 .rp-st span{font-weight:400;color:var(--p-sub)}
+#s4 h1{margin:8px 0 0;font-size:32px;line-height:44px;font-weight:600;letter-spacing:0}
+#s4 .rp-lead{margin:16px 0 0;max-width:44em;text-wrap:pretty;line-height:24px;color:var(--p-sub)}
 
-/* 顶部极简文件眉 */
-.ra-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 48px;border-bottom:1px solid #f0f0f5;font-size:12px;color:#686872;flex-wrap:wrap}
-.ra-bar-l{display:flex;align-items:center;gap:10px}
-.ra-bar-l b{font-weight:600;color:var(--ink)}
-.ra-bar-r{display:flex;align-items:center;gap:16px}
-.ra-bar-r button,.ra-bar-r a{font-size:12px;color:#565660;display:inline-flex;align-items:center;gap:4px;transition:color .14s}
-.ra-bar-r button:hover,.ra-bar-r a:hover{color:var(--ink)}
+/* 章节：和过程页的「第几步」同一种画法，名称、一条细线、右边一句结果 */
+#s4 .rp-sec{margin-top:48px}
+#s4 .rp-h{display:flex;align-items:center;gap:16px;margin-bottom:16px}
+#s4 .rp-h h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
+#s4 .rp-h::after{content:"";order:1;flex:1;height:1px;background:var(--p-line)}
+#s4 .rp-h span{order:2;color:var(--p-sub)}
+#s4 .w{color:var(--p-warn)!important}#s4 .b{color:var(--p-bad)!important}#s4 .g{color:var(--p-ok)!important}
+#s4 .rp-lb{margin:32px 0 8px;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
 
-/* 首屏结论区：极大呼吸空间 + 唯一深钴蓝点睛 */
-.ra-hero{padding:44px 48px 36px;border-bottom:1px solid #f0f0f5}
-.ra-status-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:12.5px;font-weight:500;color:#46464f;margin-bottom:18px}
-.ra-st{display:inline-flex;align-items:center;gap:6px}
-.ra-st i{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
-.ra-st.warn{color:var(--warn-t)}.ra-st.warn i{background:#d97706}
-.ra-st.bad{color:var(--stop)}.ra-st.bad i{background:var(--stop)}
-.ra-st.neu{color:#686872}.ra-st.neu i{background:#b4b4c0}
+/* 等你定：白卡只有一张，定完一件滑到下一件 */
+#s4 .rp-ask{position:relative;isolation:isolate;margin:0 -24px}
+#s4 .rp-sel{position:absolute;z-index:-1;left:0;right:0;top:0;border-radius:14px;background:#fff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08)}
+#s4 .rp-q{padding:16px 24px}
+#s4 .rp-q.on{padding:24px}#s4 .rp-q.ok+.ok{padding-top:0}
+#s4 .rp-qh{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font-size:16px;line-height:24px;font-weight:500;border-radius:4px}
+#s4 .rp-qh i{width:8px;height:8px;border-radius:50%;background:#e8930c;flex:none}
+#s4 .rp-qh svg.i{width:16px;height:16px;margin:0 -4px;color:var(--p-ok)}
+#s4 .rp-qh b{flex:1;font-weight:500}
+#s4 .rp-qh span{font-size:14px;font-weight:400;color:var(--p-sub)}
+#s4 button.rp-qh:hover span{color:var(--p-ink)}
+#s4 .rp-q.ok .rp-qh b{font-size:14px;font-weight:400}
+#s4 .rp-qb{padding-left:20px;color:var(--p-sub)}
+#s4 .rp-qb p{margin:8px 0 0}
+#s4 .rp-act{display:flex;gap:8px;margin-top:16px}
+#s4 .bt{height:36px;padding:0 16px;border-radius:8px;font-weight:500;white-space:nowrap;background:#e8e8ec;transition:background .15s,opacity .15s}
+#s4 .bt:hover{background:#dedee3}
+#s4 .bt.pr{background:var(--p-ink);color:#fff}#s4 .bt.pr:hover{background:#3a3a3e}
+#s4 .rp-q .bt:not(.pr){background:#f0f0f3}#s4 .rp-q .bt:not(.pr):hover{background:#e6e6ea}
+#s4 .bt:disabled{opacity:.5;cursor:default}
+#s4 .rp-q.on.fade .rp-qb{animation:rpIn .3s var(--ease) .08s backwards}
 
-.ra-h1{margin:0;font-size:34px;line-height:1.25;font-weight:700;letter-spacing:0;color:var(--ink)}
-.ra-h1 em{font-style:normal;color:#1d5fe6}
-.ra-h1 em.bad{color:var(--stop)}
-.ra-h1 em.warn{color:var(--warn-t)}
-.ra-lead{margin:14px 0 0;max-width:660px;font-size:14.5px;line-height:1.72;color:#565660}
+/* 做成了什么 */
+#s4 .rp-out{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:64px}
+#s4 .rp-out ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;align-content:start}
+#s4 .rp-kv{display:grid;gap:4px;margin:0}
+#s4 .rp-kv div{display:flex;justify-content:space-between;gap:16px}
+#s4 .rp-kv dt{color:var(--p-sub)}#s4 .rp-kv dd{margin:0;text-align:right;display:flex;gap:12px}
+#s4 code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:14px}
+#s4 .rp-copy{display:inline-flex;align-items:center;gap:8px;border-radius:4px}
+#s4 .rp-copy svg.i{width:14px;height:14px;color:var(--p-sub);transition:color .15s}
+#s4 .rp-copy:hover svg.i{color:var(--p-ink)}
 
-/* 无边框 4 列核心指标带（极细竖发丝线分隔） */
-.ra-kpis{margin-top:34px;padding-top:26px;border-top:1px solid #f0f0f5;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
-.ra-kpi{padding:0 22px;min-width:0}
-.ra-kpi:first-child{padding-left:0}
-.ra-kpi+.ra-kpi{border-left:1px solid #ededf2}
-.ra-kpi-v{font-size:28px;line-height:1.15;font-weight:700;color:var(--ink);letter-spacing:-.02em;white-space:nowrap}
-.ra-kpi-v.blue{color:#1d5fe6}
-.ra-kpi-v.bad{color:var(--stop)}
-.ra-kpi-v small{font-size:14px;font-weight:500;color:#686872;margin-left:3px}
-.ra-kpi-k{margin-top:6px;font-size:12.5px;font-weight:500;color:var(--ink)}
-.ra-kpi-s{margin-top:2px;font-size:11.5px;color:#686872}
+/* 怎么做完的：把过程页那条轴横过来，横向按真实时间排 */
+#s4 .rp-axis{position:relative}
+#s4 .rp-axis svg.ax{position:absolute;inset:0;overflow:visible}
+#s4 .ax path{fill:none;stroke-width:3;stroke-linecap:round}
+#s4 .rp-axis>:not(svg){position:absolute}
+#s4 .rp-n{display:grid;place-items:center;width:24px;height:24px;margin:-12px;border-radius:50%;background:#f5f5f5}
+#s4 .rp-n:has(.dt){width:20px;height:20px;margin:-10px}
+#s4 .rp-n .you{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
+#s4 .rp-n .dt{width:14px;height:14px;border-radius:50%;background:#dcdce0;display:grid;place-items:center}
+#s4 .rp-n .dt::after{content:"";width:6px;height:6px;border-radius:50%;background:#8c8c90}
+#s4 .rp-n .dt.end{background:#34c759}#s4 .rp-n .dt.end::after{background:#fff}
+#s4 .rp-n .dt.stop{background:#fbe3bd}#s4 .rp-n .dt.stop::after{background:#e8930c}
+#s4 .rp-s{white-space:nowrap}
+#s4 .rp-s span,#s4 .rp-t{display:block;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub);white-space:nowrap}
+#s4 .rp-t{background:#f5f5f5}
+#s4 .rp-s.r{text-align:right}
+#s4 .rp-who{display:flex;justify-content:space-between;margin-top:32px}
+#s4 .rp-who>div>span{display:flex;align-items:center;gap:8px;color:var(--p-sub)}
+#s4 .rp-who b{display:block;margin-top:8px;font-size:16px;line-height:24px;font-weight:500}
+#s4 .rp-who small{display:block;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
+#s4 .rp-who .you{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#ffd966;font-size:12px;font-weight:600;font-style:normal;color:#141418}
+#s4 .rp-axis.wait :is(path,.rp-n,.rp-t){opacity:0}
+#s4 .rp-axis.play path{stroke-dasharray:1 1;animation:rpDraw var(--l) linear var(--at) backwards}
+#s4 .rp-axis.play :is(.rp-n,.rp-t){animation:rpIn .28s var(--ease) var(--at) backwards}
+@keyframes rpDraw{from{stroke-dashoffset:1.02}to{stroke-dashoffset:0}}
+@keyframes rpIn{from{opacity:0;filter:blur(6px)}to{opacity:1;filter:none}}
 
-/* 3 大精炼主章 */
-.ra-sec{padding:32px 48px;border-bottom:1px solid #f0f0f5}
-.ra-sech{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:20px}
-.ra-sech h2{margin:0;font-size:15.5px;font-weight:600;letter-spacing:0;color:var(--ink);display:flex;align-items:center;gap:10px}
-.ra-sech h2 span{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:500;color:#686872}
-.ra-sech .meta{font-size:12px;color:#686872}
+/* 一行一件事：左边时间，中间说明，右边按钮 */
+#s4 .rp-row{display:flex;align-items:center;gap:24px;padding:8px 0}
+#s4 .rp-row time{flex:none;align-self:flex-start;width:40px;color:var(--p-sub)}
+#s4 .rp-row div{flex:1}
+#s4 .rp-row p{margin:0;color:var(--p-sub)}
+#s4 .rp-tb{width:100%;margin:8px 0 16px;border-collapse:collapse}
+#s4 .rp-tb :is(th,td){height:36px;padding:0;text-align:left;font-weight:400;border-top:1px solid var(--p-line)}
+#s4 .rp-tb thead th{height:32px;border-top:0;font-size:12px;font-weight:500;color:var(--p-sub)}
+#s4 .rp-tb tbody th{color:var(--p-sub)}
+#s4 .rp-tb :is(th,td):last-child{text-align:right}
 
-/* 01 交付与改动构成 */
-.ra-deliv{display:grid;grid-template-columns:minmax(0,1.25fr) 276px;gap:40px;align-items:start}
-.ra-olist{list-style:none;margin:0;padding:0}
-.ra-olist li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;padding:12px 0;border-bottom:1px solid #f2f2f6;font-size:14px;line-height:1.6;color:var(--ink)}
-.ra-olist li:first-child{padding-top:0}
-.ra-olist li:last-child{border-bottom:0;padding-bottom:0}
-.ra-olist li b{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:500;color:#686872;padding-top:3px}
-
-.ra-comp{padding:18px 20px;border-radius:12px;background:#fafafc;border:1px solid #ededf3}
-.ra-comp-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;font-size:12.5px}
-.ra-comp-branch{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-weight:500;color:var(--ink)}
-.ra-merged{font-size:11.5px;font-weight:600;color:var(--ok-t);background:var(--ok-bg);padding:2px 8px;border-radius:999px}
-.ra-merged.warn{color:var(--warn-t);background:var(--warn-bg)}
-.ra-merged.bad{color:var(--stop);background:var(--stop-bg)}
-.ra-bar-seg{display:flex;height:7px;border-radius:999px;overflow:hidden;gap:2px;margin-bottom:12px}
-.ra-bar-seg i{display:block;height:100%;border-radius:2px}
-.ra-leg{display:flex;justify-content:space-between;font-size:12px;color:#565660;margin-bottom:14px}
-.ra-leg span{display:inline-flex;align-items:center;gap:5px}
-.ra-leg i{width:6px;height:6px;border-radius:50%}
-.ra-comp-ft{padding-top:12px;border-top:1px solid #ebebf1;font-size:12px;color:#46464f;display:flex;align-items:center;justify-content:space-between}
-
-/* 02 协作脉络：74 分钟可视化甘特时长带 + 2 个转折注记 */
-.ra-gantt{padding:20px 22px;border-radius:12px;background:#fafafc;border:1px solid #ededf3}
-.ra-gantt-head{display:flex;justify-content:space-between;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11px;color:#686872;margin-bottom:10px}
-.ra-track{display:grid;grid-template-columns:28fr 22fr 24fr 26fr;gap:4px;height:36px}
-.ra-seg{border-radius:8px;padding:0 12px;display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--ink);background:#ffffff;border:1px solid #e4e4ec;min-width:0}
-.ra-seg.handoff{background:#fffdf7;border-color:rgba(217,119,6,.32)}
-.ra-seg.review{background:#f5f8ff;border-color:rgba(29,95,230,.24)}
-.ra-seg span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ra-seg small{margin-left:auto;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11px;color:#686872;font-weight:400;flex:none}
-.ra-av{width:20px;height:20px;display:inline-grid;place-items:center;flex:none}
-.ra-av img{width:100%;height:100%;object-fit:contain;display:block}
-.ra-turns{margin-top:16px;padding-top:14px;border-top:1px solid #ebebf1;display:grid;grid-template-columns:1fr 1fr;gap:20px}
-.ra-turn{display:flex;gap:10px;align-items:baseline;font-size:13px}
-.ra-turn time{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#686872;flex:none}
-.ra-turn b{font-weight:600;color:var(--ink)}
-.ra-turn span{display:block;font-size:12px;color:#565660;margin-top:2px;line-height:1.55}
-
-/* 03 拍板与独立核对（极净三行表，零碎片卡） */
-.ra-gov{border-top:1px solid #f0f0f5}
-.ra-gov-row{display:grid;grid-template-columns:136px minmax(0,1fr) auto;gap:16px;padding:15px 0;border-bottom:1px solid #f0f0f5;align-items:center}
-.ra-gov-row:last-child{border-bottom:0;padding-bottom:0}
-.ra-gov-k{font-size:13px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px}
-.ra-gov-k i{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
-.ra-gov-k.warn i{background:#d97706}
-.ra-gov-k.bad i{background:var(--stop)}
-.ra-gov-k.mut i{background:#9a9aa6}
-.ra-gov-v{font-size:13.5px;color:var(--ink)}
-.ra-gov-v span{display:block;font-size:12px;color:#686872;margin-top:2px;line-height:1.5}
-.ra-audit-box{margin:12px 0 4px;padding:14px 16px;border-radius:10px;background:#fafafc;border:1px solid #ededf3;font-size:12.5px;color:#46464f;display:grid;grid-template-columns:repeat(2,1fr);gap:8px 24px;animation:rise .2s var(--ease)}
-.ra-audit-item{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.ra-audit-item b{font-size:12px;font-weight:600;color:var(--ok-t)}
-.ra-audit-item b.bad{color:var(--stop)}
-
-/* 精工按钮 */
-.ra-btn{height:36px;padding:0 16px;border-radius:9px;font-size:13.5px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .15s;white-space:nowrap}
-.ra-btn.pri{background:var(--ink);color:#ffffff}
-.ra-btn.pri:hover{background:#262630}
-.ra-btn.sec{background:#ffffff;border:1px solid #dcdce4;color:var(--ink)}
-.ra-btn.sec:hover{background:#fafafc;border-color:#c2c2ce}
-.ra-btn.sub{background:transparent;color:#565660}
-.ra-btn.sub:hover{background:#f2f2f6;color:var(--ink)}
-.ra-btn.sm{height:30px;padding:0 11px;font-size:12.5px;border-radius:7px}
-.ra-btn.done{background:var(--ok-bg);border:1px solid rgba(26,155,83,.2);color:var(--ok-t)}
-
-/* 底部自然落款签收带 */
-.ra-sign{padding:22px 48px;background:#fafafc;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;transition:background .2s}
-.ra-sign.pass{background:#f5fbf7}
-.ra-sign.cond{background:#fffdf6}
-.ra-sign.reject{background:#fdf6f6}
-.ra-sign-l b{display:block;font-size:14.5px;font-weight:600;color:var(--ink)}
-.ra-sign-l span{font-size:12.5px;color:#686872}
-.ra-sign-r{display:flex;align-items:center;gap:8px}
-
-@media (max-width: 1340px){
-  .ra-bar,.ra-hero,.ra-sec,.ra-sign{padding-left:34px;padding-right:34px}
-  .ra-h1{font-size:30px}
-  .ra-deliv{gap:28px}
-}
+/* 签收 */
+#s4 .rp-sign{display:flex;align-items:center;gap:8px;min-height:92px;margin-top:48px;border-top:1px solid var(--p-line)}
+#s4 .rp-sign div{flex:1}
+#s4 .rp-sign b{display:block;font-size:16px;line-height:24px;font-weight:500}
+#s4 .rp-sign div span{color:var(--p-sub)}
+#s4 .rp-sign .bt{height:44px;padding:0 20px;border-radius:999px}
+#s4 .rp-sign .bt:not(.pr):not(.sec){background:none;color:var(--p-sub)}
+#s4 .rp-sign .bt:not(.pr):not(.sec):hover{background:#e8e8ec;color:var(--p-ink)}
 
 /* ================= 弹层、开关、提示 ================= */
 .newpill{position:fixed;left:calc(50% + 36px);bottom:28px;z-index:40;height:36px;padding:0 16px;border-radius:999px;background:var(--ink);color:#fff;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:8px;box-shadow:var(--sh-2);transform:translate(-50%,16px);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,transform .3s var(--ease),visibility 0s linear .2s}
@@ -1003,8 +986,8 @@ html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:
     </div>
   </section>
 
-  <!-- ④ 报告（V2.0：四维状态解耦 + 6+1 交付验收台与 AI 工作账本） -->
-  <section class="s4" id="s4"><div class="s4-wrap" id="s4live"></div></section>
+  <!-- ④ 报告 -->
+  <section class="s4" id="s4"><div id="s4live"></div></section>
 </main>
 </div>
 </div>
@@ -1444,317 +1427,144 @@ const tint=a=>`color-mix(in srgb, ${AG[a].c} 82%, #fff)`;
 const ex=(a,z=24)=>a==='sys'?`<span class="ex sys" style="--z:${z}px" title="工作台">${ic(I.git)}</span>`:`<span class="ex" style="--z:${z}px" title="${AG[a].n}"><img src="${AG[a].ic}" alt="${AG[a].n}"></span>`;
 renderWfGallery();
 
-/* ======================= ④ 报告 V2.0 数据契约与 6+1 引擎 ======================= */
-const RS={
-  end:'done',mode:'on',mismatch:false,
-  ans:{},expPend:{},ledTab:'overview',openAgent:null,
-  rollbacks:{},oosTodo:{},evOpen:false,oosOpen:false,
-  acceptance:{status:'pending',time:'',note:''},
-  postLogs:[]
+/* ======================= ④ 报告 =======================
+   数字和时间只从过程的事件（BASE）和 FACT 取，页面不另写一份，免得和过程页对不上。 */
+const RS={end:'done',mode:'on',mismatch:false,ans:{},open:null,rollbacks:{},oosTodo:{},evOpen:false,acceptance:{status:'pending',time:''},played:false};
+const tx=t=>OFF?String(t).replace(/(?<![\d:])([01]\d|2[0-3]):([0-5]\d)(?![\d:])/g,m=>hm(m)):t,et=t=>esc(tx(t));
+
+/* 四种结局各自的事实：完成判断、产物、交付说明 */
+const FACT={
+  done:{t1:'21:19',st:'已做完',c:'ok',steps:6,merged:true,tests:'20 / 20 通过',review:'第 2 轮通过',ci:'3 项通过',
+    h:['三处待处理已经统一','PR #31 已合并进 main'],lead:'6 步全部走完，主干检查也过了。以后在任意一处回了，另外两处会一起消失。',
+    out:['顶栏、过程确认点、报告三处的待处理，读的是同一份数据','在哪一处回都算数，回执以服务端记录为准','每晚 21:30 睡前预检筛出的事，也进同一个待处理']},
+  fail:{t1:'20:56',st:'没做成',c:'warn',steps:3,tests:'18 条通过，1 条没过',review:'停在第 1 轮',ci:'没跑',
+    h:['联调时权限报错','PR #31 没有合并'],lead:'停在第 4 步审查。两条线各自都做完了，合到一起时，界面取待处理被权限拦下。main 没有受影响。',
+    out:['数据与接口做完，单独测试全部通过','界面做完，还取不到数据','改动都留在分支 paios/31 上，修好可以接着走']},
+  stop:{t1:'21:14',st:'被打断',c:'warn',steps:4,tests:'20 / 20 通过',review:'第 2 轮通过',ci:'没跑',
+    h:['审查已经通过','PR #31 停在合并前'],lead:'第 2 轮审查没有新问题，合并之前工程被人工停下。main 没有变，随时可以接着合。',
+    out:['三处的待处理已经改成读同一份数据，还没上线','审查退回的 2 条都修完了','改动都留在分支 paios/31 上']},
+  time:{t1:'21:05',st:'到点收工',c:'neu',steps:3,tests:'18 / 18 通过',review:'退回 2 条，在修',ci:'没跑',
+    h:['到点收工，PR #31','还差退回的 2 条没修完'],lead:'到了今晚的收工时间，改动已经保存。main 没有变，接着修完就能复审。',
+    out:['数据与接口、界面两条线都做完了，已开 PR #31','审查退回 2 条：确认后会重复提交；一处时间没走统一函数','改动都留在分支 paios/31 上']}
 };
 
-const tx=t=>OFF?String(t).replace(/(?<![\d:])([01]\d|2[0-3]):([0-5]\d)(?![\d:])/g,m=>hm(m)):t,et=t=>esc(tx(t));
-const slot=()=>'';
-
 function buildReportData(){
-  const host=RS.mode==='host',end=RS.end,mm=RS.mismatch;
-  const t0='20:05',t1=end==='fail'?'20:56':end==='stop'?'21:14':end==='time'?'21:05':'21:19';
-  const totalMin=mins(t0,t1);
-  const fmtHM=m=>m>=60?`${Math.floor(m/60)}h ${m%60}m`:`${m}m`;
+  const host=RS.mode==='host',f=FACT[RS.end],until=t=>t<=f.t1;
+  const stale={id:'stale',q:'清掉 3 条失效的待处理？',from:'Claude · 实现时发现',why:'它们来自已经删除的工程，回不了，也不会自己消失。',cost:'不清的话，右上角的数字会一直多算 3 条。',yes:'清掉',no:'留着',yesR:'清掉了 3 条失效的待处理',noR:'3 条失效的待处理先留着'},
+    ag={id:'ag',q:host?'明晚托管改由 Claude 主力？':'今晚托管改由 Claude 主力？',from:'工作台 · 额度用完',why:`Antigravity 今天的额度用完了，${host?'明晚':'今晚'} 23:00 那一班原定由它开工。`,cost:'不换的话，第一步就会停下。',yes:'换人',no:'照旧',yesR:'托管主力换成了 Claude',noR:'托管主力照旧，还是 Antigravity'};
+  const pending={done:[stale,ag],
+    fail:[{id:'fix',q:'交给 Claude 修这处权限？',from:'Codex · 审查时发现',why:'接口改了匿名访问的判断，界面取待处理时被拒绝（403）。',cost:'不修的话，PR #31 过不了审查，也合不了。',yes:'交给它',no:'我来修',yesR:'交给 Claude 修了，修完自动重跑审查',noR:'留给你来修，工作台不再重跑'}],
+    stop:[{id:'merge',q:'现在合并 PR #31？',from:'合并前确认',why:'审查第 2 轮通过，20 条测试全过。',cost:'不合的话，三处待处理还是各算各的。',yes:'合并',no:'不合',yesR:'PR #31 开始合并，接着跑主干检查',noR:'PR #31 先不合，分支留着'},stale],
+    time:[{id:'resume',q:'今晚接着修完再审？',from:'审查退回',why:'还差 2 条没修，修完由 Codex 复审。',cost:'不接的话，PR #31 会一直开着。',yes:'接着做',no:'先放着',yesR:'排进了今晚的托管队列',noR:'先放着，分支留着'},ag]}[RS.end];
+  const handled=[
+    ...(host?BASE.filter(e=>e.k==='cp').map(e=>({id:'cp'+e.id,t:e.t,q:`代你定了：${e.dg}`,r:e.why,undo:e.id===1?'已撤回，回到拆解重做':'已撤回，开了回滚 PR #32'})):[]),
+    {t:'20:34',q:'Antigravity 额度用完，换 Claude 接着做界面',r:'半成品已经在分支上，没有重来'},
+    {t:'21:09',q:'Codex 退回的 2 条，已经修完',r:'确认后会重复提交；有一处时间没走统一函数。补了 2 条测试'}
+  ].filter(x=>until(x.t)&&!(RS.end==='stop'&&x.id==='cp2')).sort((a,b)=>a.t<b.t?-1:1);
+  const aside=[{id:'oos_audit',q:'给每条回执记下处理人、入口和时间',r:'GPT 评审时提的。要多改一张表，超出这次的范围，没有做'}];
+  const size='14 个文件，+612 −87',row=(n,a,b=a,s='ok')=>[n,a,b,s];
+  const check=[row('PR',f.merged?'#31 已合并':'#31 没合并'),row('改动',size),row('测试',f.tests,RS.mismatch?'18 条通过，2 条跳过':f.tests,RS.mismatch?'bad':'ok'),row('审查',f.review),
+    row('主干检查',f.ci),row('步骤',`${f.steps} / 6`),row('用时',dur(mins('20:05',f.t1)))];
+  return {...f,host,pending,handled,aside,check};
+}
 
-  /* 1. report_summary */
-  const execMap={
-    done:{lbl:'工程完成',cls:'ok'},
-    fail:{lbl:'执行失败',cls:'bad'},
-    stop:{lbl:'被打断',cls:'warn'},
-    time:{lbl:'到点收工',cls:'neu'}
+/* 横过来的轴：从事件推出每条线上「谁从几点做到几点」 */
+function reportSpans(D){
+  const ev=BASE.filter(e=>e.t<=D.t1),on=i=>ev.filter(e=>(e.ln||1)===i&&!(e.ln===undefined&&i!==1)),lanes=[];
+  const walk=(L,from,to)=>{
+    const out=[],put=(a,x,y)=>{if(y<=x)return;const l=out[out.length-1];l&&l.a===a?l.to=y:out.push({a,from:x,to:y});};
+    let cur=from;
+    L.forEach(e=>{
+      if(e.t>cur){if(e.k==='join')put('idle',cur,e.t);else if(e.a!=='sys'||e.s===5)put(e.a,cur,e.t);else if(mins(cur,e.t)>1)put(LANE[1].a,cur,e.t);cur=e.t;}
+      if(e.k==='cp'&&e.at<=D.t1){put(D.host?'dg':'you',e.t,e.at);cur=e.at;}
+    });
+    const l=L[L.length-1];
+    if(l&&cur<to)put(l.k==='ho'?l.to:l.a,cur,to);
+    return out;
   };
-  const delivMap={
-    done:{lbl:'PR 已合并',cls:'ok'},
-    fail:{lbl:'无有效交付',cls:'bad'},
-    stop:{lbl:'PR 待合并',cls:'warn'},
-    time:{lbl:'部分交付',cls:'neu'}
-  };
-  const report_summary={
-    end,mode:RS.mode,exec:execMap[end],deliv:delivMap[end],
-    t0,t1,durationMin:totalMin,durationText:fmtHM(totalMin),
-    unattendedMin:host?(end==='done'?68:Math.max(10,totalMin-4)):null,
-    stepsDone:end==='done'?6:end==='stop'?4:end==='time'?4:3,
-    stepsTotal:6,
-    workflow:'分步推进',
-    feishuTime:t1,
-    title:end==='done'?'三处待处理状态已统一，PR #31 已合并进 main'
-      :end==='fail'?'界面联调校验失败，停在第 4 步等待定位'
-      :end==='stop'?'审查已通过，但主干检查尚未完成（人工中断）'
-      :'已到托管收工时间：接口与界面完成，待次日审查合并',
-    summary:end==='done'
-      ?'6 个步骤全部完成。Antigravity 额度耗尽后由 Claude 接续；Codex 首轮退回 2 项，修复后第二轮通过，主干检查全部通过。'
-      :end==='fail'
-      ?'数据与接口分支已通过 18 条单测，但合并联调时出现权限校验回归失败，未合入主干。'
-      :end==='stop'
-      ?'PR #31 已通过 Codex 第 2 轮审查并具备合入条件，在合并确认前被人工暂停。'
-      :'已完成拆解、方案评审与双线并行实现并开出 PR #31，因到达托管时段上限自动安全收工。',
-    highlights:end==='done'
-      ?[['自动接力','1 次'],['修复审查问题','2 项'],[host?'托管代决':'人工确认','2 次'],['主干检查','3/3']]
-      :[['自动接力','1 次'],['已完成步骤',`${end==='fail'?3:4}/6`],['已保留分支','paios/31']]
-  };
-
-  /* 2. deliverables */
-  const deliverables=end==='fail'?[{
-    type:'PR',id:'paios/31',title:'中间产物 · 分支 paios/31（未合入）',source:'GitHub · 20:56 停止',
-    status:{lbl:'联调失败',cls:'bad'},
-    metrics:[{v:'+418',k:'新增代码',cls:'add'},{v:'−52',k:'删除代码',cls:'del'},{v:'9',k:'修改文件',cls:''}],
-    changes:['数据与接口层 18 条单元测试已通过','界面层半成品已推送至隔离分支，未污染 main','失败现场与堆栈已归档至独立核对日志'],
-    verifyText:'接口 18/18 通过 · 联调校验 1 项失败',verifyOk:false,
-    links:[['查看分支','将在 GitHub 打开分支 paios/31'],['失败日志','已打开联调失败证据日志']]
-  }]:[{
-    type:'PR',id:'PR #31',title:'PR #31 · 待处理三处同步',
-    source:end==='done'?`GitHub · ${hm('21:16')} 合入 main`:'GitHub · 待合并入 main',
-    status:end==='done'?{lbl:'已合并',cls:'ok'}:{lbl:'待合并',cls:'warn'},
-    metrics:[{v:'+612',k:'新增代码',cls:'add'},{v:'−87',k:'删除代码',cls:'del'},{v:'14',k:'修改文件',cls:''}],
-    changes:[
-      '顶栏「待处理」、③ 确认点与报告里的待决事项统一读取同一份数据源',
-      '任意一处处理并回执后，其余位置即时同步更新消失',
-      '每晚 21:30 睡前预检筛出的事项同步并入同一待处理队列'
-    ],
-    verifyText:end==='done'?'20 条测试通过 · 主干 3 项检查通过':'20 条测试通过 · 尚未执行主干检查',
-    verifyOk:true,
-    links:[['查看 PR','将在 GitHub 打开 PR #31'],['原始证据','已定位到 PR #31 原始 Diff 与 CI 记录']]
-  }];
-
-  /* 3. pending_actions（7 字段 + 阻断级别：block / high / norm） */
-  const pending_actions=end==='fail'?[
-    {id:'fix_auth',prio:'block',prioLbl:'阻断',q:'定位联调权限校验回归并重跑集成测试？',
-     source:'Codex · 第 4 步独立审查',why:'接口层权限中间件改动了匿名上下文结构，导致界面轮询接口返回 403。',
-     rec:'交由 Claude 在 paios/31 分支做最小范围修复并重跑',cost:'不处理则 PR #31 无法进入审查与合并。',
-     yes:'派给 Claude 修',no:'我自己看',yesReceipt:'已派发修复任务给 Claude，保留当前分支快照',noReceipt:'已记为人工接手，工作台不再自动重跑'}
-  ]:[
-    {id:'stale',prio:'high',prioLbl:'重要',q:'清理 3 条失效来源记录？',
-     source:'Claude · 第 3 步数据与接口实现',why:'这 3 条旧待处理的来源工程已被删除，无法回复也不会自动消失；涉及删数据，执行前交由你拍板。',
-     rec:'删除这 3 条失效记录',cost:'不处理的话，顶栏「待处理」计数会持续多算 3 条。',
-     yes:'删除',no:'保留',yesReceipt:'后端已删除 3 条失效记录并回读确认，顶栏计数已同步更新',noReceipt:'已记为保留，后续不再重复询问'},
-    {id:'ag',prio:'norm',prioLbl:'普通',q:'今晚托管主力换成 Claude 吗？',
-     source:'系统监控 · 20:33 Antigravity 额度耗尽',why:'Antigravity 今日额度已用完，今晚 23:00 托管队列原定由它作为主力执行方。',
-     rec:'今晚托管主力切换为 Claude',cost:'不调整的话，今晚托管启动第一步就会因额度不足停下。',
-     yes:'换成 Claude',no:'照旧',yesReceipt:'已将今晚 23:00 托管默认主力切换为 Claude 并写入配置',noReceipt:'保持原配置不变，已记录你的选择'}
-  ];
-
-  /* 4. agent_contributions（仅列真实参与者，不堆 Token/调用次数） */
-  const agent_contributions=[
-    {id:'claude',role:'主实现',out:'任务拆解、接口实现、接手界面、修复退回 2 项',span:`${hm('20:06')}–${hm('21:09')}`,tasks:'拆解 PRD、实现 wait 表与 3 接口、接续界面、修审查退回并补 2 测试',deliverable:'接口 18 测 + 界面同步 + 回归修复',handoff:'交接给 GPT 评审 / Codex 复审'},
-    {id:'gpt',role:'方案评审',out:'评审拆解方案并补充状态权威性建议',span:`${hm('20:17')}–${hm('20:23')}`,tasks:'审查拆解边界、校验确认点回执一致性',deliverable:'评审通过结论 + 1 条范围外建议',handoff:'回传 Claude 启动双线并行'},
-    {id:'ag',role:'并行实现',out:'界面线启动实现，额度耗尽后无损交接',span:`${hm('20:24')}–${hm('20:33')}`,tasks:'搭建顶栏与报告同步视图骨架并推送分支',deliverable:'半成品分支 paios/31-ui',handoff:'20:34 自动接力给 Claude'},
-    {id:'codex',role:'独立审查',out:end==='fail'?'拦截 1 处联调权限回归':'两轮独立审查，首轮退回 2 项、次轮通过',span:`${hm('20:53')}–${hm('21:14')}`,tasks:'逐行审查 PR #31 与 4 个检查项、复审回归测试',deliverable:'审查通过签字（0 阻断项）',handoff:'进入人工合并确认'}
-  ];
-
-  /* 5. work_events（精选 5–8 条关键事件 + 后续操作独立追加） */
-  const work_events=[
-    {t:'20:14',cat:'exec',catLbl:'自主执行',who:'Claude',title:'完成任务拆解',detail:'拆出 2 条并行线与 4 个检查项，确认后进入执行',src:'T3 记录'},
-    {t:'20:23',cat:'exec',catLbl:'自主执行',who:'GPT',title:'方案评审通过',detail:'确认以服务端记录为权威状态，附 1 条范围外建议',src:'评审记录'},
-    {t:'20:33',cat:'hand',catLbl:'自动接力',who:'AG → Claude',title:'额度耗尽无损接力',detail:'半成品已推送至分支，Claude 直接续做界面线，没有重来',src:'Git 分支'},
-    {t:'21:02',cat:'fix',catLbl:'异常恢复',who:'Codex → Claude',title:'审查退回 2 项并修复',detail:'解决重复提交与时间函数不统一，补 2 条测试后 20/20 全过',src:'PR #31'},
-    {t:'21:14',cat:'dec',catLbl:host?'授权代决':'人工确认',who:host?'系统代决':'你确认',title:host?'按授权自动合并 PR #31':'当场确认合并 PR #31',detail:host?'满足审查通过且检查全绿条件，按托管授权自动合入':'你在第 2 个确认点拍板放行',src:'GitHub'},
-    {t:'21:19',cat:'exec',catLbl:'自主执行',who:'工作台',title:'主干检查与独立核对完成',detail:'main 上 3 项检查全绿，独立核对脚本完成比对',src:'CI · T3'}
-  ];
-
-  /* 6. decisions（严格区分 人工确认 / 托管代决 / 自动处理） */
-  const decisions=host?[
-    {id:'d_split',kind:'delegated',kindLbl:'托管代决',t:'20:14',title:'按拆解方案启动双线并行',
-     auth:'夜间托管默认授权（无删数据 / 无外部写入）',reason:'拆解范围与 PRD 第 6 节完全一致，包含 4 项验证标准',
-     evidence:'PRD 第 6 节 · 拆解快照',result:'已进入 GPT 评审并按两条线推进',
-     undoable:true,undoLbl:'回到拆解重做',undoAction:'创建回退分支并回到第 1 步重新拆解'},
-    {id:'d_merge',kind:'delegated',kindLbl:'托管代决',t:'21:14',title:'合并 PR #31 至 main',
-     auth:'夜间托管合并授权（独立审查通过 + 检查全绿）',reason:'Codex 第 2 轮审查 0 阻断，20 条测试与 3 项 CI 全部通过',
-     evidence:'PR #31 · Codex Review #2 · CI Green',result:'PR #31 已于 21:16 合入 main',
-     undoable:true,undoLbl:'生成回滚 PR',undoAction:'已基于 main 创建 Revert PR #32（保留原始合并记录）'},
-    {id:'d_hand',kind:'auto',kindLbl:'自动处理',t:'20:34',title:'Antigravity 额度耗尽，自动切由 Claude 续接',
-     auth:'系统高可用容错策略',reason:'界面线已完成前半段并推至分支，切换不丢失任何工作量',
-     evidence:'额度监控日志 · Commit 7a3f1c',result:'Claude 于 20:52 完成界面线',undoable:false}
-  ]:[
-    {id:'d_split',kind:'human',kindLbl:'人工确认',t:'20:17',title:'你当场确认：按拆解方案推进',
-     auth:'用户在第 1 个确认点亲自拍板',reason:'确认双线并行边界与 4 个检查项',
-     evidence:'确认回执 #CP-1（等待 3 分钟）',result:'按确认拆法进入评审与并行实现',undoable:false},
-    {id:'d_merge',kind:'human',kindLbl:'人工确认',t:'21:16',title:'你当场确认：合并 PR #31',
-     auth:'用户在第 2 个确认点亲自拍板',reason:'第 2 轮审查通过、3 项检查全绿',
-     evidence:'确认回执 #CP-2（等待 2 分钟）',result:'PR #31 合入 main，进入主干检查',undoable:false},
-    {id:'d_hand',kind:'auto',kindLbl:'自动处理',t:'20:34',title:'Antigravity 额度耗尽，自动切由 Claude 续接',
-     auth:'系统高可用容错策略',reason:'避免界面线中断重来，从已推送半成品无缝接续',
-     evidence:'额度监控日志 · Commit 7a3f1c',result:'节省重做开销，界面线于 20:52 顺利汇合',undoable:false}
-  ];
-
-  /* 7. verification（4 态结论：ok 一致 / bad 不一致 / unv 未核验 / na 无法核对） */
-  const verification=[
-    {item:'PR 编号',rep:'#31',ind:'#31',src:'GitHub',t:'21:20',st:'ok',link:'GitHub PR #31'},
-    {item:'代码改动量',rep:'+612 −87 (14 文件)',ind:'+612 −87 (14 文件)',src:'GitHub Diff',t:'21:20',st:'ok',link:'Diff 记录'},
-    {item:'审查轮次',rep:'2 轮',ind:'2 轮',src:'GitHub Review',t:'21:20',st:'ok',link:'审查记录'},
-    {item:'测试数量',rep:'20 条全过',ind:mm?'18 条通过（2 条跳过）':'20 条全过',src:'CI 检查日志',t:'21:20',st:mm?'bad':'ok',link:'CI 日志'},
-    {item:'主干检查',rep:end==='done'?'3 项通过':'未执行',ind:end==='done'?'3 项通过':'未执行',src:'GitHub Actions',t:'21:20',st:end==='done'?'ok':'na',link:'Actions'},
-    {item:'执行步数',rep:`${report_summary.stepsDone} / 6`,ind:`${report_summary.stepsDone} / 6`,src:'T3 记录',t:'21:20',st:'ok',link:'T3 Trace'},
-    {item:'工程历时',rep:`${totalMin} 分钟`,ind:`${totalMin} 分钟`,src:'T3 记录',t:'21:20',st:'ok',link:'T3 时间戳'}
-  ];
-
-  /* 8. out_of_scope（范围外建议，非「搁置」） */
-  const out_of_scope=[
-    {id:'oos_audit_who',content:'为每条待处理回执增加「处理人、来源入口与时间戳」审计字段',
-     source:'GPT · 方案评审阶段发现',reason:'超出本次“三处数据统一”的核心交付边界，避免扩大表结构变更面',
-     value:'方便后续在结果页回溯某条待处理是在顶栏、过程页还是飞书里批复的'}
-  ];
-
-  return {report_summary,deliverables,pending_actions,agent_contributions,work_events,decisions,verification,out_of_scope};
+  lanes.push({i:1,from:'20:05',to:D.t1,s:walk(on(1),'20:05',D.t1)});
+  Object.keys(LANE).map(Number).filter(i=>i>1).forEach(i=>{
+    const L=on(i);if(!L.length)return;
+    const join=ev.find(e=>e.k==='join'&&e.t>=L[L.length-1].t&&(!e.cl||e.cl.includes(i))),to=join?join.t:D.t1;
+    lanes.push({i,from:L[0].t,to,s:walk(L,L[0].t,to)});
+  });
+  return lanes;
+}
+const YOU='<i class="you">N</i>';
+function reportAxis(D,lanes){
+  const W=824,T0='20:05',tot=mins(T0,D.t1),x=t=>10+(W-17)*mins(T0,t)/tot,Y=i=>76+(i-1)*56,H=Y(lanes.length)+32,P=1000;
+  const at=px=>`${Math.round(px/W*P)}ms`,paths=[],el=[];
+  const node=(px,y,h,tip)=>el.push(`<span class="rp-n" style="left:${px.toFixed(1)}px;top:${y}px;--at:${at(px)}"${tip?` title="${esc(tip)}"`:''}>${h}</span>`);
+  const text=(px,y,t,c='')=>el.push(`<span class="rp-t ${c}" style="${px>W-64?'right:0':`left:${px.toFixed(1)}px`};top:${y}px;--at:${at(px)}">${t}</span>`);
+  const line=(d,c,a,b)=>paths.push(`<path d="${d}" pathLength="1" style="stroke:${c};--at:${at(a)};--l:${Math.max(80,Math.round((b-a)/W*P))}ms"/>`);
+  const main=lanes[0],mx=main.s.filter(s=>s.a!=='idle').map(s=>x(s.from));
+  line(`M10 ${Y(1)}H${W-7}`,'#aeaeb2',10,W-7);
+  main.s.filter(s=>s.a!=='idle').forEach(s=>{const px=x(s.from),t=`${hm(s.from)}–${hm(s.to)}`;if(s.a==='dg')text(px-7,Y(1)+12,'代你定');
+    node(px,Y(1),s.a==='you'?YOU:s.a==='dg'||s.a==='sys'?'<i class="dt"></i>':ex(s.a,20),s.a==='you'?`你确认 ${t}`:s.a==='dg'?`代你定 ${hm(s.from)}`:`${AG[s.a].n} ${t}`);});
+  lanes.slice(1).forEach(l=>{
+    const c=LC[l.i-1],y=Y(l.i),a=x(l.from),near=mx.find(m=>m>=x(l.to)&&m-x(l.to)<18),b=near||x(l.to),root=mx.some(m=>Math.abs(m-a)<2);
+    line(`M${a} ${Y(1)+(root?14:2)}V${y-14}Q${a} ${y} ${a+14} ${y}H${b-14}Q${b} ${y} ${b} ${y-14}V${Y(1)+(near?14:2)}`,c,a,b);
+    l.s.forEach((s,i)=>node(i?x(s.from):a+34,y,ex(s.a,20),`${AG[s.a].n} ${hm(s.from)}–${hm(s.to)}`));
+    text(a+52,y-26,esc(LANE[l.i].n));
+    const h=BASE.find(e=>e.k==='err'&&e.ln===l.i&&e.t<D.t1);if(h)text(x(add(h.t,1))-10,y+12,'额度用完，换 Claude','w');
+  });
+  if(lanes.length>1)text(x(lanes[1].from)+18,Y(1)-26,esc(LANE[1].n));
+  const back=BASE.find(e=>e.warn&&e.t<D.t1);if(back)text(x(add(back.t,1))-10,Y(1)+12,'退回 2 条','w');
+  node(W-7,Y(1),`<i class="dt ${D.merged?'end':'stop'}"></i>`,D.st);
+  /* 步骤名：太窄的末尾几步并成一格，靠右缘 */
+  const L=evAll().filter(e=>e.t<=D.t1);
+  let st=STEPS.map((s,i)=>{const r=stepRange(L,i);return r&&{n:s.n,a:r[0],b:r[1]>D.t1?D.t1:r[1]};}).filter(s=>s&&(s.a<D.t1||D.merged));
+  if(D.merged){const [m]=st.splice(-2);st.push({n:'合并与检查',a:m.a,b:D.t1});}
+  else st[st.length-1].b=D.t1;
+  st.forEach((s,i)=>{const r=i===st.length-1&&W-x(s.a)<88;el.push(`<div class="rp-s${r?' r':''}" style="top:0;${r?'right:0':`left:${(x(s.a)-10).toFixed(1)}px`}">${s.n}<span class="num">${mins(s.a,s.b)} 分钟</span></div>`);});
+  return `<div class="rp-axis${RS.played||reduce?'':' wait'}" style="height:${H}px"><svg class="ax" width="${W}" height="${H}" aria-hidden="true">${paths.join('')}</svg>${el.join('')}</div>`;
 }
 
 function report(D){
-  const S=D.report_summary,host=S.mode==='host';
-  const badList=D.verification.filter(v=>v.st==='bad');
-  const okCnt=D.verification.filter(v=>v.st==='ok').length;
-  const d0=D.deliverables[0];
-  const rbDone=!!RS.rollbacks['style_a'];
-  const oosDone=!!RS.oosTodo['worktree_74'];
-  const acc=RS.acceptance;
+  const t0='20:05',acc=RS.acceptance,left=D.pending.filter(p=>RS.ans[p.id]?.status!=='done'),cur=left.find(p=>p.id===RS.open)||left[0];
+  const bad=D.check.filter(r=>r[3]==='bad').length,tone={ok:['var(--p-ok)','#34c759'],warn:['var(--p-warn)','#e8930c'],neu:['var(--p-ink)','#8c8c90']}[D.c];
+  const lanes=reportSpans(D),sum={};lanes.forEach(l=>l.s.forEach(s=>sum[s.a]=(sum[s.a]||0)+mins(s.from,s.to)));
+  const quota={claude:'额度用了 14%',gpt:'额度用了 2%',ag:'额度用完',codex:'额度用了 9%',you:'确认 2 次'};
+  const who=['claude','gpt','ag','codex','you'].filter(a=>sum[a]);
 
-  const accLbl=acc.status==='pass'?'已确认签收':acc.status==='cond'?'有条件接收':acc.status==='reject'?'已打回返修':'待签收';
-  const accCls=acc.status==='pass'?'':acc.status==='cond'?'warn':acc.status==='reject'?'bad':'neu';
+  const ask=D.pending.map(p=>{
+    const a=RS.ans[p.id],busy=a?.status==='busy';
+    if(a?.status==='done')return `<div class="rp-q ok"><div class="rp-qh">${ic('<path d="m3.5 8.5 3 3 6-7"/>')}<b>${esc(a.receipt)}</b><span>${a.time}</span></div></div>`;
+    if(p!==cur)return `<div class="rp-q"><button type="button" class="rp-qh" data-pend-open="${p.id}" data-k="q-${p.id}" aria-expanded="false"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></button></div>`;
+    return `<div class="rp-q on"><div class="rp-qh"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></div><div class="rp-qb"><p>${esc(p.why)}${esc(p.cost)}</p><div class="rp-act">
+      <button type="button" class="bt pr" data-pend-act="${p.id}" data-choice="yes" data-k="yes"${busy?' disabled':''}>${p.yes}</button><button type="button" class="bt" data-pend-act="${p.id}" data-choice="no" data-k="no"${busy?' disabled':''}>${p.no}</button></div></div></div>`;
+  }).join('');
 
-  const h1Html=S.end==='done'
-    ?`三处待处理状态已统一，<br>PR #31 <em>已安全合入 main</em>`
-    :S.end==='fail'
-    ?`接口层单测全部通过，<br>联调校验 <em class="bad">在第 4 步受阻</em>`
-    :S.end==='stop'
-    ?`PR #31 已通过两轮审查，<br><em class="warn">待确认后合入主干</em>`
-    :`核心代码与接口已完成，<br><em>已到托管时段安全收工</em>`;
+  const signed={pass:['已签收','已归档到结果里，这个工程关闭了'],cond:['有条件接收','已归档，没定的事留在待处理里'],reject:['已打回返修','开了返修线程，修完会再出一份报告']}[acc.status];
+  return `<article class="rp">
+    <header class="rp-top"><span>工程报告 · 分步推进 · ${D.host?'夜间托管':'在场协作'}</span>
+      <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
+    <div class="rp-st" style="--c:${tone[0]};--d:${tone[1]}"><i></i>${D.st}<span class="num">${hm(t0)}–${hm(D.t1)}，用了 ${dur(mins(t0,D.t1))}</span></div>
+    <h1>${D.h.map(esc).join('<br>')}</h1>
+    <p class="rp-lead">${et(D.lead)}${bad?`<span class="b">独立核对有 ${bad} 项对不上。</span>`:''}</p>
 
-  const leadHtml=S.end==='done'
-    ?`本次工程历时 74 分钟（${hm(S.t0)}–${hm(S.t1)}），由 Claude、Antigravity 与 Codex 协作完成。中途 Antigravity 额度触底后由 Claude 自动无损接力，Codex 首轮审查退回 2 项边界问题并补测复审通过，全部 20 条测试与主干检查均绿灯通过。`
-    :et(S.summary);
+    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length?'等你定':'都定好了'}</h2><span class="num">${left.length?`${left.length} 件`:`${D.pending.length} 件`}</span></div>
+      <div class="rp-ask">${cur?'<div class="rp-sel"></div>':''}${ask}</div></section>
 
-  const signTitle=acc.status==='pending'?'交付就绪，请确认本次签收'
-    :acc.status==='pass'?'已确认签收 · PR #31 已归档'
-    :acc.status==='cond'?'已按有条件接收归档'
-    :'已打回返修，并新建返修线程';
-  const signSub=acc.status==='pending'
-    ?'确认后归档进结果台账，并关闭当前工程'
-    :`${acc.time} 已同步至结果台账与飞书私聊`;
+    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.merged?`${hm('21:16')} 合并`:'还没上线'}</span></div>
+      <div class="rp-out"><ul>${D.out.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>
+      <dl class="rp-kv num"><div><dt>改动</dt><dd>14 个文件 <code><span class="g">+612</span> <span class="b">−87</span></code></dd></div><div><dt>测试</dt><dd${D.c==='warn'&&RS.end==='fail'?' class="w"':''}>${D.tests}</dd></div><div><dt>审查</dt><dd>${D.review}</dd></div><div><dt>主干检查</dt><dd>${D.ci}</dd></div>
+      <div><dt>复核</dt><dd><button type="button" class="rp-copy" data-copy-cmd="gh pr diff 31" data-k="cp" aria-label="复制命令 gh pr diff 31"><code>gh pr diff 31</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button></dd></div></dl></div></section>
 
-  const auditRows=D.verification.map(v=>`<div class="ra-audit-item"><span>${v.st==='bad'?'✕':'✓'} ${esc(v.item)}（${et(v.ind)}）</span><b class="${v.st==='bad'?'bad':''}">${v.st==='bad'?'不一致':'一致'}</b></div>`).join('');
+    <section class="rp-sec"><div class="rp-h"><h2>${D.merged?'怎么做完的':'走到了哪一步'}</h2><span class="num${D.steps<6?' w':''}">${D.steps<6?`走完 ${D.steps} 步，还差${STEPS.slice(D.steps).map(s=>s.n).join('、')}`:'6 步都走了，顺序没错'}</span></div>
+      ${reportAxis(D,lanes)}
+      <div class="rp-who num">${who.map(a=>`<div><span>${a==='you'?YOU:ex(a,20)}${a==='you'?'你':AG[a].n}</span><b>${sum[a]} 分钟</b><small class="${a==='ag'?'w':''}">${a==='you'?`确认 ${lanes[0].s.filter(s=>s.a==='you').length} 次`:quota[a]}</small></div>`).join('')}</div>
+      <p class="rp-lb">已替你处理，不用再看</p>
+      ${D.handled.map(h=>{const u=h.id&&RS.rollbacks[h.id];return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div>${esc(h.q)}<p>${esc(u?h.undo:h.r)}</p></div>${h.id?`<button type="button" class="bt" data-rollback="${h.id}" data-k="rb-${h.id}"${u?' disabled':''}>${u?'已撤回':'撤回'}</button>`:''}</div>`;}).join('')}</section>
 
-  return `<article class="ra-sheet">
-    <header class="ra-bar">
-      <div class="ra-bar-l"><b>工程交付报告</b><span>·</span><span>Personal AI OS</span><span>·</span><span class="mono">${et(d0.id)}</span><span>·</span><span>${S.workflow} · ${host?'夜间托管':'在场协作'}</span></div>
-      <div class="ra-bar-r">
-        <button type="button" data-toast="将在飞书打开这份同步报告">飞书已同步</button>
-        <button type="button" data-back-proc>回看过程 →</button>
-      </div>
-    </header>
+    <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad?' b':''}">${bad?`${bad} 项对不上`:`${D.check.length} 项全部一致`}</span></div>
+      <div class="rp-row"><div>报告里的数，又从 GitHub 和 T3 的记录单独算了一遍<p>${bad?'测试数对不上：报告写 20 条通过，单独查到 18 条':'比了 PR、改动、测试、审查、主干检查、步骤和用时'}</p></div><button type="button" class="bt" data-toggle-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen?'收起':'展开'}</button></div>
+      ${RS.evOpen?`<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n,a,b,s])=>`<tr><th scope="row">${n}</th><td>${esc(a)}</td><td${s==='bad'?' class="b"':''}>${esc(b)}</td><td class="${s==='bad'?'b':'g'}">${s==='bad'?'对不上':'一致'}</td></tr>`).join('')}</tbody></table>`:''}
+      ${D.aside.map(o=>{const d=RS.oosTodo[o.id];return `<div class="rp-row"><div>${esc(o.q)}<p>${esc(o.r)}</p></div><button type="button" class="bt" data-oos-todo="${o.id}" data-k="oos"${d?' disabled':''}>${d?'已进待办':'留待下次'}</button></div>`;}).join('')}</section>
 
-    <div class="ra-hero">
-      <div class="ra-status-line">
-        <span class="ra-st ${S.exec.cls==='ok'?'':S.exec.cls}"><i></i>${S.exec.lbl}</span>
-        <span class="ra-st ${d0.verifyOk?'':'bad'}"><i></i>${d0.verifyOk?'主干检查全过':'联调校验异常'}</span>
-        <span class="ra-st ${rbDone?'neu':'warn'}"><i></i>${rbDone?'已标记撤回重做':'1 项 AI 代定待确认'}</span>
-        ${acc.status!=='pending'?`<span class="ra-st ${accCls}"><i></i>${accLbl}</span>`:''}
-      </div>
-      <h1 class="ra-h1">${h1Html}</h1>
-      <p class="ra-lead">${leadHtml}</p>
-      <div class="ra-kpis">
-        <div class="ra-kpi">
-          <div class="ra-kpi-v num">+612<small>/-87</small></div>
-          <div class="ra-kpi-k">代码变动</div>
-          <div class="ra-kpi-s">14 个文件 · Squash 合并</div>
-        </div>
-        <div class="ra-kpi">
-          <div class="ra-kpi-v num">20<small>/20</small></div>
-          <div class="ra-kpi-k">测试全过</div>
-          <div class="ra-kpi-s">主干 3 项检查均绿灯</div>
-        </div>
-        <div class="ra-kpi">
-          <div class="ra-kpi-v blue num">${host?'100':'93.2'}<small>%</small></div>
-          <div class="ra-kpi-k">AI 自主推进</div>
-          <div class="ra-kpi-s">仅 1 次自动换家接力</div>
-        </div>
-        <div class="ra-kpi">
-          <div class="ra-kpi-v ${badList.length?'bad':''} num">${okCnt}<small>/${D.verification.length}</small></div>
-          <div class="ra-kpi-k">独立核对一致</div>
-          <div class="ra-kpi-s">T3 · GitHub 交叉验证</div>
-        </div>
-      </div>
-    </div>
-
-    <section class="ra-sec">
-      <div class="ra-sech"><h2><span>01</span>交付与改动构成</h2><span class="meta mono">${hm('21:16')} 合入 main</span></div>
-      <div class="ra-deliv">
-        <ol class="ra-olist">
-          ${d0.changes.map((c,i)=>`<li><b>0${i+1}</b><span>${et(c)}</span></li>`).join('')}
-        </ol>
-        <div class="ra-comp">
-          <div class="ra-comp-top">
-            <span class="ra-comp-branch">paios/31 → main</span>
-            <span class="ra-merged ${d0.status.cls==='ok'?'':d0.status.cls}">${d0.status.lbl}</span>
-          </div>
-          <div class="ra-bar-seg" aria-hidden="true">
-            <i style="width:43%;background:#141418"></i>
-            <i style="width:36%;background:#1d5fe6"></i>
-            <i style="width:21%;background:#c6c8d2"></i>
-          </div>
-          <div class="ra-leg num">
-            <span><i style="background:#141418"></i>接口 6</span>
-            <span><i style="background:#1d5fe6"></i>界面 5</span>
-            <span><i style="background:#c6c8d2"></i>测试 3</span>
-          </div>
-          <div class="ra-comp-ft">
-            <span>14 个文件改动</span>
-            <button type="button" class="ra-btn sm sub" data-copy-cmd="git show PR #31">复核命令</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="ra-sec">
-      <div class="ra-sech"><h2><span>02</span>协作脉络与关键转折</h2><span class="meta num">${hm(S.t0)} — ${hm(S.t1)} · 共 74 分钟</span></div>
-      <div class="ra-gantt">
-        <div class="ra-gantt-head"><span>${hm('20:05')} 启动</span><span>${hm('20:26')} 拆解完成</span><span>${hm('20:42')} 自动换家</span><span>${hm('21:04')} 复审补测</span><span>${hm('21:19')} 合并</span></div>
-        <div class="ra-track">
-          <div class="ra-seg"><span class="ra-av"><img src="icons/claude.svg" alt=""></span><span>Claude 拆解</span><small>21m</small></div>
-          <div class="ra-seg handoff"><span class="ra-av"><img src="icons/antigravity.png" alt=""></span><span>AG 实现</span><small>16m</small></div>
-          <div class="ra-seg"><span class="ra-av"><img src="icons/claude.svg" alt=""></span><span>Claude 接力</span><small>18m</small></div>
-          <div class="ra-seg review"><span class="ra-av"><img src="icons/codex.png" alt=""></span><span>Codex 审查</span><small>19m</small></div>
-        </div>
-        <div class="ra-turns">
-          <div class="ra-turn"><time>${hm('20:42')}</time><div><b>Antigravity 额度触底，Claude 无损接力</b><span>并行实现剩最后 1 块时自动切走，上下文完整继承，未丢进度。</span></div></div>
-          <div class="ra-turn"><time>${hm('21:04')}</time><div><b>Codex 指出 2 处边界缺口，补测后过审</b><span>补齐并发回执竞态与异常分支单测，二次审查一次通过。</span></div></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="ra-sec" id="edPend">
-      <div class="ra-sech"><h2><span>03</span>拍板与独立核对</h2><span class="meta">核对结果独立于 AI 自述</span></div>
-      <div class="ra-gov">
-        <div class="ra-gov-row">
-          <div class="ra-gov-k ${rbDone?'mut':'warn'}"><i></i>AI 夜间代定</div>
-          <div class="ra-gov-v">界面样式沿用「方案 A 极净纯白」体系<span>${rbDone?'已标记撤回，将按你的新指令开启样式调整线程。':'理由：与现有顶栏及侧栏完全一致，改动面最小、零视觉割裂。'}</span></div>
-          <button type="button" class="ra-btn sm ${rbDone?'done':'sec'}" data-rollback="style_a" data-rb-note="样式沿用方案 A">${rbDone?'已标记撤回':'撤回重做'}</button>
-        </div>
-        <div class="ra-gov-row">
-          <div class="ra-gov-k ${badList.length?'bad':''}"><i></i>独立交叉核对</div>
-          <div class="ra-gov-v">${okCnt} / ${D.verification.length} 项客观核对${badList.length?'存在差异':'全部一致'}<span>覆盖 PR 编号、改动量、审查轮次、单测结果、提交哈希与主干回归。</span></div>
-          <button type="button" class="ra-btn sm sub" data-toggle-ev aria-expanded="${RS.evOpen}">${RS.evOpen?'收起清单':'展开清单'}</button>
-        </div>
-        <div class="ra-audit-box" ${RS.evOpen||badList.length?'':'hidden'}>${auditRows}</div>
-        <div class="ra-gov-row">
-          <div class="ra-gov-k mut"><i></i>范围外建议</div>
-          <div class="ra-gov-v">清理仓库中历史遗留的 74 个旧 worktree<span>未混入本次 PR，建议作为独立清理任务择机执行。</span></div>
-          <button type="button" class="ra-btn sm ${oosDone?'done':'sec'}" data-oos-todo="worktree_74">${oosDone?'已收入待办':'留待下次'}</button>
-        </div>
-      </div>
-    </section>
-
-    <footer class="ra-sign ${acc.status}" id="rAccept">
-      <div class="ra-sign-l"><b>${signTitle}</b><span>${signSub}</span></div>
-      <div class="ra-sign-r">
-        <button type="button" class="ra-btn sub" data-accept="reject">打回返修</button>
-        <button type="button" class="ra-btn sec" data-accept="cond">有条件接收</button>
-        <button type="button" class="ra-btn pri" data-accept="pass">${acc.status==='pass'?'已确认签收':'确认签收'}</button>
-      </div>
-    </footer>
+    <footer class="rp-sign" id="rAccept">${signed
+      ?`<div><b>${signed[0]}</b><span>${signed[1]}</span></div><button type="button" class="bt" data-accept="pending" data-k="re">重新选</button>`
+      :`<div><b>签收这份报告</b><span>签收后归档，并关闭这个工程</span></div><button type="button" class="bt" data-accept="reject" data-k="rj">打回返修</button><button type="button" class="bt sec" data-accept="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length?' sec':' pr'}" data-accept="pass" data-k="ps">确认签收</button>`}</footer>
   </article>`;
 }
 
@@ -2362,7 +2172,7 @@ async function startRun(instant=false){
 
 async function finish(instant=false){
   RUN.phase=3;GL++;clearTimeout(RUN.timer);stopClock();
-  RS.mode=RUN.mode;RS.ans={};RS.expPend={};RS.rollbacks={};RS.oosTodo={};RS.postLogs=[];RS.acceptance={status:'pending',time:'',note:''};
+  Object.assign(RS,{mode:RUN.mode,ans:{},open:null,rollbacks:{},oosTodo:{},evOpen:RS.mismatch,acceptance:{status:'pending',time:''},played:false});
   renderReport();$('#newpill').classList.remove('show');
   if(mine){ENG.hist.unshift([mine[0],mine[1],'分步推进',mine[3],'已合并',new Date(DEMO_NOW).toISOString()]);mine=null;renderRunSide();renderProjSide();}
   $('#navNew').setAttribute('aria-current','page');
@@ -2370,37 +2180,46 @@ async function finish(instant=false){
   setStepRail(3);
   if(instant){$('#s3').classList.add('done');$('#s4').classList.add('show');autoTo(0);}
   else{await advance($('#s3'),'done',$('#s4'));}
+  rpPlace();
 }
 
+let rpIO=null;
+/* 白卡垫在当前这一件下面；was 是上一件的位置，有就滑过去。报告页还没显示时量不到尺寸，显示之后再摆一次 */
+function rpPlace(was){
+  const sel=$('#s4 .rp-sel'),on=$('#s4 .rp-q.on');if(!sel||!on||!on.offsetHeight)return;
+  const y=`translateY(${on.offsetTop}px)`,h=on.offsetHeight+'px',o=was&&was.split('|');
+  sel.style.transform=y;sel.style.height=h;
+  if(o&&o[1]&&(o[0]!==y||o[1]!==h)&&!reduce){sel.animate([{transform:o[0],height:o[1]},{transform:y,height:h}],{duration:260,easing:'cubic-bezier(.22,1,.36,1)'});on.classList.add('fade');}
+}
 function renderReport(){
-  const D=buildReportData(),keep=scrollY;
-  $('#s4live').innerHTML=report(D);
+  const keep=scrollY,live=$('#s4live'),old=live.querySelector('.rp-sel'),was=old&&`${old.style.transform}|${old.style.height}`,f=live.contains(document.activeElement)?document.activeElement.dataset.k:null;
+  live.innerHTML=report(buildReportData());
+  if(f)live.querySelector(`[data-k="${f}"]:not(:disabled)`)?.focus({preventScroll:true});
+  rpPlace(was);
+  /* 时间轴滚到眼前才画一次 */
+  const ax=live.querySelector('.rp-axis.wait');rpIO?.disconnect();
+  if(ax){rpIO=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){rpIO.disconnect();RS.played=true;ax.classList.replace('wait','play');}},{threshold:.6});rpIO.observe(ax);}
   if(tipEl&&!tipEl.isConnected)hideTip();
   autoTo(keep);renderWait();
 }
 
-/* 真实异步执行回执流：点击 -> 执行中 -> 后端回读确认 -> 更新状态 + 同步全局待处理 + 记入工作账本 */
+/* 点击后先显示处理中，回读确认再记成已定，同时从右上「待处理」里消失 */
 function executePendingAction(id,choice){
-  const D=buildReportData(),item=D.pending_actions.find(a=>a.id===id);
-  if(!item||(RS.ans[id]&&RS.ans[id].status==='busy'))return;
-  RS.ans[id]={status:'busy',choice};
-  renderReport();
+  const p=buildReportData().pending.find(a=>a.id===id);
+  if(!p||RS.ans[id])return;
+  RS.ans[id]={status:'busy'};renderReport();
+  const k=NAV;
   setTimeout(()=>{
-    const lbl=choice==='yes'?item.rec:item.no;
-    const receipt=choice==='yes'?item.yesReceipt:item.noReceipt;
-    RS.ans[id]={status:'done',choice,label:lbl,receipt,time:'刚刚'};
-    RS.postLogs.push({t:'刚刚',cat:'dec',catLbl:'后续操作',who:'你拍板',title:`已处理待决：${lbl}`,detail:receipt,src:'报告回执'});
+    if(k!==NAV)return;
+    RS.ans[id]={status:'done',receipt:choice==='yes'?p.yesR:p.noR,time:'刚刚'};
     renderReport();
-    toast(`已回执确认：${lbl}`);
   },360);
 }
 
 function extraWait(){
   const o=[];
   if(RUN.phase===2){const st=state(shownEv());if(st.k==='wait'){const e=st.last;o.push({id:'cp'+e.id,q:e.q,from:'过程确认点',rec:e.ans,go:'#s3 .cpa',act:()=>answerCp(e.id)});}}
-  if(RUN.phase===3&&!RS.rollbacks['style_a']&&RS.acceptance.status==='pending'){
-    o.push({id:'r_style',q:'确认夜间代定：界面样式沿用「方案 A 极净纯白」体系？',from:'报告待确认',rec:'确认沿用',go:'#edPend',act:()=>{RS.acceptance={status:'pass',time:'刚刚',note:''};renderReport();}});
-  }
+  if(RUN.phase===3)buildReportData().pending.filter(p=>!RS.ans[p.id]).forEach(p=>o.push({id:'rp_'+p.id,q:p.q,from:'报告',rec:p.yes,go:'#rpPend',act:()=>executePendingAction(p.id,'yes')}));
   return o;
 }
 
@@ -2421,19 +2240,13 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-orig]'))){e.preventDefault();toast(`打开 ${x.dataset.orig} 原会话`);return;}
   if((x=t.closest('[data-ff]'))){RUN.phase=2;begin();return;}
   if((x=t.closest('#newpill'))){RUN.follow=true;glide(camGoal,550);syncFollow();return;}
-  /* ④ 报告 V2.0 交互 */
-  if((x=t.closest('[data-exp-pend]'))){RS.expPend[x.dataset.expPend]=true;renderReport();return;}
+  /* ④ 报告 */
+  if((x=t.closest('[data-pend-open]'))){RS.open=x.dataset.pendOpen;renderReport();$('#s4 [data-k="yes"]')?.focus({preventScroll:true});return;}
   if((x=t.closest('[data-pend-act]'))){executePendingAction(x.dataset.pendAct,x.dataset.choice);return;}
-  if((x=t.closest('[data-led-tab]'))){RS.ledTab=x.dataset.ledTab;renderReport();return;}
-  if((x=t.closest('[data-ag-open]'))){const id=x.dataset.agOpen;RS.openAgent=RS.openAgent===id?null:id;renderReport();return;}
-  if((x=t.closest('[data-rollback]'))){const id=x.dataset.rollback,note=x.dataset.rbNote;RS.rollbacks[id]={time:'刚刚',note};RS.postLogs.push({t:'刚刚',cat:'dec',catLbl:'回滚记录',who:'你撤回',title:`撤回代决：${note}`,detail:'已保留原始决策快照并生成可追溯回滚记录',src:'决策账'});renderReport();toast(`已触发回滚：${note}`);return;}
+  if((x=t.closest('[data-rollback]'))){RS.rollbacks[x.dataset.rollback]=true;renderReport();return;}
   if((x=t.closest('[data-toggle-ev]'))){RS.evOpen=!RS.evOpen;renderReport();return;}
-  if((x=t.closest('[data-toggle-oos]'))){RS.oosOpen=!RS.oosOpen;renderReport();return;}
-  if((x=t.closest('[data-jump-ev]'))){RS.evOpen=true;renderReport();const el=$('#r05');if(el)glide(el.getBoundingClientRect().top+scrollY-72,550);return;}
-  if((x=t.closest('[data-ed-go]'))){const el=$(x.dataset.edGo);if(el)glide(el.getBoundingClientRect().top+scrollY-72,550);return;}
   if((x=t.closest('[data-oos-todo]'))){RS.oosTodo[x.dataset.oosTodo]=true;renderReport();toast('已转入「Personal AI OS」项目待办');return;}
-  if((x=t.closest('[data-oos-new]'))){goBackToStep1();fill(x.dataset.oosNew,'personal-ai-os');toast('已带入范围外建议，可直接发起新工程');return;}
-  if((x=t.closest('[data-accept]'))){const st=x.dataset.accept;RS.acceptance={status:st,time:'刚刚',note:''};renderReport();toast(st==='pass'?'已记录验收通过（不改动待处理与 PR 状态）':st==='cond'?'已记录有条件通过':'已标记退回继续处理');return;}
+  if((x=t.closest('[data-accept]'))){RS.acceptance={status:x.dataset.accept,time:'刚刚'};renderReport();return;}
   if((x=t.closest('[data-back-proc]'))){jumpToStep('3');return;}
   if((x=t.closest('[data-copy-cmd]'))){navigator.clipboard?.writeText(x.dataset.copyCmd).catch(()=>{});toast('已复制 '+x.dataset.copyCmd);return;}
   if((x=t.closest('[data-toast]'))){e.preventDefault();toast(x.dataset.toast);return;}
@@ -2553,7 +2366,6 @@ function jumpToStep(key,opts={}){
   if(key==='4'){
     RUN.ans={1:true,2:true};RUN.n=BASE.length;
     RS.end=opts.end||'done';RS.mode=isHost?'host':'on';RS.mismatch=!!opts.mismatch;
-    RS.evOpen=false;RS.oosOpen=false;RS.ledTab='overview';RS.openAgent=null;
     renderRun(false);finish(true);
   }
 }
