@@ -350,19 +350,19 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .s2.done{display:none!important}
 .s3.done{display:none!important}
 
-/* ================= ② 设置（B 版：居中标题 + 首页输入框同一套部件做的主面板，面板宽度 1113u 和首页输入框一致） =================
+/* ================= ② 设置（B 版：居中标题 + 首页输入框同一套部件做的主面板；面板放宽到 1136px、高度随屏幕伸缩，这一页的分量来自面板本身） =================
    风格参数表（基础设计规范 P-01）
-   · 间距刻度：4 / 8 / 12 / 16 / 24 / 32 / 48；面板内边距 16、右栏各块 12、标题到面板 48
-   · 字号层级：标题 30/700/1.3；工作流名 18/600/1.4；正文、行名、按钮 14/400·500/1.5；标签、编号 12/400（编号用等宽数字）
+   · 间距刻度：4 / 8 / 12 / 16 / 24 / 32 / 48；面板两栏内边距 24、列表行 8×12、右栏各块 16、标题到面板 48
+   · 字号层级：标题 36/700/1.3；工作流名 20/600/1.4；正文、行名、按钮、结构图节点 14/400·500/1.5；标签、编号 12/400（编号用等宽数字）
    · 颜色角色：墨 #141418（主文字、选中、主按钮）；二级字 #46464f；三级字 #6b6b74（对白底 5.3:1）；细线 rgba(20,20,28,.09)；轨道 var(--a-surface)；表面 #fff
    · 圆角档：面板沿用输入框 20u；行、示意图 10px；胶囊 999px
    · 层级：只有主面板有阴影（沿用输入框）；行和选项靠底色区分，不再加框
    · 护栏：中文不加字距、不斜体；一屏一个主按钮（开始推进）；状态写齐（悬停、按下、键盘聚焦、选中） */
 .s2{display:none;min-height:calc(100*var(--vh) - 32px - 88px);padding:0 0 48px;font-family:var(--a-font);color:#46464f}
 .s2.show{display:flex;flex-direction:column;justify-content:center;animation:rise .36s var(--ease) both}
-.s2b{width:min(calc(1113*var(--u)),calc(100% - 72px));margin:0 auto;transform:translateX(-36px)}
+.s2b{width:min(1136px,calc(100% - 200px));margin:0 auto;transform:translateX(-36px)}
 .s2b-head{text-align:center;margin-bottom:48px}
-.s2b-head h2{margin:0;font-size:30px;line-height:1.3;font-weight:700;color:#141418}
+.s2b-head h2{margin:0;font-size:36px;line-height:1.3;font-weight:700;color:#141418}
 .s2b-task{margin:12px 0 0;display:flex;justify-content:center;align-items:baseline;gap:12px;font-size:14px;line-height:1.5;color:#6b6b74}
 .s2b-task q{quotes:"「" "」";min-width:0;max-width:30em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .s2b-edit{flex:none;font-size:14px;line-height:1.5;color:#141418;text-decoration:underline;text-decoration-color:rgba(20,20,28,.3);text-underline-offset:4px;border-radius:4px;transition:text-decoration-color .15s}
@@ -371,11 +371,11 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 
 /* 主面板：外壳、框角、煤球怪探头全部沿用首页输入框（.composer / .cmp-surface / .cmp-frame） */
 .s2b-surface{overflow:hidden}
-.s2b-body{display:grid;grid-template-columns:288px minmax(0,1fr);min-height:368px}
+.s2b-body{display:grid;grid-template-columns:320px minmax(0,1fr);height:clamp(420px,calc(100*var(--vh) - 400px),540px)}
 
 /* 左列：工作流列表 */
-.wfl{display:flex;flex-direction:column;gap:12px;padding:16px;border-right:1px solid rgba(20,20,28,.09)}
-.wfl-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px}
+.wfl{display:flex;flex-direction:column;gap:16px;min-height:0;padding:24px 16px 16px;border-right:1px solid rgba(20,20,28,.09)}
+.wfl-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px}
 .wfl-title{font-size:14px;font-weight:600;color:#141418}
 .wfl-count{font-size:12px;color:#6b6b74}
 .wfl-search{position:relative;display:block}
@@ -384,14 +384,15 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .wfl-search input::placeholder{color:#6b6b74}
 .wfl-search input:hover{background:#ececee}
 .wfl-search input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
-.wfl-list{display:flex;flex-direction:column;gap:4px}
-.wfr{position:relative;display:flex;align-items:center;gap:12px;min-height:44px;padding:4px 8px 4px 12px;border-radius:10px;cursor:pointer;transition:background .15s}
+.wfl-list{display:flex;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;scrollbar-width:none}
+/* 单行：名称在左、编号在右；行高随屏幕高度 44–52，1280×800 下 6 行也完整放下 */
+.wfr{position:relative;display:flex;align-items:center;gap:12px;min-height:clamp(44px,calc((100*var(--vh) - 520px)/6.5),52px);padding:0 8px 0 12px;border-radius:10px;cursor:pointer;transition:background .15s}
 .wfr:hover{background:#f7f7f8}
 .wfr[aria-checked="true"]{background:var(--a-surface)}
-.wfr-txt{flex:1;min-width:0;display:flex;flex-direction:column}
+.wfr-txt{flex:1;min-width:0;display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .wfr-name{font-size:14px;line-height:1.5;font-weight:500;color:#46464f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wfr[aria-checked="true"] .wfr-name{color:#141418;font-weight:600}
-.wfr-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;line-height:1.5;color:#6b6b74}
+.wfr-slug{flex:none;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;line-height:1.5;color:#6b6b74}
 .wfl-pin{flex:none;width:28px;height:28px;border-radius:999px;display:grid;place-items:center;color:#6b6b74;opacity:0;transition:opacity .15s,background .15s,color .15s}
 .wfl-pin svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
 .wfr:hover .wfl-pin,.wfl-pin:focus-visible,.wfl-pin[aria-pressed="true"]{opacity:1}
@@ -402,15 +403,28 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .wfl-empty button{margin-left:4px;color:#141418;text-decoration:underline;text-underline-offset:4px}
 
 /* 右列：选中工作流的结构图与说明 */
-.wfd{display:flex;flex-direction:column;gap:12px;padding:16px 24px}
-.wfd-in{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
-.wfd-viz{flex:1 1 96px;min-height:96px;border-radius:10px;background:#f7f7f8;display:grid;place-items:center;padding:12px 24px}
-.wfd-viz svg.diag{width:100%;height:100%;max-width:440px;display:block}
+.wfd{display:flex;flex-direction:column;gap:16px;min-height:0;padding:24px}
+.wfd-in{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px}
+/* 结构图：浅灰底上一层 16px 点阵（和首页背景同属「字符 / 点」一类纹理），节点白底细边，连线一种粗细；黄色菱形只表示「要你确认」 */
+.wfd-viz{position:relative;flex:1 1 160px;min-height:160px;border-radius:10px;overflow:hidden;background-color:#f7f7f8;background-image:radial-gradient(rgba(20,20,28,.07) 1px,transparent 1.2px);background-size:16px 16px;background-position:8px 8px}
+.wfv-edges{position:absolute;inset:0;overflow:visible}
+.wfv-edges path{fill:none;stroke:rgba(20,20,28,.28);stroke-width:1.5;stroke-linecap:round}
+.wfv-edges .lp{stroke-dasharray:4 4}
+.wfv-edges .lp-tip{stroke-linejoin:round}
+.wfn{position:absolute;width:120px;height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:10px;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.1),0 1px 2px rgba(20,20,28,.04);font-size:14px;font-weight:500;line-height:1.5;color:#141418;white-space:nowrap}
+.wfn span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.wfn.sm{height:32px;border-radius:8px}
+.wfn .ex{flex:none}
+.wfn.cp{box-shadow:0 0 0 1px #141418,0 4px 12px -6px rgba(20,20,28,.25)}
+.wfn-cp{display:inline-block;width:8px;height:8px;border-radius:1px;background:#ffd966;box-shadow:0 0 0 1px #141418;transform:rotate(45deg)}
+.wfn>.wfn-cp{position:absolute;right:-4px;top:-4px}
+.wfv-legend{position:absolute;right:16px;top:12px;display:inline-flex;align-items:center;gap:8px;font-size:12px;line-height:1.5;color:#6b6b74}
+.wfv-loop{position:absolute;transform:translate(-50%,0);padding:0 8px;border-radius:999px;background:#f7f7f8;font-size:12px;line-height:1.5;color:#6b6b74;white-space:nowrap}
 .wfd-head{display:flex;align-items:baseline;gap:12px}
-.wfd-head h3{margin:0;font-size:18px;line-height:1.4;font-weight:600;color:#141418}
+.wfd-head h3{margin:0;font-size:20px;line-height:1.4;font-weight:600;color:#141418}
 .wfd-slug{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#6b6b74}
-.wfd-desc{margin:-4px 0 0;font-size:14px;line-height:1.5;color:#46464f}
-.wfd-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;padding-top:12px;border-top:1px solid rgba(20,20,28,.09)}
+.wfd-desc{margin:-8px 0 0;font-size:14px;line-height:1.5;color:#46464f}
+.wfd-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;padding-top:16px;border-top:1px solid rgba(20,20,28,.09)}
 .wfd-meta div{display:flex;flex-direction:column;gap:4px;min-width:0}
 .wfd-meta dt{font-size:12px;line-height:1.5;color:#6b6b74}
 .wfd-meta dd{margin:0;display:flex;align-items:center;min-height:21px;font-size:14px;line-height:1.5;color:#141418;white-space:nowrap}
@@ -420,7 +434,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 
 /* 选夜间托管时展开：托管时段与可选预检 */
 /* 选夜间托管时，右栏结构图下方出现可选预检（托管时段和队列只在底栏摘要里说一次）；结构图让出高度，面板外形不变 */
-.host{display:none;padding-top:12px;border-top:1px solid rgba(20,20,28,.09)}
+.host{display:none;padding-top:16px;border-top:1px solid rgba(20,20,28,.09)}
 .host.show{display:block;animation:rise .28s var(--ease)}
 .q-head{margin:0;font-size:12px;line-height:1.5;color:#6b6b74}
 .q-title{margin:4px 0 0;font-size:14px;line-height:1.5;font-weight:600;color:#141418}
@@ -434,14 +448,14 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .custom-ans input:focus{outline:none;background:#fff;box-shadow:0 0 0 1px rgba(20,20,28,.26)}
 
 /* 底栏：协作方式（灰轨白块，和首页 TODO / NEXT / TRIGGER、顶部四步切换同一种做法）＋ 摘要 ＋ 唯一主按钮 */
-.s2b-bar{display:flex;align-items:center;gap:16px;padding:12px 12px 12px 16px;border-top:1px solid rgba(20,20,28,.09)}
+.s2b-bar{display:flex;align-items:center;gap:16px;padding:16px 16px 16px 24px;border-top:1px solid rgba(20,20,28,.09)}
 .mode-seg{flex:none;display:flex;padding:3px;border-radius:999px;background:var(--a-surface)}
-.mode-opt{height:30px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:500;color:#6b6b74;white-space:nowrap;transition:background .2s,color .2s,box-shadow .2s}
+.mode-opt{height:32px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:500;color:#6b6b74;white-space:nowrap;transition:background .2s,color .2s,box-shadow .2s}
 .mode-opt:hover{color:#141418}
 .mode-opt[aria-checked="true"]{background:#fff;color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
 .s2b-sum{flex:1;min-width:0;font-size:14px;line-height:1.5;color:#6b6b74;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .s2b-sum b{color:#141418;font-weight:600}
-.s2b-go{flex:none;height:36px;padding:0 16px 0 20px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 16px -6px rgba(20,20,28,.36);transition:transform .15s,box-shadow .15s,opacity .2s}
+.s2b-go{flex:none;height:40px;padding:0 20px 0 24px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 16px -6px rgba(20,20,28,.36);transition:transform .15s,box-shadow .15s,opacity .2s}
 .s2b-go svg.i{width:14px;height:14px}
 .s2b-go:hover{transform:translateY(-1px);box-shadow:0 8px 20px -6px rgba(20,20,28,.42)}
 .s2b-go:active{transform:scale(.97)}
@@ -1265,67 +1279,26 @@ function goBackToStep1(){
 $('#backToStep1').addEventListener('click',()=>{goBackToStep1();setTimeout(()=>ta.focus(),220);});
 
 /* ================= ② 设置：工作流列表（常用置顶在前 + 搜索）＋ 选中项的结构图与说明 ================= */
+/* 每条工作流只描述流程：flow 是从左到右的列，同一列多个节点表示并行；a 是执行方，cp 表示这一步要你确认；loop 是失败时退回的虚线 */
 const WORKFLOWS=[
   {id:'dev',name:'一次做完',slug:'paios-dev',steps:4,cp:1,cpText:'合并前',eta:'约 25 分钟',tag:'开发',pinned:true,who:['claude','codex','sys'],
    desc:'一天内能闭环的单线改动，直接实现、审查并开 PR 合入',
-   viz:`<svg class="diag" viewBox="0 0 380 86" fill="none">
-     <line x1="48" y1="43" x2="332" y2="43" stroke="#d8d8e0" stroke-width="1.5"/>
-     <line x1="48" y1="43" x2="144" y2="43" stroke="#d97757" stroke-width="2" stroke-linecap="round"/>
-     <line x1="144" y1="43" x2="238" y2="43" stroke="#6b5cf5" stroke-width="2" stroke-linecap="round"/>
-     <g transform="translate(26,27)"><rect width="44" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><circle cx="22" cy="12" r="4" fill="#d97757"/><text x="22" y="26" text-anchor="middle" font-size="9" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">实现</text></g>
-     <g transform="translate(122,27)"><rect width="44" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><circle cx="22" cy="12" r="4" fill="#6b5cf5"/><text x="22" y="26" text-anchor="middle" font-size="9" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">审查</text></g>
-     <g transform="translate(216,27)"><rect width="44" height="32" rx="8" fill="#fff" stroke="#141418" stroke-width="1.2"/><rect x="19" y="8" width="6" height="6" rx="1" transform="rotate(45 22 11)" fill="#141418"/><text x="22" y="26" text-anchor="middle" font-size="9" fill="#141418" font-weight="600" font-family="Inter,PingFang SC,sans-serif">合并</text></g>
-     <g transform="translate(310,27)"><rect width="48" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><path d="M20 12.5l2.5 2.5 4.5-5" stroke="#106f34" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="24" y="26" text-anchor="middle" font-size="9" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">主干检</text></g>
-   </svg>`},
+   flow:[[{t:'实现',a:'claude'}],[{t:'审查',a:'codex'}],[{t:'合并',a:'sys',cp:1}],[{t:'主干检查',a:'sys'}]]},
   {id:'task',name:'分步推进',slug:'paios-task',steps:6,cp:2,cpText:'拆解后、合并前',eta:'约 45 分钟',tag:'并行',pinned:true,who:['claude','gpt','ag','codex'],
    desc:'拆解大需求、方案评审后多条线并行实现，再汇合审查合并',
-   viz:`<svg class="diag" viewBox="0 0 380 86" fill="none">
-     <path d="M44 43 H118 C140 43 144 21 168 21 H228 C252 21 256 43 278 43 H340" stroke="#d97757" stroke-width="1.8" stroke-linecap="round"/>
-     <path d="M118 43 C140 43 144 65 168 65 H228 C252 65 256 43 278 43" stroke="#3b9ae8" stroke-width="1.8" stroke-linecap="round"/>
-     <path d="M278 43 H340" stroke="#6b5cf5" stroke-width="1.8" stroke-linecap="round"/>
-     <g transform="translate(18,28)"><rect width="42" height="30" rx="8" fill="#fff" stroke="#141418" stroke-width="1.2"/><rect x="18" y="6" width="6" height="6" rx="1" transform="rotate(45 21 9)" fill="#141418"/><text x="21" y="24" text-anchor="middle" font-size="8.5" fill="#141418" font-weight="600" font-family="Inter,PingFang SC,sans-serif">拆解</text></g>
-     <g transform="translate(82,28)"><rect width="40" height="30" rx="8" fill="#fff" stroke="#e2e2e8"/><circle cx="20" cy="10" r="3.5" fill="#3c3c44"/><text x="20" y="24" text-anchor="middle" font-size="8.5" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">评审</text></g>
-     <g transform="translate(166,8)"><rect width="62" height="24" rx="7" fill="#fff" stroke="#e2e2e8"/><circle cx="12" cy="12" r="3.5" fill="#d97757"/><text x="38" y="15.5" text-anchor="middle" font-size="8.5" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">接口线</text></g>
-     <g transform="translate(166,54)"><rect width="62" height="24" rx="7" fill="#fff" stroke="#e2e2e8"/><circle cx="12" cy="12" r="3.5" fill="#3b9ae8"/><text x="38" y="15.5" text-anchor="middle" font-size="8.5" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">界面线</text></g>
-     <g transform="translate(262,28)"><rect width="40" height="30" rx="8" fill="#fff" stroke="#e2e2e8"/><circle cx="20" cy="10" r="3.5" fill="#6b5cf5"/><text x="20" y="24" text-anchor="middle" font-size="8.5" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">审查</text></g>
-     <g transform="translate(320,28)"><rect width="44" height="30" rx="8" fill="#fff" stroke="#141418" stroke-width="1.2"/><rect x="19" y="6" width="6" height="6" rx="1" transform="rotate(45 22 9)" fill="#141418"/><text x="22" y="24" text-anchor="middle" font-size="8.5" fill="#141418" font-weight="600" font-family="Inter,PingFang SC,sans-serif">合并</text></g>
-   </svg>`},
+   flow:[[{t:'拆解',a:'claude',cp:1}],[{t:'方案评审',a:'gpt'}],[{t:'接口线',a:'claude'},{t:'界面线',a:'ag'}],[{t:'汇合审查',a:'codex'}],[{t:'合并',a:'sys',cp:1}]]},
   {id:'research',name:'调研与方案',slug:'paios-research',steps:3,cp:1,cpText:'定稿前',eta:'约 15 分钟',tag:'调研',pinned:false,who:['claude','gpt'],
    desc:'多源资料并行取证、交叉反驳后产出结构化决策文档',
-   viz:`<svg class="diag" viewBox="0 0 380 86" fill="none">
-     <path d="M88 22 C136 22 146 43 186 43 M88 43 H186 M88 64 C136 64 146 43 186 43" stroke="#d0d0da" stroke-width="1.5"/>
-     <line x1="226" y1="43" x2="292" y2="43" stroke="#3c3c44" stroke-width="1.8"/>
-     <rect x="28" y="13" width="60" height="18" rx="6" fill="#fff" stroke="#e2e2e8"/><text x="58" y="25" text-anchor="middle" font-size="8.5" fill="#565660" font-family="Inter,PingFang SC,sans-serif">代码库</text>
-     <rect x="28" y="34" width="60" height="18" rx="6" fill="#fff" stroke="#e2e2e8"/><text x="58" y="46" text-anchor="middle" font-size="8.5" fill="#565660" font-family="Inter,PingFang SC,sans-serif">文档检索</text>
-     <rect x="28" y="55" width="60" height="18" rx="6" fill="#fff" stroke="#e2e2e8"/><text x="58" y="67" text-anchor="middle" font-size="8.5" fill="#565660" font-family="Inter,PingFang SC,sans-serif">外部基准</text>
-     <g transform="translate(174,25)"><rect width="64" height="36" rx="10" fill="#fff" stroke="#141418" stroke-width="1.2"/><circle cx="24" cy="13" r="3.5" fill="#d97757"/><circle cx="40" cy="13" r="3.5" fill="#3c3c44"/><text x="32" y="29" text-anchor="middle" font-size="9" fill="#141418" font-weight="600" font-family="Inter,PingFang SC,sans-serif">交叉综合</text></g>
-     <g transform="translate(290,27)"><rect width="64" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><path d="M22 13h20M22 19h13" stroke="#141418" stroke-width="1.5" stroke-linecap="round"/><text x="32" y="28" text-anchor="middle" font-size="8" fill="#565660" font-family="Inter,PingFang SC,sans-serif">决策简报</text></g>
-   </svg>`},
+   flow:[[{t:'代码库',a:'claude'},{t:'文档检索',a:'claude'},{t:'外部基准',a:'gpt'}],[{t:'交叉反驳',a:'gpt'}],[{t:'决策简报',a:'claude',cp:1}]]},
   {id:'hotfix',name:'紧急修 Bug',slug:'paios-fix',steps:3,cp:1,cpText:'合入前',eta:'约 12 分钟',tag:'开发',pinned:false,who:['claude','codex'],
    desc:'先写失败复现测试，做最小范围止血修复并验证无回归',
-   viz:`<svg class="diag" viewBox="0 0 380 86" fill="none">
-     <line x1="88" y1="39" x2="290" y2="39" stroke="#d8d8e0" stroke-width="1.5"/>
-     <path d="M214 57 C214 73 156 73 156 57" stroke="#d97757" stroke-width="1.4" stroke-dasharray="3 3"/>
-     <g transform="translate(32,23)"><rect width="62" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><circle cx="31" cy="11" r="3.5" fill="#c4322b"/><text x="31" y="26" text-anchor="middle" font-size="9" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">复现定位</text></g>
-     <g transform="translate(148,23)"><rect width="74" height="32" rx="8" fill="#fff" stroke="#d97757" stroke-width="1.2"/><circle cx="37" cy="11" r="3.5" fill="#d97757"/><text x="37" y="26" text-anchor="middle" font-size="9" fill="#141418" font-weight="600" font-family="Inter,PingFang SC,sans-serif">最小修复</text></g>
-     <g transform="translate(278,23)"><rect width="68" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><path d="M28 12l3 3 6-6" stroke="#106f34" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="34" y="26" text-anchor="middle" font-size="9" fill="#46464f" font-family="Inter,PingFang SC,sans-serif">回归通过</text></g>
-   </svg>`},
+   flow:[[{t:'复现定位',a:'claude'}],[{t:'最小修复',a:'claude'}],[{t:'回归验证',a:'codex',cp:1}]],loop:{from:2,to:1,label:'没通过就退回'}},
   {id:'ui',name:'界面精修与验收',slug:'paios-ui',steps:4,cp:1,cpText:'视觉验收',eta:'约 30 分钟',tag:'开发',pinned:false,who:['ag','codex'],
    desc:'双宽（1440 / 1280）实机渲染截屏对比、对比度与对齐终检',
-   viz:`<svg class="diag" viewBox="0 0 380 86" fill="none">
-     <line x1="94" y1="43" x2="290" y2="43" stroke="#3b9ae8" stroke-width="1.6"/>
-     <g transform="translate(28,25)"><rect width="66" height="36" rx="8" fill="#fff" stroke="#e2e2e8"/><rect x="10" y="9" width="20" height="14" rx="2" fill="#ebf4fd" stroke="#3b9ae8"/><rect x="34" y="9" width="22" height="6" rx="1.5" fill="#e6e6eb"/><rect x="34" y="18" width="16" height="5" rx="1.5" fill="#f0f0f5"/><text x="33" y="32" text-anchor="middle" font-size="8" fill="#565660" font-family="Inter,PingFang SC,sans-serif">改稿</text></g>
-     <g transform="translate(142,18)"><rect width="98" height="50" rx="9" fill="#fff" stroke="#141418" stroke-width="1.2"/><rect x="10" y="10" width="42" height="24" rx="3" fill="#f6f6f9" stroke="#d8d8e0"/><rect x="56" y="14" width="32" height="20" rx="3" fill="#ebf4fd" stroke="#3b9ae8"/><text x="49" y="44" text-anchor="middle" font-size="8.5" fill="#141418" font-weight="600" font-family="SF Mono,monospace">1440 · 1280</text></g>
-     <g transform="translate(288,27)"><rect width="62" height="32" rx="8" fill="#fff" stroke="#e2e2e8"/><rect x="28" y="7" width="6" height="6" rx="1" transform="rotate(45 31 10)" fill="#141418"/><text x="31" y="26" text-anchor="middle" font-size="9" fill="#141418" font-weight="600" font-family="Inter,PingFang SC,sans-serif">视觉放行</text></g>
-   </svg>`},
+   flow:[[{t:'改稿',a:'ag'}],[{t:'1440 截图',a:'ag'},{t:'1280 截图',a:'ag'}],[{t:'对齐终检',a:'codex'}],[{t:'视觉放行',a:'sys',cp:1}]]},
   {id:'sweep',name:'规则与清理巡检',slug:'paios-sweep',steps:3,cp:0,cpText:'无需中断',eta:'约 8 分钟',tag:'自动运维',pinned:false,who:['claude','sys'],
    desc:'自动扫描旧 worktree、失效任务与定时脚本健康度并出摘要',
-   viz:`<svg class="diag" viewBox="0 0 380 86" fill="none">
-     <g transform="translate(44,18)"><rect width="292" height="50" rx="10" fill="#fff" stroke="#e2e2e8"/>
-       <circle cx="24" cy="17" r="4" fill="#106f34"/><rect x="36" y="14" width="110" height="6" rx="3" fill="#e8e8ee"/><rect x="234" y="13" width="42" height="8" rx="4" fill="#eaf7ef"/>
-       <circle cx="24" cy="34" r="4" fill="#106f34"/><rect x="36" y="31" width="146" height="6" rx="3" fill="#e8e8ee"/><rect x="234" y="30" width="42" height="8" rx="4" fill="#eaf7ef"/>
-     </g>
-   </svg>`}
+   flow:[[{t:'worktree',a:'sys'},{t:'失效任务',a:'sys'},{t:'定时脚本',a:'sys'}],[{t:'健康汇总',a:'claude'}],[{t:'出摘要',a:'sys'}]]}
 ];
 
 const WF_UI={selected:'dev',q:'',mode:'on'};
@@ -1335,13 +1308,13 @@ const PIN_SVG='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3
 function renderWfRow(w){
   const sel=WF_UI.selected===w.id;
   return `<div class="wfr" role="radio" tabindex="${sel?0:-1}" aria-checked="${sel}" data-wf="${w.id}">
-    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-slug">${esc(w.slug)} · ${w.steps} 步</span></span>
+    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-slug">${esc(w.slug)}</span></span>
     <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${w.pinned}" aria-label="${w.pinned?'取消常用':'设为常用'}" title="${w.pinned?'取消常用':'设为常用'}">${PIN_SVG}</button>
   </div>`;
 }
 function renderWfDetail(){
   const w=getSelWf();
-  $('#wfDetail').innerHTML=`<div class="wfd-viz">${w.viz}</div>
+  $('#wfDetail').innerHTML=`<div class="wfd-viz" id="wfViz" role="img" aria-label="${esc(w.name)}的流程：${esc(w.flow.map(c=>c.map(n=>n.t).join(' 与 ')).join('，然后 '))}"></div>
     <div class="wfd-head"><h3>${esc(w.name)}</h3><span class="wfd-slug">${esc(w.slug)} · ${w.steps} 步</span></div>
     <p class="wfd-desc">${esc(w.desc)}</p>
     <dl class="wfd-meta">
@@ -1349,7 +1322,31 @@ function renderWfDetail(){
       <div><dt>确认点</dt><dd>${w.cp?`${w.cp} 处 · ${esc(w.cpText)}`:'自动闭环'}</dd></div>
       <div><dt>预计</dt><dd class="num">${esc(w.eta)}</dd></div>
     </dl>`;
+  drawWfViz();
 }
+/* 结构图：按容器实际尺寸排版。节点 120×40、圆角 10；列均分宽度，同一列并行节点上下间隔 16；相邻两列全连接（并行分叉、汇合）；
+   要你确认的节点右上角挂一个黄色菱形（黄色只表示「这里要你拍板」）；loop 画成节点下方的虚线回路 */
+const NODE_W=120;
+function drawWfViz(){
+  const box=$('#wfViz');if(!box)return;
+  const w=getSelWf(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
+  /* 图例在右上角；上下各留 16。放不下并行节点时换紧凑尺寸（高 32、间隔 8），保证节点不出框 */
+  const n=w.flow.length,padX=32+NODE_W/2,top=40,bottom=16,avail=H-top-bottom,maxK=Math.max(...w.flow.map(c=>c.length));
+  const sm=avail<maxK*40+(maxK-1)*16,NODE_H=sm?32:40,NODE_GAP=sm?8:16,midY=top+avail/2;
+  const colX=i=>n===1?W/2:padX+i*(W-2*padX)/(n-1);
+  const pos=w.flow.map((col,i)=>col.map((nd,j)=>({...nd,x:colX(i),y:midY+(j-(col.length-1)/2)*(NODE_H+NODE_GAP)})));
+  const edge=(p,q)=>{const x1=p.x+NODE_W/2,x2=q.x-NODE_W/2,mx=(x1+x2)/2;return `<path d="M${x1} ${p.y}C${mx} ${p.y} ${mx} ${q.y} ${x2} ${q.y}"/>`;};
+  let paths='';
+  for(let i=0;i<n-1;i++)for(const p of pos[i])for(const q of pos[i+1])paths+=edge(p,q);
+  let loop='',loopLabel='';
+  if(w.loop){const a=pos[w.loop.from][0],b=pos[w.loop.to][0],y=Math.max(a.y,b.y)+NODE_H/2,dy=26;
+    loop=`<path class="lp" d="M${a.x} ${y}C${a.x} ${y+dy} ${b.x} ${y+dy} ${b.x} ${y+4}"/><path class="lp-tip" d="M${b.x-4} ${y+9}L${b.x} ${y+3}L${b.x+4} ${y+9}"/>`;
+    loopLabel=`<span class="wfv-loop" style="left:${(a.x+b.x)/2}px;top:${y+dy-2}px">${esc(w.loop.label)}</span>`;}
+  const nodes=pos.flat().map(p=>`<div class="wfn${p.cp?' cp':''}${sm?' sm':''}" style="left:${p.x-NODE_W/2}px;top:${p.y-NODE_H/2}px">${ex(p.a,18)}<span>${esc(p.t)}</span>${p.cp?'<i class="wfn-cp" aria-hidden="true"></i>':''}</div>`).join('');
+  const legend=w.cp?'<span class="wfv-legend"><i class="wfn-cp" aria-hidden="true"></i>要你确认</span>':'<span class="wfv-legend">全程自动，不停下等你</span>';
+  box.innerHTML=`<svg class="wfv-edges" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${paths}${loop}</svg>${loopLabel}${nodes}${legend}`;
+}
+new ResizeObserver(()=>drawWfViz()).observe($('#wfDetail'));
 function renderWfGallery(){
   const q=WF_UI.q.trim().toLowerCase();
   const list=[...WORKFLOWS.filter(w=>w.pinned),...WORKFLOWS.filter(w=>!w.pinned)]
