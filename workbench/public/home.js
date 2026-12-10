@@ -1,0 +1,199 @@
+// ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
+import { $, all, api, en, esc, folder, ip, ipAfter, keep, motion, sleep, toast } from './ui.js';
+import { generateTaskId } from './time.js';
+
+export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), resolves: null, id: null, sig: '' };
+let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, onSubmit = () => {};
+
+const ta = $('#ta'), ghost = $('#ghost'), gtext = $('#gtext'), comp = $('#composer'), send = $('#send'), compBox = $('#compBox');
+const usable = () => projects.filter(p => p.writeAllowed);
+export const projectOf = path => projects.find(p => p.path === path);
+const hasText = () => ta.value.length > 0 || composing;
+export const stopGhost = () => { gen += 1; ghost.hidden = true; gtext.textContent = ''; };
+
+// 同一份任务重试用同一个编号，服务端按编号去重：超时重点一次不会派出两件
+export function draftId(extra) {
+  const sig = JSON.stringify([draft.text, draft.project, extra]);
+  if (draft.sig !== sig) { draft.sig = sig; draft.id = generateTaskId(); }
+  return draft.id;
+}
+
+export function setProject(path) {
+  const p = projectOf(path) ?? usable()[0];
+  if (!p) return;
+  draft.project = p.path;
+  keep.set('project', p.path);
+  $('#projIcon').innerHTML = folder(p.id, 16);
+  $('#projName').textContent = en(p.name);
+  all('#projList .opt').forEach(o => o.setAttribute('aria-selected', o.dataset.path === p.path));
+}
+
+export function setProjects(list) {
+  const same = JSON.stringify(list) === JSON.stringify(projects);
+  projects = list;
+  if (same) return;
+  $('#projList').innerHTML = usable().map(p => `<button class="opt" role="option" data-path="${esc(p.path)}">${folder(p.id, 18)}<span>${esc(en(p.name))}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
+  setProject(draft.project);
+}
+
+function renderRecs() {
+  const r = $('#recs');
+  if (active < 0) { r.classList.remove('show'); return; }
+  const s = src[active];
+  r.innerHTML = s.items.length
+    ? s.items.map((x, j) => `<button class="rec" role="listitem" data-j="${j}"><span class="t">${esc(x.t)}</span><span class="m">${folder(projectOf(x.project).id, 14)}${esc(en(projectOf(x.project).name))}${x.ref ? `<span class="muted">· ${esc(x.ref)}</span>` : ''}</span><span class="go"><svg class="i" style="width:14px;height:14px" viewBox="0 0 16 16"><path d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"/></svg></span></button>`).join('')
+    : `<button class="rec" role="listitem" disabled><span class="t">${esc(s.empty)}</span></button>`;
+  r.classList.add('show');
+}
+
+let ideas = null;
+function sortIdeas() {
+  // 当前选中的项目排前面，每种只放三条
+  const top = xs => xs.filter(x => projectOf(x.project)).sort((a, b) => Number(b.project === draft.project) - Number(a.project === draft.project)).slice(0, 3);
+  src = [
+    { name: 'TODO', items: top(ideas.todo), empty: ideas.errors.todo ?? '没有标成「可以交给 AI」的待办' },
+    { name: 'NEXT', items: top(ideas.next), empty: ideas.errors.next ?? '各项目没有写下一步' },
+    { name: 'TRIGGER', items: top(ideas.park), empty: ideas.errors.park ?? '最近的报告里没有放一边的事' },
+  ];
+}
+export async function loadIdeas() {
+  const failed = '没读到推荐，不影响直接写任务';
+  ideas = await api('/api/ideas').catch(() => ({ todo: [], next: [], park: [], errors: { todo: failed, next: failed, park: failed } }));
+  sortIdeas();
+  $('#chips').innerHTML = src.map((s, i) => `<button type="button" class="chip" data-k="${i}" aria-pressed="${i === active}">${s.name}</button>`).join('');
+  renderRecs();
+  if (!hasText() && document.activeElement !== ta) run();
+}
+
+// 打字建议里的待办要写成执行方能照着做的说明
+const taskOf = x => (x.url ? `完成待办 ${x.ref}「${x.t}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes ${x.ref}。` : x.t);
+
+function pool() {
+  if (active >= 0) return src[active].items;
+  const out = [];
+  for (let j = 0; j < 3; j += 1) for (const k of [1, 0, 2]) if (src[k]?.items[j]) out.push(src[k].items[j]);
+  return out;
+}
+
+// 打字建议：自己打出一条、停一会、吞回去，换下一条。页面不在首页时停下
+export async function run() {
+  if (hasText() || $('#s1').classList.contains('done')) { stopGhost(); return; }
+  const g = ++gen, dead = () => g !== gen || hasText();
+  ghost.hidden = false;
+  ghost.classList.remove('idle');
+  gtext.textContent = '';
+  while (!dead()) {
+    const list = pool();
+    if (!list.length) return;
+    current = list[idx % list.length];
+    idx += 1;
+    const t = current.t;
+    if (motion.off) { gtext.textContent = t; await sleep(3600); continue; }
+    for (let i = 1; i <= t.length && !dead(); i += 1) {
+      gtext.textContent = t.slice(0, i);
+      if (i % 3 === 0) ip('lookAt', -0.7 + 1.4 * i / t.length, 0.75, 260);
+      await sleep(46 + Math.random() * 38);
+    }
+    if (!dead()) await sleep(2200);
+    for (let i = t.length; i >= 0 && !dead(); i -= 1) { gtext.textContent = t.slice(0, i); await sleep(14); }
+    if (!dead()) await sleep(active < 0 ? 550 : 220);
+  }
+  if (hasText()) stopGhost();
+}
+const showIdle = () => { if (current) { gtext.textContent = current.t; ghost.classList.add('idle'); ghost.hidden = false; } };
+
+export function update() {
+  send.classList.toggle('ready', !!ta.value.trim());
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.max(48, ta.scrollHeight)}px`;
+  draft.text = ta.value;
+  keep.set('draft', ta.value);
+}
+export function fill(text, project, { focus = true, resolves = null } = {}) {
+  stopGhost();
+  ta.value = text;
+  if (project) setProject(project);
+  draft.resolves = resolves;
+  if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
+  update();
+}
+export const clearDraft = () => { ta.value = ''; draft.resolves = null; update(); };
+export const focusDraft = () => ta.focus();
+
+export function nudge() {
+  compBox.classList.remove('err-shake');
+  void compBox.offsetWidth;
+  compBox.classList.add('err-shake');
+  ip('setState', 'curious');
+  ipAfter('idle', 1000);
+  ta.focus();
+}
+function submit() {
+  if (!ta.value.trim()) { nudge(); return; }
+  stopGhost();
+  comp.classList.add('think');
+  ip('setState', 'thinking');
+  setTimeout(() => { comp.classList.remove('think'); ip('setState', 'idle'); onSubmit(); }, motion.off ? 0 : 620);
+}
+
+export function initHome({ submitted }) {
+  onSubmit = submitted;
+  ta.value = draft.text;
+  update();
+  $('#chips').addEventListener('click', e => {
+    const c = e.target.closest('.chip');
+    if (!c) return;
+    const k = Number(c.dataset.k);
+    active = active === k ? -1 : k;
+    all('.chip').forEach(x => x.setAttribute('aria-pressed', Number(x.dataset.k) === active));
+    renderRecs();
+    if (active >= 0) ip('nod');
+    if (!hasText() && document.activeElement !== ta) run(); else if (hasText()) stopGhost();
+  });
+  $('#recs').addEventListener('click', e => {
+    const b = e.target.closest('.rec[data-j]');
+    if (!b) return;
+    const x = src[active].items[Number(b.dataset.j)];
+    fill(taskOf(x), x.project);
+    ip('setState', 'happy');
+    ipAfter('listening', 750);
+  });
+  ta.addEventListener('compositionstart', () => { composing = true; stopGhost(); });
+  ta.addEventListener('compositionend', () => { composing = false; if (hasText()) stopGhost(); update(); });
+  ta.addEventListener('focus', () => { comp.classList.add('focus'); ip('setState', 'listening'); if (hasText()) { stopGhost(); return; } gen += 1; showIdle(); });
+  ta.addEventListener('blur', () => {
+    comp.classList.remove('focus');
+    if (hasText()) { stopGhost(); return; }
+    ip('setState', 'idle');
+    setTimeout(() => { if (document.activeElement !== ta && !hasText()) run(); }, 320);
+  });
+  ta.addEventListener('input', () => {
+    if (hasText()) stopGhost(); else if (document.activeElement === ta) showIdle();
+    update();
+    if (ta.value) ip('nod', Math.min(1, ta.value.length / 40));
+  });
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(taskOf(current), current.project); return; }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  });
+  send.addEventListener('click', submit);
+  $('#projList').addEventListener('click', e => {
+    const o = e.target.closest('.opt');
+    if (!o) return;
+    setProject(o.dataset.path);
+    ip('nod');
+    if (ideas) { sortIdeas(); renderRecs(); }
+  });
+  // 附件存到本机，路径写进任务说明
+  $('#addBtn').addEventListener('click', () => $('#filePick').click());
+  $('#filePick').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const saved = await api(`/api/files?name=${encodeURIComponent(file.name)}`, file, { raw: true });
+      fill(`${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`, null, { resolves: draft.resolves });
+      toast(`已加上「${saved.name}」`);
+    } catch (err) { toast(err.message, 4000); }
+  });
+}
