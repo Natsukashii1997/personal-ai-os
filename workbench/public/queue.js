@@ -2,16 +2,18 @@
 import { I, esc, ex, ic, when } from './ui.js';
 import { WORKFLOW_BY_ID, whoDoes } from './workflows.js';
 
-export function queueView({ item, n, win, hosting, precheck, pre, problem, online }) {
+export function queueView({ item, n, win, hosting, precheck, pre, problem, online, given }) {
   const w = WORKFLOW_BY_ID[item.workflow], at = win.from ? when(win.from) : '几分钟内';
   const armed = win.armed;
   const head = hosting.nightActive ? '夜班正在跑，轮到就做' : armed ? `${at} 自动开工` : '还没开托管，今晚不会动';
   const before = n > 1 ? `前面 ${n - 1} 件做完就轮到它` : '排在第一件';
   const asks = precheck && !precheck.answeredAt ? precheck.questions : [];
+  // 答了还没记下的也画出来，页面重画时不丢
+  const own = i => given(i)?.choice === 'custom', on = yes => ` aria-pressed="${Boolean(yes)}"`;
   const card = asks.length ? asks.map((q, i) => `<div class="qcard"><p class="q-title">${esc(q.q)}</p>
       <div class="q-act"><p class="q-sub">推荐：${esc(q.recommendation || '没写')}。不答也行，早上再问你</p>
-        <div class="custom-ans"><input type="text" data-i="${i}" placeholder="写下你的决定" aria-label="你的决定" maxlength="1500"></div>
-        <button type="button" data-qa="rec" data-i="${i}" aria-pressed="false">按推荐</button><button type="button" data-qa="own" data-i="${i}" aria-pressed="false">自己写</button></div></div>`).join('')
+        <div class="custom-ans${own(i) ? ' show' : ''}"><input type="text" data-i="${i}" value="${esc(own(i) ? given(i).text : '')}" placeholder="写下你的决定" aria-label="你的决定" maxlength="1500"></div>
+        <button type="button" data-qa="rec" data-i="${i}"${on(given(i)?.choice === 'recommend')}>按推荐</button><button type="button" data-qa="own" data-i="${i}"${on(own(i))}>自己写</button></div></div>`).join('')
       + '<div class="qcard" style="display:flex;align-items:center;justify-content:space-between;gap:16px"><span class="q-sub">答了的会写进任务说明，夜里照着做</span><button type="button" class="b1" data-qa="save">记下答复</button></div>'
     : `<div class="qcard"><p class="q-title">${precheck?.answeredAt ? '睡前要你定的都定好了' : precheck ? '预检看过了，没有要你睡前定的事' : '睡前要不要先看看，有没有事得你来定？'}</p>
       <div class="q-act"><p class="q-sub">${esc(pre.message || '不看也行：夜里碰到了先放下那一处，早上再问你')}</p><button type="button" data-qa="pre"${pre.runId || !online ? ' disabled' : ''}>${precheck ? '重新预检' : '预检'}</button></div></div>`;

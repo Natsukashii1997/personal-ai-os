@@ -1,5 +1,5 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户和托管弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
-import { $, AG, I, ago, all, api, dateTag, en, esc, ex, folder, ic, keep, motion, seatBot, sleep, toast, when } from './ui.js';
+import { $, AG, I, ago, all, api, dateTag, en, esc, ex, folder, ic, keep, motion, put, seatBot, sleep, toast, when } from './ui.js';
 import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
 import { enterSetup, hostWindow, initSetup, setImplementer, setMode, setup, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
@@ -112,12 +112,12 @@ function renderSide() {
   const host = hostWindow();
   const live = S.works.filter(w => ['run', 'wait'].includes(w.outcome)).map(w => runRow({ id: w.id, title: w.title, st: w.outcome === 'wait' ? '等你定' : steps(w), dot: w.outcome === 'wait' ? 'w' : '', tip: tipOf(w) }));
   const queued = S.queue.map((q, i) => runRow({ id: `queue-${q.id}`, title: q.task.split('\n')[0], st: host.armed ? `第 ${i + 1} 件` : '没开托管', dot: 'idle', tip: `${en(projectOf(q.project)?.name)} · 排在今晚` }));
-  $('#runSide').innerHTML = [...live, ...queued].join('') || '<div class="si empty">没有在跑的</div>';
-  $('#projSide').innerHTML = S.projects.filter(p => p.writeAllowed || S.works.some(w => w.project === p.path)).map(p => {
+  put($('#runSide'), [...live, ...queued].join('') || '<div class="si empty">没有在跑的</div>');
+  put($('#projSide'), S.projects.filter(p => p.writeAllowed || S.works.some(w => w.project === p.path)).map(p => {
     const own = S.works.filter(w => w.project === p.path && END[w.outcome]), on = openProj.has(p.id);
     return `<button class="si" data-p="${esc(p.id)}" aria-expanded="${on}"><span class="sd">${folder(p.id, 17)}</span><span class="t">${esc(en(p.name))}</span><svg class="i pchev" viewBox="0 0 16 16"><path d="M6 4.5 9.5 8 6 11.5"/></svg></button>`
       + (on ? own.map(w => `<button class="si sub" data-work="${w.id}" ${view.id === w.id ? 'aria-current="page"' : ''} title="${esc(`${w.title}\n${tipOf(w)}`)}"><span class="t">${dateTag(w.startedAt)} ${esc(w.title)}</span><span class="st">${w.sign === 'pass' ? '已签收' : END[w.outcome]}</span></button>`).join('') || '<div class="si empty">暂无工程</div>' : '');
-  }).join('');
+  }).join(''));
 }
 
 /* ───── 待处理 ───── */
@@ -125,8 +125,8 @@ function renderSide() {
 function renderWait() {
   const L = S?.waits ?? [], c = $('#waitCount');
   $('#waitAllRec').hidden = L.filter(quick).length < 2;
-  $('#waitList').innerHTML = L.length ? L.map((w, i) => `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(w.from)}${w.rec ? ` · 推荐：${esc(w.rec)}` : ''} · 等了 ${ago(w.at)}</div><div class="act">${quick(w) ? `<button class="b2" data-w="${i}">按推荐</button>` : ''}<button class="b2" data-wgo="${i}">去看看</button></div></div>`).join('')
-    : `<div class="wait"><p>没有要你定的事</p><div class="sub">有新事项时会发飞书通知</div></div>`;
+  put($('#waitList'), L.length ? L.map((w, i) => `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(w.from)}${w.rec ? ` · 推荐：${esc(w.rec)}` : ''} · 等了 ${ago(w.at)}</div><div class="act">${quick(w) ? `<button class="b2" data-w="${i}">按推荐</button>` : ''}<button class="b2" data-wgo="${i}">去看看</button></div></div>`).join('')
+    : `<div class="wait"><p>没有要你定的事</p><div class="sub">有新事项时会发飞书通知</div></div>`);
   if (c.textContent !== String(L.length) && L.length) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   c.textContent = L.length;
   c.style.display = L.length ? '' : 'none';
@@ -172,7 +172,7 @@ function renderStatus() {
   const h = S.hosting, n = S.works.filter(w => ['run', 'wait'].includes(w.outcome)).length;
   const hostText = h.nightActive ? `在跑，到${when(h.until)}` : h.willStart ? (h.from ? `${when(h.from)} 开工` : '马上开工') : h.on ? '开着，但这一班不会再开' : '未开';
   const quota = a => (S.quota[a] ? `额度用完，${when(S.quota[a])} 恢复` : '可用');
-  $('#statusPop').innerHTML = `
+  put($('#statusPop'), `
   <div class="pop-head"><h3 class="pop-h">当前登录</h3><span style="font-size:12px;color:var(--ink-2);font-weight:500">常浩 · 本机 CLI 订阅</span></div>
   <div class="hr"></div>
   <div class="pop-head"><h3 class="pop-h">运行状态</h3></div>
@@ -184,7 +184,7 @@ function renderStatus() {
   <div class="stat">${IMPLEMENTERS.map(a => `<span class="k" style="display:inline-flex;align-items:center;gap:8px">${ex(a, 16)}${AG[a].n}</span><span class="num">${quota(a)}</span>`).join('')}</div>
   <div class="hr"></div>
   ${sure ? `<p class="pop-note">会关掉托管，停下正在跑的 ${n} 件。已经提交的分支和 PR 都留着。</p>` : ''}
-  <div class="pop-act"><button type="button" class="b2 stop${sure ? ' sure' : ''}" data-stop>${sure ? '确定全部停止' : '全部停止'}</button>${sure ? '<button type="button" class="b2" data-nostop>先不停</button>' : ''}</div>`;
+  <div class="pop-act"><button type="button" class="b2 stop${sure ? ' sure' : ''}" data-stop>${sure ? '确定全部停止' : '全部停止'}</button>${sure ? '<button type="button" class="b2" data-nostop>先不停</button>' : ''}</div>`);
   $('#acctBtn .avatar').classList.toggle('off', !S.t3.online);
   $('#acctBtn .avatar').title = S.t3.online ? '' : 'T3 Code 没在运行';
 }
@@ -194,13 +194,13 @@ function renderHost() {
   if (!S || $('#hostPop').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   const w = hostWindow(), act = S.hosting.nightActive, q = S.queue;
   const note = hostMsg || (act ? `正在跑，到${when(w.until)} 收工。这一班的时间和顺序改不了，还能接着往后排。` : S.hosting.problem);
-  $('#hostPop').innerHTML = `<div class="pop-head"><h3 class="pop-h">今晚托管</h3><span style="font-size:12px;color:var(--ink-3)">${act ? '在跑' : w.armed ? '已开' : '没开'}</span></div>
+  put($('#hostPop'), `<div class="pop-head"><h3 class="pop-h">今晚托管</h3><span style="font-size:12px;color:var(--ink-3)">${act ? '在跑' : w.armed ? '已开' : '没开'}</span></div>
   ${act ? '' : `<label class="fld">从<input type="datetime-local" id="hostFrom" value="${w.from ? isoToBeijingDatetimeLocal(w.from) : ''}" aria-label="几点开始，空着就是现在"></label><label class="fld">到<input type="datetime-local" id="hostUntil" value="${isoToBeijingDatetimeLocal(w.until)}" aria-label="几点收工"></label>`}
   <div class="hr"></div>
   <div class="pop-head"><h3 class="pop-h">按这个顺序做</h3><span class="num" style="font-size:12px;color:var(--ink-3)">${q.length} 件</span></div>
   ${q.length ? `<ol class="ql">${q.map((it, i) => `<li><span class="num">${i + 1}</span><span class="t" title="${esc(it.task)}">${esc(it.task.split('\n')[0])}</span><button type="button" data-mv="up" data-id="${esc(it.id)}" aria-label="往前排"${i && !act ? '' : ' disabled'}>${ic(I.up)}</button><button type="button" data-mv="down" data-id="${esc(it.id)}" aria-label="往后排"${i < q.length - 1 && !act ? '' : ' disabled'}>${ic(I.down)}</button><button type="button" data-rm="${esc(it.id)}" aria-label="移出今晚">${ic(I.x)}</button></li>`).join('')}</ol>` : '<p class="pop-note">还没有排活。排进来的会按顺序一件一件做，做完就收工。</p>'}
   ${note ? `<p class="pop-note${hostMsg || S.hosting.problem ? ' err' : ''}">${esc(note)}</p>` : ''}
-  <div class="pop-act">${act ? '' : `<button type="button" class="b2" data-open-host${q.length ? '' : ' disabled'}>${w.armed ? '按新时段开' : '开托管'}</button>`}${S.hosting.on ? '<button type="button" class="b2" data-close-host>关掉托管</button>' : ''}</div>`;
+  <div class="pop-act">${act ? '' : `<button type="button" class="b2" data-open-host${q.length ? '' : ' disabled'}>${w.armed ? '按新时段开' : '开托管'}</button>`}${S.hosting.on ? '<button type="button" class="b2" data-close-host>关掉托管</button>' : ''}</div>`);
 }
 async function hostDo(fn, ok) {
   hostMsg = '';
@@ -220,7 +220,7 @@ function renderQueue(extra = '') {
     if (w) openWork(w.id); else $('#s3live').innerHTML = '<p class="load">这一件已经不在今晚的队列里了</p>';
     return;
   }
-  $('#s3live').innerHTML = queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, precheck: S.precheck[item.id], pre, problem: extra, online: S.t3.online });
+  put($('#s3live'), queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, precheck: S.precheck[item.id], pre, problem: extra, online: S.t3.online, given: i => answers[`${item.id}/${i}`] }));
 }
 const answers = {};
 async function saveAnswers() {

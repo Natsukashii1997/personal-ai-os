@@ -68,14 +68,20 @@ for (const [width, height] of SIZES) {
     assert.equal(await p.run(`document.querySelector('.exec-pill.queued').offsetHeight`), 26, '标签是一颗胶囊，不是卡片');
     assert.match(await p.text('.queue'), /托管队列第 3 件/);
 
-    const id = added[0][2].id, order = async () => (await w.state()).queue.map(x => x.id);
+    const id = added[0][2].id;
+    // 看页面上的顺序：后台改完、页面还没重画时就点下一个，会点在马上要换掉的按钮上
+    const order = () => p.run(`[...document.querySelectorAll('#hostPop [data-rm]')].map(b => b.dataset.rm).join()`);
     await p.go(`${w.url}#/queue-${id}`);
     await p.until('刷新以后停在原处', () => p.has('.exec-pill.queued'));
     await p.click('[data-qa="host"]');
     await p.click(`#hostPop [data-mv="up"][data-id="${id}"]`);
-    await p.until('往前排', async () => (await order()).join() === `k1,${id},k2`);
+    await p.until('往前排', async () => await order() === `k1,${id},k2`);
     await p.click('#hostPop [data-rm="k2"]');
-    await p.until('移出今晚', async () => (await order()).join() === `k1,${id}`);
+    await p.until('移出今晚', async () => await order() === `k1,${id}`);
+    assert.deepEqual((await w.state()).queue.map(x => x.id), ['k1', id]);
+    await p.run(`document.querySelector('#hostPop [data-close-host]').dataset.same = '1'`);
+    await p.refresh();
+    assert.ok(await p.has('#hostPop [data-same]'), '内容没变不重画，按到一半的按钮不会被换掉');
     await p.click('#hostPop [data-close-host]');
     await p.until('关掉托管', async () => (await p.text('.exec-pill')) === '没开托管');
     assert.equal(w.store.get('paios/autoloop').on, false);
@@ -176,6 +182,13 @@ test('页面：预检的问题在排队页答，没答完不丢；全部停止�
   await p.type('不用列');
   await p.refresh();
   assert.equal(await p.value('.qcard input[data-i="1"]'), '不用列', '自动刷新不冲掉正在写的');
+  // 光标离开以后、排队的顺序变了整块重画，答过的也都还在
+  await p.run('document.activeElement.blur()');
+  w.store.set('paios/queue/k0', { ...w.store.get('paios/queue/k2'), id: 'k0', order: 0 });
+  await p.refresh();
+  await p.until('重画过了', async () => /托管队列第 2 件/.test(await p.text('.queue')));
+  assert.equal(await p.value('.qcard input[data-i="1"]'), '不用列');
+  assert.equal(await p.run(`document.querySelector('[data-qa="rec"][data-i="0"]').getAttribute('aria-pressed')`), 'true');
   await p.click('[data-qa="save"]');
   await p.until('都定好了', async () => /都定好了/.test(await p.text('#s3live')));
   assert.equal(w.store.get('paios/queue/k1').answers, '问：清掉的范围包不包括还没合并的分支？\n答：按推荐：不包括\n\n问：清完要不要列一份清单？\n答：不用列');

@@ -5,6 +5,13 @@ export const $ = s => document.querySelector(s);
 export const all = s => [...document.querySelectorAll(s)];
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 定时刷新时内容没变就不重画：重画会换掉正按着的按钮，那一下就点空了
+export function put(el, html) {
+  if (el.putHtml === html && el.putKid === el.firstElementChild) return;
+  el.innerHTML = html;
+  el.putHtml = html;
+  el.putKid = el.firstElementChild;
+}
 export const c01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 // 每个人自己的小偏好（草稿、常用工作流）存在浏览器里，读不到就当没有
