@@ -496,7 +496,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 .botslot{display:inline-block;flex:none}
 
 /* ================= ③ 过程（竖向时间线，照参考视频复刻 × 右侧掌控舱） ================= */
-.s3{display:none;min-height:calc(100*var(--vh) - 64px);padding:20px 0 96px}
+.s3{display:none;min-height:calc(100*var(--vh) - 64px);padding:20px 0 24px}
 .s3.show{display:block;animation:slideIn .5s var(--ease) both}
 .s3-wrap{width:min(1120px,calc(100% - 96px));margin:0 auto}
 
@@ -548,156 +548,130 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 #s3 .pr3 .pc{justify-self:end;display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3)}
 #s3 .pr3 .pc .dm{width:8px;height:8px}
 
-/* ================= 下半双栏执行工作区：左侧彩色分叉轨道 + 右侧吸顶实时掌控舱 ================= */
-.exec-body{display:grid;grid-template-columns:minmax(0,1.38fr) 336px;gap:18px;margin-top:18px;align-items:start}
+/* ================= 过程页主体：时间轴和右栏同在一块浅灰底上 =================
+   参数表（只取这些值）：
+   字　16/500 标题和药丸 · 14/400 正文 · 12/500 标签；代码和增减行数用等宽 14
+   色　底 #f5f5f5 · 浮起 #ffffff · 字 --p-ink / --p-sub · 线 --p-line · 进行中靛蓝 · 完成绿 · 待确认琥珀
+   距　4 8 12 16 24 32 48；圆角 24（底）14（浮起的卡）8（小件）
+   竖线　0 时间和筛选条 · 72 主线 · 112 分支 · 168 药丸里的字、标题、说明 · 右缘：用时
+   轴的形状和动效照参考视频（见「过程页动效分解.md」），由下面的 TL 引擎逐帧画，这里只管静态样子。 */
+.exec-body{--p-ink:#1d1d1f;--p-sub:#68686d;--p-line:rgba(0,0,0,.08);--p-ind:#5856d6;--p-ok:#1a7f37;--p-warn:#9a5b00;
+  display:grid;grid-template-columns:minmax(0,1fr) 288px;column-gap:48px;align-items:start;margin-top:24px;padding:24px 32px;border-radius:24px;background:#f5f5f5;font-size:14px;line-height:22px;color:var(--p-ink)}
 .exec-main{min-width:0}
-.exec-rail{position:sticky;top:112px;display:flex;flex-direction:column;gap:14px;min-width:0;padding-bottom:52px}
-
-/* ================= 过程页竖向时间线：照参考视频（git 图）转置复刻 =================
-   视频「向右」= 网页「向下」，视频「向下」= 网页「向右」：分支车道在主线左侧，时间和药丸在主线右侧。
-   长度统一按视频 1080 帧像素 × 0.34 换算（脚本里的 K）：外圈 28、线 3、车道距 40、药丸高 38、药丸字 17、时间 14。
-   轨道、节点、线头、药丸的每一帧都由脚本按视频时钟画（见 TL 引擎），这里只管静态样子。 */
-.track-card{border-radius:24px;background:#f5f5f5;overflow:hidden}
-.track-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 24px 6px;flex-wrap:wrap}
-.track-prog{font-size:12.5px;color:#8e8e93;display:inline-flex;align-items:center;gap:8px}
+.exec-rail{position:sticky;top:128px;min-width:0}
+.track-top{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px}
+.track-prog{font-size:12px;color:var(--p-sub);display:inline-flex;align-items:center;gap:8px}
 .track-prog i{display:block;width:84px;height:3px;border-radius:3px;background:#dcdce0;overflow:hidden}
-.track-prog i b{display:block;height:100%;border-radius:3px;background:#5856d6;transition:width .55s var(--ease)}
+.track-prog i b{display:block;height:100%;border-radius:3px;background:#8c8c90}
 .track-prog.end i b{background:#34c759}
 #s3 .fseg{display:inline-flex;padding:3px;border-radius:999px;background:#e8e8ec;gap:2px}
-#s3 .fseg button{height:28px;padding:0 13px;border-radius:999px;font-size:12.5px;font-weight:500;color:#6c6c70;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:color .15s,background .18s,box-shadow .18s}
-#s3 .fseg button:hover{color:var(--ink)}
-#s3 .fseg button[aria-pressed="true"]{background:#ffffff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
-#s3 .fseg .n{font-size:11.5px;font-weight:400;color:#8e8e93}
-.stage-chip{height:28px;padding:0 11px;border-radius:999px;background:var(--ink);color:#ffffff;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:opacity .15s}
+#s3 .fseg button{height:28px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:500;color:var(--p-sub);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:color .15s,background .18s,box-shadow .18s}
+#s3 .fseg button:hover{color:var(--p-ink)}
+#s3 .fseg button[aria-pressed="true"]{background:#ffffff;color:var(--p-ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+#s3 .fseg .n{font-weight:400;color:var(--p-sub)}
+.stage-chip{height:28px;padding:0 12px;border-radius:999px;background:var(--p-ink);color:#ffffff;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:8px;transition:opacity .15s}
 .stage-chip:hover{opacity:.88}
 .stage-chip svg.i{width:12px;height:12px}
 
-#s3 .track-shell{padding:0 24px 96px 14px}
-#s3 .alist{position:relative;padding-top:52px}
-#s3 .alanes{position:absolute;left:0;top:0;width:110px;pointer-events:none;overflow:visible}
+/* 时间轴 */
+#s3 .track-shell{padding-bottom:88px}
+#s3 .alist{position:relative;padding-top:48px}
+#s3 .alanes{position:absolute;left:0;top:0;width:132px;pointer-events:none;overflow:visible}
 #s3 .alanes .ln{fill:none;stroke-width:3;stroke-linecap:round}
-/* 列：轨道 96 ｜ 时间 52 ｜ 正文（左缩进 32，和药丸里的字对齐）｜ 原会话 64 */
-#s3 .ar{position:relative;isolation:isolate;display:grid;grid-template-columns:96px 52px minmax(0,1fr) 64px;padding:10px 0 16px}
-#s3 .ar::before{content:"";position:absolute;z-index:-1;left:148px;right:-10px;top:5px;bottom:7px;border-radius:19px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.04);opacity:0;transition:opacity .15s}
-#s3 .ar.ev:hover::before,#s3 .ar.ev:focus-within::before{opacity:1}
-#s3 .ar .bd{min-width:0;padding-left:32px}
-
-#s3 .at{font-size:15px;font-weight:500;line-height:38px;min-height:38px;color:var(--ink)}
-#s3 .at code,#s3 .pill code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:.95em;font-weight:inherit;letter-spacing:-.01em}
-#s3 .ar.ms .at{font-weight:600}
-#s3 .ad{margin-top:2px;font-size:13px;color:#6c6c70;line-height:1.55}
-#s3 .ad.w{color:var(--warn-t);font-weight:500}
-#s3 .ad svg.i{width:14px;height:14px;vertical-align:-2px;margin-right:4px}
-#s3 .ad .wh{color:var(--ink);font-weight:500}#s3 .ad .dt{margin:0 5px;color:#8e8e93}
-#s3 .hoff{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
-#s3 .hoff svg.i{width:14px;height:14px;color:#8e8e93}
-#s3 .hoff{font-size:13px;color:#46464f}
-#s3 .toks{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:3px}
-#s3 .tok{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:999px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.05);font-size:12px;color:#46464f}
-#s3 .tok svg.i{width:12px;height:12px;color:#8e8e93}
-#s3 .xbox{margin:6px 0 0;padding:12px 15px;border-radius:14px;background:var(--warn-bg);border:1px solid var(--warn-bd);display:flex;flex-direction:column;gap:4px}
-#s3 .xbox .ad{margin:0;color:var(--ink-2)}
-#s3 .xbox .nx{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--warn-t)}
-#s3 .xbox .nx svg.i{width:14px;height:14px}
-#s3 .tm{font-size:14px;color:#7c7c80;line-height:38px;white-space:nowrap}
-#s3 .ar.end .tm{color:#1f9d46}
-#s3 .oc{display:flex;justify-content:flex-end;align-items:flex-start;padding-top:7px}
-#s3 .orig{min-height:24px;font-size:12px;color:#8e8e93;display:inline-flex;align-items:center;gap:4px;opacity:0;transition:opacity .15s,color .15s;white-space:nowrap;line-height:1}
-#s3 .orig svg.i{width:12px;height:12px}#s3 .orig:hover,#s3 .orig:focus-visible{color:var(--ink)}
-#s3 .ar:hover .orig,#s3 .ar:focus-within .orig,#s3 .orig:focus,#s3 .orig:focus-visible{opacity:1}
-#s3 .ar.stp{padding:8px 0 0}
-#s3 .stl{width:100%;background:none;border:0;padding:0;font:inherit;text-align:left;display:flex;align-items:center;gap:10px;font-size:12px;color:#8e8e93;line-height:24px;white-space:nowrap;cursor:pointer;border-radius:8px}
-#s3 .stl .sn{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;letter-spacing:.04em}
-#s3 .stl b{font-size:12.5px;font-weight:600;color:var(--ink)}
-#s3 .stl:hover b{text-decoration:underline;text-underline-offset:3px}
-#s3 .stl .cs{color:var(--warn-t);font-weight:500}#s3 .stl .cr{color:#5856d6;font-weight:500}
-#s3 .stl::after{content:"";flex:1;height:1px;background:rgba(20,20,28,.08)}
-
-#s3 .cpa{position:relative;margin-top:6px;padding:18px 20px;border-radius:18px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.05),0 10px 26px -12px rgba(88,86,214,.22)}
-#s3 .cpa .lb{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:#5856d6}
-#s3 .cpa .cq{margin:7px 0 0;font-size:15px;line-height:1.45;font-weight:600;color:var(--ink)}
-#s3 .cpa ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:5px}
-#s3 .cpa li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
-#s3 .cpa li svg.i{width:14px;height:14px;color:#1f9d43;stroke-width:2}
-#s3 .cpa .cfoot{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-#s3 .cpa .b1{height:34px;padding:0 15px;border-radius:9px;font-size:13.5px}
-#s3 .cpa .b2{height:34px;padding:0 12px;border-radius:9px;font-size:13.5px}
-#s3 .ar.cpw{padding-bottom:16px}
+#s3 .ar{position:relative;isolation:isolate;display:grid;grid-template-columns:136px minmax(0,1fr) 72px;padding:10px 0 22px}
+#s3 .ar::before{content:"";position:absolute;z-index:-1;left:152px;right:-16px;top:8px;bottom:12px;border-radius:14px;background:#ffffff;opacity:0;transition:opacity .15s}
+#s3 .ar.ev:not(.is-now):hover::before,#s3 .ar.ev:not(.is-now):focus-within::before{opacity:1}
+#s3 .tm{color:var(--p-sub);line-height:38px;white-space:nowrap}
+#s3 .ar.end .tm{color:var(--p-ok)}
+#s3 .bd{min-width:0;padding-left:32px}
+#s3 .at{font-size:16px;font-weight:500;line-height:38px;min-height:38px;color:var(--p-ink)}
+#s3 .at code,#s3 .pill code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:15px;font-weight:inherit}
+#s3 .ad{display:flex;align-items:flex-start;gap:8px;margin-top:4px;color:var(--p-sub)}
+#s3 .ad .ex,#s3 .hoff .ex{flex:none;margin-top:2px}
+#s3 .ad.w{color:var(--p-warn)}
+#s3 .ad svg.i{width:16px;height:16px;margin-top:3px;flex:none}
+#s3 .toks{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;color:var(--p-sub)}
+#s3 .hoff{display:inline-flex;align-items:center;gap:8px;margin-right:8px}
+#s3 .hoff .ex{margin-top:0}
+#s3 .hoff svg.i{width:16px;height:16px}
+#s3 .tok{height:24px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:8px;background:#e9e9ec;font-size:12px;font-weight:500;color:#4b4b50}
+#s3 .tok svg.i{width:12px;height:12px}
+/* 右缘一列：平时是用时，鼠标移上来换成「原会话」，两者占同一个位置，不互相压 */
+#s3 .oc{position:relative;text-align:right;line-height:38px;color:var(--p-sub);white-space:nowrap}
+#s3 .oc .du{transition:opacity .15s}
+#s3 .orig{position:absolute;right:0;top:7px;height:24px;line-height:24px;display:inline-flex;align-items:center;gap:4px;color:var(--p-ink);opacity:0;transition:opacity .15s}
+#s3 .orig svg.i{width:12px;height:12px}#s3 .orig:hover{text-decoration:underline;text-underline-offset:3px}
+#s3 .ar:hover .orig,#s3 .ar:focus-within .orig{opacity:1}
+#s3 .ar:hover .orig+.du,#s3 .ar:focus-within .orig+.du{opacity:0}
+/* 步骤小标题 */
+#s3 .ar.stp{padding:10px 0 2px}
+#s3 .ar.stp .bd{grid-column:2/4}
+#s3 .stl{width:100%;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;line-height:24px;color:var(--p-sub);white-space:nowrap;text-align:left;border-radius:8px}
+#s3 .stl b{font-weight:500;color:var(--p-sub)}
+#s3 .stl:hover b{color:var(--p-ink)}
+#s3 .stl .ru{flex:1;height:1px;background:var(--p-line)}
+#s3 .stl .cs{color:var(--p-warn)}#s3 .stl .cr{color:var(--p-ind)}
+/* 异常、等你确认：卡片往左探 16，里面的字仍和标题对齐 */
+#s3 .xbox{margin:4px 0 0 -16px;padding:12px 16px;border-radius:14px;background:#fdf6e3}
+#s3 .xbox .ad{margin:0;color:var(--p-ink)}
+#s3 .xbox .nx{display:flex;align-items:center;gap:8px;margin-top:4px;font-weight:500;color:var(--p-warn)}
+#s3 .xbox .nx svg.i{width:16px;height:16px;margin:0 1px}
+#s3 .cpa{margin:8px 0 0 -16px;padding:16px;border-radius:14px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 5px 14px -2px rgba(0,0,0,.08)}
+#s3 .cpa .cq{margin:0;font-size:16px;line-height:24px;font-weight:500}
+#s3 .cpa ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;color:var(--p-sub)}
+#s3 .cpa li{display:flex;align-items:center;gap:8px}
+#s3 .cpa li svg.i{width:16px;height:16px;color:var(--p-ok)}
+#s3 .cpa .cfoot{display:flex;align-items:center;gap:8px;margin-top:16px}
+#s3 .cpa .cfoot button,#s3 .rb .act button{height:36px;padding:0 16px;border-radius:8px;font-size:14px}
 
 /* 状态药丸：全程只有一颗，小尖指着当前节点或线头，跟着走。宽度、文字、状态点由脚本逐帧给 */
 #s3 .ar.tail{padding:10px 0 8px}
 #s3 .ar.tail .bd{min-height:38px}
-#s3 .pill{position:absolute;left:148px;top:0;z-index:3;height:38px;border-radius:19px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09);font-size:17px;line-height:38px;color:#0b0b0d;white-space:nowrap;pointer-events:none;will-change:transform}
+#s3 .pill{position:absolute;left:136px;top:0;z-index:3;height:38px;border-radius:19px;background:#ffffff;box-shadow:0 0 0 .75px rgba(0,0,0,.1),0 1px 1.5px rgba(0,0,0,.07),0 5px 14px -2px rgba(0,0,0,.09);font-size:16px;font-weight:500;line-height:38px;color:var(--p-ink);white-space:nowrap;pointer-events:none;will-change:transform}
 #s3 .pill .pn{position:absolute;left:-9px;top:7px;width:18px;height:24px}
 #s3 .pill .pn .f{fill:#ffffff}#s3 .pill .pn .l{fill:none;stroke:rgba(0,0,0,.12);stroke-width:.75}
 #s3 .pill .pc{position:absolute;inset:0;border-radius:19px;overflow:hidden}
 #s3 .pill .pd{position:absolute;left:14px;top:14.6px;width:8.8px;height:8.8px;border-radius:50%}
 #s3 .pill .pt,#s3 .pill .df{position:absolute;left:32px;top:0}
-#s3 .pill .pt.fin{color:#1f9d46;font-weight:600}
-#s3 .pill .df{left:0;display:inline-flex;gap:10px;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:16px;letter-spacing:-.01em}
-#s3 .pill .df i{font-style:normal;color:#248a3d}#s3 .pill .df b{font-weight:400;color:#d70015}
+#s3 .pill .pt.fin{color:var(--p-ok)}
+#s3 .pill .df{left:0}
+#s3 .dfn{display:inline-flex;gap:8px;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:14px;font-weight:400}
+#s3 .dfn i{font-style:normal;color:var(--p-ok)}#s3 .dfn b{font-weight:400;color:#c4001a}
 
-/* ================= 右侧吸顶实时掌控舱 ================= */
-.rc-card{border-radius:14px;background:#ffffff;border:1px solid #e6e6ec;box-shadow:0 1px 2px rgba(0,0,0,.02);overflow:hidden}
-.rc-card.wait-focus{border-color:rgba(178,106,0,.38);box-shadow:0 0 0 3px rgba(178,106,0,.06),0 12px 28px -12px rgba(178,106,0,.18)}
-.rc-card.done-focus{border-color:rgba(26,155,83,.28)}
-.rc-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:#fafafc;border-bottom:1px solid #ededf2}
-.rc-hd h4{margin:0;font-size:13px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:7px}
-.rc-hd .meta{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--ink-3)}
-.rc-bd{padding:16px}
-
-/* 掌控舱：确认点直达决策卡 */
-.cp-side-q{margin:0;font-size:15px;line-height:1.45;font-weight:600;color:var(--ink)}
-.cp-side-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px}
-.cp-side-list li{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
-.cp-side-list li svg.i{width:13px;height:13px;margin-top:3px;color:var(--ok-t);stroke-width:2.2}
-.cp-side-act{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid #f0f0f4}
-.cp-side-act .b1{flex:1;height:36px;font-size:13.5px}
-.cp-side-act .b2{height:36px;padding:0 13px;font-size:13px}
-
-/* 掌控舱：实时执行流脉冲控制台 */
-.live-ag-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.live-ag-who{display:flex;align-items:center;gap:9px;min-width:0}
-.live-ag-name{font-size:13.5px;font-weight:600;color:var(--ink);line-height:1.2}
-.live-ag-act{font-size:12px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.live-term{border-radius:10px;background:#fafafc;border:1px solid #eaeaf0;padding:11px 12px;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.58;color:var(--ink-2);display:flex;flex-direction:column;gap:6px}
-.live-term .ln{display:flex;align-items:flex-start;gap:7px;word-break:break-word}
-.live-term .ln .lp{color:var(--ink-3);flex:none;width:10px;text-align:center;font-weight:600}
-.live-term .ln.ok .lp{color:var(--ok-t)}
-.live-term .ln.warn .lp{color:var(--warn-t)}
-.live-term .ln.now{color:var(--ink);font-weight:500}
-.live-term .ln.now .lp{color:var(--ink)}
-.live-term .cur-blk{display:inline-block;width:6px;height:12px;background:var(--ink);vertical-align:-2px;margin-left:3px;animation:blink 1s steps(1) infinite}
-
-/* 掌控舱：实时产物与代码变更卡 */
-.art-grid{display:grid;gap:10px}
-.art-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px}
-.art-row .k{color:var(--ink-3);display:inline-flex;align-items:center;gap:6px}
-.art-row .k svg.i{width:13px;height:13px}
-.art-row .v{font-weight:500;color:var(--ink);display:inline-flex;align-items:center;gap:6px}
-.art-mono{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px;padding:1px 6px;border-radius:5px;background:var(--soft);color:var(--ink)}
-.diff-box{margin-top:2px;padding-top:10px;border-top:1px solid #f0f0f4}
-.diff-top{display:flex;align-items:center;justify-content:space-between;font-size:12px;margin-bottom:6px}
-.diff-top .add{color:var(--ok-t);font-weight:600}.diff-top .del{color:var(--stop);font-weight:600;margin-left:5px}
-.diff-bar{height:6px;border-radius:999px;background:#efeff4;overflow:hidden;display:flex;gap:2px}
-.diff-bar .da{background:#1a9b53;border-radius:999px 0 0 999px;transition:width .45s var(--ease)}
-.diff-bar .dd{background:#d94841;border-radius:0 999px 999px 0;transition:width .45s var(--ease)}
-
-/* 掌控舱：6 步里程碑快速索引 */
-.ms-list{display:flex;flex-direction:column;gap:2px}
-.ms-item{width:100%;height:32px;padding:0 10px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--ink-2);transition:background .15s,color .15s}
-.ms-item:hover{background:var(--surface);color:var(--ink)}
-.ms-item.on{background:var(--soft);color:var(--ink);font-weight:600}
-.ms-item-l{display:inline-flex;align-items:center;gap:8px;min-width:0}
-.ms-dot{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:600;flex:none}
-.ms-dot.done{background:var(--ok-bg);color:var(--ok-t)}
-.ms-dot.done svg.i{width:10px;height:10px;stroke-width:2.5}
-.ms-dot.run{background:var(--ink);color:#ffffff}
-.ms-dot.wait{background:var(--warn-bg);color:var(--warn-t);box-shadow:inset 0 0 0 1.2px var(--warn)}
-.ms-dot.pend{background:var(--soft);color:var(--ink-3)}
-.ms-item-r{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--ink-3)}
-.ms-item-r.w{color:var(--warn-t);font-family:inherit;font-weight:500}
-.ms-item-r.r{color:var(--ok-t);font-family:inherit;font-weight:500}
+/* 右栏：和时间轴同一块底，不再套卡片；三段之间一条细线，字和色都取上面的参数表 */
+#s3 .rb{padding:20px 0;border-top:1px solid var(--p-line)}
+#s3 .rb:first-child{padding-top:0;border-top:0}
+#s3 .rb:last-child{padding-bottom:0}
+#s3 .rb h4{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px;font-size:12px;line-height:20px;font-weight:500;color:var(--p-sub)}
+#s3 .rb:first-child h4{min-height:34px;margin-bottom:4px}
+#s3 .rb h4 span{font-weight:400}
+#s3 .rnow{font-size:16px;font-weight:500;line-height:24px}
+#s3 .rlog{display:grid;gap:4px;margin:0;padding:0;list-style:none;color:var(--p-sub)}
+#s3 .rlog li{text-wrap:pretty;display:grid;grid-template-columns:8px minmax(0,1fr);gap:12px}
+#s3 .rlog li::before{content:"";width:6px;height:6px;margin:8px 1px;border-radius:50%;background:#c4c4c9}
+#s3 .rlog li.warn{color:var(--p-warn)}#s3 .rlog li.warn::before{background:#e8930c}
+#s3 .rlog li.now{color:var(--p-ink)}#s3 .rlog li.now::before{background:var(--p-ind);box-shadow:0 0 8px 3px rgba(88,86,214,.22)}
+#s3 .rb .act{display:flex;gap:8px;margin-top:16px}
+#s3 .rkv{display:grid;gap:4px;margin:0}
+#s3 .rkv div{display:flex;justify-content:space-between;gap:16px}
+#s3 .rkv dt{color:var(--p-sub)}#s3 .rkv dd{margin:0;text-align:right}
+/* 步骤：小号的时间轴，节点画法和左边一致 */
+#s3 .rst{display:grid;margin:0 -8px}
+#s3 .ms-item{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:12px;align-items:center;height:28px;padding:0 8px;border-radius:8px;font-size:14px;color:var(--p-ink);text-align:left;transition:background .15s}
+#s3 .ms-item:hover{background:#ebebee}
+#s3 .ms-item.on{background:#e4e4e8}
+#s3 .ms-item:not(:last-child)::after{content:"";position:absolute;left:14px;top:23px;height:10px;width:2px;border-radius:2px;background:#c9c9cd}
+#s3 .ms-item.k-pend{color:var(--p-sub)}#s3 .ms-item.k-pend::after{background:#e0e0e4}
+#s3 .ms-dot{width:14px;height:14px;border-radius:50%;background:#dcdce0;display:grid;place-items:center}
+#s3 .ms-dot::after{content:"";width:6px;height:6px;border-radius:50%;background:#8c8c90}
+#s3 .ms-dot.k-pend{background:none;box-shadow:inset 0 0 0 2px #dcdce0}#s3 .ms-dot.k-pend::after{display:none}
+#s3 .ms-dot.k-run{background:none}#s3 .ms-dot.k-run::after{width:8px;height:8px;background:var(--p-ind);box-shadow:0 0 8px 3px rgba(88,86,214,.26)}
+#s3 .ms-dot.k-wait{background:none}#s3 .ms-dot.k-wait::after{width:8px;height:8px;background:#e8930c;box-shadow:0 0 8px 3px rgba(232,147,12,.24)}
+#s3 .ms-dot.k-last{background:#34c759}#s3 .ms-dot.k-last::after{background:#fff}
+#s3 .ms-item-r{color:var(--p-sub)}
+#s3 .ms-item-r.w{color:var(--p-warn)}#s3 .ms-item-r.r{color:var(--p-ind)}
+/* 顶栏吸在离窗口顶 16 处，滚动的内容会从那条缝里露出来：过程页滚动时把缝和两个圆角补成页面外框的颜色 */
+html[data-v="b"] .app:has(#s3.show:not(.done)) .toprow.scrolled::before{content:"";position:absolute;left:-72px;right:0;top:-16px;height:32px;pointer-events:none;background:linear-gradient(#eeeff2,#eeeff2) 0 0/100% 16px no-repeat,radial-gradient(circle at 100% 100%,transparent 15.5px,#eeeff2 16px) 0 16px/16px 16px no-repeat,radial-gradient(circle at 0 100%,transparent 15.5px,#eeeff2 16px) 100% 16px/16px 16px no-repeat}
 
 /* ================= ④ 报告（定稿方案 A：精装交付书 · 单轴纵览 — 居中 860px 独立报告纸框 + 3 大高留白主章 + 74 分钟多 Agent 协作时长带） ================= */
 .s4{display:none;min-height:calc(100*var(--vh) - 64px);padding:34px 0 88px;background:#f7f7f9}
@@ -1749,16 +1723,14 @@ function state(L){
 }
 const title=st=>st.k==='wait'?(st.last.id===1?'等你确认拆法':'等你确认合并'):st.k==='end'?'全部步骤已完成':`${AG[st.a].n} ${st.t}`;
 function stepRange(L,i){const ev=L.filter(e=>e.s===i);if(!ev.length)return null;const a=ev[0].t;let b=ev[ev.length-1].t;ev.forEach(e=>{if(e.k==='cp'&&e.st==='done'&&e.at>b)b=e.at});return [a,b]}
-const sub=e=>{
-  if(e.k==='ho')return `交了：${esc(e.r)}`;
-  if(e.k==='cp'&&e.st==='done')return `你选了「${esc(e.ans)}」 · 等了 ${mins(e.t,e.at)} 分钟`;
-  if(e.k==='dg')return `理由：${esc(e.why)}。撤回：${esc(e.undo)}`;
-  let s=esc(e.r||'');if(e.d)s+=` · ${e.d}`;return s;
-};
+/* 说明文字；用时单独放到右缘那一列 */
+const sub=e=>e.k==='cp'&&e.st==='done'?`你选了「${esc(e.ans)}」`:e.k==='dg'?`理由：${esc(e.why)}。撤回：${esc(e.undo)}`:esc(e.r||'');
+const took=e=>e.k==='cp'&&e.st==='done'?`等 ${mins(e.t,e.at)} 分钟`:e.d||'';
+
 const keyA=e=>['start','ms','cp','dg','ho','err','fork','join','end'].includes(e.k)||e.warn;
 const errA=e=>e.k==='err'||e.warn||e.k==='fork'||e.k==='join';
 const tokIc=t=>/PR #|分支/.test(t)?I.git:/项|条|步骤/.test(t)?I.list:I.doc;
-const whoA=e=>(e.a==='sys'||e.a==='you'||e.k==='dg'||e.k==='cp')?'':`<span class="wh">${AG[e.a].n}</span><span class="dt">·</span>`;
+const whoA=e=>(e.a==='sys'||e.a==='you'||e.k==='dg'||e.k==='cp')?'':ex(e.a,18);
 
 /* ================= 实时计时器与遥测流日志 ================= */
 const pad2=n=>String(n).padStart(2,'0');
@@ -1799,98 +1771,33 @@ function buildInspector(L,st){
   const isMerged=L.some(e=>e.ti==='已合并');
   const isDone=st.k==='end';
 
-  /* 卡 1：优先操作卡（确认点直达拍板 / 实时脉冲流终端 / 完成跳报告） */
-  let card1='';
+  /* 第一段：现在在做什么；等你确认时换成问题和按钮，收工后换成去看报告 */
+  let now='';
   if(st.k==='wait'){
     const e=st.last;
-    card1=`<div class="rc-card wait-focus">
-      <div class="rc-hd">
-        <h4><i class="dm pend" style="width:8px;height:8px"></i>待你拍板 · ${esc(e.ti.replace('确认',''))}</h4>
-        <span class="meta num">${hm(e.t)}</span>
-      </div>
-      <div class="rc-bd">
-        <p class="cp-side-q">${esc(e.q)}</p>
-        <ul class="cp-side-list">${e.facts.map(x=>`<li>${ic(I.check)}<span>${esc(x)}</span></li>`).join('')}</ul>
-        <div class="cp-side-act">
-          <button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button>
-          <button type="button" class="b1" data-cpok="${e.id}">${esc(e.ans)}${ic(I.arrow)}</button>
-        </div>
-      </div>
-    </div>`;
+    now=`<section class="rb"><h4>现在<span class="num">${hm(e.t)} 起</span></h4><div class="rnow">${esc(title(st))}</div>
+      <div class="act"><button type="button" class="b2" data-cpok="${e.id}">${esc(e.ans)}</button><button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button></div></section>`;
   }else if(isDone){
-    card1=`<div class="rc-card done-focus">
-      <div class="rc-hd">
-        <h4><span class="okc" style="width:16px;height:16px">${ic(I.check)}</span>执行已闭环</h4>
-        <span class="meta num">6 / 6 步</span>
-      </div>
-      <div class="rc-bd">
-        <p class="cp-side-q">PR #31 已合入 main，主干 3 项检查全绿</p>
-        <div class="cp-side-act">
-          <button type="button" class="b1" data-goto-report>查看交付报告${ic(I.arrow)}</button>
-        </div>
-      </div>
-    </div>`;
+    now=`<section class="rb"><h4>已收工<span class="num">6 / 6 步</span></h4><div class="rnow">PR #31 已合并，主干检查全过</div>
+      <div class="act"><button type="button" class="b1" data-goto-report>查看报告</button></div></section>`;
   }else{
-    const logs=STREAM_LOGS[Math.min(st.s,5)];
-    card1=`<div class="rc-card">
-      <div class="rc-hd">
-        <h4>${ic(I.term)}实时执行流</h4>
-        <span class="meta">${RUN.paused?'PAUSED':'LIVE'}</span>
-      </div>
-      <div class="rc-bd">
-        <div class="live-ag-bar">
-          <div class="live-ag-who">${ex(st.a,28)}<div style="min-width:0"><div class="live-ag-name">${AG[st.a].n}</div><div class="live-ag-act">${esc(st.t)}…</div></div></div>
-          <span class="ag-st run" style="--ac:${AG[st.a].c}"><span class="eq"><i></i><i></i><i></i></span>运行中</span>
-        </div>
-        <div class="live-term">
-          ${logs.map(([p,t,cls])=>`<div class="ln ${cls||''}"><span class="lp">${p}</span><span>${esc(t)}${cls==='now'&&!RUN.paused?'<span class="cur-blk"></span>':''}</span></div>`).join('')}
-        </div>
-      </div>
-    </div>`;
+    now=`<section class="rb"><h4>现在<span>${RUN.paused?'已暂停':'实时'}</span></h4><ul class="rlog">${STREAM_LOGS[Math.min(st.s,5)].map(([,t,cls])=>`<li class="${cls||''}"><span>${esc(t)}</span></li>`).join('')}</ul></section>`;
   }
+  const prSt=isMerged?'已合并':revPassed?'审查通过':hasPr?'审查中':'还没开';
+  const addN=hasPr?612:lane1Done?418:cs>=2?186:0,delN=hasPr?87:lane1Done?52:cs>=2?24:0,filesN=hasPr?14:lane1Done?9:cs>=2?4:0;
+  const testStr=revFixed?'20 / 20 通过':lane1Done?'18 / 20 通过':cs>=2?'在跑':'还没跑';
+  const revStr=revPassed?'第 2 轮通过':L.some(e=>e.ti==='审查退回 2 条')?'第 1 轮退回 2 条':cs>=3?'第 1 轮进行中':'还没开始';
+  const art=`<section class="rb"><h4>产物</h4><dl class="rkv">
+    <div><dt>PR</dt><dd>${hasPr?'#31 · ':''}${prSt}</dd></div>
+    <div><dt>改动</dt><dd>${filesN?`${filesN} 个文件　<span class="dfn"><i>+${addN}</i><b>−${delN}</b></span>`:'还没有'}</dd></div>
+    <div><dt>测试</dt><dd class="num">${testStr}</dd></div>
+    <div><dt>审查</dt><dd class="num">${revStr}</dd></div></dl></section>`;
+  const steps=`<section class="rb"><h4>步骤<span class="num">${Math.min(cs,6)} / 6</span></h4><div class="rst">${STEPS.map((x,i)=>{
+      const k=i<cs?'done':i===cs?(st.k==='wait'?'wait':'run'):'pend',rg=stepRange(L,i);
+      const right=k==='done'&&rg?dur(mins(rg[0],rg[1])):k==='wait'?'等你确认':k==='run'?'进行中':'';
+      return `<button type="button" class="ms-item k-${k} ${RUN.focusStage===i?'on':''}" data-dag-stage="${i}"><span class="ms-dot k-${isDone&&i===5?'last':k}"></span><span>${x.n}</span><span class="ms-item-r num ${k==='wait'?'w':k==='run'?'r':''}">${right}</span></button>`;}).join('')}</div></section>`;
 
-  /* 卡 2：实时产物与代码变更指标 */
-  const prSt=isMerged?['已合并','var(--ok-t)','var(--ok-bg)']:revPassed?['审查通过','var(--ok-t)','var(--ok-bg)']:hasPr?['审查中','#4f3fd6','#f2f0ff']:['实现中','var(--ink-3)','var(--soft)'];
-  const addN=hasPr?612:lane1Done?418:cs>=2?186:0;
-  const delN=hasPr?87:lane1Done?52:cs>=2?24:0;
-  const filesN=hasPr?14:lane1Done?9:cs>=2?4:0;
-  const totDiff=Math.max(1,addN+delN);
-  const testStr=revFixed?'20 / 20 全过':lane1Done?'18 / 20 通过':cs>=2?'运行中…':'待执行';
-
-  const card2=`<div class="rc-card">
-    <div class="rc-hd"><h4>实时产物</h4><span class="meta">paios/31</span></div>
-    <div class="rc-bd">
-      <div class="art-grid">
-        <div class="art-row"><span class="k">${ic(I.git)}Pull Request</span><span class="v"><span class="art-mono">${hasPr?'PR #31':'待创建'}</span><span class="stag" style="--c:${prSt[1]};--bg-p:${prSt[2]};height:20px;padding:0 7px;font-size:11px">${prSt[0]}</span></span></div>
-        <div class="art-row"><span class="k">${ic(I.check)}自动化测试</span><span class="v num">${testStr}</span></div>
-        <div class="art-row"><span class="k">${ic(I.list)}审查轮次</span><span class="v">${revPassed?'第 2 轮通过':L.some(e=>e.ti==='审查退回 2 条')?'第 1 轮退回 2 条':cs>=3?'第 1 轮进行中':'待开始'}</span></div>
-        <div class="diff-box">
-          <div class="diff-top num"><span>代码改动 · ${filesN} 个文件</span><span><span class="add">+${addN}</span><span class="del">−${delN}</span></span></div>
-          <div class="diff-bar"><i class="da" style="width:${addN?Math.round(addN/totDiff*100):0}%"></i><i class="dd" style="width:${delN?Math.round(delN/totDiff*100):0}%"></i></div>
-        </div>
-      </div>
-    </div>
-  </div>`;
-
-  /* 卡 3：6 步阶段快速索引（点击联动聚焦轨道） */
-  const card3=`<div class="rc-card">
-    <div class="rc-hd"><h4>阶段索引</h4><span class="meta num">${Math.min(cs,6)} / 6</span></div>
-    <div class="rc-bd" style="padding:8px">
-      <div class="ms-list">
-        ${STEPS.map((s,i)=>{
-          const k=i<cs?'done':i===cs?(st.k==='wait'?'wait':'run'):'pend';
-          const r=stepRange(L,i);
-          const right=k==='done'&&r?dur(mins(r[0],r[1])).replace(' 分钟',' 分'):k==='wait'?'等你确认':k==='run'?'进行中':'—';
-          return `<button type="button" class="ms-item ${RUN.focusStage===i?'on':''}" data-dag-stage="${i}">
-            <span class="ms-item-l"><span class="ms-dot ${k}">${k==='done'?ic(I.check):k==='wait'?'<i class="dm" style="width:6px;height:6px;background:var(--warn)"></i>':i+1}</span><span>${s.n}</span></span>
-            <span class="ms-item-r ${k==='wait'?'w':k==='run'?'r':''}">${right}</span>
-          </button>`;
-        }).join('')}
-      </div>
-    </div>
-  </div>`;
-
-  return `<aside class="exec-rail">${card1}${card2}${card3}</aside>`;
+  return `<aside class="exec-rail">${now}${art}${steps}</aside>`;
 }
 
 function rA(L,st){
@@ -1901,8 +1808,8 @@ function rA(L,st){
     return f==='all'||(f==='key'?keyA(e):errA(e));
   };
   const cs=st.k==='end'?6:st.s;
-  const card=e=>`<div class="cpa"><div class="lb"><i class="dm pend" style="width:9px;height:9px"></i>确认点 · ${esc(e.ti.replace('确认',''))}</div><p class="cq">${esc(e.q)}</p><ul>${e.facts.map(x=>`<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>
-    <div class="cfoot"><button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button><button type="button" class="b1" data-cpok="${e.id}">${esc(e.ans)}${ic(I.arrow)}</button></div></div>`;
+  const card=e=>`<div class="cpa"><p class="cq">${esc(e.q)}</p><ul>${e.facts.map(x=>`<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>
+    <div class="cfoot"><button type="button" class="b1" data-cpok="${e.id}">${esc(e.ans)}</button><button type="button" class="b2" data-cpno="${e.id}">${esc(e.alt)}</button></div></div>`;
   const row=e=>{
     const wait=e.k==='cp'&&e.st==='wait';
     const cls=e.k==='end'?'ev ms end':['ms','start'].includes(e.k)?'ev ms':wait?'cpw':'ev';
@@ -1910,16 +1817,16 @@ function rA(L,st){
     if(e.k==='fork')body=`<div class="toks">${e.lanes.map(([a,n])=>`<span class="hoff">${ex(a,18)}${n}</span>`).join('')}</div>`;
     else if(e.k==='join'){const fk=L.find(z=>z.k==='fork');body=fk?`<div class="ad">并行 ${dur(mins(fk.t,e.t))}</div>`:'';}
     else if(wait)body=card(e);
-    else if(e.k==='err')body=`<div class="xbox"><div class="ad">${whoA(e)}${esc(e.r)}</div><div class="nx">${ic(I.arrow)}${esc(e.nx.replace('接下来：',''))}</div></div>`;
+    else if(e.k==='err')body=`<div class="xbox"><div class="ad">${whoA(e)}<span>${esc(e.r)}</span></div><div class="nx">${ic(I.arrow)}${esc(e.nx.replace('接下来：',''))}</div></div>`;
     else if(e.k==='ho')body=`<div class="toks"><span class="hoff">${ex(e.a,18)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to,18)}${AG[e.to].n}</span>${(e.gv||[e.r]).map(t=>`<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
-    else{const sb=sub(e);body=sb?`<div class="ad${e.warn?' w':''}">${e.warn?ic(I.warn):whoA(e)}${sb}</div>`:'';}
+    else{const sb=sub(e);body=sb?`<div class="ad${e.warn?' w':''}">${e.warn?ic(I.warn):whoA(e)}<span>${sb}</span></div>`:'';}
     const tt=e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti);
-    return `<div class="ar ${cls}" data-ln="${e.ln||0}" data-k="${e.k}"${wait?' data-st="wait"':''}><div></div><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc">${orig(e)}</div></div>`;
+    return `<div class="ar ${cls}" data-ln="${e.ln||0}" data-k="${e.k}"${wait?' data-st="wait"':''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${orig(e)}<span class="du">${took(e)}</span></div></div>`;
   };
   const stepRow=i=>{
     const r=stepRange(L,i),now=i===cs;
-    const note=i<cs&&r?`<span>${dur(mins(r[0],r[1]))}</span>`:now?(st.k==='wait'?'<span class="cs">等你确认</span>':'<span class="cr">进行中</span>'):'';
-    return `<div class="ar stp" data-ln="0" data-k="stp"><div></div><div></div><div class="bd"><button type="button" class="stl" data-dag-stage="${i}"><span class="sn">${pad2(i+1)}</span><b>${STEPS[i].n}</b>${note}</button></div><div></div></div>`;
+    const note=i<cs&&r?`<span class="num">${dur(mins(r[0],r[1]))}</span>`:now?(st.k==='wait'?'<span class="cs">等你确认</span>':'<span class="cr">进行中</span>'):'';
+    return `<div class="ar stp" data-ln="0" data-k="stp"><div></div><div class="bd"><button type="button" class="stl" data-dag-stage="${i}"><b>第 ${i+1} 步　${STEPS[i].n}</b><i class="ru"></i>${note}</button></div></div>`;
   };
   let html='',ls=-1;
   L.forEach(e=>{if(!show(e))return;if(e.k!=='start'&&e.s!==ls){ls=e.s;html+=stepRow(e.s);}html+=row(e);});
@@ -1927,7 +1834,7 @@ function rA(L,st){
     /* 线头要停的位置：下一件事落地时正好在同一高度，所以跨阶段时先把阶段标题排出来 */
     const open=L.some(e=>e.k==='fork')&&!L.some(e=>e.k==='join'),nxE=evAll()[L.length];
     if(nxE&&nxE.k!=='start'&&nxE.s!==ls&&f==='all'&&RUN.focusStage===null)html+=stepRow(nxE.s);
-    html+=`<div class="ar tail" data-ln="${open?2:0}" data-k="tail" data-nk="${nxE?nxE.k:''}"><div></div><div></div><div class="bd"></div><div></div></div>`;
+    html+=`<div class="ar tail" data-ln="${open?2:0}" data-k="tail" data-nk="${nxE?nxE.k:''}"><div></div><div class="bd"></div><div></div></div>`;
   }
   if(!html)html='<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';
 
@@ -1956,7 +1863,7 @@ function rA(L,st){
     </div>
     <div class="exec-ctrl">
       ${st.k==='run'?`<button type="button" class="ctrl-btn" data-toggle-play>${ic(isStreaming?I.pause:I.play)}${isStreaming?'暂停':'继续'}</button>`:''}
-      <button type="button" class="ctrl-btn ${st.k!=='run'?'primary':''}" data-replay>${ic(I.replay)}重播动态执行</button>
+      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播动态执行</button>
       <div class="spd-seg" role="group" aria-label="回放速度">
         <button type="button" data-spd="1" aria-pressed="${RUN.speed===1}">1×</button>
         <button type="button" data-spd="3" aria-pressed="${RUN.speed===3}">3×</button>
@@ -1964,7 +1871,7 @@ function rA(L,st){
     </div>
   </div>`;
 
-  const focusPill=RUN.focusStage!==null?`<button type="button" class="stage-chip" data-clear-stage>已聚焦：0${RUN.focusStage+1} ${STEPS[RUN.focusStage].n}${ic(I.x)}</button>`:'';
+  const focusPill=RUN.focusStage!==null?`<button type="button" class="stage-chip" data-clear-stage>只看第 ${RUN.focusStage+1} 步 ${STEPS[RUN.focusStage].n}${ic(I.x)}</button>`:'';
 
   const top=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="fseg" role="group" aria-label="事件筛选">${[['all','全部'],['key','要点'],['err','异常']].map(([k,n])=>`<button type="button" data-fa="${k}" aria-pressed="${f===k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>
             <span class="track-prog${st.k==='end'?' end':''}"><i><b style="width:${pctDone}%"></b></i><span class="num">${pctDone}% · ${L.filter(e=>e.k!=='fork'&&e.k!=='join').length} / ${BASE.filter(e=>e.k!=='fork'&&e.k!=='join').length} 事件</span></span>`;
@@ -1976,7 +1883,7 @@ function paint(box,L,st){
   if(!box.querySelector('.alist'))box.innerHTML=`<div data-sl="head"></div>
     <div class="exec-body">
       <div class="exec-main"><div class="track-card"><div class="track-top"></div><div class="track-shell"><div class="alist"><svg class="alanes" aria-hidden="true"></svg><div class="rows"></div>
-        <div class="pill" aria-hidden="true"><svg class="pn" viewBox="-9 -12 18 24"><path class="f" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5L8 11.5V-11.5Z"/><path class="l" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5"/></svg><div class="pc"><i class="pd"></i><span class="pt pa"></span><span class="pt pb"></span><span class="pt mz" style="visibility:hidden"></span><span class="df"><i>+612</i><b>−87</b></span></div></div></div></div></div></div>
+        <div class="pill" aria-hidden="true"><svg class="pn" viewBox="-9 -12 18 24"><path class="f" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5L8 11.5V-11.5Z"/><path class="l" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5"/></svg><div class="pc"><i class="pd"></i><span class="pt pa"></span><span class="pt pb"></span><span class="pt mz" style="visibility:hidden"></span><span class="df dfn"><i>+612</i><b>−87</b></span></div></div></div></div></div></div>
       <div data-sl="rail" style="display:contents"></div>
     </div>`;
   box.querySelector('[data-sl=head]').innerHTML=v.header;box.querySelector('.track-top').innerHTML=v.top;
@@ -1988,7 +1895,7 @@ function paint(box,L,st){
    时间单位 = 视频帧（1/60 秒），1× 就是视频原速；长度 = 视频 1080 帧像素 × K。下面的表和曲线都是从视频逐帧量出来的。
    线程模型：灰色主线、靛蓝分支各画一条独立的线，永远不换色；同一时刻所有线头走到同一高度，线用一个裁切框跟着线头露出来；
    节点四周用遮罩挖出一圈缝（半径随节点缩放），线和线头都从缝外冒出来。 */
-const K=.34,XM=72,XB=72-117.6*K,GR='#aeaeb2',IN='#5856d6',GN='#34c759',DOTG='#8c8c90';
+const K=.34,XM=72,XB=72+117.6*K,GR='#aeaeb2',IN='#5856d6',GN='#34c759',DOTG='#8c8c90';
 const ND={g:{r:41*K,m:55.5*K},b:{r:21*K,m:37.5*K},e:{r:43*K,m:57.5*K}};
 /* 节点弹出：每帧的缩放。灰、紫冲到 1.14 回落；绿环冲到 1.24 回落 */
 const POP=[0,.22,.43,.59,.71,.82,.93,1,1.05,1.09,1.12,1.14,1.14,1.14,1.12,1.11,1.1,1.08,1.06,1.045,1.03,1.02,1.01,1];
@@ -2029,7 +1936,7 @@ function tlBuild(){
   const g=TL.g;if(!g)return;
   const glow=(id,c)=>`<radialGradient id="${id}">${[[0,.3],[.26,.26],[.3,.235],[.4,.18],[.5,.13],[.6,.085],[.7,.05],[.8,.025],[.9,.007],[1,0]].map(([o,a])=>`<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</radialGradient>`;
   const head=(c,gl,col)=>`<g class="${c}" opacity="0"><circle r="${50*K}" fill="url(#${gl})"/><circle r="${12.2*K}" fill="${col}"/></g>`;
-  g.svg.setAttribute('height',g.H);g.svg.setAttribute('viewBox',`0 0 110 ${g.H}`);
+  g.svg.setAttribute('height',g.H);g.svg.setAttribute('viewBox',`0 0 132 ${g.H}`);
   g.svg.innerHTML=`<defs>${glow('gwG','#8e8e96')}${glow('gwI',IN)}${glow('gwN',GN)}
     <linearGradient id="lgB" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${GR}" stop-opacity="0"/><stop offset="1" stop-color="${GR}"/></linearGradient>
     <linearGradient id="lgP" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${IN}" stop-opacity="0"/><stop offset="1" stop-color="${IN}"/></linearGradient>
@@ -2101,13 +2008,15 @@ function tlDraw(){
   /* 4 节点弹出 */
   if(TL.pop){const i=g.nodes.length-1,n=g.nodes[i],d=f-TL.pop.t0;if(n){tlNode(i,lut(n.t==='e'?POPE:POP,d),d<=0?0:n.t==='e'?c01(d/5):1);if(d>30)TL.pop=null;}}
   /* 5 时间和正文：和节点同时从模糊淡入；标题等药丸走开再露出来 */
-  const blurIn=(el,d,n,dx)=>{if(!el)return;if(d>=n){el.style.opacity=el.style.filter=el.style.transform='';return;}const v=Math.pow(1-c01(d/n),2);el.style.opacity=d<=0?0:1-Math.pow(1-d/n,2.2);el.style.filter=`blur(${(3.2*v).toFixed(2)}px)`;el.style.transform=dx?`translateX(${(3.7*v).toFixed(2)}px)`:`translateY(${(3.7*v).toFixed(2)}px)`;};
+  const blurIn=(el,d,n,dx)=>{if(!el)return;if(d>=n){el.style.opacity=el.style.filter=el.style.transform='';return;}const v=Math.pow(1-c01(d/n),2);el.style.opacity=d<=0?0:1-Math.pow(1-d/n,2.2);el.style.filter=`blur(${(3.2*v).toFixed(2)}px)`;el.style.transform=dx?`translateX(${(dx*3.7*v).toFixed(2)}px)`:`translateY(${(3.7*v).toFixed(2)}px)`;};
   const le=g.last&&g.last.el;
-  if(le&&TL.row){const d=f-TL.row.t0;blurIn(le.querySelector('.tm'),d,12,1);le.querySelectorAll('.bd>:not(.at)').forEach(x=>blurIn(x,d-2,12));if(d>16)TL.row=null;}
-  const at=le&&le.querySelector('.at');
+  if(le&&TL.row){const d=f-TL.row.t0;blurIn(le.querySelector('.tm'),d,12,-1);le.querySelectorAll('.bd>:not(.at)').forEach(x=>blurIn(x,d-2,12));if(d>16)TL.row=null;}
+  /* 药丸往下走会经过说明文字：碰到之前先淡掉，走过去再露出来，不让两层字叠在一起 */
+  if(le&&tr&&go&&!TL.row)le.querySelectorAll('.bd>:not(.at)').forEach(x=>{const t=le.offsetTop+x.offsetTop,gap=Math.max(t-(y+19),y-19-t-x.offsetHeight);x.style.opacity=p>=1||gap>=3?'':c01((gap+9)/12);});
+  const at=le&&le.querySelector('.at');if(le)le.classList.toggle('is-now',TL.txt.length>0&&!go);
   if(at&&!TL.txt.length)at.style.opacity='';else if(at){const away=go&&y-(g.last?g.last.y:0)>19;if(!away&&!(TL.settled&&go)){at.style.opacity=0;TL.title=null;}else if(TL.settled&&!TL.title)at.style.opacity='';else{if(!TL.title)TL.title={t0:f};blurIn(at,f-TL.title.t0,12);}}
   /* 下一阶段的小标题：线头走到它跟前才露出来 */
-  if(g.stp){const sy=g.stp.offsetTop+20;if(TL.settled)blurIn(g.stp,99,12);else if(!go||y<sy-24){TL.stp=null;g.stp.style.opacity=0;}else{if(!TL.stp)TL.stp={t0:f};blurIn(g.stp,f-TL.stp.t0,12);}}
+  if(g.stp){const sy=g.stp.offsetTop+20;if(TL.settled)blurIn(g.stp,99,12);else if(!go||y<sy+26){TL.stp=null;g.stp.style.opacity=0;}else{if(!TL.stp)TL.stp={t0:f};blurIn(g.stp,f-TL.stp.t0,12);}}
   /* 6 药丸 */
   const b=g.pill;if(!TL.txt.length){b.style.display='none';}else{
     b.style.display='';b.style.transform=`translate3d(0,${(y-19).toFixed(2)}px,0)`;
@@ -2257,7 +2166,7 @@ function step(){
   if(last&&last.k==='cp'&&last.st==='wait')return false;
   if(RUN.n>=all.length)return false;
   RUN.n++;RUN.secBump=0;renderRun('new');
-  if(all[RUN.n-1].k==='end'){setTimeout(()=>{if(RUN.phase!==2)return;if(PLAY)replay();else finish(false);},Math.round((PLAY?4200:2400)/RUN.speed));return false;}
+  if(all[RUN.n-1].k==='end'){RUN.timer=setTimeout(()=>{if(RUN.phase!==2)return;if(PLAY)replay();else finish(false);},Math.round((PLAY?4200:2400)/RUN.speed));return false;}
   return true;
 }
 /* 下一件事什么时候到：线头快走到站的时候 */
