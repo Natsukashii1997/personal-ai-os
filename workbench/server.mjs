@@ -20,7 +20,7 @@ import {
   normalizeBeijingUntil,
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
-import { activityLine, brief, buildWork, isRunning, reportText, summarizeWork } from './works.mjs';
+import { activityLine, brief, buildWork, isRunning, reportText, shortId, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -1137,13 +1137,14 @@ export function createWorkbenchApi(options = {}) {
   }
 
   // 报告里的操作。answer：回一件「等你定」，同意的当场派活；undo：撤回替他定的一处，派一件小活改回来；aside：留到下次；
-  // sign：签收 / 有条件 / 打回（当场派一件返修）/ 重新选；feishu：发一份到自己的飞书。派活用固定编号，同一处点两次不会派出两件
+  // sign：签收 / 有条件 / 打回（当场派一件返修）/ 重新选；feishu：发一份到自己的飞书。派活的编号由哪件工程、哪个动作、哪一条定死：
+  // 同一处点两次不会派出两件，别的工程里写得一样的一条也不会被当成同一件
   async function act(id, body) {
     const work = await loadWork(id);
     if (!work.report) throw new HttpError(409, 'NOT_FINISHED', '这件工程还没收工，没有报告');
     const prs = work.art.prs.map(p => `PR #${p.num}`).join('、');
-    const origin = `${prs ? `之前的改动在 ${prs} 上。\n` : ''}\n原来的任务：\n${work.task.slice(0, 15_000)}`;
-    const send = (tag, key, task) => dispatchNow({ project: work.project, workflow: 'dev', id: `${tag}-${key}`, implementer: work.implementer ?? undefined, task });
+    const origin = `${prs ? `之前的改动在 ${prs} 上。\n` : ''}\n原来的任务：\n${work.task.length > 15_000 ? `${work.task.slice(0, 15_000)}\n（太长，后面还有 ${work.task.length - 15_000} 字没带上。先用 t3 workflow show ${id} --json 读输入里的 task 全文再动手）` : work.task}`;
+    const send = (tag, key, task) => dispatchNow({ project: work.project, workflow: 'dev', id: `${tag}-${shortId(`${id}|${key}`)}`, implementer: work.implementer ?? undefined, task });
     if (body.kind === 'answer') {
       const item = work.report.pending.find(p => p.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
@@ -1151,7 +1152,7 @@ export function createWorkbenchApi(options = {}) {
       if (body.choice === 'yes') {
         ({ run } = item.act === 'change'
           ? await send('fix', item.id, `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处，开一个 PR。`)
-          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${origin}`));
+          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`));
       } else if (body.choice !== 'no') throw new HttpError(400, 'INVALID_CHOICE', '答复只能是同意或不要');
       await markAnswer(id, item.id, body.choice, run?.runId);
     } else if (body.kind === 'undo') {
@@ -1165,7 +1166,7 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
-      if (body.status === 'reject') await send('redo', id.replace(/[^A-Za-z0-9-]/g, '-').slice(0, 50), `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}\n${origin}`);
+      if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString() }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);

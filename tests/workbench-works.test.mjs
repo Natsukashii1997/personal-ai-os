@@ -445,21 +445,67 @@ test('通知要看的：只算工作台派的白天的活，夜班的报告由�
   assert.deepEqual((await api.look(at('9:00'))).finished, []);
 });
 
-test('报告里撤回和打回：当场派一件活，派出去了才记；同一处点两次用同一个编号', async t => {
-  const { api, started } = makeApi(t, { runs: nightRuns() });
+// 会记得自己启动过什么的 T3：新启动的进运行列表，工作台才能按编号认出来
+function liveT3(runs) {
+  const list = runs.map(r => ({ runId: r.id, workflow: r.workflow, title: r.id, status: 'completed', endedAt: r.to })), started = [];
+  return { started, runT3: async args => {
+    if (args[1] === 'list') return { stdout: JSON.stringify(list) };
+    if (args[1] === 'start') { const input = JSON.parse(args[4]), run = { runId: `new-${started.length + 1}`, workflow: args[2], title: `${input.id} x`, idempotencyKey: args[args.indexOf('--key') + 1], status: 'running', endedAt: null }; started.push(input); list.push(run); return { stdout: JSON.stringify({ run }) }; }
+    return { stdout: '[]' };
+  } };
+}
+
+test('报告里撤回和打回：当场派一件活，派出去了才记；派出去了没记上，再点一次认得出来，不派第二件', async t => {
+  const t3 = liveT3(nightRuns());
+  const { api, dir } = makeApi(t, { runs: nightRuns(), runT3: t3.runT3 });
   const item = (await api.getWork('job')).work.report.handled.find(h => h.id);
+  // 记录文件的位置被一个目录占着：派出去了，记不上
+  const marks = path.join(dir, 'data/workbench/marks.json.tmp');
+  fs.mkdirSync(marks, { recursive: true });
+  await assert.rejects(api.act('job', { kind: 'undo', id: item.id }));
+  fs.rmdirSync(marks);
+  assert.equal((await api.getWork('job')).work.marks.undo, undefined);
   const { work } = await api.act('job', { kind: 'undo', id: item.id });
   assert.ok(work.marks.undo[item.id]);
-  assert.match(started[0].input.task, /^撤回「[\s\S]*原来的任务/);
-  await api.act('job', { kind: 'undo', id: item.id });
-  assert.equal(started[1].input.id, started[0].input.id);
+  assert.equal(t3.started.length, 1, '只真的启动了一次');
+  assert.match(t3.started[0].task, /^撤回「[\s\S]*原来的任务/);
   await assert.rejects(api.act('job', { kind: 'undo', id: '没有' }), { code: 'ITEM_GONE' });
+
   const back = await api.act('job', { kind: 'sign', status: 'reject' });
   assert.equal(back.work.marks.sign.status, 'reject');
-  assert.match(started[2].input.task, /^返修「[\s\S]*原来的任务/);
+  assert.match(t3.started[1].task, /^返修「[\s\S]*原来的任务/);
   const off = makeApi(t, { runs: nightRuns(), online: false });
   await assert.rejects(off.api.act('job', { kind: 'sign', status: 'reject' }));
   assert.equal((await off.api.getWork('job')).work.marks.sign, undefined, '没派出去就不记成已打回');
+});
+
+test('两件工程里写得一样的一条、同一份报告里写得一样的两条，各回各的', async t => {
+  const hold = { kind: 'hold', what: '标题要不要换短', why: '太长', recommend: '换' };
+  const run = id => { const r = devRun({ id }); r.result = { ...r.result, pending: [hold, hold] }; return r; };
+  const t3 = liveT3([]);
+  const { api } = makeApi(t, { runs: [run('one'), run('two')], runT3: t3.runT3 });
+  const ids = (await api.getWork('one')).work.report.pending.map(p => p.id);
+  assert.equal(new Set(ids).size, 2);
+  const { work } = await api.act('one', { kind: 'answer', id: ids[0], choice: 'yes' });
+  assert.deepEqual(Object.keys(work.marks.answers), [ids[0]]);
+  await api.act('two', { kind: 'answer', id: ids[0], choice: 'yes' });
+  assert.equal(new Set(t3.started.map(x => x.id)).size, 2, '另一件工程的也真的派了');
+});
+
+test('分步推进接着做某一步：带上这一步的目标、验收和前面做完的，写明只做这一步；原任务太长时写明没带全', async t => {
+  const runs = nightRuns(), job = runs.find(r => r.id === 'job');
+  job.input = { ...job.input, task: `三个页面都改一遍${'长'.repeat(16_000)}` };
+  job.result = { ...job.result, steps: job.result.steps.map(s => (s.n === 2 ? { ...s, status: 'waiting', reason: '等常浩：要你定版式' } : s)) };
+  const { api, started } = makeApi(t, { runs });
+  const item = (await api.getWork('job')).work.report.pending.find(p => p.act === 'resume');
+  await api.act('job', { kind: 'answer', id: item.id, choice: 'yes' });
+  const { task } = started[0].input;
+  assert.match(task, /只做这一步：第 2 步「改乙页」/);
+  assert.match(task, /这一步的验收：\S+/);
+  assert.match(task, /不要重做的：\n- 「改甲页」/);
+  assert.match(task, /别的步骤这次不做：\n- 「改丙页」/);
+  assert.match(task, /只当背景，不要整件重做/);
+  assert.match(task, /后面还有 \d+ 字没带上/);
 });
 
 test('额度余量：取最紧的窗口；过了重置时间的、超过一天没更新的不作数；不带出账号', () => {

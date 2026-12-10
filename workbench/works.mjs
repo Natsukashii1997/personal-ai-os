@@ -11,7 +11,7 @@ const DEV_NODES = ['实现', '审查', '合并', '主干检查'];
 const TERMINAL = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
 
 const ms = t => Date.parse(t);
-const shortId = text => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 10);
+export const shortId = text => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 10);
 // PR 地址是执行方自己填的字符串：只认 GitHub 的 PR 链接并重新拼一遍，别的（javascript: 之类）一律当没有，页面就不会生成链接
 const prUrlOf = url => { const m = String(url ?? '').trim().match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?!\w)/); return m ? `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}` : ''; };
 const prNum = url => parsePrUrl(url)?.num ?? '';
@@ -385,6 +385,22 @@ function artifacts(pulls, ev) {
 
 const bar = (g, w = 0, n = 0) => [['g', g], ['w', w], ['n', n]].flatMap(([c, k]) => Array.from({ length: k }, () => [1, c]));
 
+// 分步推进里接着做某一步，要交给新任务的：只做哪一步、它的目标和验收、前面做完了什么。
+// 父运行交回的步骤只有标题和状态，目标和验收从拆解记录里推一遍拿回来
+function stepContext(tree, task, step) {
+  const full = taskSteps({ ...tree.run, result: null }, tree.steps, tree.children).find(x => x.n === step.n) ?? step;
+  const did = n => { const c = tree.children.find(x => stepNo(x.run) === n); return c?.steps.findLast(s => s.kind === 'agent' && /^(impl|fix)/.test(s.name) && s.result?.summary)?.result.summary ?? ''; };
+  const row = s => `- 「${s.title}」${s.prUrl ? ` ${s.prUrl}${s.merged ? ` ${s.merged}` : ''}` : ''}`;
+  const done = task.plan.filter(s => s.status === 'done'), rest = task.plan.filter(s => s.status !== 'done' && s.n !== step.n);
+  return [
+    `只做这一步：第 ${step.n} 步「${step.title}」`,
+    full.goal ? `这一步的目标：${full.goal}` : '', full.acceptance ? `这一步的验收：${full.acceptance}` : '',
+    step.prUrl ? `这一步之前的 PR：${step.prUrl}` : '', did(step.n) ? `这一步已经做到：${clip(did(step.n), 600)}` : '',
+    done.length ? `前面已经做完、不要重做的：\n${done.map(s => `${row(s)}${did(s.n) ? `：${clip(did(s.n), 300)}` : ''}`).join('\n')}` : '',
+    rest.length ? `别的步骤这次不做：\n${rest.map(row).join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+}
+
 function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify }) {
   const { run, night } = tree;
   const o = work.outcome, ok = o === 'done';
@@ -425,19 +441,22 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
     : ok ? [pulls[0]?.title || work.title] : o === 'review' ? [`改动在 ${prs.join('、')} 上，审查通过，没有合并`] : o === 'unknown' ? [] : prs.length ? [`改动留在 ${prs.join('、')} 上，修好可以接着走`] : [];
 
   const holds = list(run.result?.pending).length ? run.result.pending : list(held);
+  // 同一份报告里可能有两条写得一样的：编号带上是第几步，再一样的加序号，回一条不会带走另一条
+  const seen = {};
+  const only = text => { const k = shortId(text), n = seen[k] = (seen[k] ?? 0) + 1; return n > 1 ? `${k}-${n}` : k; };
   const pending = holds.filter(x => x.kind !== 'tuned' && x.what).map(x => ({
-    id: shortId(x.what), q: x.what, from: task?.plan.find(s => s.n === x.step)?.title ?? WHO_NAME[dev?.editor] ?? '实现时', why: x.why || '', cost: x.recommend ? `推荐：${x.recommend}` : '', act: 'change',
+    id: only(`${x.step ?? ''}|${x.what}`), q: x.what, from: task?.plan.find(s => s.n === x.step)?.title ?? WHO_NAME[dev?.editor] ?? '实现时', why: x.why || '', cost: x.recommend ? `推荐：${x.recommend}` : '', act: 'change',
   }));
-  const owners = task ? task.plan.filter(s => s.status === 'waiting').map(s => ({ id: shortId(`${s.n}${s.reason}`), q: `「${s.title}」接着做？`, from: '停下等你', why: reasonText(s.reason), cost: '', act: 'resume', no: s.n }))
+  const owners = task ? task.plan.filter(s => s.status === 'waiting').map(s => ({ id: only(`${s.n}${s.reason}`), context: stepContext(tree, task, s), q: `「${s.title}」接着做？`, from: '停下等你', why: reasonText(s.reason), cost: '', act: 'resume', no: s.n }))
     : o === 'owner' ? [{ id: shortId(run.detail), q: '接着做这一件？', from: '停下等你', why: reasonText(run.detail), cost: '', act: 'resume' }] : [];
-  if (task && !task.plan.length) owners.push(...list(run.result?.blockers).map(b => ({ id: shortId(b), q: brief(b, 60), from: '拆解', why: b, cost: '', act: 'resume' })));
+  if (task && !task.plan.length) owners.push(...list(run.result?.blockers).map(b => ({ id: only(b), q: brief(b, 60), from: '拆解', why: b, cost: '', act: 'resume' })));
 
   const handled = [
-    ...(task?.decisions ?? []).map(d => ({ id: shortId(`dg${d.t}${d.what}`), t: d.t, q: `代你定了：${d.what}`, r: '', undo: d.what })),
+    ...(task?.decisions ?? []).map(d => ({ id: only(`dg${d.t}${d.what}`), t: d.t, q: `代你定了：${d.what}`, r: '', undo: d.what })),
     ...work.events.filter(e => e.k === 'err' && e.nx).map(e => ({ t: e.t, q: `${e.ti}，${e.nx}`, r: e.r })),
     ...back.filter(e => rounds.some(x => x.run === e.run && x.verdict === 'pass' && x.t > e.t)).map(e => ({ t: e.t, q: `${WHO_NAME[e.a]} 退回的 ${e.n} 条，已经修完`, r: e.r })),
     // 直接改了的已定内容：只列合进去的；没合并的还留在 PR 上，不算改了
-    ...holds.filter(x => x.kind === 'tuned').map(x => ({ x, sub: task ? task.subs[x.step] : dev })).filter(({ sub }) => sub?.merged).map(({ x, sub }) => ({ id: shortId(`tuned${x.what}`), undo: `${x.what}${x.before && x.after ? `（改前 ${x.before}，改后 ${x.after}）` : ''}${x.undo ? `。撤回办法：${x.undo}` : ''}`, t: sub.ev.findLast(e => e.node === '合并').t, q: `直接改了：${brief(x.what, 90)}`, r: `${x.before && x.after ? `改前 ${x.before}，改后 ${x.after}。` : ''}撤回：${x.undo || '没写撤回办法'}` })),
+    ...holds.filter(x => x.kind === 'tuned').map(x => ({ x, sub: task ? task.subs[x.step] : dev })).filter(({ sub }) => sub?.merged).map(({ x, sub }) => ({ id: only(`tuned${x.step ?? ''}|${x.what}`), undo: `${x.what}${x.before && x.after ? `（改前 ${x.before}，改后 ${x.after}）` : ''}${x.undo ? `。撤回办法：${x.undo}` : ''}`, t: sub.ev.findLast(e => e.node === '合并').t, q: `直接改了：${brief(x.what, 90)}`, r: `${x.before && x.after ? `改前 ${x.before}，改后 ${x.after}。` : ''}撤回：${x.undo || '没写撤回办法'}` })),
   ].sort((a, b) => ms(a.t) - ms(b.t));
 
   const aside = task ? task.plan.filter(s => ['parked', 'skipped', 'pending'].includes(s.status)).map(s => ({ id: `s${s.n}`, q: `「${s.title}」${s.status === 'parked' ? '没做成' : '没有做'}`, title: s.title, r: brief(reasonText(s.reason) || run.result?.ended || '', 110), url: s.prUrl || null }))

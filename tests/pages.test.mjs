@@ -70,6 +70,7 @@ for (const [width, height] of SIZES) {
 
     // 排好以后后台自动预检，问出来的在设置页那张卡上答，答完写进排着的那件
     await p.until('后台跑了预检', () => w.sent('start').some(([, wf]) => wf === 'paios-precheck-assigned'));
+    assert.equal(w.sent('start').filter(([, wf]) => wf === 'paios-precheck-assigned').length, 1, '头一次超时、第二次成功，预检只启动一次');
     await p.go(w.url);
     await p.click('#ta');
     await p.type('再来一件');
