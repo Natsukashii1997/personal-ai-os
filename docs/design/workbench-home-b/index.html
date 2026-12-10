@@ -1818,7 +1818,7 @@ const NL=Object.keys(LANE).length,XL=NL>2?[72,104,136]:[72,112],PL=XL[NL-1]+24;
 const LC=NL>2?['#8c8c90','#56698f','#5856d6']:['#8c8c90','#5856d6'];
 const openOf=L=>{const o=new Set();L.forEach(e=>{(e.op||[]).forEach(i=>o.add(i));(e.cl||[]).forEach(i=>o.delete(i));});return o;};
 const PLAY=new URLSearchParams(location.search).get('play')==='1',AT=PLAY?Math.max(0,parseInt(new URLSearchParams(location.search).get('at'),10)||0):0;
-const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,seen:null,speed:1,phase:0};
+const RUN={mode:'on',n:0,ans:{},timer:null,clockTimer:null,secBump:0,fA:'all',focusStage:null,paused:false,follow:true,seen:null,vis:[],speed:1,phase:0};
 function evAll(){const host=RUN.mode==='host';return BASE.map(e=>e.k!=='cp'?e:host?{...e,k:'dg'}:{...e,st:RUN.ans[e.id]?'done':'wait'});}
 const shownEv=()=>evAll().slice(0,RUN.n);
 function state(L){
@@ -1945,8 +1945,8 @@ function rA(L,st){
     const note=i<cs&&r?`<span class="num">${dur(mins(r[0],r[1]))}</span>`:now?(st.k==='wait'?'<span class="cs">等你确认</span>':'<span class="cr">进行中</span>'):'';
     return `<div class="ar stp" data-ln="0" data-k="stp"><div></div><div class="bd"><button type="button" class="stl" data-dag-stage="${i}"><b>第 ${i+1} 步　${STEPS[i].n}</b><i class="ru"></i>${note}</button></div></div>`;
   };
-  let html='',ls=-1;
-  L.forEach(e=>{if(!show(e))return;if(e.k!=='start'&&e.s!==ls){ls=e.s;html+=stepRow(e.s);}html+=row(e);});
+  let html='',ls=-1;RUN.vis=[];
+  L.forEach((e,i)=>{if(!show(e))return;RUN.vis.push(i);if(e.k!=='start'&&e.s!==ls){ls=e.s;html+=stepRow(e.s);}html+=row(e);});
   if(st.k==='run'&&(RUN.focusStage===null||RUN.focusStage===st.s)){
     /* 线头要停的位置：下一件事落地时正好在同一高度，所以跨阶段时先把阶段标题排出来 */
     const nxE=evAll()[L.length];
@@ -2174,8 +2174,8 @@ function tlDraw(){
 /* 谁在滚：程序每次滚动都记下滚到哪（AUTO），实际位置对不上就是使用者在动，滚轮、触摸、翻页键、拖滚动条都一样。
    使用者一动，正在跑的自动滚动让位（GL 换号作废），要不要继续跟随看他停在哪。
    手势信号比页面真正动起来早一点，这时新开一段自动滚动会把手势冲掉，所以动手后 0.25 秒内（HOLD）不开新的 */
-let AUTO=0,GL=0,HOLD=0,GLA=0,holdT=0;
-const gesture=()=>{GL++;HOLD=performance.now()+250;clearTimeout(holdT);holdT=setTimeout(syncFollow,270);};
+let AUTO=0,GL=0,HOLD=0,GLA=0,holdT=0,ACK=0;
+const gesture=()=>{GL++;ACK=scrollY;HOLD=performance.now()+250;clearTimeout(holdT);holdT=setTimeout(syncFollow,270);};
 const autoTo=y=>{scrollTo(0,y);AUTO=scrollY;},moved=()=>Math.abs(scrollY-AUTO)>2;
 /* 镜头：线头走的时候页面平滑跟下去，整层叠一个只沿运动方向的模糊，强度跟速度走（视频里平移时就是这样糊的） */
 const mbEl=()=>$('#tlmb feGaussianBlur');
@@ -2189,7 +2189,8 @@ function tlCam(dt){
   const c=TL.cam[0],g=TL.g;if(!c||TL.clk<c.t0)return;
   const stop=()=>{g.list.style.filter='';TL.cam.shift();syncFollow();};
   if(c.from==null){if(performance.now()<HOLD){c.t0=TL.clk;return;}AUTO=c.from=c.y=scrollY;c.k=GL;c.to=camGoal();if(c.to-c.from<6)return stop();}
-  if(!RUN.follow||c.k!==GL||moved())return stop();
+  if(moved())gesture();
+  if(!RUN.follow||c.k!==GL)return stop();
   const p=(TL.clk-c.t0)/26,ny=c.from+(c.to-c.from)*eCam(p),v=Math.abs(ny-c.y)/Math.max(dt,.5);c.y=ny;
   autoTo(ny);if(p>=1)return stop();
   const s=Math.min(2.6,v*.24);mbEl().setAttribute('stdDeviation',`0 ${s.toFixed(2)}`);g.list.style.filter=s>.25?'url(#tlmb)':'';
@@ -2260,7 +2261,7 @@ function glide(target,ms=750,keep=()=>true){
     const f=now=>{
       if(k!==GL||!keep())return done();
       if(performance.now()<HOLD){from=AUTO=scrollY;t0=now;requestAnimationFrame(f);return;}
-      if(moved())return done();
+      if(moved()){gesture();return done();}
       if(reduce){autoTo(goal());return done();}
       const p=Math.max(0,Math.min(1,(now-t0)/ms)),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;autoTo(from+(goal()-from)*e);
       p<1?requestAnimationFrame(f):done();
@@ -2311,20 +2312,22 @@ function renderRun(isNew){
   if(plain&&isNew&&RUN.follow)glide(camGoal,400,()=>RUN.follow);
   const baseMin=L.length?mins('20:05',st.k==='wait'?st.last.t:L[L.length-1].t):0;
   if(st.k==='run'&&!RUN.paused)startClock(baseMin); else stopClock();
-  if(isNew)syncFollow();
+  syncFollow();
 }
 /* 只换顶部和右栏，不动时间线：暂停、倍速用 */
 function renderChrome(){const L=shownEv(),st=state(L);paint($('#s3live'),L,st);chrome();if(st.k==='run'&&!RUN.paused)startClock(L.length?mins('20:05',L[L.length-1].t):0);else stopClock();}
 const nearBottom=()=>scrollY>=camGoal()-160;
 /* 「几条新事件」不单独记账：只记看到第几件（RUN.seen），每次滚动、来新事件、自动滚动停下、手势结束都重新算一遍。
-   停在最新处、手也停了才算看到；没在最新处又没有自动滚动在路上，就亮提示 */
+   停在最新处、手也停了才算看到，而且只算当前筛选下真的显示出来的（RUN.vis）；没在最新处又没有自动滚动在路上，就亮提示 */
 function syncFollow(){
   if(RUN.phase!==2||!$('#s3').classList.contains('show'))return;
-  const near=nearBottom();if(moved())RUN.follow=near;if(near)RUN.follow=true;
   if(RUN.seen==null)RUN.seen=RUN.n;
+  /* 拖滚动条没有自己的信号，从位置对不上认出来，和滚轮一样算手势；同一个位置只算一次，停住就不再续 */
+  if(moved()&&scrollY!==ACK)gesture();
+  const vis=RUN.vis,near=vis.length>0&&nearBottom();if(vis.length&&moved())RUN.follow=near;if(near)RUN.follow=true;
   const going=RUN.follow&&(GLA>0||TL.cam.length>0);
-  if(near&&!going&&performance.now()>=HOLD)RUN.seen=RUN.n;
-  const n=RUN.n-RUN.seen,p=$('#newpill'),on=n>0&&!near&&!going;
+  if(near&&!going&&performance.now()>=HOLD)RUN.seen=Math.max(RUN.seen,vis[vis.length-1]+1);
+  const n=vis.filter(i=>i>=RUN.seen).length,p=$('#newpill'),on=n>0&&!near&&!going;
   if(on)p.querySelector('span').textContent=`${n} 条新事件`;p.classList.toggle('show',on);
 }
 function step(){
@@ -2456,7 +2459,7 @@ document.addEventListener('focusout',e=>{if(tipEl&&!tipTrigger(e.relatedTarget))
 
 const SCROLL_KEYS=['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '];
 ['wheel','touchstart','touchmove'].forEach(ty=>addEventListener(ty,gesture,{passive:true}));
-addEventListener('keydown',e=>{if(SCROLL_KEYS.includes(e.key)&&!/^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName))gesture();});
+addEventListener('keydown',e=>{const t=e.target.tagName;if(SCROLL_KEYS.includes(e.key)&&t!=='INPUT'&&t!=='TEXTAREA'&&!(t==='BUTTON'&&e.key===' '))gesture();});
 addEventListener('scroll',()=>{
   tr.classList.toggle('scrolled',scrollY>6);hideTip();
   if(RUN.phase!==2)return;
