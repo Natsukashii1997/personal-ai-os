@@ -5,7 +5,7 @@
 ## 接口约定和核对脚本说明换成三处代码互相对账的测试（2026-12-12，Claude，常浩「把这个任务做完，需要做对账测试就去做」；issue #84，分支 claude/84-reconcile-docs）
 
 - 时间：开工 `2026-12-12 02:35`。来由：第二轮文字审计留下的，接口约定约 87%、核对脚本说明约 96% 在重复代码，没有对账测试不敢删。
-- 改了哪些文件：新增 `tests/contract.test.mjs`（夜班、工作台、核对脚本用同一份数据走一圈）；`tests/helpers/fake-t3.mjs`（按格式声明核对数据、按真实库的样子记下每次运行和每一步）、`tests/helpers/t3-db.mjs`（补 parent_wait 一列）；`docs/接口约定.md` 34,562 → 4,947 字节、`verify/README.md` 26,048 → 1,137 字节，只留分工、来由和外部系统的行为；`tests/night-idle.test.mjs` 第 5.7 节那条从「文档逐条照抄分类表」改成「只指到表、不许再抄」；`docs/LESSONS.md` L-04 升为机检；几处代码注释和 AGENTS.md 一句指向改掉。
+- 改了哪些文件：新增 `tests/contract.test.mjs`（夜班、工作台、核对脚本用同一份数据走一圈）；`tests/helpers/fake-t3.mjs`（按格式声明核对数据、按真实库的样子记下每次运行和每一步）、`tests/helpers/t3-db.mjs`（补 parent_wait 一列）；`docs/接口约定.md` 34,562 → 6,163 字节、`verify/README.md` 26,048 → 1,177 字节，只留分工、来由和外部系统的行为；`tests/night-idle.test.mjs` 第 5.7 节那条从「文档逐条照抄分类表」改成「只指到表、不许再抄」；`docs/LESSONS.md` L-04 升为机检；几处代码注释和 AGENTS.md 一句指向改掉。
 - 行为变化：产品行为没变，工作流只改了注释。
 - 测试：`node --test tests/*.test.mjs` ℹ pass 253 / ℹ fail 0（1 跳过）。故意改坏工作流一边 18 种、工作台和核对脚本一边 8 种，都写进测试每次自动跑、各自变红；文档第 5.7 节抄回一条分类表（换了开头也算）会红。
 - 验证环境：替身（假 T3、假执行方、假 gh、假库）。未在真实环境验证：没有用真实 T3 跑一晚来对账。
