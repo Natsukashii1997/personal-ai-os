@@ -13,7 +13,7 @@
 - 截图：`~/Library/Application Support/personal-ai-os/evidence/workbench-live-1211/`（`scripts/walk.mjs`、`real.mjs`、`settled.mjs` 可重跑）。
 - 发布与回读：#66 合并为 3905163，主干检查通过；主目录已拉齐、服务已重装，首页标题「Personal AI OS — 新建」。回滚：`merge_act.py revert personal-ai-os#66`，再拉齐主目录、重建软链、`scripts/workbench-service.sh install`。
 - 与授权不一致之处、遗留问题、范围外发现：常浩说测试等上线后他再要求做，机器比对入库和真实派活都没做。照定稿留着的缺口见 `docs/DECIDED.md` 2026-12-11 第二行。
-- 本轮新坑：无。
+- 本轮新坑：无新编号。#66 改了首页标题，漏了靠标题认工作台的服务脚本，上线后 install、status 误报没就绪；本 PR 修复，测试改从真页面读标题，再漏会变红，所以不另写进 LESSONS。
 
 ## 工作台四页照定稿原样上线，接真数据（2026-12-11，Claude，常浩「把我定稿的内容，真实上线到工作台」「完全是我确认的定稿」；PR #66，分支 claude/65-workbench-four-pages）
 
