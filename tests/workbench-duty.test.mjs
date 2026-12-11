@@ -140,21 +140,25 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     assert.equal(l.some(f => f.form), k !== 'talk');
   }
 
-  // 自己拨钟，各走 20 分钟：没事时三样彩蛋和出来溜达都见得到，从不撞在一起；有活、在写字时一样都不出
-  const day = (S, draft) => p.run(`(() => {
-    const real = [window.setTimeout, performance.now], S = ${JSON.stringify({ run: 0, wait: 0, host: false, low: '', online: true, fresh: '', ...S })}, seen = {};
-    let T = real[1].call(performance), next = null, both = 0;
+  // 自己拨钟，没事时走一个小时、其余走 20 分钟：没事时三样彩蛋和出来溜达都见得到，从不撞在一起；有活、在写字时一样都不出
+  const day = (S, draft, minutes = 20) => p.run(`(() => {
+    const real = [window.setTimeout, performance.now], S = ${JSON.stringify({ run: 0, wait: 0, host: false, low: '', online: true, fresh: '', ...S })}, seen = {}, starts = [];
+    let T = real[1].call(performance), next = null, both = 0, was = '';
     window.setTimeout = f => { next = f; return 0; };
     performance.now = () => T;
     try {
       const duty = window.MeiqiuDuty({ page: () => 'home', status: () => S, draft: () => ${draft} });
-      for (let i = 0; i < 20 * 60_000 / 83; i += 1) { T += 83; next(); const { act } = duty.state, rare = window.MeiqiuDuty.RARE.includes(act); if (rare) seen[act] = true; if (duty.kids) seen.tour = true; if (rare && duty.kids) both += 1; }
+      for (let i = 0; i < ${minutes} * 60_000 / 83; i += 1) { T += 83; next(); const { act } = duty.state, rare = window.MeiqiuDuty.RARE.includes(act); if (rare) seen[act] = true; if (duty.kids) seen.tour = true; if (rare && duty.kids) both += 1; if (act !== was && act !== 'stretch' && (rare || window.MeiqiuDuty.DAILY.includes(act))) starts.push(T); was = act; }
       duty.host.remove();
     } finally { [window.setTimeout, performance.now] = real; }
-    return { seen: Object.keys(seen).sort(), both };
+    return { seen: Object.keys(seen).sort(), both, gap: Math.min(...starts.slice(1).map((t, i) => t - starts[i])), times: starts.length };
   })()`);
-  assert.deepEqual(await day({}, false), { seen: ['eared', 'egg', 'talk', 'tour'], both: 0 });
-  assert.deepEqual(await day({ low: 'Codex 额度只剩 10%' }, false), { seen: ['eared', 'egg', 'talk', 'tour'], both: 0 }, '额度快没了也照常玩');
+  for (const low of ['', 'Codex 额度只剩 10%']) {
+    const { seen, both, gap, times } = await day({ low }, false, 60);
+    assert.deepEqual([seen, both], [['eared', 'egg', 'talk', 'tour'], 0], low ? '额度快没了也照常玩' : '');
+    // 克制：两个动作之间至少隔二十多秒，一小时不到一百个
+    assert.ok(gap >= 20_000 && times < 100 && times > 20, `最短隔 ${gap} 毫秒，一小时 ${times} 个`);
+  }
   assert.deepEqual((await day({ run: 1, low: 'Codex 额度只剩 10%' }, false)).seen.filter(k => k !== 'tour'), []);
   assert.deepEqual((await day({ run: 1 }, false)).seen.filter(k => k !== 'tour'), []);
   assert.deepEqual((await day({}, true)).seen, []);
