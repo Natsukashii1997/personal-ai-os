@@ -30,21 +30,18 @@ test('没看过的报告：一天以内、没签收、没打开过、不是自�
   assert.equal(freshOf(works, ['good', 'bad'], NOW), null);
 });
 
-test('彩蛋：平时一只都没有；几条线同时做的工作流、分步推进在做、夜班在跑才出来', () => {
-  const at = (page, over = {}, S = state()) => dutyLitter({ page, S, wf: 'dev', work: null, ...over });
-  assert.equal(at('home', {}, state({ works: [work({})] })), null);
-  assert.equal(at('settings'), null);
-  assert.deepEqual([at('settings', { wf: 'task' }).n, at('settings', { wf: 'research' }).n], [2, 3]);
+test('彩蛋：平时一只都没有；首页上分步推进在做、夜班在跑才出来，报告页上分步推进做完了才出来，别的页没有', () => {
+  const at = (page, S = state(), work = null) => dutyLitter({ page, S, work });
+  assert.equal(at('home', state({ works: [work({})] })), null);
   const task = work({ id: 't', workflow: 'task', at: [2, 4] }), S = state({ works: [work({}), task] });
-  assert.deepEqual(at('home', {}, S), { n: 3, busy: true, text: '分步推进：还剩 3 步' });
-  assert.equal(at('process', { work: task }, S).n, 3);
-  assert.equal(at('process', { work: work({}) }, S), null, '看的是一次做完的那件就不出来');
-  assert.equal(at('home', {}, state({ works: [{ ...task, at: null }] })).n, 1, '还没拆完先来一只');
-  assert.equal(at('home', {}, state({ works: [{ ...task, at: [4, 4] }] })).n, 1);
+  assert.deepEqual(at('home', S), { n: 3, busy: true, text: '分步推进：还剩 3 步' });
+  assert.equal(at('home', state({ works: [{ ...task, at: null }] })).n, 1, '还没拆完先来一只');
+  assert.equal(at('home', state({ works: [{ ...task, at: [4, 4] }] })).n, 1);
   const night = state({ hosting: { nightActive: { until: 'x' } }, queue: [1, 2, 3, 4] });
-  assert.deepEqual([at('home', {}, night).n, at('settings', {}, night)], [3, null]);
-  assert.equal(at('report', { work: { ...task, outcome: 'done' } }).party, true);
-  assert.equal(at('report', { work: { ...task, outcome: 'parked' } }), null);
+  assert.equal(at('home', night).n, 3);
+  assert.equal(at('report', S, { ...task, outcome: 'done' }).party, true);
+  assert.equal(at('report', S, { ...task, outcome: 'parked' }), null);
+  for (const page of ['settings', 'process']) for (const T of [S, night]) assert.equal(at(page, T, task), null);
 });
 
 // 定稿那只（2026-12-09 选 B）待机时的 26×26 格：. 空 R 最外圈 H 亮面 B 身子 D 下沿 Y 眼睛 W 眼睛高光。改形象要常浩点头，这里先红
@@ -160,15 +157,18 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
 });
 
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
-  test(`值班 ${width}：牌子、电脑点得动，戳它不抢输入框焦点，四页都不挡按钮，彩蛋跟着工作流来去`, { skip }, async t => {
+  test(`值班 ${width}：只在任务页和报告页；牌子、电脑点得动，戳它不抢输入框焦点`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     const say = () => p.run("document.querySelector('.mq-host[data-say]').dataset.say"), kids = () => p.run("document.querySelectorAll('.mq-host:not([data-say])').length");
+    const there = () => p.run("(() => { const h = document.querySelector('.mq-host[data-say]'); return !!h && h.isConnected && getComputedStyle(h).display !== 'none'; })()");
     // 煤球怪身体中线、框沿在屏幕上的位置；点的位置按它量
     const spot = (dx, dy) => p.run(`(() => { const r = document.querySelector('.mq-host[data-say]').getBoundingClientRect(); return { x: r.left + ${dx}, y: r.top - ${dy} }; })()`);
     const press = async at => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.mouse(type, at); };
+    const nobody = async page => { await p.until(`${page}没有煤球怪`, async () => !await there() && await kids() === 0); await new Promise(r => setTimeout(r, 700)); assert.equal(await there() || await kids() > 0, false, `${page}过一会也不冒出来`); };
     await p.go(w.url);
+    assert.equal(await p.run("[...document.querySelectorAll('#stepRail button')].map(b => b.textContent).join()"), '任务,模版,流程,报告');
     await p.until('说出真实状态', async () => /2 件等你定.*2 件进行中/.test(await say()));
-    await p.until('首页：分步推进还剩 3 步，来 3 只', async () => await kids() === 3);
+    await p.until('任务页：分步推进还剩 3 步，来 3 只', async () => await kids() === 3);
 
     await p.click('#ta');
     await press(await spot(0, 30));
@@ -176,26 +176,22 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await press(await spot(54, 70));
     await p.until('点牌子打开待处理', () => p.has('#waitPop.show'));
     await p.run('document.body.click()');
+    await press(await spot(-68, 12));
+    await p.until('点电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
+    assert.equal((await p.text('#s3 [data-replay]')).trim(), '重播');
+    await nobody('流程页');
 
+    await p.click('#stepRail [data-step="1"]');
+    await p.until('回到任务页又出来', there);
     await p.click('#ta');
     await p.type('值班测试');
     await p.click('#send');
-    await p.until('设置页', () => p.has('#s2.show'));
-    await p.click('.wfr[data-wf="dev"]');
-    await p.until('一次做完：小的都回去', async () => await kids() === 0);
+    await p.until('模版页', () => p.has('#s2.show'));
     await p.click('.wfr[data-wf="task"]');
-    await p.until('分步推进：两条线来 2 只', async () => await kids() === 2);
+    await nobody('模版页');
 
-    await press(await spot(-68, 12));
-    await p.until('点电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
-    await p.until('过程页：一次做完没有小的', async () => await kids() === 0);
-    // 它的身子、牌子、电脑都不压在按钮上
-    assert.equal(await p.run(`(() => {
-      const at = document.querySelector('.mq-host[data-say]').getBoundingClientRect(), hit = new Set();
-      // 电脑、身子、牌子三块，隔几个像素看一眼底下露着的是不是按钮（滚到顶栏底下的不算）
-      for (const [l, r, h] of [[-92, -44, 28], [-42, 42, 56], [34, 74, 82]]) for (let x = l; x <= r; x += 4) for (let y = 2; y <= h; y += 4) { const b = document.elementFromPoint(at.left + x, at.top - y)?.closest('button,a'); if (b) hit.add(b.textContent); }
-      return [...hit].join();
-    })()`), '', '过程页不压按钮');
+    await p.go(`${w.url}#/dev-ok/report`);
+    await p.until('报告页有煤球怪', there);
     assert.deepEqual(p.errors, []);
   });
 }

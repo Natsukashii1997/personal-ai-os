@@ -1,5 +1,5 @@
 /**
- * 煤球怪（值班）：趴在主操作区右上沿，姿势就是工作台现在的状态。真页面和定稿页共用这一份。
+ * 煤球怪（值班）：趴在首页输入框、报告框的右上沿，姿势就是工作台现在的状态。真页面和定稿页共用这一份。
  *
  * 形象是定稿那只像素煤球怪：轮廓、26 格的大方格（一格 4 像素）、配色、斜切亮面、竖条黄眼都没动，待机时逐像素一致；
  * 只多了两只圆手和更多眼神。压扁、拉长、歪头是先变形再落到格子上，始终是完整的方格。
@@ -11,13 +11,13 @@
  * 有活时的彩蛋：几条线同时做的工作流、夜班在跑时，会冒出几只小的搬方块。
  *
  * 用法：const duty = MeiqiuDuty({ page, status, litter, open, draft, say })
- *   page()    现在是哪一页：home / settings / process / report
+ *   page()    现在是哪一页；只有 home、report 出来，别的页不画
  *   status()  { run, wait, host, low, online, fresh }：low 是空或一句话，fresh 是空、'ok' 或 'fail'
  *   litter()  空，或 { n, busy, text }：几只、在不在搬、鼠标指上去说什么
  *   open(k)   点了牌子 wait、报告 report、电脑 run
  *   draft()   输入框正在写、里面有字
  *   say(做了什么, 为什么)  只有预览页用
- * 然后 duty.event('focus' | 'type' | 'clear' | 'empty' | 'pick' | 'submit' | 'done' | 'fail' | 'decided' | 'news')
+ * 然后 duty.event('focus' | 'type' | 'clear' | 'empty' | 'pick' | 'submit' | 'done' | 'fail' | 'decided')
  */
 (() => {
   if (window.MeiqiuDuty) return;
@@ -72,7 +72,6 @@
     heart: (x, y, big) => ({ x, y, pal: { p: C.pink, d: C.pinkD, l: C.pinkL }, map: big ? ['.pp.pp.', 'plppppp', 'ppppppp', '.ppppd.', '..ppd..', '...d...'] : ['p.p', 'ppp', '.p.'] }),
     note: (x, y) => ({ x, y, pal: { n: '#5f5f68' }, map: ['.nn', '.n.', '.n.', 'nn.', 'nn.'] }),
     star: (x, y) => ({ x, y, pal: { s: C.eye, d: '#e6b443' }, map: ['.s.', 'sss', '.d.'] }),
-    spark: (x, y) => ({ x, y, pal: { c: C.indigo }, map: ['cc', 'cc'] }),
   };
   // 出来溜达的三只，头上各顶一家的记号，颜色是各家图标的原色
   const CREW = [
@@ -350,14 +349,14 @@
   window.MeiqiuDuty = env => {
     const $ = q => document.querySelector(q), root = document.documentElement;
     const css = document.createElement('style');
-    css.textContent = `.mq-page{position:absolute;left:0;top:0;width:0;height:0;z-index:29}.mq-fix{position:fixed;left:0;top:0;width:0;height:0;z-index:31}.mq-host{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}html.mq-over,html.mq-over *{cursor:grab!important}html.mq-hold,html.mq-hold *{cursor:grabbing!important;user-select:none!important}html.mq-prop,html.mq-prop *{cursor:pointer!important}.mq-tip{position:fixed;left:0;top:0;z-index:85;pointer-events:none;padding:8px 12px;border-radius:9px;background:#141418;color:#fff;font-size:12px;line-height:1.5;white-space:nowrap;opacity:0;transition:opacity .12s}.mq-tip.show{opacity:1}.mq-talk{position:absolute;left:60px;bottom:32px;width:max-content;box-sizing:border-box;padding:6px 10px;background:#fff;color:${C.ink};font:500 14px/20px Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;box-shadow:0 -4px ${C.rim},0 4px ${C.rim},-4px 0 ${C.rim},4px 0 ${C.rim}}.mq-talk::before{content:"";position:absolute;left:-4px;bottom:8px;width:4px;height:4px;background:#fff;box-shadow:-4px 0 ${C.rim},0 4px #fff,-4px 4px #fff,-8px 4px ${C.rim},-4px 8px ${C.rim}}.mq-talk i{font-style:normal;visibility:hidden}`;
+    css.textContent = `.mq-page{position:absolute;left:0;top:0;width:0;height:0;z-index:29}.mq-host{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}html.mq-over,html.mq-over *{cursor:grab!important}html.mq-hold,html.mq-hold *{cursor:grabbing!important;user-select:none!important}html.mq-prop,html.mq-prop *{cursor:pointer!important}.mq-tip{position:fixed;left:0;top:0;z-index:85;pointer-events:none;padding:8px 12px;border-radius:9px;background:#141418;color:#fff;font-size:12px;line-height:1.5;white-space:nowrap;opacity:0;transition:opacity .12s}.mq-tip.show{opacity:1}.mq-talk{position:absolute;left:60px;bottom:32px;width:max-content;box-sizing:border-box;padding:6px 10px;background:#fff;color:${C.ink};font:500 14px/20px Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;box-shadow:0 -4px ${C.rim},0 4px ${C.rim},-4px 0 ${C.rim},4px 0 ${C.rim}}.mq-talk::before{content:"";position:absolute;left:-4px;bottom:8px;width:4px;height:4px;background:#fff;box-shadow:-4px 0 ${C.rim},0 4px #fff,-4px 4px #fff,-8px 4px ${C.rim},-4px 8px ${C.rim}}.mq-talk i{font-style:normal;visibility:hidden}`;
     document.head.append(css);
     const mk = cls => { const e = document.createElement('div'); e.className = cls; e.setAttribute('aria-hidden', 'true'); document.body.append(e); return e; };
-    const layers = { page: mk('mq-page'), fix: mk('mq-fix') }, tip = mk('mq-tip'), say = env.say ?? (() => {});
+    const layer = mk('mq-page'), tip = mk('mq-tip'), say = env.say ?? (() => {});
     const me = new Spot(false);
-    let S = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }, page = '', seatKey = '', gone = false;
+    let S = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }, page = '', seated = false, gone = false;
     let mode = 'idle', mt = 0, act = null, queue = [], look = { x: 0, y: 0 }, gaze = null, near = false, pull = null;
-    let quiet = 0, typed = 1e9, keys = 0, pokes = [], blinkIn = 2200, fidgetIn = 4000, flash = 0, wave = 0, waveIn = 4000, freshT = 0, sparks = [], bag = [], napAt = 0, rareIn = rnd(40_000, 80_000), rares = [];
+    let quiet = 0, typed = 1e9, keys = 0, pokes = [], blinkIn = 2200, fidgetIn = 4000, flash = 0, wave = 0, waveIn = 4000, freshT = 0, bag = [], napAt = 0, rareIn = rnd(40_000, 80_000), rares = [];
 
     const setMode = m => { if (mode !== m) { mode = m; mt = 0; } };
     const play = (...names) => { const [a, ...rest] = names.map(n => (typeof n === 'string' ? { name: n, t: 0 } : { t: 0, ...n })); act = a; queue = rest; };
@@ -374,31 +373,18 @@
       bubble.style.maxWidth = `${Math.floor((innerWidth / zoom() - me.host.getBoundingClientRect().left / zoom() - 92) / 4) * 4}px`;
     }
 
-    /* 现在这一页它待的那条边：首页输入框、设置面板、报告框的上沿；过程页是那块浅灰底，头顶快顶到顶栏时换成顶栏那条线 */
-    let panel = null;
-    function panelOf() {
-      if (panel?.isConnected) return panel;
-      for (panel = $('#s3 .exec-rail'); panel && panel !== document.body; panel = panel.parentElement) if (panel.offsetWidth > 900 && getComputedStyle(panel).backgroundColor !== 'rgba(0, 0, 0, 0)') return panel;
-      return null;
-    }
+    // 它待的那条边：首页输入框、报告框的上沿。别的页不出来
     function seat() {
-      const z = zoom(), on = (key, r, right, fixed, left) => { const o = layers[fixed ? 'fix' : 'page'].getBoundingClientRect(); return { key, layer: layers[fixed ? 'fix' : 'page'], x: (r.right - o.left) / z - right, y: ((fixed ? r.bottom : r.top) - o.top) / z, left: left ?? (r.left - o.left) / z }; };
-      const box = e => { const r = e?.getBoundingClientRect(); return r?.width ? r : null; };
-      if (page === 'process') {
-        const r = box(panelOf()), bar = $('#toprow').getBoundingClientRect();
-        if (!r) return null;
-        // 浅灰底右上方有暂停、重播、倍速，按钮有几个看状态：趴在最左边那个的左边，给举着的牌子留出地方
-        const first = Math.min(r.right - 60 * z, ...[...document.querySelectorAll('#s3 [data-toggle-play],#s3 [data-replay],#s3 [data-spd]')].map(b => b.getBoundingClientRect()).filter(b => b.width && b.bottom < r.top + 8).map(b => b.left));
-        return r.top - 56 * z > bar.bottom ? on('panel', r, (r.right - first) / z + 92) : on('bar', { ...bar.toJSON(), right: box($('#s3 .exec-rail'))?.right ?? bar.right }, 54, true);
-      }
-      const r = box(page === 'home' ? $('#compBox') : page === 'settings' ? $('#s2Panel') : $('#s4live')?.firstElementChild);
-      return r && on(page, r, { home: 60, settings: 60, report: 76 }[page]);
+      const r = (page === 'home' ? $('#compBox') : page === 'report' ? $('#s4live')?.firstElementChild : null)?.getBoundingClientRect();
+      if (!r?.width) return null;
+      const z = zoom(), o = layer.getBoundingClientRect();
+      return { x: (r.right - o.left) / z - { home: 60, report: 76 }[page], y: (r.top - o.top) / z, left: (r.left - o.left) / z };
     }
     // 头顶上方的字离框沿多远：小的从字底下过时不跳高，免得盖住
     function headroom(at, x) {
-      const line = { home: '.hero-sub', settings: '.s2b-task' }[page], e = line && $(line);
+      const e = page === 'home' && $('.hero-sub');
       if (!e) return 99;
-      const g = document.createRange(), z = zoom(), o = at.layer.getBoundingClientRect();
+      const g = document.createRange(), z = zoom(), o = layer.getBoundingClientRect();
       g.selectNodeContents(e);
       const r = g.getBoundingClientRect();
       return x > (r.left - o.left) / z - 24 && x < (r.right - o.left) / z + 24 ? at.y - (r.bottom - o.top) / z : 99;
@@ -439,7 +425,6 @@
       if (S.run) {
         props.push(P.laptop(S.run, flash > 0 || still() || flip(t, 700)));
         if (calm && free) { const k = Math.floor(t / 180) % 14; o.pawL = { x: -4, y: k < 8 && !still() ? (k % 2) * 2 : 0 }; if (Math.floor(t / 1000) % 9 < 6 && !near) { o.gx = -1; o.gy = 1; } }
-        sparks.forEach(q => props.push(P.spark(-23 + q.x, 12 + q.y)));
       }
       const h = held(), wv = wave > 0 && !still() ? flip(t, 160) * 2 : 0;
       if (h) {
@@ -543,7 +528,7 @@
         }
         if (moving) k.step += f * 0.6;
         const up = moving && room > 60 ? Math.floor(k.step) % 2 : 0, top = k.who ? { x: -2, y: 13.4 + up * 1.34, top: true, pal: k.who.pal, map: k.who.map } : k.load && !idle ? P.block(k.color, 13.4 + up * 1.34) : null;
-        k.spot.put(at.layer, k.x, at.y - k.h);
+        k.spot.put(layer, k.x, at.y - k.h);
         k.spot.sprite.draw({ dy: up, gx: moving || k.who ? k.dir : 1, eye: !S.online ? 'off' : k.scare > 0 || k.h > 4 ? 'wide' : w?.party ? 'happy' : 'open', props: top && [top] });
         return true;
       });
@@ -561,12 +546,12 @@
       for (const k of Object.keys(S)) if (next[k] !== S[k]) { const up = next[k] > S[k]; if (page) { wave = 900; if (k === 'fresh' && next.fresh) freshT = 6000; say(null, { run: '进行中的件数变了', wait: '等你定的件数变了', host: '夜班开关变了', low: '额度余量变了', online: 'T3 连线变了', fresh: next.fresh ? '出了新报告' : '报告看过了' }[k]); if (!act && mode === 'idle') play(k === 'wait' && up ? 'wow' : 'nod'); } }
       S = { ...S, ...next };
       if (me.host.dataset.say !== line()) me.host.dataset.say = line();
-      if (p !== page) { page = p; gone = false; seatKey = ''; }
+      if (p !== page) { page = p; gone = false; seated = false; }
       const s = seat();
       me.show(!!s && !gone);
       if (s) {
-        if (s.key !== seatKey) { seatKey = s.key; act = null; queue = []; pull = null; touch.down = null; setMode('idle'); kids.forEach(k => k.spot.host.remove()); kids = []; popIn = 500; play('enter'); }
-        me.put(s.layer, s.x, s.y);
+        if (!seated) { seated = true; act = null; queue = []; pull = null; touch.down = null; setMode('idle'); kids.forEach(k => k.spot.host.remove()); kids = []; popIn = 500; play('enter'); }
+        me.put(layer, s.x, s.y);
         litter(s, dt);
       } else if (kids.length) { kids.forEach(k => k.spot.host.remove()); kids = []; }
       quiet += dt;
@@ -576,7 +561,6 @@
       wave -= dt;
       waveIn -= dt;
       if (waveIn < 0) { waveIn = S.wait ? 6500 : 9000; wave = 640; }
-      sparks = sparks.map(q => ({ x: q.x + q.vx, y: q.y + q.vy, vx: q.vx, vy: q.vy - 0.5 })).filter(q => q.y > -4);
       if (touch.pet > 0) { touch.pet -= dt; if (touch.pet <= 0) { touch.path = touch.turns = 0; if (mode === 'purr') setMode('idle'); } }
       if (quiet > 90_000 && mode === 'idle' && !act) { nap(); say('打哈欠，睡着了', '90 秒没人动'); }
       // 没事的时候只打个盹，自己醒：不然开着页面就一直在睡
@@ -683,7 +667,6 @@
       done: () => { freshT = 6000; play('enter', 'cheer'); say('举手欢呼', '打开一份做成了的报告'); },
       fail: () => { freshT = 6000; play('enter', 'droop'); say('耳朵耷拉下来', '打开一份没做成的报告'); },
       decided: () => { play('hop'); say('跳一下：少了一件', '你定完一件'); },
-      news: () => { flash = 900; if (S.run) sparks.push({ x: 0, y: 0, vx: rnd(0.3, 1), vy: 2.6 }); if (!act) play('nod'); say('电脑亮一下，蹦出一格', '过程里来了一件新事'); },
       gaze: o => { if (mode === 'idle') gaze = { x: Math.sign(Math.round(o.x * 2)), y: 1, ms: 260 }; },
       sleep: () => { nap(); say('打哈欠，睡着了', '90 秒没人动'); },
     };

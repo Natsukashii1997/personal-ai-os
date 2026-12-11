@@ -892,9 +892,9 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 <!-- 顶栏：极致纯净，右上角仅保留「待处理」精工按钮 -->
 <header class="toprow" id="toprow">
   <nav class="steps" id="stepRail" aria-label="当前工程阶段">
-    <button type="button" data-step="1" data-label="交代" class="on"><span>交代</span></button>
-    <button type="button" data-step="2" data-label="设置"><span>设置</span></button>
-    <button type="button" data-step="3" data-label="过程"><span>过程</span></button>
+    <button type="button" data-step="1" data-label="任务" class="on"><span>任务</span></button>
+    <button type="button" data-step="2" data-label="模版"><span>模版</span></button>
+    <button type="button" data-step="3" data-label="流程"><span>流程</span></button>
     <button type="button" data-step="4" data-label="报告"><span>报告</span></button>
   </nav>
   <div class="l">
@@ -947,7 +947,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
     <div class="s2b">
       <header class="s2b-head">
         <h2>选好方式，开始推进</h2>
-        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改交代</button></p>
+        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改任务</button></p>
       </header>
 
       <div class="composer s2b-panel" id="s2Panel">
@@ -1580,7 +1580,7 @@ function report(D){
 `;
   return `<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
     <header class="rp-top"><span>工程报告 · ${D.wf} · ${D.host?'夜间托管':'在场协作'}</span>
-      <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
+      <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看流程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
     <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(lasts(D.t0,D.t1))}</span>${left.length&&D.ok?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
     <p class="rp-lead">${et(D.lead)}${bad?`<span class="b">独立核对有 ${bad} 项对不上。</span>`:''}</p>
@@ -1821,7 +1821,7 @@ function rA(L,st){
     </div>
     <div class="exec-ctrl">
       ${st.k==='run'?`<button type="button" class="ctrl-btn" data-toggle-play>${ic(isStreaming?I.pause:I.play)}${isStreaming?'暂停':'继续'}</button>`:''}
-      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播动态执行</button>
+      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播</button>
       <div class="spd-seg" role="group" aria-label="回放速度">
         <button type="button" data-spd="1" aria-pressed="${RUN.speed===1}">1×</button>
         <button type="button" data-spd="3" aria-pressed="${RUN.speed===3}">3×</button>
@@ -2180,7 +2180,7 @@ function step(){
   const all=evAll(),L=all.slice(0,RUN.n),last=L[L.length-1];
   if(last&&last.k==='cp'&&last.st==='wait')return false;
   if(RUN.n>=all.length)return false;
-  RUN.n++;RUN.secBump=0;renderRun('new');if(!PLAY)mascot.event('news');
+  RUN.n++;RUN.secBump=0;renderRun('new');
   if(all[RUN.n-1].k==='end'){RUN.timer=setTimeout(()=>{if(RUN.phase!==2)return;if(PLAY)replay();else finish(false);},Math.round((PLAY?4200:2400)/RUN.speed));return false;}
   return true;
 }
@@ -2263,7 +2263,7 @@ function executePendingAction(id,choice){
 
 function extraWait(){
   const o=[];
-  if(RUN.phase===2){const st=state(shownEv());if(st.k==='wait'){const e=st.last;o.push({id:'cp'+e.id,q:e.q,from:'过程确认点',rec:e.ans,go:'#s3 .cpa',act:()=>answerCp(e.id)});}}
+  if(RUN.phase===2){const st=state(shownEv());if(st.k==='wait'){const e=st.last;o.push({id:'cp'+e.id,q:e.q,from:'流程确认点',rec:e.ans,go:'#s3 .cpa',act:()=>answerCp(e.id)});}}
   if(RUN.phase===3)buildReportData().pending.filter(p=>!RS.ans[p.id]).forEach(p=>o.push({id:'rp_'+p.id,q:p.q,from:'报告',rec:p.yes,go:'#rpPend',act:()=>executePendingAction(p.id,'yes')}));
   return o;
 }
@@ -2278,7 +2278,7 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-fa]'))){RUN.fA=x.dataset.fa;renderRun(false);return;}
   if((x=t.closest('[data-dag-stage]'))){const s=+x.dataset.dagStage;RUN.focusStage=RUN.focusStage===s?null:s;renderRun(false);return;}
   if((x=t.closest('[data-clear-stage]'))){RUN.focusStage=null;renderRun(false);return;}
-  if((x=t.closest('[data-replay]'))){replay();toast('已开始动态重播全过程');return;}
+  if((x=t.closest('[data-replay]'))){replay();toast('从头重播');return;}
   if((x=t.closest('[data-toggle-play]'))){RUN.paused=!RUN.paused;renderChrome();$('#s3 [data-toggle-play]')?.focus({preventScroll:true});clearTimeout(RUN.timer);if(!RUN.paused){tlRun();loop();}return;}
   if((x=t.closest('[data-spd]'))){RUN.speed=+x.dataset.spd;renderChrome();$(`#s3 [data-spd="${RUN.speed}"]`)?.focus({preventScroll:true});if(!RUN.paused&&state(shownEv()).k==='run')loop();return;}
   if((x=t.closest('[data-goto-report]'))){finish(false);return;}
@@ -2430,7 +2430,7 @@ window.__demo=(n,mode)=>jumpToStep(n===2&&mode==='host'?'2h':String(n),{mode});
 })();
 
 /* 煤球怪接线：真实页面从 /api/state 算（workbench/public/duty.js），这里用 DUTY 里的示例数。window.__duty 给试玩页拨状态、点播动作 */
-const DUTY={run:1,host:false,low:'',online:true,fresh:''};
+const DUTY={run:1,task:false,host:false,low:'',online:true,fresh:''};
 if(document.documentElement.dataset.v==='b'){
   const pageOf=()=>{const on=q=>$(q).classList.contains('show')&&!$(q).classList.contains('done');return on('#s4')?'report':on('#s3')?'process':on('#s2')?'settings':'home';};
   Object.assign(mascot,window.MeiqiuDuty({
@@ -2440,11 +2440,10 @@ if(document.documentElement.dataset.v==='b'){
     say:(what,why)=>window.__duty?.say?.(what,why),
     frame:h=>window.__duty?.frame?.(h,pageOf()),
     litter:()=>{
-      const p=pageOf(),w=getSelWf(),n=Math.max(...w.flow.map(c=>c.length));
-      if(p==='settings')return n>1?{n,busy:false,text:`${w.name}：${n} 条线同时做`}:null;
-      if(p==='process'&&RUN.phase===2){const left=6-Math.min(6,state(shownEv()).s+1)+1;return{n:Math.min(3,left),busy:state(shownEv()).k!=='wait',text:`分步推进：还剩 ${left} 步`};}
+      const p=pageOf();
       if(p==='report')return RS.end==='done'?{n:3,busy:false,party:true,text:'分步推进做完了'}:null;
-      return p==='home'&&DUTY.host?{n:3,busy:true,text:'夜班在跑，后面还排着 2 件'}:null;
+      if(p!=='home')return null;
+      return DUTY.task?{n:3,busy:true,text:'分步推进：还剩 3 步'}:DUTY.host?{n:3,busy:true,text:'夜班在跑，后面还排着 2 件'}:null;
     },
     open:k=>{if(k==='wait')$('#waitBtn').click();else jumpToStep(k==='report'?'4':'3',{live:true});}
   }));

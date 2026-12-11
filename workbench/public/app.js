@@ -1,7 +1,7 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
 import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, mascot, motion, put, sleep, toast, when } from './ui.js';
 import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
-import { enterSetup, hostWindow, initSetup, setMode, setup, syncSetup } from './setup.js';
+import { enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
 import { initReport, showReport } from './report.js';
 import { UNSURE } from './workflows.js';
@@ -71,9 +71,9 @@ async function openWork(id, step) {
   } finally { clearTimeout(slow); }
 }
 const toReport = async () => { if (!view.work?.report) { toast('收工以后才有报告'); return; } $('#s4live').innerHTML = ''; if (await show(4)) { readReport(view.id); showReport(view.work, { enter: true }); remember(); } };
-const toProcess = async () => { if (!view.id) { toast('还没开始，先在「设置」里点开始'); return; } if (queueId()) { if (await show(3)) renderQueue(); return; } showWork(view.work); if (await show(3)) { enterProcess(); remember(); } };
+const toProcess = async () => { if (!view.id) { toast('还没开始，先在「模版」里点开始'); return; } if (queueId()) { if (await show(3)) renderQueue(); return; } showWork(view.work); if (await show(3)) { enterProcess(); remember(); } };
 
-// 顶上四步：看着一件已有的工程点「交代」「设置」，是拿它当底稿再做一件，不会动原来那件
+// 顶上四步：看着一件已有的工程点「任务」「模版」，是拿它当底稿再做一件，不会动原来那件
 function pickStep(n) {
   if (n === view.step) return;
   if (n === 3) { toProcess(); return; }
@@ -127,7 +127,7 @@ function renderSide() {
 
 /* ───── 待处理 ───── */
 
-const FROM = { ask: '过程确认点', precheck: '睡前预检', report: '报告' };
+const FROM = { ask: '流程确认点', precheck: '睡前预检', report: '报告' };
 function renderWait() {
   const L = S?.waits ?? [], c = $('#waitCount');
   $('#waitAllRec').hidden = L.length < 2;
@@ -322,7 +322,7 @@ const PAGE = { 1: 'home', 2: 'settings', 3: 'process', 4: 'report' };
 Object.assign(mascot, window.MeiqiuDuty({
   page: () => PAGE[view.step],
   status: () => dutyStatus(S, seen),
-  litter: () => dutyLitter({ page: PAGE[view.step], S, wf: setup.wf, work: view.work }),
+  litter: () => dutyLitter({ page: PAGE[view.step], S, work: view.work }),
   draft: () => view.step === 1 && document.activeElement === $('#ta') && $('#ta').value.trim() !== '',
   open: k => {
     if (k === 'wait') { openPop('#waitPop', $('#waitBtn'), 'right'); return; }

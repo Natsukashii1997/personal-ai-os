@@ -78,7 +78,7 @@ export function report(D, M = {}) {
   const matched = D.check.length - bad - blank.length;
   return glue(`<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
     <header class="rp-top"><span>工程报告 · ${esc(D.wf)} · ${D.host ? '夜间托管' : '在场协作'}</span>
-      <button type="button" data-feishu data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
+      <button type="button" data-feishu data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back data-k="bp">回看流程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
     <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(minsOf(whole(D.t0), whole(D.t1)))}</span>${left.length && D.ok ? `<button type="button" class="rp-jump num" data-jump data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>` : ''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
     <p class="rp-lead"${D.full === D.lead ? '' : more(D.full)}>${esc(D.lead)}${bad ? `<span class="b">独立核对有 ${bad} 项对不上。</span>` : ''}</p>

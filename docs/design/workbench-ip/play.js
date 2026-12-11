@@ -17,9 +17,8 @@
   const input = v => { D.ta.value = v; D.ta.setSelectionRange(v.length, v.length); D.ta.dispatchEvent(new Event('input')); };
   const type = async (j, s) => { D.ta.focus(); input(''); await nap(400); for (let i = 1; i <= s.length && j === job; i += 1) { input(s.slice(0, i)); await nap(110); } };
   // 没事的样子：首页、没活、没人等
-  const off = async () => { await at('home', 1700); Object.assign(D.DUTY, { run: 0, host: false, low: '', online: true, fresh: '' }); if (D.WAIT.length) { D.WAIT.length = 0; D.renderWait(); await nap(1300); } };
+  const off = async () => { await at('home', 1700); Object.assign(D.DUTY, { run: 0, task: false, host: false, low: '', online: true, fresh: '' }); if (D.WAIT.length) { D.WAIT.length = 0; D.renderWait(); await nap(1300); } };
   const DO = {
-    event: async () => { await at('process', 1900); clearTimeout(D.RUN.timer); D.RUN.paused = false; if (!D.step()) go('process'); },
     done: async () => go('report'), fail: async () => go('report', { end: 'fail' }),
     decided: async j => { await at('report', 4200); if (j === job) $('#s4 [data-pend-act][data-choice=yes]')?.click(); },
     type: async j => { await at('home'); await type(j, TEXT); }, pause: async j => { await at('home'); await type(j, TEXT.slice(0, 9)); },
@@ -33,10 +32,9 @@
     tour: async () => { await off(); D.mascot.tour(); },
     day: async (j, k) => { await off(); D.mascot.daily(k); },
     rare: async (j, k) => { await off(); D.mascot.special(k); },
-    nest: async () => { await at('settings', 1900); D.selectWorkflow('dev'); await nap(900); D.selectWorkflow('task'); },
-    nestback: async () => { await at('settings', 1900); D.selectWorkflow('dev'); },
-    nestrun: async () => go('process'),
-    nestnight: async () => { await at('home', 1700); D.DUTY.host = true; },
+    nestrun: async () => { await at('home', 1700); Object.assign(D.DUTY, { run: 1, task: true }); },
+    nestback: async () => { await at('home', 1700); Object.assign(D.DUTY, { run: 0, task: false, host: false }); },
+    nestnight: async () => { await at('home', 1700); Object.assign(D.DUTY, { task: false, host: true }); },
     scatter: async () => { if (!D.mascot.kids) { await DO.nestrun(); await nap(2600); } D.mascot.scatter(); D.say('小的吓跑了', '鼠标从它们头上快速划过'); },
   };
   const WAITS = [['合并前看一眼审查结果？', '工作台首页设计', '合并', '2026-12-06T17:13:00+08:00'], ['失效的待处理要不要清掉？', '核对脚本认指派班', '清掉', '2026-12-06T16:40:00+08:00'], ['开机自启改完要不要重启一次？', '开机自启修复', '要', '2026-12-06T15:20:00+08:00']];
