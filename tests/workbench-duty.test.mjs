@@ -167,10 +167,12 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   // 演到一半来活了、开始写字了，马上收场
   await p.run(`window.S2 = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }; window.duty2 = window.MeiqiuDuty({ page: () => 'home', status: () => window.S2 }); void 0`);
   const now = () => p.run('window.duty2.state.act');
-  await p.run("window.duty2.special('egg')");
-  await p.run('window.S2 = { ...window.S2, run: 1 }; void 0');
-  await p.until('来活了就变回来', async () => await now() !== 'egg', 3500);
-  await p.run('window.S2 = { ...window.S2, run: 0 }; void 0');
+  for (const k of ['egg', 'eared']) {
+    await p.run(`window.duty2.special('${k}')`);
+    await p.run('window.S2 = { ...window.S2, run: 1 }; void 0');
+    await p.until(`来活了就变回来：${k}`, async () => await now() !== k, 4500);
+    await p.run('window.S2 = { ...window.S2, run: 0 }; void 0');
+  }
   await p.run("window.duty2.special('talk')");
   await p.until('冒出气泡', () => p.has('.mq-talk'));
   await p.run("window.duty2.event('type', {})");

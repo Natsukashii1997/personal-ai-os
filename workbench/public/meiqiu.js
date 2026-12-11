@@ -508,7 +508,7 @@
       popIn -= dt;
       if (live.length < n && popIn <= 0 && act?.name !== 'enter') {
         const no = [0, 1, 2].find(i => !live.some(q => q.no === i)) ?? 0;
-        const k = { spot: new Spot(true), no, color: BLOCKS[no], who: w.tour ? CREW[no] : null, x: at.x - 16, h: 28, vx: rnd(-19, -16), vy: 4, dir: -1, load: false, step: 0, scare: 0, hopIn: rnd(700, 2600), wait: 0 };
+        const k = { spot: new Spot(true), no, color: BLOCKS[no], who: w.tour ? CREW[no] : null, x: at.x - 16, h: 28, vx: rnd(-19, -16), vy: 4, dir: -1, load: false, step: 0, scare: 0, hopIn: rnd(2400, 5200), wait: 0 };
         if (still()) Object.assign(k, { x: z.right - no * 56, h: 0, vx: 0, vy: 0 });
         kids.push(k);
         popIn = w.tour ? 900 : 280;
@@ -524,7 +524,7 @@
         if (k.h > 0 || k.vy > 0) { k.vy -= 1.7 * f; k.h = Math.max(0, k.h + k.vy * f * 2); k.x += k.vx * f; if (!k.h) { if (k.vx) k.wait = k.no * 900; k.vx = 0; k.vy = 0; } if (k.vx === 0) k.h = Math.min(k.h, Math.max(0, room - 46)); }
         if (still()) { if (k.leave) { k.spot.host.remove(); return false; } k.x = slot; } else if (k.leave) {
           // 溜达的排着队慢慢走回去，其余的跑回去
-          const d = at.x - 20 - k.x, v = k.who && page === 'home' && !env.draft?.() ? 5 : 15;
+          const d = at.x - 20 - k.x, v = k.who && page === 'home' && !env.draft?.() ? 3.2 : 15;
           k.x += Math.sign(d) * Math.min(Math.abs(d), v * f);
           k.dir = 1;
           moving = true;

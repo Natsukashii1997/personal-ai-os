@@ -10,6 +10,7 @@
 - 测试：`node --test tests/*.test.mjs` ℹ pass 236 / ℹ fail 0（1 跳过，缺 Playwright）。拨快时钟走一个小时：三个彩蛋和出来走走都出现、从不同时出，两个动作之间至少隔 20 秒，一小时不到 100 个。
 - 验证环境：替身（无头 Chrome，拨快时钟走一个小时）。未在真实环境验证：线上回读见本节所在 PR。
 - 外部前提与实测：无。
+- 审查：ChatGPT 第 1 轮（277bb22）通过，3 条小意见合并前都改了（小煤球头一下蹦跳和往回走也放慢，补大耳朵怪中途来活的测试），补改未复审。
 - 截图：标题三版 `~/Library/Application Support/personal-ai-os/evidence/meiqiu-ip-1211/成图/主标题三版.png`，未采用。
 - 发布与回读：见本节所在 PR。回滚：`merge_act.py revert personal-ai-os#<PR 号>`，再拉齐主目录、`scripts/workbench-service.sh install`。
 - 与授权不一致之处、遗留问题、范围外发现：具体秒数是代定的，见 `docs/DECIDED.md`。
