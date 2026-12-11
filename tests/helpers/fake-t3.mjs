@@ -31,6 +31,7 @@ const P = new Proxy(function () {}, { get: (_, k) => (k === "then" || typeof k =
 // script: { agent(name, cfg), sh(cmd, args), ask(name, cfg), prWait(name, pr, opts), invoke(name, wf, payload) }；store 是 Map
 export function loadWorkflows(file, script = {}, store = new Map()) {
   const log = [];
+  const threads = [];
   const registry = [];
   const Effect = {
     gen: (f) => eff(() => drive(f())),
@@ -62,7 +63,14 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     skip: (reason) => eff(async () => { throw new Stop("skipped", reason); }),
     title: () => eff(async () => {}),
     tags: () => eff(async () => {}),
-    agent: { try: (name, cfg) => eff(async () => { log.push(`agent ${name}`); return script.agent(name, cfg); }) },
+    // 派活的最终参数（展开、覆盖之后真正交给 T3 的那个对象）：必须 full-access，且在从 origin/main 开的 worktree 里做；不是就当场抛错
+    agent: { try: (name, cfg) => eff(async () => {
+      log.push(`agent ${name}`);
+      const t = { name, runtimeMode: cfg?.runtimeMode, workspace: cfg?.workspace };
+      threads.push(t);
+      if (t.runtimeMode !== "full-access" || t.workspace?.type !== "worktree" || t.workspace?.baseRef !== "origin/main") throw new Error(`派活参数不对（${name}）：runtimeMode ${JSON.stringify(t.runtimeMode)}，workspace ${JSON.stringify(t.workspace)}`);
+      return script.agent(name, cfg);
+    }) },
     ask: (name, cfg) => eff(async () => { log.push(`ask ${name}`); const a = script.ask ? await script.ask(name, cfg) : null; return a ? some(a) : none; }),
     invoke: (name, wf, payload) => eff(async () => { log.push(`invoke ${name}`); return script.invoke ? script.invoke(name, wf, payload, runWf) : runWf(wf, payload); }),
     start: () => eff(async () => ({})),
@@ -72,7 +80,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
       entries: (prefix) => eff(async () => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }))),
       transaction: (e) => e,
     },
-    pullRequests: { wait: (name, pr, opts) => eff(async () => { log.push(`wait ${name}`); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }) },
+    pullRequests: { wait: (name, pr, opts) => eff(async () => { log.push(`wait ${name}`); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }), act: (_pr, what) => eff(async () => { log.push(`act ${what}`); }) },
     sleep: (name) => eff(async () => { log.push(`sleep ${name}`); }),
     every: P, daily: P, Tick: P,
   };
@@ -82,9 +90,9 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
       cb(code ? Object.assign(new Error("exit"), { code }) : null, (r && r.out) || "", "");
     }, (e) => cb(Object.assign(e, { code: 1 }), "", String(e)));
   };
-  const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "");
+  const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "").replace(/^export default /m, "");
   const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync"];
   new Function(...names, src)(T3, P, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", () => false, () => {}, () => "", () => {});
   const find = (name, version) => registry.filter((w) => w.name === name && (version === undefined || w.version === version)).sort((a, b) => b.version - a.version)[0];
-  return { log, store, registry, find, run: (name, payload, version) => runWf(find(name, version), payload) };
+  return { log, threads, store, registry, find, run: (name, payload, version) => runWf(find(name, version), payload) };
 }

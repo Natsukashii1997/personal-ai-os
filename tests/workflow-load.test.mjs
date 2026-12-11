@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +96,103 @@ test("第 7 版真的跑一遍：实现 → 审查通过 → 交合并执行器 
   assert.equal(r.value.merged, "已合并");
   assert.equal(r.value.prUrl, PR);
   assert.ok(w.calls.some((c) => c.includes(`merge_act.py auto o/r#7@${A}`)), "合并执行器收到的是审查通过的那个提交");
+});
+
+// #80 审查 PAIOS80-P1-01：静态检查只看得到源码写法，这里查真正交给 T3 的那个对象（tests/helpers/fake-t3.mjs 每次派活都查，不对就抛错）
+test("派活的最终参数：真跑一遍，每次交给执行方的都是 full-access 加从 origin/main 开的 worktree；调用处展开后再覆盖的一跑就抛错", async () => {
+  const go = async (file) => {
+    const w = world();
+    const wf = loadWorkflows(file, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents({ impl: IMPL, review: PASS }) });
+    return { wf, r: await wf.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1" }) };
+  };
+  const ok = await go(FILE);
+  assert.equal(ok.r.outcome, "completed", JSON.stringify(ok.r));
+  assert.ok(ok.wf.threads.length >= 2, "实现和审查至少各派一次");
+  for (const t of ok.wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], t.name);
+  const src = readFileSync(FILE, "utf8"), site = "{ ...mk(who), model: MODELS[who] }";
+  assert.ok(src.includes(site), site);
+  for (const [extra, re] of [['workspace: { type: "project" }', /派活参数不对（impl-0）.*"project"/], ['runtimeMode: "approval-required"', /派活参数不对（impl-0）.*approval-required/], ["workspace: undefined", /派活参数不对（impl-0）/]]) {
+    const file = join(mkdtempSync(join(tmpdir(), "paios-thread-")), "paios.ts");
+    writeFileSync(file, src.replace(site, `{ ...mk(who), model: MODELS[who], ${extra} }`));
+    await assert.rejects(go(file), re, extra);
+  }
+  // 调用处不动，把共用的 worktree 配置在定义之后改掉（#80 审查第 3 轮）
+  const def = 'const ws = { type: "worktree" as const, baseRef: "origin/main" };';
+  assert.equal(src.split(def).length - 1, 4, "paios.ts 里共用配置的定义处数变了");
+  const file = join(mkdtempSync(join(tmpdir(), "paios-thread-")), "paios.ts");
+  writeFileSync(file, src.replaceAll(def, `${def} ws.baseRef = "HEAD";`));
+  await assert.rejects(go(file), /派活参数不对（impl-0）.*HEAD/);
+});
+
+// #80 审查第 3 轮：验证工作流（paios-verify.ts）原来只做了加载，没有真跑；它四次派活共用一个 ws 对象
+test("验证工作流也真跑一遍：两家并行、Claude 失败后换 Antigravity，四次派活的最终参数都对；共用的 worktree 配置中途被改写，一跑就抛错", async () => {
+  const VERIFY = join(DIR, "paios-verify.ts");
+  const go = async (file) => {
+    const wf = loadWorkflows(file, {
+      agent: async (name) => (name === "slow-claude" ? { outcome: "failed", reason: "超时" } : done(name.endsWith("-pr") ? { prUrl: PR, summary: "开了" } : { ok: true, summary: "接手了" })),
+      prWait: async () => ({ state: "open", checks: "passing" }),
+    });
+    return { wf, r: await wf.run("paios-verify", { project: "/p", label: "v9" }) };
+  };
+  const ok = await go(VERIFY);
+  assert.equal(ok.r.outcome, "completed", JSON.stringify(ok.r));
+  assert.deepEqual(ok.wf.threads.map((t) => t.name), ["codex-pr", "agy-pr", "slow-claude", "slow-fallback-agy"]);
+  for (const t of ok.wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], t.name);
+  assert.equal(ok.r.value.fallback.firstFailed, "超时");
+  assert.deepEqual(ok.r.value.fallback.final, { ok: true, summary: "接手了" });
+  const src = readFileSync(VERIFY, "utf8"), def = 'const ws = { type: "worktree" as const, baseRef: "origin/main" };';
+  assert.ok(src.includes(def), def);
+  const mutated = (from, to) => { const file = join(mkdtempSync(join(tmpdir(), "paios-verify-")), "paios-verify.ts"); writeFileSync(file, src.replace(from, to)); return file; };
+  for (const [extra, re] of [['ws.baseRef = "HEAD";', /派活参数不对（codex-pr）.*HEAD/], ['Object.assign(ws, { type: "project" });', /派活参数不对（codex-pr）.*project/]]) {
+    await assert.rejects(go(mutated(def, `${def} ${extra}`)), re, extra);
+  }
+  // 只在换家那一步之前改：前三次照常，第四次（换 Antigravity 接手）抛错
+  const gate = 'if (slow.outcome === "failed") {';
+  assert.ok(src.includes(gate), gate);
+  await assert.rejects(go(mutated(gate, `${gate} ws.type = "project";`)), /派活参数不对（slow-fallback-agy）/);
+});
+
+// 上面两条只真跑了第 8 版和验证工作流。这里把登记在册、自己会派活的每条工作流、每个版本都跑到第一次派活为止（执行方一律答失败，只看交出去的参数）
+test("每条会派活的工作流、每个登记的版本都真跑到派活：最终参数都是 full-access 加从 origin/main 开的 worktree", async () => {
+  const seed = () => new Map([
+    ["paios/autoloop", { on: true, until: new Date(Date.now() + 6 * 3600e3).toISOString(), repos: [] }],
+    ["paios/queue/a", { id: "a", project: "/p", task: "精修设置页", addedAt: new Date().toISOString(), order: 1 }],
+  ]);
+  const sh = (cmd, args) => (cmd === "git" && args.join(" ").includes("remote get-url") ? { code: 0, out: "https://github.com/o/r.git\n" } : cmd === "gh" && args[1] === "list" ? { code: 0, out: "[]" } : { code: 1, out: "" });
+  const DEV = { project: "/p", task: "精修设置页", id: "t1" }, REV = { project: "/p", brief: "审一下", label: "x" };
+  const cases = [["paios-dev", 4, DEV], ["paios-dev", 5, DEV], ["paios-dev", 7, DEV], ["paios-dev", 8, DEV], ["paios-task", 2, DEV], ["paios-task", 3, DEV], ["paios-review", 2, REV], ["paios-review", 3, REV], ["paios-precheck", 2, {}], ["paios-precheck", 3, {}], ["paios-precheck-assigned", 1, {}]];
+  let registered = [];
+  for (const [name, version, payload] of cases) {
+    const wf = loadWorkflows(FILE, { sh, prWait: async () => null, agent: async () => ({ outcome: "failed", reason: "没空" }) }, seed());
+    registered = wf.registry.map((w) => `${w.name}@${w.version}`);
+    const r = await wf.run(name, payload, version);
+    assert.equal(r.outcome, "stopped", `${name}@${version}：${JSON.stringify(r)}`);
+    assert.ok(wf.threads.length >= 2, `${name}@${version} 至少派出去两次（失败换家）`);
+    for (const t of wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], `${name}@${version} ${t.name}`);
+  }
+  // 登记在册而没在这里跑的只有夜班和它的巡视；新登记一条工作流或一个版本，这里会红，提醒把它加进上面的清单
+  const ran = new Set(cases.map(([n, v]) => `${n}@${v}`));
+  assert.deepEqual(registered.filter((x) => !ran.has(x)).sort(), ["paios-night-tick@1", "paios-night@3", "paios-night@5"]);
+});
+
+// #80 审查 PAIOS80-P2-02：合并执行器没合上时按返回码分流（docs/接口约定.md 第 5.7 节），第 7、8 版都真跑一遍
+test("合并执行器返回 3：停下等常浩并照录执行器原话；返回 1：放一边并附原话；两种都不再盯主干、不自己合", async () => {
+  for (const version of [7, 8]) {
+    for (const [code, out, re] of [
+      [3, "例外：改了 docs/DECIDED.md 原有的行，要常浩回「合并」", /^等常浩：合并执行器没按策略合（返回 3.*执行器原话：例外：改了 docs\/DECIDED\.md 原有的行，要常浩回「合并」$/],
+      [1, "名册里没有这个仓库", /^放一边：合并执行器返回 1（名册里没有这个仓库），PR 保留 /],
+    ]) {
+      const w = world(), sh0 = w.sh;
+      w.sh = (cmd, args) => (cmd === "python3" && args.join(" ").includes("merge_act.py auto") ? (w.calls.push(`${cmd} ${args.join(" ")}`), { code, out }) : sh0(cmd, args));
+      const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents({ impl: IMPL, review: PASS }) });
+      const r = await wf.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1" }, version);
+      assert.equal(r.outcome, "stopped", `第 ${version} 版返回 ${code}：${JSON.stringify(r)}`);
+      assert.match(r.reason, re, `第 ${version} 版返回 ${code}`);
+      assert.equal(w.calls.filter((c) => c.includes("merge_act.py auto")).length, 1, "只交一次，不重试");
+      assert.ok(!w.calls.some((c) => /gh pr merge|merge_act\.py revert/.test(c)), "不自己合、不退回");
+      assert.ok(!wf.log.some((x) => /^(wait merged|step merge-verify|step merged-verify-final)/.test(x)), wf.log.filter((x) => /merge/.test(x)).join(","));
+    }
+  }
 });
 
 test("复核 P2：第 7 版白天（autoloop 为 false）实现方有要选的事就停下问；夜里不问、照做", async () => {

@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import * as L from "../scripts/paios-lib.mjs";
 
 const grab = (file) => {
@@ -417,4 +418,152 @@ test("执行器返回 3 的停班说明：第 5、7 版照录原话、写明名�
   const old = [...src.matchAll(/合并执行器判为例外，要常浩回「合并」/g)].map((m) => m.index);
   assert.equal(old.length, 1);
   assert.ok(old[0] > v4[0] && old[0] < v4[1], "旧说法只留在第 4 版副本");
+});
+
+// 把源码按字符分成代码和文字，长度不变：code 只抹掉注释；mask 再抹掉字符串、模板、正则里的文字，
+// 模板里 ${…} 的表达式仍算代码。内容正好是 workspace 或 runtimeMode 的字符串留着（带引号的键要认得出来）。
+const lex = (raw) => {
+  const code = raw.split(""), mask = raw.split(""), stack = [];
+  const blank = (arr, a, b) => { for (let k = a; k < b; k += 1) if (arr[k] !== "\n") arr[k] = " "; };
+  let i = 0, depth = 0, prev = "\n";
+  const text = () => { // 模板里的文字：读到反引号结束，或读到 ${ 进表达式
+    const a = i;
+    while (i < raw.length && raw[i] !== "`" && !(raw[i] === "$" && raw[i + 1] === "{")) i += raw[i] === "\\" ? 2 : 1;
+    blank(mask, a, i);
+    if (raw[i] === "`") { i += 1; prev = "`"; } else if (i < raw.length) { stack.push(depth); depth = 0; i += 2; prev = "{"; }
+  };
+  while (i < raw.length) {
+    const c = raw[i], n = raw[i + 1];
+    if (c === "/" && (n === "/" || n === "*")) {
+      const j = n === "/" ? raw.indexOf("\n", i) : raw.indexOf("*/", i + 2), e = j < 0 ? raw.length : n === "/" ? j : j + 2;
+      blank(code, i, e); blank(mask, i, e); i = e;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < raw.length && raw[j] !== c && raw[j] !== "\n") j += raw[j] === "\\" ? 2 : 1;
+      if (!/^(workspace|runtimeMode)$/.test(raw.slice(i + 1, j))) blank(mask, i + 1, j);
+      i = j + 1; prev = c;
+    } else if (c === "`") { i += 1; text(); } else if (c === "/" && /[(,=:[!&|?{};\n]/.test(prev)) {
+      let j = i + 1, cls = false;
+      while (j < raw.length && raw[j] !== "\n" && (cls || raw[j] !== "/")) { if (raw[j] === "\\") j += 1; else if (raw[j] === "[") cls = true; else if (raw[j] === "]") cls = false; j += 1; }
+      blank(mask, i + 1, j); i = j + 1; prev = "/";
+    } else if (c === "}" && depth === 0 && stack.length) { depth = stack.pop(); i += 1; text(); } else {
+      if (c === "{") depth += 1; else if (c === "}") depth -= 1;
+      if (!/\s/.test(c)) prev = c;
+      i += 1;
+    }
+  }
+  return { src: code.join(""), mask: mask.join(""), open: stack.length };
+};
+
+// 派给执行方的调用：一律 full-access，且在从 origin/main 开的独立 worktree 里做。
+// Antigravity 的审批卡看不到命令，夜里不给全权限就卡在没人批的卡上；不开 worktree 会改到主目录。
+// 这是源码层的检查，管测试跑不到的路径；真正交给 T3 的参数由 tests/helpers/fake-t3.mjs 在每次派活时查。
+const threadProblems = (raw) => {
+  const out = [];
+  const { src, mask, open } = lex(raw);
+  if (open) out.push(`源码没读完整：有 ${open} 层模板没合上，下面的检查不可信`);
+  const line = (i) => src.slice(i, src.indexOf("\n", i)).slice(0, 60);
+  const span = (open) => { let b = open, d = 0; for (; b < mask.length; b += 1) { if (mask[b] === "{") d += 1; else if (mask[b] === "}") { d -= 1; if (d === 0) break; } } return [open, b + 1]; };
+  const around = (i) => { let a = i, d = 0; for (; a >= 0; a -= 1) { if (mask[a] === "}") d += 1; else if (mask[a] === "{") { if (d === 0) break; d -= 1; } } return span(a); };
+  const words = (word, a = 0, b = mask.length) => [...mask.slice(a, b).matchAll(new RegExp(String.raw`\b${word}\b`, "g"))].map((m) => a + m.index);
+  const WT = String.raw`\{\s*type:\s*"worktree"(?: as const)?,\s*baseRef:\s*"origin\/main",?\s*\}`;
+  // 共用的 worktree 配置：叫什么名字、带不带类型标注、包不包 Object.freeze 都行，但只许定义后原样交给 workspace，不许再改、再传给别处
+  const defs = [...src.matchAll(new RegExp(String.raw`const (\w+)(?:\s*:[^=]+?)?\s*=\s*(?:Object\.freeze\(\s*)?${WT}\s*\)?;`, "g"))].filter((m) => mask.startsWith("const ", m.index));
+  const names = [...new Set(defs.map((m) => m[1]))], defAt = new Set(defs.map((m) => m.index + 6));
+  for (const n of names) {
+    for (const i of words(n)) {
+      const isUse = /workspace: $/.test(mask.slice(Math.max(0, i - 11), i)) && /^\s*[,}]/.test(mask.slice(i + n.length, i + n.length + 3));
+      if (!defAt.has(i) && !isUse) out.push(`${n} 只许定义后原样交给 workspace，不许改写或另作他用：${line(i)}`);
+    }
+  }
+  const okSpace = (i) => new RegExp(String.raw`^workspace:\s*(?:(?:${names.join("|") || "(?!)"})\b|${WT})`).test(src.slice(i, i + 160));
+  const okMode = (i) => src.startsWith('runtimeMode: "full-access"', i);
+  // workspace、runtimeMode 这两个词在代码里（字符串和注释里的不算）每出现一次都得是规定写法：调用处展开后再覆盖、换成别的变量、写成带引号的键，都过不去
+  for (const i of words("workspace")) if (!okSpace(i)) out.push(`workspace 只许交从 origin/main 开的 worktree：${line(i)}`);
+  for (const i of words("runtimeMode")) if (!okMode(i)) out.push(`runtimeMode 只许 full-access：${line(i)}`);
+  // 派活的配置（同时带 brief 和 returns 的对象）：两样都得写在这个对象里
+  const calls = [...mask.matchAll(/[{,]\s*brief: /g)].map((m) => around(m.index + m[0].length)).filter(([a, b]) => /[{,]\s*returns: /.test(mask.slice(a, b)));
+  for (const [a, b] of calls) {
+    const head = src.slice(a, b).replace(/\s+/g, " ").slice(0, 90);
+    if (!words("runtimeMode", a, b).some(okMode)) out.push(`没带 runtimeMode: "full-access"：${head}`);
+    if (!words("workspace", a, b).some(okSpace)) out.push(`没在 worktree 里做：${head}`);
+  }
+  // 调用处：要么直接写全，要么展开一份配置后只补 model（怎么换行、带不带末尾逗号不管）；派活只有 agent.try 一个入口
+  for (const m of mask.matchAll(/\bagent\.try\(/g)) {
+    const [a, b] = span(mask.indexOf("{", mask.indexOf(",", m.index))), arg = mask.slice(a, b), flat = src.slice(a, b).replace(/\s+/g, " ").replace(/,\s*\}$/, " }");
+    const fine = arg.includes("...") ? /^\{ \.\.\.\w+\([\w[\].]+\), model: MODELS\[[\w[\].]+\] \}$/.test(flat) : /[{,]\s*brief: /.test(arg) && /[{,]\s*returns: /.test(arg);
+    if (!fine) out.push(`调用处展开之后只许补 model：${flat.slice(0, 90)}`);
+  }
+  for (const m of mask.matchAll(/\bagent\.(?!try\()\w+\(|(?<![.\w])agent\(/g)) out.push(`派活只许走 agent.try：${m[0]}`);
+  return { calls: calls.length, out };
+};
+
+test("派给执行方的每一处调用都是 full-access 加独立 worktree（workflows/ 下每个文件）", () => {
+  for (const [f, atLeast] of [["paios.ts", 20], ["paios-verify.ts", 4]]) {
+    const r = threadProblems(readFileSync(new URL(`../workflows/${f}`, import.meta.url), "utf8"));
+    assert.ok(r.calls >= atLeast, `${f} 里只认出 ${r.calls} 处派给执行方的调用，认法失效了`);
+    assert.deepEqual(r.out, [], f);
+  }
+});
+
+test("反例：漏写权限、换权限、不开 worktree、改写共用配置、调用处展开后覆盖，各自变红；换名字、加类型、换排版、文字里提到这两个词不红", () => {
+  const src = readFileSync(new URL("../workflows/paios-verify.ts", import.meta.url), "utf8");
+  const DEF = 'const ws = { type: "worktree" as const, baseRef: "origin/main" };';
+  const bad = (from, to, s = src) => { assert.ok(s.includes(from), from); return threadProblems(s.replace(from, to)).out.join("\n"); };
+  assert.match(bad(', runtimeMode: "full-access", timeout: "1 minute"', ', timeout: "1 minute"'), /没带 runtimeMode/);
+  assert.match(bad('runtimeMode: "full-access", timeout: "1 minute"', 'runtimeMode: "approval-required", timeout: "1 minute"'), /只许 full-access/);
+  assert.match(bad("model: CLAUDE, workspace: ws,", "model: CLAUDE,"), /没在 worktree 里做/);
+  assert.match(bad(DEF, 'const ws = { type: "project" as const };'), /workspace 只许交从 origin\/main 开的 worktree/);
+  // #80 审查第 3 轮：定义没变、用法没变，中途把共用配置改掉
+  assert.match(bad(DEF, `${DEF} ws.baseRef = "HEAD";`), /ws 只许定义后原样交给 workspace，不许改写/);
+  assert.match(bad(DEF, `${DEF} Object.assign(ws, { type: "project" });`), /ws 只许定义后原样交给 workspace/);
+  assert.match(bad(DEF, `${DEF} const alias = ws;`), /ws 只许定义后原样交给 workspace/);
+  // #80 审查第 4 轮：改写藏在模板的 ${} 里、藏在带 // 的字符串后面，照样认得出
+  assert.match(bad(DEF, `${DEF} const note = \`看这里 \${Object.assign(ws, { baseRef: "HEAD" })} 完\`;`), /ws 只许定义后原样交给 workspace/);
+  assert.match(bad(DEF, `${DEF} const u = "https://example.test/a"; ws.baseRef = "HEAD";`), /ws 只许定义后原样交给 workspace/);
+  // #80 审查第 2 轮：配置对象本身没问题，调用处展开之后再覆盖
+  const main = readFileSync(T, "utf8"), site = "{ ...mk(who), model: MODELS[who] }";
+  const over = (extra) => bad(site, `{ ...mk(who), model: MODELS[who], ${extra} }`, main);
+  assert.match(over('workspace: { type: "project" }'), /workspace 只许交从.*\n调用处展开之后只许补 model/);
+  assert.match(over("workspace: here"), /workspace 只许交从/);
+  assert.match(over('"workspace": { type: "project" }'), /workspace 只许交从.*\n调用处展开之后只许补 model/);
+  assert.match(over('["runtimeMode"]: "approval-required"'), /只许 full-access.*\n调用处展开之后只许补 model/);
+  assert.match(over('runtimeMode: "approval-required"'), /只许 full-access.*\n调用处展开之后只许补 model/);
+  assert.match(over("...loose"), /调用处展开之后只许补 model/);
+  assert.match(bad(site, `${site}; yield* agent.run(name, mk(who))`, main), /派活只许走 agent\.try/);
+  // 同名的共用配置有一处不是 worktree：那一处算另作他用
+  assert.match(bad(DEF, 'const ws = { type: "project" as const };', main), /ws 只许定义后原样交给 workspace/);
+  // 不该红的：换个名字并冻结、带类型标注并换行、调用处换行加末尾逗号、注释和字符串里提到这两个词
+  const renamed = (def) => threadProblems(src.replace(DEF, def).replaceAll("workspace: ws", "workspace: worktree")).out.join("\n");
+  assert.equal(renamed('const worktree = Object.freeze({ type: "worktree" as const, baseRef: "origin/main" });'), "");
+  assert.equal(renamed('const worktree: Readonly<Workspace> = Object.freeze({\n      type: "worktree",\n      baseRef: "origin/main",\n    });'), "");
+  assert.equal(bad(site, "{\n        ...mk(who),\n        model: MODELS[who],\n      }", main), "");
+  assert.equal(bad(DEF, `// workspace 必须用独立 worktree，runtimeMode 必须给全\n    ${DEF} // workspace 就是它`), "");
+  assert.equal(bad(DEF, `${DEF} const note = "runtimeMode is full access"; const tip = 'workspace: use a worktree'; const t = \`workspace 和 runtimeMode 都别动，ws 也别动\`;`), "");
+});
+
+test("各家默认模型：paios-verify.ts 里那三行和 paios.ts 的 MODELS 逐字一致", () => {
+  const main = readFileSync(T, "utf8"), verify = readFileSync(new URL("../workflows/paios-verify.ts", import.meta.url), "utf8");
+  const lit = (src, re) => { const m = src.match(re); assert.ok(m, String(re)); return m[1]; };
+  for (const [who, name] of [["claude", "CLAUDE"], ["codex", "CODEX"], ["antigravity", "AGY"]]) {
+    assert.equal(lit(verify, new RegExp(`const ${name} = (\\{.*\\});`)), lit(main, new RegExp(`^  ${who}: (\\{.*\\}),$`, "m")), who);
+  }
+});
+
+// 第 4 版是原样副本：还没结束的旧运行靠它按原路径重放，改一个字重放就对不上（PR #50 第一次提交就误改过 devV4 的停班说明）。
+const v4Print = (src) => {
+  const a = src.indexOf("const quotaUntilV4 = "), d = src.indexOf("const devV4 = workflow("), b = src.indexOf("\n);\n", d) + 4, r = src.indexOf("const reviewBriefV4 = ");
+  assert.ok(a > 0 && d > a && b > d && r > 0, "没找到第 4 版副本的起止");
+  const parts = [src.slice(a, b), src.match(/^const MERGE_EXECUTOR_REPOS_V4 = .*$/m)[0], src.slice(r, src.indexOf("`;\n", r) + 2)];
+  return createHash("sha256").update(parts.join("\n")).digest("hex");
+};
+const V4_PRINT = "da19c1093401b55a37eaae66903bce7a6cdad4c0a168dd7a5b42c962c0968cb0";
+
+test("第 4 版原样副本一个字不改：quotaUntilV4 到 devV4 结尾、旧的 7 个仓库名单、reviewBriefV4 的指纹不变", () => {
+  const src = readFileSync(T, "utf8");
+  assert.equal(v4Print(src), V4_PRINT, "第 4 版副本被改了。它只为旧运行重放保留，新行为写进第 5 版起的代码；确实要动它，先用 t3 workflow list 确认没有还没结束的第 4 版运行，再更新这里的指纹");
+  // 反例：副本里改一个字、名单里加一个仓库，指纹都会变；副本之外的改动不影响
+  assert.notEqual(v4Print(src.replace("合并执行器判为例外，要常浩回「合并」", "合并执行器没按策略合")), V4_PRINT);
+  assert.notEqual(v4Print(src.replace('const MERGE_EXECUTOR_REPOS_V4 = ["digital-twin"', 'const MERGE_EXECUTOR_REPOS_V4 = ["personal-ai-os", "digital-twin"')), V4_PRINT);
+  assert.equal(v4Print(src.replace("const devV5 = workflow(", "/* 别处的改动 */ const devV5 = workflow(")), V4_PRINT);
 });
