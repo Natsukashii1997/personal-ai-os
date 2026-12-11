@@ -20,6 +20,7 @@ import {
   normalizeBeijingUntil,
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
+import { nextSay, noParen, plain } from './say.mjs';
 import { activityLine, brief, buildWork, isRunning, reportText, shortId, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -344,6 +345,7 @@ export function createWorkbenchApi(options = {}) {
   const t3DbPath = options.t3DbPath ?? path.join(homeDir, '.t3/userdata/statev2.sqlite');
   const readDb = options.readDb ?? (fn => readT3(t3DbPath, fn));
   const github = options.github ?? createGithub();
+  const pullWaitMs = options.pullWaitMs ?? 2500;
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
@@ -1033,6 +1035,8 @@ export function createWorkbenchApi(options = {}) {
 
   const minutes = ms => Math.round(ms / 60_000);
   const median = xs => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+  // 做完的不到 3 件，中位数说明不了什么：不给，页面用定稿里的估计
+  const typical = xs => (xs.length < 3 ? null : median(xs));
   const daysAgo = days => now().getTime() - days * DAY_MS;
   const askOf = q => ({ ...q, rec: q.data?.recommendation ?? '' });
 
@@ -1059,21 +1063,25 @@ export function createWorkbenchApi(options = {}) {
   const runIds = tree => [tree.run.runId, ...tree.children.map(c => c.run.runId)];
 
   // 一件已经收工的工程，连同它提到的 PR 在 GitHub 上的样子（只用已经查到的，顺手在后台更新）
-  const pullCache = new Map();
-  function peekPulls(urls) {
-    github.prs(urls).then(found => { for (const [u, p] of Object.entries(found)) pullCache.set(u, p); }).catch(() => {});
-    return Object.fromEntries(urls.map(u => [u.toLowerCase(), pullCache.get(u.toLowerCase())]).filter(([, p]) => p));
+  const pullCache = new Map(), pullAsked = new Set();
+  // 服务刚起来时等第一次问回来（最多 pullWaitMs），等不到的 known 是 false。问过了、GitHub 查不到的也算问过
+  async function peekPulls(urls) {
+    const keys = urls.map(u => u.toLowerCase());
+    const ask = github.prs(urls).then(found => { for (const [u, p] of Object.entries(found)) pullCache.set(u, p); }).catch(() => {}).finally(() => keys.forEach(u => pullAsked.add(u)));
+    if (!keys.every(u => pullAsked.has(u))) { let timer; await Promise.race([ask, new Promise(r => { timer = setTimeout(r, pullWaitMs); })]); clearTimeout(timer); }
+    return { known: keys.every(u => pullAsked.has(u)), prs: Object.fromEntries(keys.map(u => [u, pullCache.get(u)]).filter(([, p]) => p)) };
   }
 
-  // 报告里还没回的：签收过的、太久以前的、PR 后来已经合掉或关掉的都不算
-  function openItems(tree, entries, own) {
+  // 报告里还没回的：签收过的、太久以前的不算。牵着 PR 的，合了的不用再问，关掉的报告里留着、右上角不催；
+  // 还不知道 PR 关没关时先不列，免得列出来过几秒又消失，右上角的数字先多后少
+  async function openItems(tree, entries, own) {
     if (own.sign || isRunning(tree.run) || Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS)) return [];
-    const work = buildWork(tree, { held: heldOf(entries, tree) });
-    if (!work.report.pending.length) return [];
-    const prs = peekPulls(work.art.prs.map(p => p.url));
-    const gone = url => ['MERGED', 'CLOSED'].includes(prs[String(url).toLowerCase()]?.state);
-    if (work.report.pending.every(p => p.act === 'resume') && work.art.prs.length && work.art.prs.every(p => gone(p.url))) return [];
-    return work.report.pending.filter(p => !own.answers?.[p.id]).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: work.title, rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
+    const held = heldOf(entries, tree), first = buildWork(tree, { held });
+    if (!first.report.pending.length) return [];
+    const { known, prs } = await peekPulls(first.art.prs.map(p => p.url)), work = buildWork(tree, { held, prs });
+    const shut = p => prs[String(p.pr).toLowerCase()]?.state === 'CLOSED';
+    return work.report.pending.filter(p => !own.answers?.[p.id] && !p.gone && (!p.pr || (known && !shut(p))))
+      .map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
   }
 
   async function getState() {
@@ -1088,17 +1096,17 @@ export function createWorkbenchApi(options = {}) {
     const works = trees.map(t => ({ ...summarizeWork(t, { waiting }), sign: saved.works[t.run.runId]?.sign?.status ?? null }));
     const queue = extractQueueItems(entries);
     const precheck = extractPrecheck(entries);
-    const etas = Object.fromEntries(Object.keys(WORKFLOW_BY_KIND).map(k => [k, median(works.filter(w => w.workflow === k && w.outcome === 'done').map(w => minutes(Date.parse(w.endedAt) - Date.parse(w.startedAt))))]));
+    const etas = Object.fromEntries(Object.keys(WORKFLOW_BY_KIND).map(k => [k, typical(works.filter(w => w.workflow === k && w.outcome === 'done').map(w => minutes(Date.parse(w.endedAt) - Date.parse(w.startedAt))))]));
     const waits = [
       ...t3.questions.map(q => {
         const own = trees.find(t => runIds(t).includes(q.runId));
-        return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, from: own ? summarizeWork(own).title : 'T3', at: q.askedAt };
+        return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, from: own ? plain(summarizeWork(own).title, 16) : 'T3', at: q.askedAt };
       }),
       ...queue.flatMap(it => (precheck[it.id] && !precheck[it.id].answeredAt ? precheck[it.id].questions : [])
         // 只答了其中一条的，答过的那条不再问
         .filter(q => !entries.find(e => e.key === it.key)?.value?.answerRows?.some(r => r.q === q.q))
         .map(q => ({ kind: 'precheck', workId: `queue-${it.id}`, queueId: it.id, q: q.q, rec: q.recommendation, from: '睡前预检', at: it.addedAt }))),
-      ...trees.flatMap(t => openItems(t, entries, saved.works[t.run.runId] ?? {})),
+      ...(await Promise.all(trees.map(t => openItems(t, entries, saved.works[t.run.runId] ?? {})))).flat(),
     ];
     // 额度余量（百分比）：工作流自己记过用完、还没到恢复时间的是 0，其余读驿窗的读数；读不到是 null
     const readings = await fs.readFile(readingsPath, 'utf8').then(JSON.parse).catch(() => null);
@@ -1164,12 +1172,18 @@ export function createWorkbenchApi(options = {}) {
   // 报告里的操作。answer：回一件「等你定」，同意的当场派活；undo：撤回替他定的一处，派一件小活改回来；aside：留到下次；
   // sign：签收 / 有条件 / 打回（当场派一件返修）/ 重新选；feishu：发一份到自己的飞书。派活的编号由哪件工程、哪个动作、哪一条定死：
   // 同一处点两次不会派出两件，别的工程里写得一样的一条也不会被当成同一件
+  // 打回时还没回的事，一条一条带原文：页面上只有短句，执行方看不出要补什么
+  const openRaw = work => {
+    const rows = work.report.pending.filter(p => !p.gone && !work.marks.answers?.[p.id]).map(p => `- ${[p.raw.q, p.raw.why, p.raw.cost].filter(Boolean).join('\n  ')}`);
+    return rows.length ? `\n报告里还没定的 ${rows.length} 件，原文：\n${rows.join('\n')}` : '';
+  };
   async function act(id, body) {
     const work = await loadWork(id);
     if (!work.report) throw new HttpError(409, 'NOT_FINISHED', '这件工程还没收工，没有报告');
     const origin = `\n原来的任务：\n${work.task.length > 15_000 ? `${work.task.slice(0, 15_000)}\n（太长，后面还有 ${work.task.length - 15_000} 字没带上。先用 t3 workflow show ${id} --json 读输入里的 task 全文再动手）` : work.task}`;
     // 原来的 PR 还开着就接着它做，不另开一个；已经合并或关闭的在最新的 main 上另开。只说得清是哪一个时才接，PR 现在什么样查不到就先不派
-    const send = async (tag, key, task, prUrl = null) => {
+    const send = async (tag, key, task, prUrl = null, lost = false) => {
+      if (lost) throw new HttpError(409, 'PR_LINK_LOST', '这一步做过，但开没开过 PR 在运行记录里查不到，没有派，免得和原来的改动撞上。到 T3 里处理');
       const all = work.art.prs.filter(p => prUrl === null || p.url === prUrl), open = all.filter(p => p.state === 'OPEN');
       if (all.some(p => !p.state)) throw new HttpError(502, 'PR_STATE_UNKNOWN', `没查到 ${all.filter(p => !p.state).map(p => `PR #${p.num}`).join('、')} 现在合没合并，先没有派活，稍后再点一次`);
       const extra = work.merge ? {} : { merge: false }, own = `${tag}-${shortId(`${id}|${key}`)}`;
@@ -1190,8 +1204,8 @@ export function createWorkbenchApi(options = {}) {
       let run = null;
       if (body.choice === 'yes') {
         ({ run } = item.act === 'change'
-          ? await send('fix', item.id, `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处。`, item.pr)
-          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`, item.pr));
+          ? await send('fix', item.id, `${brief(item.raw.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.raw.q}\n${item.raw.why ? `为什么：${item.raw.why}\n` : ''}${item.raw.cost}\n只改这一处。`, item.pr, item.lost)
+          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.raw.why || item.raw.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`, item.pr, item.lost));
       } else if (body.choice !== 'no') throw new HttpError(400, 'INVALID_CHOICE', '答复只能是同意或不要');
       await markAnswer(id, item.id, body.choice, run?.runId);
     } else if (body.kind === 'undo') {
@@ -1205,7 +1219,7 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
-      if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}\n${origin}`);
+      if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString() }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);
@@ -1222,19 +1236,23 @@ export function createWorkbenchApi(options = {}) {
     const byRepo = new Map(usable.filter(p => p.github).map(p => [p.github.toLowerCase(), p]));
     const errors = {};
     const todo = await github.issues([...byRepo.values()].map(p => p.github))
-      .then(xs => xs.map(x => ({ t: x.title, project: byRepo.get(x.repo.toLowerCase())?.path, ref: `#${x.number}`, url: x.url })).filter(x => x.project))
+      .then(xs => xs.map(x => ({ t: plain(x.title.replace(/^接力\s*[：:]\s*/, ''), 34), full: x.title, project: byRepo.get(x.repo.toLowerCase())?.path, ref: `#${x.number}`, url: x.url })).filter(x => x.project))
       .catch(() => { errors.todo = '没读到 GitHub 待办'; return []; });
     const next = (await Promise.all(usable.map(async p => {
       const text = await fs.readFile(path.join(p.path, 'CURRENT.md'), 'utf8').catch(() => '');
       const t = text.match(/唯一下一步\**\s*[：:|]\s*\**([^\n|]+)/)?.[1];
       // 「常浩……」开头的是要他本人做的，交不出去
-      return t && !/^常浩/.test(t.trim()) ? { t: brief(t.replace(/[*`]/g, ''), 60), project: p.path, ref: '' } : null;
+      return t && !/^常浩/.test(t.trim()) ? { t: nextSay(t), full: t.replace(/[*`]/g, '').trim(), project: p.path, ref: '' } : null;
     }))).filter(Boolean);
     let park = [];
     try {
       const saved = await marks.read();
       park = readDb(db => db.works()).filter(t => !isRunning(t.run) && Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2)).map(t => buildWork(t))
-        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => ({ t: a.id === 'self' ? w.title : a.title ?? a.q, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) })))
+        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => {
+          const self = a.id === 'self', was = a.full ? `\n上次停下的原因：${a.full}` : '';
+          // t 给人看，task 交给执行方：带上原来的任务全文，分步的带那一步的目标、验收和前面做完的
+          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) };
+        }))
         .sort((a, b) => Number(b.kept) - Number(a.kept));
     } catch { errors.park = '没读到以往的报告'; }
     ideas = { value: { todo, next, park, errors }, until: now().getTime() + IDEAS_TTL_MS };

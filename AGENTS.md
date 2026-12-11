@@ -12,6 +12,7 @@
 | 改夜班、工作台、核对脚本之间共用的数据 | [docs/接口约定.md](docs/接口约定.md) |
 | 排障、改脚本、装 launchd 或定时任务 | 先 `grep -n 关键词 docs/LESSONS.md`，再搜全局坑 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/LESSONS.md` |
 | 改界面、交互、文案、数据格式，或判断某处算不算已定 | [docs/DECIDED.md](docs/DECIDED.md) 已定内容登记表 |
+| 给工作台页面加动态文字（总结、审查意见、停止原因） | 先用 `workbench/say.mjs`，它把执行方的长原文收成页面上的一句话 |
 | 开需求、拆任务（Matt Pocock 技能，点名才加载） | `docs/agents/` 下三份约定 |
 
 ## 运行

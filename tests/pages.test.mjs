@@ -100,6 +100,7 @@ for (const [width, height] of SIZES) {
     await p.until('过程页的确认卡', () => p.has('.cpa'));
     await noSideScroll(p, '过程');
     assert.match(await p.text('.cpa'), /改甲页.*改丙页/s);
+    assert.match(await p.text('.exec-rail'), /步骤\s*0 \/ 4/, '等你确认的这一步还没走完，不算进去');
 
     // 发出去了但 T3 那边问题还在：不说已经送到，按钮还能再点
     w.receive = false;
@@ -124,7 +125,7 @@ for (const [width, height] of SIZES) {
     await p.until('落到时间线上', async () => /你选了「再拆一次：/.test(await p.text('.rows')));
 
     await p.click('[data-work="live"]');
-    await p.until('在跑的那件', async () => /node --test tests\/a\.test\.mjs/.test(await p.text('.rlog')));
+    await p.until('在跑的那件', async () => /跑 a 的测试/.test(await p.text('.rlog')));
     assert.deepEqual(p.errors, []);
   });
 
@@ -218,4 +219,48 @@ test('页面：少走一步、和 GitHub 对不上都标红；任务说明里的
   assert.equal(await p.run('window.hacked ?? null'), null);
   assert.ok(!await p.has('#inj'));
   assert.deepEqual(p.errors, []);
+});
+
+test('页面：步骤名再长、再多，「走到了哪一步」也横着一行；25 条问题就是 25 格，一排放得下', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t);
+  await p.go(`${w.url}#/gap/report`);
+  await p.until('报告', () => p.has('.rp'));
+  const got = JSON.parse(await p.run(`(async () => {
+    const { report } = await import('/report.js'), { work } = await (await fetch('/api/works/gap')).json();
+    const long = '三页改前整页截图与深度视觉审核严守已定规格版', D = { ...work.report, ok: false, gaps: [], walked: '', n: 0, miss: Array(8).fill(long) };
+    D.fig = [[25, '条', '审查退回的问题', '', Array(25).fill([1, 'w'])]];
+    const box = document.querySelector('#s4live');
+    box.innerHTML = report(D);
+    const h = [...box.querySelectorAll('.rp-h')].find(x => x.textContent.startsWith('走到了哪一步')), cells = [...box.querySelectorAll('.rp-cells')].at(-1).children;
+    const tall = e => e.getBoundingClientRect().height;
+    const one = { h2: tall(h.querySelector('h2')), say: h.querySelector('span').textContent, cells: cells.length, thin: Math.min(...[...cells].map(c => c.getBoundingClientRect().width)) };
+    box.innerHTML = report({ ...D, n: 3, miss: ['审查', '合并', '主干检查'] });
+    return JSON.stringify({ ...one, short: [...box.querySelectorAll('.rp-h span')].map(x => x.textContent).find(x => x.startsWith('走完')) });
+  })()`).then(x => x.replaceAll('\u00a0', ' ')));
+  assert.equal(got.h2, 24);
+  assert.equal(got.say, '走完 0 步，还差 8 步');
+  assert.equal(got.short, '走完 3 步，还差审查、合并、主干检查', '放得下就照定稿点名');
+  assert.equal(got.cells, 25);
+  assert.ok(got.thin >= 3, `每格至少 3 像素宽，现在 ${got.thin}`);
+  assert.deepEqual(p.errors, []);
+});
+
+test('页面：过程页右栏的 PR 一行，合了几个、几个没查到都写出来；工作流记到合并的，GitHub 查不到也算', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t);
+  await p.go(w.url);
+  const say = prs => p.run(`(async () => {
+    const { showWork, enterProcess, leaveProcess } = await import('/process.js'), { work } = await (await fetch('/api/works/dev-ok')).json();
+    const pr = (x, i) => ({ num: String(i + 1), url: '', by: null, head: null, merged: false, ...x });
+    document.querySelector('#s3').classList.add('show');
+    showWork({ ...work, id: String(Math.random()), art: { ...work.art, prs: ${JSON.stringify(prs)}.map(pr) } });
+    enterProcess();
+    const text = [...document.querySelectorAll('.rkv div')].find(d => d.textContent.startsWith('PR')).querySelector('dd').textContent;
+    leaveProcess();
+    return text;
+  })()`);
+  const of = (...states) => states.map(state => ({ state }));
+  assert.equal(await say(of('MERGED', 'OPEN', 'CLOSED', null)), '4 个，合并了 1 个，1 个没查到');
+  assert.equal(await say([{ state: null, merged: true }, { state: 'OPEN' }]), '2 个，合并了 1 个');
+  assert.equal(await say(of('OPEN', null)), '2 个，1 个没查到');
+  assert.equal(await say(of('OPEN', 'CLOSED')), '2 个，都没合并');
 });
