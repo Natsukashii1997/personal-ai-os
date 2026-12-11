@@ -5,9 +5,9 @@
 ## 给 AI 看的文字第二轮审计与消融：T3 工作流一节转成测试，界面和夜班编排任务上再量一遍（2026-12-12，Claude，常浩要求「审计所有给 AI 看的文字，能换成代码、类型、检查和测试的都换掉，再用盲测证明剩下的值不值」；issue #77，分支 claude/77-text-audit-2）
 
 - 时间：开工 `2026-12-11 21:50`。来由：同一个实验当天已经做过一轮（#68），这一轮只补它自己承认没量到的三块：大文档逐条分类、AGENTS.md「T3 工作流」一节、界面类和夜班编排类任务。
-- 改了哪些文件：`AGENTS.md`（7,411 → 4,476 字节，「T3 工作流」只留测试查不了的 6 条）；`tests/paios-lib.test.mjs`（线程权限、默认模型一致、第 4 版副本指纹，各带反例）；`tests/helpers/fake-t3.mjs`、`tests/workflow-load.test.mjs`（每次派活查最终参数，主工作流和验证工作流各真跑一遍；合并执行器返回 3、返回 1 各真跑一遍）；`tests/entry-points.test.mjs`（不直接调模型接口、工作台开历史库只有一个入口）；`docs/接口约定.md`、`verify/README.md`、`README.md`、`docs/LESSONS.md`（16 处过期事实照现状改）；删 `docs/verify/v1-antigravity.md`；`docs/history/文字审计-2026-12-11-第二轮.md`（分类、成绩单、偏差、删减依据）。最旧的一节交接挪到 `docs/history/`。
+- 改了哪些文件：`AGENTS.md`（7,411 → 4,476 字节，「T3 工作流」只留测试查不了的 6 条）；`tests/paios-lib.test.mjs`（线程权限、默认模型一致、第 4 版副本指纹，各带反例）；`tests/helpers/fake-t3.mjs`、`tests/workflow-load.test.mjs`（每次派活查最终参数，登记在册、自己会派活的 11 个工作流版本和验证工作流各真跑到派活；合并执行器返回 3、返回 1 各真跑一遍）；`tests/entry-points.test.mjs`（不直接调模型接口、工作台开历史库只有一个入口）；`docs/接口约定.md`、`verify/README.md`、`README.md`、`docs/LESSONS.md`（16 处过期事实照现状改）；删 `docs/verify/v1-antigravity.md`；`docs/history/文字审计-2026-12-11-第二轮.md`（分类、成绩单、偏差、删减依据）。最旧的一节交接挪到 `docs/history/`。
 - 行为变化：产品行为没变。删改第 4 版原样副本、派活时漏写权限或不开 worktree、两处默认模型对不上、代码里直接调各家模型接口，现在测试会红。
-- 测试：`node --test tests/*.test.mjs` ℹ pass 246 / ℹ fail 0（1 跳过）。新测试的反例都验过会红；真跑工作流的两条另外故意改坏三处（假 T3 不抛错、返回 3 不等人、返回 1 当成等合并），各自变红。
+- 测试：`node --test tests/*.test.mjs` ℹ pass 247 / ℹ fail 0（1 跳过）。新测试的反例都验过会红；真跑工作流的两条另外故意改坏三处（假 T3 不抛错、返回 3 不等人、返回 1 当成等合并），各自变红。
 - 验证环境：替身（实验的 18 次运行在没有远端的仓库副本里做，t3、launchctl、gh、lark-cli 都是只记录的替身）。未在真实环境验证：没有用真实 T3 跑过夜班来验这些文字删掉后的效果。
 - 外部前提与实测：无。
 - 实验结果：三档文字（全量、仅领域、最简）在两个任务上的中位数分差最多 0.5 分，预登记的门槛是 2 分，多出来的文字没有靠分数证明自己。看得见的差别：夜班编排任务上全量 3/3 写了交接，仅领域 1/3，最简 0/3；带「T3 工作流」一节的 6 次都先查了有没有未结束的运行，最简 0/3；删掉第 4 版副本的两次分别出在仅领域和最简。证据在 `~/Library/Application Support/personal-ai-os/evidence/doc-ablation-1211b/`。
