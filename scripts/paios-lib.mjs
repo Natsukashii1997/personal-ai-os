@@ -514,7 +514,7 @@ function taskOutcome(steps) {
 
 // ───── 夜里要常浩确认的点分两类（常浩 2026-12-08 定，登记在 docs/DECIDED.md）─────
 // 确认点分类表：唯一来源，要调整分类只改这张表和下面的开关。实现、审查、拆解三份说明都从 confirmRules 生成，
-// 审查方判 hardList 时写的 hardKind 也按这张表核对；docs/接口约定.md 第 5.7 节照这里写（tests/night-idle.test.mjs 会比对）。
+// 审查方判 hardList 时写的 hardKind 也按这张表核对；这张表是唯一来源，docs/接口约定.md 第 5.7 节只指到这里，不另抄一份。
 // cls：A = AI 代常浩确认，直接做，随 PR 合并，做了的记进「代你定」；B = 必须常浩本人确认，夜里不执行、不合并，只挂起那一处；
 //      switch = 归 A 还是 B 由 CONFIRM_SWITCH 里同名的开关决定。{HARD_LIST} 由工作流里的硬清单填进去
 const CONFIRM_POINTS = [
@@ -532,7 +532,7 @@ const CONFIRM_POINTS = [
   { id: "owner", cls: "B", text: "只有常浩本人能做的操作：登录、输密码、两步验证、本人验收" },
   { id: "rules", cls: "B", text: "扩大 AI 权限或缩小常浩控制力的规则、全局配置改动" },
 ];
-// 开关：switch 类的确认点现在归哪一类。tune（锁定界面的数值精修）常浩 12-08 定为 A；要改回挂起只改这一处（接口约定第 5.7 节同步改一个字）
+// 开关：switch 类的确认点现在归哪一类。tune（锁定界面的数值精修）常浩 12-08 定为 A；要改回挂起只改这一处
 const CONFIRM_SWITCH = { tune: "A" };
 const confirmCls = (p, sw) => (p.cls === "switch" ? ((sw || CONFIRM_SWITCH)[p.id] === "A" ? "A" : "B") : p.cls);
 // 按开关把表分成两张清单 { a: [文字], b: [文字], bIds: [B 类的 id] }。sw 不传用 CONFIRM_SWITCH

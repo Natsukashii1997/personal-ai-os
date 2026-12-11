@@ -26,7 +26,7 @@ git config core.hooksPath scripts/hooks   # 每个克隆装一次提交、推送
 
 ## T3 工作流（本项目的编排底座）
 
-版本号、各家默认模型、线程权限、合并只走执行器、第 4 版副本不许改、PR 归属、主干检查归类都有测试守着（`tests/paios-lib.test.mjs`、`tests/workflow-load.test.mjs`、`tests/night-idle.test.mjs`），接口和各版本的行为在 [docs/接口约定.md](docs/接口约定.md) 第 5 节。这里只留测试查不了的：
+版本号、各家默认模型、线程权限、合并只走执行器、第 4 版副本不许改、PR 归属、主干检查归类都有测试守着（`tests/paios-lib.test.mjs`、`tests/workflow-load.test.mjs`、`tests/night-idle.test.mjs`）；夜班、工作台、核对脚本之间的数据格式由 `tests/contract.test.mjs` 让三处真代码走一圈对账，格式以代码为准。这里只留测试查不了的：
 
 - 工作流脚本放 `workflows/*.ts`，`~/.t3/workflows/` 里用软链指向这里，改完要重建软链才生效（docs/LESSONS.md L-01）。官方写法：`gh api repos/pingdotgg/t3code/contents/skills/t3-workflows/SKILL.md -H "Accept: application/vnd.github.raw"`。
 - T3 把「这一轮结束」记成 completed，不等于任务做完：完成与否只看 `returns` 和机械检查（PR 是否存在、检查是否通过、是否已合并）。

@@ -165,6 +165,10 @@ async function oneNight(m) {
   const ok = (await wb.getWork(works[IDS.ok].id)).work.report;
   assert.deepEqual(ok.pending.map((p) => p.q), [HOLD.what]);
   assert.ok(JSON.stringify(ok).includes(REPORT.gain[0].after), "报告里的「现在」没显示出来");
+  // 流程页：工作台按步骤名认出每一步是谁、在做什么（docs/LESSONS.md L-04：工作流改了步骤名，工作台不报错、只显示错）
+  const story = async (id) => (await wb.getWork(works[id].id)).work.events.filter((e) => e.node).map((e) => `${e.node}｜${e.a}｜${e.ti}`);
+  assert.deepEqual(await story(IDS.ok), ["实现｜claude｜开始实现", "实现｜claude｜实现做完", "实现｜sys｜开了 PR #1", "审查｜claude｜交给 Codex 审查", "审查｜codex｜审查通过", "合并｜sys｜PR #1 的检查通过", "合并｜sys｜已合并", "主干检查｜sys｜主干检查通过"]);
+  assert.deepEqual(await story(IDS.fail), ["实现｜claude｜开始实现", "实现｜claude｜Claude 没做完", "实现｜antigravity｜Antigravity 没做完", "实现｜codex｜Codex 没做完"]);
   assert.ok((await wb.getWork(works[IDS.ask].id)).work.report.pending.some((p) => p.q === VISUAL.what), "停下的那件挂着的事，工作台没读到");
 }
 
@@ -224,6 +228,8 @@ const BREAKS = [
   ["派活的步骤换了名字", /invoke\(`item-\$\{it\.id\}`/g, "invoke(`job-${it.id}`"],
   ["分步的每一步换了名字", /invoke\(`step-\$\{/g, "invoke(`part-${"],
   ["取活的步骤换了名字", "step(`apick-${k}`", "step(`take-${k}`"],
+  ["实现的步骤换了名字", 'tryAgents(q === 0 ? "impl" : `impl-q${q}`', 'tryAgents(q === 0 ? "build" : `build-q${q}`'],
+  ["审查的步骤换了名字", /tryAgents\(`review-\$\{r\}`/g, "tryAgents(`check-${r}`"],
   ["开工前那道门换了名字", /step\(`gate-\$\{/g, "step(`door-${"],
   ["等常浩的开头换了说法", /"等常浩" : "放一边"|等常浩：已做部分的 PR/g, (x) => x.replace("等常浩", "待定")],
 ];

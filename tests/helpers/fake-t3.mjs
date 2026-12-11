@@ -61,11 +61,12 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     static now() { return now(); }
   }
   const at = () => new Date(now()).toISOString();
-  // 记一步：做完记结果，抛错记失败
+  // 记一步：做完记结果，抛错记失败。库里存的是值本身：执行方做完的存它交回的结果，等到的存等到的东西，没等到的是空
+  const stored = (v) => (v?._tag === "Some" ? v.value : v?._tag === "None" ? null : v?.outcome === "done" ? v.value : v?.outcome === "failed" ? null : v);
   const note = (name, kind, f, extra = {}) => eff(async () => {
     const s = { name, kind, from: at(), to: null, result: null, failed: null, ...extra };
     current.getStore()?.steps.push(s);
-    try { const v = await f(s); s.to = at(); s.result = v ?? null; return v; } catch (e) { s.to = at(); s.failed = String(e.message ?? e); throw e; }
+    try { const v = await f(s); s.to = at(); s.result = stored(v) ?? null; return v; } catch (e) { s.to = at(); s.failed = String(e.message ?? e); throw e; }
   });
   const Effect = {
     gen: (f) => eff(() => drive(f())),
