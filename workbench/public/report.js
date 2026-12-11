@@ -3,8 +3,9 @@
 //   h 标题三段，最后一段用重点色 · lead 一句话说清 · fig 三个数字（第一个数固定是 AI 用时，自动算）
 //   gain 做成了什么：[什么事, 原来, 现在]，没有就用 out 列做好的部分 · live 上线情况
 //   spans 谁从几点做到几点 · steps 步骤和开始时间 · miss 没走到的步骤 · gaps 跳过的步骤 · note 某一家的异常
+//   每条文字都是一句话，原文在 full / raw 里
 //   pending 等你定 · handled 已替你处理 · aside 放一边 · check 独立核对（右边是 null 表示没查到）· src 核对依据 · cmd 复核命令
-import { $, AG, I, ago, api, dur, en, esc, ex, hm, ic, ip, ipAfter, minsOf, motion, toast } from './ui.js';
+import { $, AG, I, ago, api, dur, en, esc, ex, glue, hm, ic, ip, ipAfter, minsOf, motion, toast } from './ui.js';
 import { autoTo, glide } from './process.js';
 import { projectOf } from './home.js';
 
@@ -13,6 +14,8 @@ let go = { process() {}, refresh: async () => {} };
 
 const YOU = '<i class="you">N</i>', WHO = ['claude', 'gpt', 'antigravity', 'codex', 'you'];
 const sumBy = D => D.spans.reduce((o, s) => { o[s.a] = (o[s.a] || 0) + (Date.parse(s.to) - Date.parse(s.from)) / 60_000; return o; }, {});
+// 页面上只放一句话，原文悬停看得到
+const more = text => (text ? ` title="${esc(text)}"` : '');
 const justNow = t => (Date.now() - Date.parse(t) < 60_000 ? '刚刚' : `${ago(t)}前`);
 
 // 怎么做完的：一张图说完。一行一家，横向是真实时间；同一家同时做两件事时上下分成两条
@@ -53,7 +56,7 @@ export function report(D, M = {}) {
     const a = ans[p.id], busy = RS.busy === p.id;
     if (a) return `<div class="rp-q ok"><div class="rp-qh">${ic('<path d="m3.5 8.5 3 3 6-7"/>')}<b>${esc(RECEIPT[p.act][a.choice])}</b><span>${justNow(a.at)}</span></div></div>`;
     if (p !== cur) return `<div class="rp-q"><button type="button" class="rp-qh" data-pend-open="${p.id}" data-k="q-${p.id}" aria-expanded="false"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></button></div>`;
-    return `<div class="rp-q on"><div class="rp-qh"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></div><div class="rp-qb"><p>${esc(p.why)}${esc(p.cost)}</p><div class="rp-act">
+    return `<div class="rp-q on"><div class="rp-qh"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></div><div class="rp-qb"><p${more(p.raw.why || p.raw.q)}>${esc(p.why)}${esc(p.cost)}</p><div class="rp-act">
       <button type="button" class="bt pr" data-pend="${p.id}" data-choice="yes" data-k="yes"${busy ? ' disabled' : ''}>${BTN[p.act][0]}</button><button type="button" class="bt" data-pend="${p.id}" data-choice="no" data-k="no"${busy ? ' disabled' : ''}>${BTN[p.act][1]}</button></div></div></div>`;
   }).join('');
 
@@ -66,32 +69,34 @@ export function report(D, M = {}) {
   const asks = !D.pending.length ? '' : `    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length ? '等你定' : '都定好了'}</h2><span class="num">${left.length || D.pending.length} 件</span></div>
       <div class="rp-ask">${cur ? '<div class="rp-sel"></div>' : ''}${ask}</div></section>
 `;
-  const walked = D.gaps.length ? `少走了${D.gaps.join('、')}` : D.miss.length ? `走完 ${D.n} 步，还差${D.miss.join('、')}` : `${D.steps.length} 步都走了，顺序没错`;
+  // 这一行和标题同一排：名字放得下就点名，放不下只说几步
+  const names = (xs, n) => (xs.join('、').length <= 24 ? xs.join('、') : ` ${xs.length} ${n}`);
+  const walked = D.gaps.length ? `少走了${names(D.gaps, '处')}` : D.miss.length ? `走完 ${D.n} 步，还差${names(D.miss, '步')}` : `${D.steps.length} 步都走了，顺序没错`;
   const fig = [[Math.round(ai), '分钟', 'AI 替你干的活', you ? `你只花了 ${you} 分钟` : '你一分钟没花', [[Math.max(1, ai), 'g'], ...(you ? [[you, 'y']] : [])]], ...D.fig];
   const matched = D.check.length - bad - blank.length;
-  return `<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
+  return glue(`<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
     <header class="rp-top"><span>工程报告 · ${esc(D.wf)} · ${D.host ? '夜间托管' : '在场协作'}</span>
       <button type="button" data-feishu data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
     <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(minsOf(D.t0, D.t1))}</span>${left.length && D.ok ? `<button type="button" class="rp-jump num" data-jump data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>` : ''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
-    <p class="rp-lead">${esc(D.lead)}${bad ? `<span class="b">独立核对有 ${bad} 项对不上。</span>` : ''}</p>
+    <p class="rp-lead"${D.full === D.lead ? '' : more(D.full)}>${esc(D.lead)}${bad ? `<span class="b">独立核对有 ${bad} 项对不上。</span>` : ''}</p>
     <div class="rp-fig num${RS.seen ? '' : ' play'}">${fig.map(([v, u, k, d, c]) => `<div><b><span data-n="${v}">${v}</span><small>${esc(u)}</small></b><div class="rp-cells" aria-hidden="true">${c.map(([w, x], i) => `<i class="${x}" style="flex:${w};--n:${i}"></i>`).join('')}</div><p>${esc(k)}</p><span>${esc(d)}</span></div>`).join('')}</div>
 
 ${D.ok ? made + asks : asks + made}
     <section class="rp-sec"><div class="rp-h"><h2>${D.ok ? '怎么做完的' : '走到了哪一步'}</h2><span class="num${D.miss.length || D.gaps.length ? ' w' : ''}">${esc(walked)}</span></div>
       ${chart(D, sum)}
       ${D.handled.length ? '<p class="rp-lb">已替你处理，不用再看</p>' : ''}
-      ${D.handled.map(h => { const u = h.id && M.undo?.[h.id], sub = u ? '已撤回，开了一件小活去改回来' : h.r; return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div>${esc(h.q)}${sub ? `<p>${esc(sub)}</p>` : ''}</div>${h.id ? `<button type="button" class="bt" data-undo="${h.id}" data-k="rb-${h.id}"${u || RS.busy === h.id ? ' disabled' : ''}>${u ? '已撤回' : '撤回'}</button>` : ''}</div>`; }).join('')}</section>
+      ${D.handled.map(h => { const u = h.id && M.undo?.[h.id], sub = u ? '已撤回，开了一件小活去改回来' : h.r; return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div${more(h.full)}>${esc(h.q)}${sub ? `<p>${esc(sub)}</p>` : ''}</div>${h.id ? `<button type="button" class="bt" data-undo="${h.id}" data-k="rb-${h.id}"${u || RS.busy === h.id ? ' disabled' : ''}>${u ? '已撤回' : '撤回'}</button>` : ''}</div>`; }).join('')}</section>
 
     <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad ? ' b' : ''}">${bad ? `${bad} 项对不上` : blank.length ? `${matched} 项一致，${blank.length} 项没查到` : D.check.length ? `${D.check.length} 项全部一致` : ''}</span></div>
-      <div class="rp-row"><div>${D.check.length ? `报告里的数，又从${/^[A-Z]/.test(D.src) ? ' ' : ''}${esc(D.src)}单独算了一遍` : '没有开 PR，没有可以单独核对的数'}<p>${bad ? esc(diff.map(([n, a, b]) => `${n}对不上：报告写 ${a}，单独查到 ${b}`).join('；')) : D.check.length ? `比了${/^[A-Z]/.test(D.check[0][0]) ? ' ' : ''}${esc(D.check.map(c => c[0]).slice(0, 8).join('、'))}${D.check.length > 8 ? `等 ${D.check.length} 项` : ''}` : ''}</p></div>${D.cmd ? `<button type="button" class="rp-copy" data-copy="${esc(D.cmd)}" data-k="cp" aria-label="复制命令 ${esc(D.cmd)}"><code>${esc(D.cmd.replace(/ -R .*/, ''))}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>` : ''}${D.check.length ? `<button type="button" class="bt" data-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen ? '收起' : '展开'}</button>` : ''}</div>
+      <div class="rp-row"><div>${D.check.length ? `报告里的数，又从${/^[A-Z]/.test(D.src) ? ' ' : ''}${esc(D.src)}单独算了一遍` : '没有开 PR，没有可以单独核对的数'}<p>${bad ? esc(diff.map(([n, a, b]) => `${n}${/\w$/.test(n) ? ' ' : ''}对不上：报告写 ${a}，单独查到 ${b}`).join('；')) : D.check.length ? `比了${/^[A-Z]/.test(D.check[0][0]) ? ' ' : ''}${esc(D.check.map(c => c[0]).slice(0, 8).join('、'))}${D.check.length > 8 ? `等 ${D.check.length} 项` : ''}` : ''}</p></div>${D.cmd ? `<button type="button" class="rp-copy" data-copy="${esc(D.cmd)}" data-k="cp" aria-label="复制命令 ${esc(D.cmd)}"><code>${esc(D.cmd.replace(/ -R .*/, ''))}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>` : ''}${D.check.length ? `<button type="button" class="bt" data-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen ? '收起' : '展开'}</button>` : ''}</div>
       ${RS.evOpen ? `<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n, a, b]) => { const no = b !== null && b !== a; return `<tr><th scope="row">${esc(n)}</th><td>${esc(a)}</td><td${no ? ' class="b"' : ''}>${esc(b ?? '没查到')}</td><td${no ? ' class="b"' : ''}>${b === null ? '' : no ? '对不上' : '一致'}</td></tr>`; }).join('')}</tbody></table>` : ''}
-      ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}"${d ? ' disabled' : ''}>${d ? '已进待办' : '留待下次'}</button></div>`; }).join('')}</section>
+      ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div${more(o.full)}>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}"${d ? ' disabled' : ''}>${d ? '已进待办' : '留待下次'}</button></div>`; }).join('')}</section>
 
     <footer class="rp-sign" id="rAccept">${signed
     ? `<div><b>${signed[0]}</b><span>${signed[1]}</span></div><button type="button" class="bt" data-sign="" data-k="re">重新选</button>`
     : `<div><b>签收这份报告</b><span>签收后归档，并关闭这个工程</span></div><button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' ? ' disabled' : ''}>打回返修</button><button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
-  </article>`;
+  </article>`);
 }
 
 let io = null;

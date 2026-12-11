@@ -1,7 +1,7 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE } from './workflows.js';
-import { $, AG, I, api, c01, dur, esc, ex, hm, ic, minsOf, motion, put, toast } from './ui.js';
+import { $, AG, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
@@ -93,7 +93,7 @@ function buildInspector(L, st) {
   if (st.k === 'wait') now = hero(titleOf(st), `${hm(st.last.t)} 起`, choiceButtons(st.last, ['', '']));
   else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
   else {
-    const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
+    const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.raw ?? x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
     now = hero(`${AG[st.a].n} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
   }
   // 产物四行，和定稿一样；还没有的写还没有
@@ -104,18 +104,18 @@ function buildInspector(L, st) {
   const rows = [
     ['PR', '', !opened ? '还没开' : prs.length > 1 ? `${prs.length} 个，合并了 ${merged} 个` : `#${pr.num} · ${prSt}`],
     ['改动', '', opened && a.diff ? `${a.diff.files} 个文件　<span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有'],
-    ['测试', 'num', opened && a.checks ? `${a.checks.pass} / ${a.checks.total} ${a.checks.state === 'passing' ? '通过' : a.checks.state === 'pending' ? '在跑' : '没过'}` : '还没跑'],
+    ['测试', 'num', opened && a.tests ? `${a.tests[0]} / ${a.tests[0] + a.tests[1]} 通过` : opened && a.checks ? `${a.checks.pass} / ${a.checks.total} ${a.checks.state === 'passing' ? '通过' : a.checks.state === 'pending' ? '在跑' : '没过'}` : '还没跑'],
     ['审查', 'num', !rv ? (handed ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`],
   ];
   const art = `<section class="rb"><h4>产物</h4><dl class="rkv">
     ${rows.map(([k, c, v]) => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`).join('\n    ')}</dl></section>`;
 
-  const finished = w.steps.filter((s, i) => (full ? s.state === 'done' : i < st.s)).length;
+  const finished = w.steps.filter((s, i) => (full ? s.state === 'done' && !(st.k === 'wait' && i === st.s) : i < st.s)).length;
   const steps = `<section class="rb"><h4>步骤<span class="num">${finished} / ${N}</span></h4><div class="rst">${w.steps.map((x, i) => {
     const k = full ? (st.k === 'wait' && i === st.s ? 'wait' : x.state) : i < st.s ? 'done' : i === st.s ? 'run' : 'pend';
     const rg = stepRange(L, i), m = rg ? minsOf(...rg) : null;
     const right = k === 'wait' ? '等你确认' : k === 'run' ? '进行中' : k === 'gap' ? '没走' : k === 'skip' ? '跳过' : k === 'stop' ? (x.status === 'waiting' ? '等你定' : '没做成') : k === 'done' && m !== null ? dur(m) : '';
-    return `<button type="button" class="ms-item k-${k} ${RUN.focusStage === i ? 'on' : ''}" data-stage="${i}"><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>`;
+    return `<button type="button" class="ms-item k-${k} ${RUN.focusStage === i ? 'on' : ''}" data-stage="${i}"${x.full && x.full !== x.n ? ` title="${esc(x.full)}"` : ''}><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>`;
   }).join('')}</div></section>`;
   return `<aside class="exec-rail"><div class="rb"><div class="nowc">${now}</div></div>${art}${steps}</aside>`;
 }
@@ -134,11 +134,11 @@ function view(L, st) {
     let body = '';
     if (e.k === 'fork') body = `<div class="toks">${e.lanes.map(([a, n]) => `<span class="hoff">${ex(a, 20)}${esc(n)}</span>`).join('')}</div>`;
     else if (e.k === 'join') { const fk = L.find(z => z.op?.includes(e.cl[0])); body = fk ? `<div class="ad">并行 ${dur(minsOf(fk.t, e.t))}</div>` : ''; } else if (wait) body = card(e);
-    else if (e.k === 'err') body = `${e.r ? `<div class="ad w"${e.full ? ` title="${esc(e.full)}"` : ''}>${ic(I.warn)}<span>${esc(e.r)}</span></div>` : ''}${e.nx ? `<div class="ad">${ex(e.to, 20)}<span>${esc(e.nx)}</span></div>` : ''}`;
+    else if (e.k === 'err') body = `${e.r ? `<div class="ad w"${e.full ? ` title="${esc(e.full)}"` : ''}>${ic(I.warn)}<span>${glue(esc(e.r))}</span></div>` : ''}${e.nx ? `<div class="ad">${ex(e.to, 20)}<span>${esc(e.nx)}</span></div>` : ''}`;
     else if (e.k === 'ho') body = `<div class="toks"><span class="hoff">${ex(e.a, 20)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to, 20)}${AG[e.to].n}</span>${e.gv.map(t => `<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
     else {
       const sb = e.k === 'cp' ? `你选了「${esc(e.ans)}」` : esc(e.r || '');
-      if (sb) body = `<div class="ad${e.warn ? ' w' : ''}"${e.full ? ` title="${esc(e.full)}"` : ''}>${e.warn ? ic(I.warn) : ['sys', 'you'].includes(e.a) || e.k === 'dg' ? '' : ex(e.a, 20)}<span>${sb}</span></div>`;
+      if (sb) body = `<div class="ad${e.warn ? ' w' : ''}"${e.full ? ` title="${esc(e.full)}"` : ''}>${e.warn ? ic(I.warn) : ['sys', 'you'].includes(e.a) || e.k === 'dg' ? '' : ex(e.a, 20)}<span>${glue(sb)}</span></div>`;
     }
     const tt = e.k === 'dg' ? `<span title="${esc(e.full)}">代你定了：${esc(e.dg)}</span>` : mono(e.ti);
     return `<div class="ar ${cls}" data-ln="${e.ln || 0}" data-k="${e.k}"${e.op ? ` data-op="${e.op}"` : ''}${e.cl ? ` data-cl="${e.cl}"` : ''}${wait ? ' data-st="wait"' : ''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${link(e)}<span class="du">${took(e)}</span></div></div>`;

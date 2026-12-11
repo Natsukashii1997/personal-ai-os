@@ -54,6 +54,7 @@ scripts/
   ui-baseline.mjs    网页项目的基线截图：拍基线、对比（配 ui-baseline.spec.mjs）
 tests/               node:test 测试
 workbench/           本机工作台：server.mjs 接口和写入、t3-db.mjs 只读 T3 的运行记录、works.mjs 整理成过程和报告、
+                     say.mjs 把执行方的长原文收成页面上的一句话（新加动态文字先用它）、
                      github.mjs 查 PR、marks.mjs 签收和答复、notify.mjs 飞书私发；public/ 是页面，四页各一个脚本
 ```
 

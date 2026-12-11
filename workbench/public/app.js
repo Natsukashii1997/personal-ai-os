@@ -55,6 +55,8 @@ async function openWork(id, step) {
   view.work = null;
   $('#s3live').innerHTML = '<p class="load">正在读这件工程的记录…</p>';
   if (queueId()) { if (await show(3)) { remember(); renderQueue(); } return; }
+  // 记录读得慢时先换到这一件的「正在读」，不让上一页停在那里像没反应
+  const slow = setTimeout(() => { if (view.id === id && !view.work) show(3); }, 300);
   try {
     const { work } = await api(`/api/works/${id}`);
     if (view.id !== id) return;
@@ -66,7 +68,7 @@ async function openWork(id, step) {
   } catch (err) {
     if (view.id !== id) return;
     if (await show(3)) $('#s3live').innerHTML = `<p class="load">${esc(err.message)}</p>`;
-  }
+  } finally { clearTimeout(slow); }
 }
 const toReport = async () => { if (!view.work?.report) { toast('收工以后才有报告'); return; } $('#s4live').innerHTML = ''; if (await show(4)) { showReport(view.work, { enter: true }); remember(); } };
 const toProcess = async () => { if (!view.id) { toast('还没开始，先在「设置」里点开始'); return; } if (queueId()) { if (await show(3)) renderQueue(); return; } showWork(view.work); if (await show(3)) { enterProcess(); remember(); } };
@@ -131,13 +133,14 @@ function renderWait() {
   $('#waitAllRec').hidden = L.length < 2;
   put($('#waitList'), L.length ? L.map((w, i) => {
     const here = w.workId && w.workId === view.id, m = (Date.now() - Date.parse(w.at)) / 60_000;
-    return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(here ? FROM[w.kind] : w.from)} · 推荐：${esc(recOf(w))} · ${m < 1 ? '刚刚' : `等了 ${ago(w.at)}`}</div><div class="act"><button class="b2" data-w="${i}">按推荐</button><button class="b2" data-wgo="${i}">${here ? '去看看' : '看上下文'}</button></div></div>`;
+    return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(here ? FROM[w.kind] : w.from)} · 推荐：${esc(cutRec(recOf(w)))} · ${m < 1 ? '刚刚' : `等了 ${ago(w.at)}`}</div><div class="act"><button class="b2" data-w="${i}">按推荐</button><button class="b2" data-wgo="${i}">${here ? '去看看' : '看上下文'}</button></div></div>`;
   }).join('') : '<div class="wait"><p>没有要你定的事</p><div class="sub">有新事项时会发飞书通知</div></div>');
   if (c.textContent !== String(L.length) && L.length) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   c.textContent = L.length;
   c.style.display = L.length ? '' : 'none';
 }
 // 工作流的提问，第一个选项就是推荐
+const cutRec = s => (s.length > 18 ? `${s.slice(0, 17)}…` : s);
 const recOf = w => w.rec || w.choices?.[0]?.label || '按最合理的做';
 // 预检的答复写进排着的那件任务，夜里照着做
 const answerPre = (w, how) => { const win = hostWindow(); return api('/api/hosting/open', { from: win.from, until: win.until, answers: { [w.queueId]: [{ q: w.q, ...how }] }, precheck: { versions: S.versions } }); };

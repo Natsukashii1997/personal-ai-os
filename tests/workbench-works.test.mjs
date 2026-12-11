@@ -38,11 +38,11 @@ test('报告：数字从记录里算，拿不到的不写；没有「原来 / �
   const tree = load(t, { runs: [devRun()] }).work('dev-ok');
   const bare = buildWork(tree).report;
   assert.deepEqual(bare.h, ['做完了，', 'PR #7 ', '已经合并']);
-  assert.equal(bare.lead, '导出时按钮上显示进度');
+  assert.equal(bare.lead, '导出时按钮上显示进度。');
   assert.deepEqual(bare.gain, []);
   assert.deepEqual(bare.out, ['给导出按钮加上进度']);
   assert.ok(!bare.fig.some(f => f[2] === '代码改动'), '没查到 GitHub 的改动行数就不显示这个数');
-  assert.deepEqual(bare.fig.map(f => f[2]), ['审查退回的问题', '走完的步骤']);
+  assert.deepEqual(bare.fig.map(f => f[2]), ['问题拦在上线前', '上手的执行方', '走完的步骤']);
   assert.equal(bare.handled.at(-1).q, 'Codex 退回的 2 条，已经修完');
   assert.deepEqual(bare.check.map(c => c.slice(0, 3)), [['PR', '#7 已合并', null], ['主干检查', '通过', null]], '没查到 GitHub 时右边是空的，不当成一致');
 
@@ -95,12 +95,14 @@ test('夜班的分步推进：每一步连同它的子运行排成一条线，�
   assert.ok(w.events.some(e => e.k === 'dg' && e.full === '图标沿用现有的'));
 
   const r = w.report;
-  assert.deepEqual(r.h, ['3 步里做完 1 步，', '', '其余放在一边']);
-  assert.match(r.lead, /「改乙页」实现失败：3 小时没做完，停下了/);
-  assert.deepEqual(r.pending.map(p => [p.q, p.why, p.cost, p.act]), [['甲页的标题要不要换成短的', '长标题会折行', '推荐：换', 'change']]);
+  assert.deepEqual(r.h, ['4 步走完 2 步，', '', '其余没做成'], '步数和过程页一样，拆解也算一步');
+  assert.equal(r.lead, '1 步没做成，1 步没轮到。先停的是第 3 步，实现 3 小时没做完，停下了。');
+  assert.match(r.full, /「改乙页」：实现失败：3 小时没做完，停下了/, '原文留着，悬停看得到');
+  assert.deepEqual(r.pending.map(p => [p.q, p.why, p.cost, p.act]), [['甲页的标题要不要换成短的', '长标题会折行。', '推荐：换。', 'change']]);
   const tuned = r.handled.filter(h => h.q.startsWith('直接改了'));
   assert.deepEqual(tuned.map(h => h.q), ['直接改了：甲页圆角 28 改 24'], '没合并的那一步改的东西还在 PR 上，不算已经改了');
-  assert.deepEqual(r.aside.map(a => a.q), ['「改乙页」没做成', '「改丙页」没有做']);
+  assert.deepEqual(r.aside.map(a => a.q), ['改乙页', '改丙页']);
+  assert.deepEqual(r.aside.map(a => a.r), ['第 3 步，实现 3 小时没做完，停下了', '第 4 步，前面的第 3 步没做成，没轮到它']);
   assert.deepEqual(r.miss, ['改乙页', '改丙页']);
   const spent = r.spans.filter(s => s.a === 'claude').reduce((n, s) => n + Date.parse(s.to) - Date.parse(s.from), 0);
   assert.equal(spent / 60_000, 10 + 7 + 180, '跨过零点的时长用完整时间戳算');
@@ -150,10 +152,10 @@ test('拆解后确认：在场时过程停在这一条，列出拆成哪几步�
 
 test('停止原因翻成人话；正在跑的命令只留看得懂的那一行；文字版报告能直接发', t => {
   assert.equal(reasonText('放一边：返修 2 次仍未通过审查，PR 保留 https://github.com/a/b/pull/52。最后一轮意见：x'), '返修 2 次仍未通过审查，PR #52 还留着。最后一轮意见：x');
-  assert.deepEqual(activityLine({ type: 'command_execution', status: 'running', input: '/bin/zsh -lc \'A="x"\ncd /tmp\nnode --test tests/*.mjs\'' }), { text: 'node --test tests/*.mjs', cls: 'now' });
+  assert.deepEqual(activityLine({ type: 'command_execution', status: 'running', input: '/bin/zsh -lc \'A="x"\ncd /tmp\nnode --test tests/*.mjs\'' }), { text: '跑全部测试', raw: 'A="x"\ncd /tmp\nnode --test tests/*.mjs', cls: 'now' });
   assert.equal(activityLine({ type: 'file_change', status: 'completed', fileName: '/a/b/c.ts' }).text, '改 c.ts');
   const text = reportText(buildWork(load(t, { runs: nightRuns() }).work('job')));
-  assert.match(text, /^没做成｜三个页面都改一遍\n3 步里做完 1 步，其余放在一边/);
+  assert.match(text, /^没做成｜三个页面都改一遍\n4 步走完 2 步，其余没做成/);
   assert.match(text, /等你定 1 件：\n1\. 甲页的标题要不要换成短的/);
 });
 
@@ -328,7 +330,7 @@ test('分步推进：子运行的记录丢了，用父运行记下的 PR 和合�
 
   runs.find(r => r.id === 'job-1').result.report = { headline: ['甲页的', '标题', '不折行了'], lead: '以后不折行。', gain: [] };
   const one = buildWork(load(t, { runs }).work('job'));
-  assert.equal(one.report.h.join(''), '3 步里做完 1 步，其余放在一边');
+  assert.equal(one.report.h.join(''), '4 步走完 2 步，其余没做成');
   assert.doesNotMatch(one.report.lead, /以后不折行/);
 
   const bare = runs.find(r => r.id === 'job');
@@ -364,9 +366,20 @@ test('PR 地址只认 GitHub 的 PR 链接：别的协议、别的网站、夹�
   assert.deepEqual(buildWork(load(t, { runs: [mixed] }).work('dev-ok')).art.prs.map(p => p.url), [PR(7)]);
 });
 
+const githubSaying = state => ({ prs: async urls => (state ? Object.fromEntries(urls.map(u => [u.toLowerCase(), { state, main: null, head: 'paios/20261208-a' }])) : Promise.reject(new Error('断网'))), issues: async () => [] });
+test('服务刚起来，还没问到 PR 关没关：先不算进待处理，右上角的数字不会先多后少；问过了查不到的照样列出来', async t => {
+  const stopped = devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式' });
+  for (const [state, then] of [['MERGED', 0], ['CLOSED', 0], ['OPEN', 1], [null, 1]]) {
+    const { api } = makeApi(t, { runs: [stopped], github: githubSaying(state) });
+    assert.equal((await api.getState()).waits.length, 0, `${state}：第一次还不知道`);
+    assert.equal((await api.getState()).waits.length, then, `${state}：问回来以后`);
+  }
+});
+
 test('停下等你的，接着做的新活真的派出去了，原来那一件才记成已回', async t => {
   const stopped = devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式' });
-  const { api, started } = makeApi(t, { runs: [stopped] });
+  const { api, started } = makeApi(t, { runs: [stopped], github: githubSaying('OPEN') });
+  await api.getState();
   const [w] = (await api.getState()).waits;
   assert.equal(w.act, 'resume');
   await api.act('dev-ok', { kind: 'answer', id: w.pendId, choice: 'yes' });

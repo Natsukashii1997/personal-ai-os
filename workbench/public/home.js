@@ -1,5 +1,5 @@
 // ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
-import { $, all, api, en, esc, folder, ip, ipAfter, keep, motion, sleep, toast } from './ui.js';
+import { $, all, api, byPlace, en, esc, folder, ip, ipAfter, keep, motion, sleep, toast } from './ui.js';
 import { generateTaskId } from './time.js';
 
 export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: keep.get('idea', null), id: null, sig: '' };
@@ -35,7 +35,7 @@ export function setProjects(list) {
   const same = JSON.stringify(list) === JSON.stringify(projects);
   projects = list;
   if (same) return;
-  $('#projList').innerHTML = usable().map(p => `<button class="opt" role="option" data-path="${esc(p.path)}">${folder(p.id, 18)}<span>${esc(en(p.name))}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
+  $('#projList').innerHTML = usable().sort(byPlace).map(p => `<button class="opt" role="option" data-path="${esc(p.path)}">${folder(p.id, 18)}<span>${esc(en(p.name))}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
   setProject(draft.project);
 }
 
@@ -70,7 +70,7 @@ export async function loadIdeas() {
 }
 
 // 待办要写成执行方能照着做的说明
-const taskOf = x => (x.url ? `完成待办 ${x.ref}「${x.t}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes ${x.ref}。` : x.t);
+const taskOf = x => (x.url ? `完成待办 ${x.ref}「${x.full ?? x.t}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes ${x.ref}。` : x.full ?? x.t);
 
 function pool() {
   if (active >= 0) return src[active]?.items ?? [];
@@ -160,7 +160,7 @@ export function initHome({ submitted }) {
     const b = e.target.closest('.rec[data-j]');
     if (!b) return;
     const x = src[active].items[Number(b.dataset.j)];
-    fill(x.t, x.project, { task: taskOf(x) });
+    fill(x.full ?? x.t, x.project, { task: taskOf(x) });
     ip('setState', 'happy');
     ipAfter('listening', 750);
   });
@@ -179,7 +179,7 @@ export function initHome({ submitted }) {
     if (ta.value) ip('nod', Math.min(1, ta.value.length / 40));
   });
   ta.addEventListener('keydown', e => {
-    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.t, current.project, { task: taskOf(current) }); return; }
+    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current) }); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
   });
   send.addEventListener('click', submit);

@@ -20,6 +20,7 @@ import {
   normalizeBeijingUntil,
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
+import { nextSay, noParen, plain } from './say.mjs';
 import { activityLine, brief, buildWork, isRunning, reportText, shortId, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1059,10 +1060,12 @@ export function createWorkbenchApi(options = {}) {
   const runIds = tree => [tree.run.runId, ...tree.children.map(c => c.run.runId)];
 
   // 一件已经收工的工程，连同它提到的 PR 在 GitHub 上的样子（只用已经查到的，顺手在后台更新）
-  const pullCache = new Map();
+  const pullCache = new Map(), pullAsked = new Set();
+  // known 为 false：服务刚起来，第一次还没问回来。问过了、GitHub 查不到的也算问过
   function peekPulls(urls) {
-    github.prs(urls).then(found => { for (const [u, p] of Object.entries(found)) pullCache.set(u, p); }).catch(() => {});
-    return Object.fromEntries(urls.map(u => [u.toLowerCase(), pullCache.get(u.toLowerCase())]).filter(([, p]) => p));
+    const keys = urls.map(u => u.toLowerCase());
+    github.prs(urls).then(found => { for (const [u, p] of Object.entries(found)) pullCache.set(u, p); }).catch(() => {}).finally(() => keys.forEach(u => pullAsked.add(u)));
+    return { known: keys.every(u => pullAsked.has(u)), prs: Object.fromEntries(keys.map(u => [u, pullCache.get(u)]).filter(([, p]) => p)) };
   }
 
   // 报告里还没回的：签收过的、太久以前的、PR 后来已经合掉或关掉的都不算
@@ -1070,10 +1073,12 @@ export function createWorkbenchApi(options = {}) {
     if (own.sign || isRunning(tree.run) || Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS)) return [];
     const work = buildWork(tree, { held: heldOf(entries, tree) });
     if (!work.report.pending.length) return [];
-    const prs = peekPulls(work.art.prs.map(p => p.url));
+    const { known, prs } = peekPulls(work.art.prs.map(p => p.url)), settled = work.report.pending.every(p => p.act === 'resume') && work.art.prs.length;
+    // 还不知道 PR 关没关时先不列：列出来过几秒又消失，右上角的数字会先多后少
+    if (settled && !known) return [];
     const gone = url => ['MERGED', 'CLOSED'].includes(prs[String(url).toLowerCase()]?.state);
-    if (work.report.pending.every(p => p.act === 'resume') && work.art.prs.length && work.art.prs.every(p => gone(p.url))) return [];
-    return work.report.pending.filter(p => !own.answers?.[p.id]).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: work.title, rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
+    if (settled && work.art.prs.every(p => gone(p.url))) return [];
+    return work.report.pending.filter(p => !own.answers?.[p.id]).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
   }
 
   async function getState() {
@@ -1190,8 +1195,8 @@ export function createWorkbenchApi(options = {}) {
       let run = null;
       if (body.choice === 'yes') {
         ({ run } = item.act === 'change'
-          ? await send('fix', item.id, `${brief(item.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.q}\n${item.why ? `为什么：${item.why}\n` : ''}${item.cost}\n只改这一处。`, item.pr)
-          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.why || item.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`, item.pr));
+          ? await send('fix', item.id, `${brief(item.raw.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.raw.q}\n${item.raw.why ? `为什么：${item.raw.why}\n` : ''}${item.raw.cost}\n只改这一处。`, item.pr)
+          : await send('go', item.id, `接着做「${work.title}」里停下的地方\n\n停下的原因：${item.raw.why || item.raw.q}\n${item.context ? `${item.context}\n` : ''}常浩在报告里点了「接着做」，没有另外写要求：有推荐的按推荐接着做，没有推荐、又非他本人定不可的，用提问问他。\n${item.context ? origin.replace('原来的任务：', '整件工程原来的任务（只当背景，不要整件重做）：') : origin}`, item.pr));
       } else if (body.choice !== 'no') throw new HttpError(400, 'INVALID_CHOICE', '答复只能是同意或不要');
       await markAnswer(id, item.id, body.choice, run?.runId);
     } else if (body.kind === 'undo') {
@@ -1205,7 +1210,7 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
-      if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}\n${origin}`);
+      if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n停下的原文：${work.report.full}` : ''}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString() }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);
@@ -1222,19 +1227,19 @@ export function createWorkbenchApi(options = {}) {
     const byRepo = new Map(usable.filter(p => p.github).map(p => [p.github.toLowerCase(), p]));
     const errors = {};
     const todo = await github.issues([...byRepo.values()].map(p => p.github))
-      .then(xs => xs.map(x => ({ t: x.title, project: byRepo.get(x.repo.toLowerCase())?.path, ref: `#${x.number}`, url: x.url })).filter(x => x.project))
+      .then(xs => xs.map(x => ({ t: plain(x.title.replace(/^接力\s*[：:]\s*/, ''), 34), full: x.title, project: byRepo.get(x.repo.toLowerCase())?.path, ref: `#${x.number}`, url: x.url })).filter(x => x.project))
       .catch(() => { errors.todo = '没读到 GitHub 待办'; return []; });
     const next = (await Promise.all(usable.map(async p => {
       const text = await fs.readFile(path.join(p.path, 'CURRENT.md'), 'utf8').catch(() => '');
       const t = text.match(/唯一下一步\**\s*[：:|]\s*\**([^\n|]+)/)?.[1];
       // 「常浩……」开头的是要他本人做的，交不出去
-      return t && !/^常浩/.test(t.trim()) ? { t: brief(t.replace(/[*`]/g, ''), 60), project: p.path, ref: '' } : null;
+      return t && !/^常浩/.test(t.trim()) ? { t: nextSay(t), full: t.replace(/[*`]/g, '').trim(), project: p.path, ref: '' } : null;
     }))).filter(Boolean);
     let park = [];
     try {
       const saved = await marks.read();
       park = readDb(db => db.works()).filter(t => !isRunning(t.run) && Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2)).map(t => buildWork(t))
-        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => ({ t: a.id === 'self' ? w.title : a.title ?? a.q, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) })))
+        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => ({ t: a.id === 'self' ? w.title : noParen(a.title ?? a.q), ...(a.id === 'self' ? {} : { full: a.title ?? a.q }), project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) })))
         .sort((a, b) => Number(b.kept) - Number(a.kept));
     } catch { errors.park = '没读到以往的报告'; }
     ideas = { value: { todo, next, park, errors }, until: now().getTime() + IDEAS_TTL_MS };
@@ -1272,7 +1277,7 @@ export function createWorkbenchApi(options = {}) {
     const own = id => trees.find(t => runIds(t).includes(id));
     return {
       online: t3.online,
-      questions: t3.questions.filter(q => own(q.runId)).map(q => ({ ...q, from: summarizeWork(own(q.runId)).title })),
+      questions: t3.questions.filter(q => own(q.runId)).map(q => ({ ...q, from: plain(summarizeWork(own(q.runId)).title, 16) })),
       finished: trees.filter(t => !t.night && !isRunning(t.run) && t.run.endedAt > since).map(t => ({ id: t.run.runId, text: reportText(buildWork(t)) })),
     };
   }
