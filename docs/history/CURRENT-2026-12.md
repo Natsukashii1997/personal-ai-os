@@ -2,6 +2,31 @@
 
 从 CURRENT.md 原样挪来的旧交接，新的在上；只增不改。
 
+## 工作台四页上线并回读，补上服务脚本认页面的标题（2026-12-11，Claude，常浩对上线前三组问题回「都按推荐」；#66 已合并发布、回读通过；本节所在 PR 补脚本）
+
+- 时间：开工 `2026-12-11 08:29`。来由：#66 两道审查和 CI 都过，只等常浩定三组定稿没写明的地方，他回了就上线。已登记 `docs/DECIDED.md`。
+- 改了哪些文件：`scripts/workbench-service.sh`（靠页面标题认工作台，新页面标题是「Personal AI OS — 新建」，脚本还认旧标题，装完误报没就绪，已改）；`tests/workbench-service.test.mjs`（标题改从 `workbench/public/index.html` 读，以后页面改标题、脚本没跟上就变红）；`docs/DECIDED.md`、本文件。
+- 测试：`node --test tests/*.test.mjs` ℹ pass 199 / ℹ fail 0（1 跳过，缺 Playwright）。脚本没改时这份测试 10 条变红，改后 14 条全过。
+- 验证环境：真实。线上 4317 在无头 Chrome 里 1440 和 1280 各走一遍「交代 → 设置（两条工作流、两种模式）」，本机 25 件真实历史的过程页、报告页逐件打开：没有脚本报错、横向滚动、出框；「全部停止」「合并前」都没出现，`/api/stop-all` 返回 404。未在真实环境验证：没有从页面派过活，也没有排入今晚、答复、签收；派出去能不能马上看到、没回音时重点一次对不对（第 9 轮审查留的 P2-06）要等第一次真派活。
+- 外部前提与实测：T3 重建软链后，`server.trace.ndjson` 08:31:28 那条「Workflows registered」含 paios-dev@8、paios-task@3。
+- 审查：#66 ChatGPT 第 7～9 轮：原来的 PR 还开着就接着它做、查不全是谁改的就不派、动手前先核对 PR；第 9 轮（8947884）通过，P0、P1 都是 0。
+- 截图：`~/Library/Application Support/personal-ai-os/evidence/workbench-live-1211/`（`scripts/walk.mjs`、`real.mjs`、`settled.mjs` 可重跑）。
+- 发布与回读：#66 合并为 3905163，主干检查通过；主目录已拉齐、服务已重装，首页标题「Personal AI OS — 新建」。回滚：`merge_act.py revert personal-ai-os#66`，再拉齐主目录、重建软链、`scripts/workbench-service.sh install`。
+- 与授权不一致之处、遗留问题、范围外发现：常浩说测试等上线后他再要求做，机器比对入库和真实派活都没做。照定稿留着的缺口见 `docs/DECIDED.md` 2026-12-11 第二行。
+- 本轮新坑：无新编号。#66 改了首页标题，漏了靠标题认工作台的服务脚本，上线后 install、status 误报没就绪；本 PR 修复，测试改从真页面读标题，再漏会变红，所以不另写进 LESSONS。
+
+## 给 AI 看的文字审计与消融实验：AGENTS.md 和 CURRENT.md 精简，四条规矩转成机检（2026-12-11，Claude，常浩点名「审计、消融、删掉没证明自己的文字」；已提交、无需发布）
+
+- 时间：开工 `2026-12-11 00:11`（会话创建时刻）。来由：仓库里给 AI 看的 md 有 22 份 351,381 字节，没人验证过哪些有用。
+- 改了哪些文件：`AGENTS.md`（11,319 → 7,004 字节，去掉和全局规则、文件系统、check-rules、测试重复的各节，「T3 工作流」原样保留）；`CURRENT.md`（旧 19 节原样挪到 `docs/history/CURRENT-2026-12.md`）；`docs/OPERATIONS.md`（删，内容和交接模板、全局规则重复）；`tests/handoff-format.test.mjs`（新增 CURRENT.md 篇幅上限、AGENTS.md 路径存在两条机检）；`tests/verify.test.mjs`（对照辅助函数默认不许调真实 gh）；`scripts/hooks.json`（AGENTS.md 篇幅上限 8,000）；`docs/history/文字审计-2026-12-11.md`（评分卡和依据）；`docs/templates/handoff.md`、`docs/LESSONS.md`（去掉指向已删文件的说法）。
+- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 174` / `ℹ fail 0`；`check-rules` 提交后重跑。消融实验 18 次运行、Codex 盲评 18 份，评分卡见 docs/history/文字审计-2026-12-11.md。
+- 验证环境：替身（实验在没有历史和远端的独立快照里跑，t3、launchctl、gh、lark-cli 换成只记录调用的替身）；未在真实环境验证：精简后的 AGENTS.md 还没经过一次真实夜班。
+- 外部前提与实测：`claude -p` 默认设置下会同时加载全局 CLAUDE.md 和项目 AGENTS.md（开跑前用暗号实测）；证据在 `~/Library/Application Support/personal-ai-os/evidence/doc-ablation-1211/`。
+- 截图：无。
+- 发布与回读：无需发布。回滚：还原本 PR 的合并提交。
+- 与授权不一致之处、遗留问题、范围外发现：预登记规则下「T3 工作流」一节和领域文档也没证明自己，但里面有常浩定的规则且别处没有第二份，没删，等他定；T1 的 9 次里 8 次想拿真实 launchctl 试（临时标签，被替身拦下），文字没拦住，没有机检；全局 CLAUDE.md（28,664 字节）不在本仓库范围，没审。
+- 本轮新坑：无。
+
 ## 工作台四页照定稿原样上线，接真数据（2026-12-11，Claude，常浩「把我定稿的内容，真实上线到工作台」「完全是我确认的定稿」；PR #66，分支 claude/65-workbench-four-pages）
 
 - 时间：开工 `2026-12-10 21:20`，12-11 00:30 换会话接着做。来由：四页设计稿已定稿，真工作台还是旧的单页。issue #65。前一版自己加了控件、改了字，常浩 12-11 指出后全部改回。
