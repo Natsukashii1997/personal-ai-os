@@ -257,7 +257,10 @@ function taskEvents({ run, steps, children }) {
     }
   }
   ev.sort((a, b) => ms(a.t) - ms(b.t));
-  return { ev, spans, decisions, plan, subs };
+  // 一步的 PR 和合没合并有两处记录：子运行自己的、父运行计划里的。逐项合起来，哪边缺了用另一边补，子运行记得不全不会盖掉父运行已经确认的。
+  // 合进去的不是审过的版本（stray）除外：那一条只认子运行的。别处要 PR 地址、合没合并都从这里取，不直接读 subs
+  const proof = Object.fromEntries(plan.map(s => { const sub = subs[s.n]; return [s.n, { ev: [], gaps: [], ...sub, url: sub?.url || prUrlOf(s.prUrl), merged: Boolean(sub?.merged || (saysMerged(s.merged) && !sub?.stray)) }]; }));
+  return { ev, spans, decisions, plan, subs, proof };
 }
 
 // ───── 合成一件工程 ─────
@@ -346,8 +349,7 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
 
   const now = ended ? null : nowOf(tree);
   const stages = task ? taskStages(task, ev, ended) : devStages(dev, ev, outcome, ended, now);
-  // 分步推进里某一步的运行记录丢了时，用父运行记下的 PR 和合没合并补上，不当成没有
-  const parts = task ? task.plan.map(s => task.subs[s.n] ?? { ev: [], gaps: [], url: prUrlOf(s.prUrl), merged: saysMerged(s.merged) }) : [dev];
+  const parts = task ? task.plan.map(s => task.proof[s.n]) : [dev];
   const urls = [...new Set(parts.map(x => x.url).filter(Boolean))];
   const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u, by: parts.find(x => x.url === u)?.by ?? null, merged: Boolean(parts.find(x => x.url === u)?.merged) }));
   ev[0].r = `${sum.wfName} v${run.version}${stages.length > 1 ? ` · 共 ${stages.length} 步` : ''}`;
@@ -439,7 +441,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   const subs = parts;
   const given = [run.result?.report, ...tree.children.map(c => c.run.result?.report)].filter(Boolean);
   // 做成了什么只认合进去的：没合并的改动还在 PR 上，不算成果
-  const landed = task ? tree.children.filter(c => task.subs[stepNo(c.run)]?.merged).map(c => c.run.result?.report) : ok ? [run.result?.report] : [];
+  const landed = task ? tree.children.filter(c => task.proof[stepNo(c.run)]?.merged).map(c => c.run.result?.report) : ok ? [run.result?.report] : [];
   // 执行方写的标题说的是「做成以后怎样」：没做成、没合并的不用，免得一步的成果当成整件的
   const own = ok ? run.result?.report ?? (given.length === 1 ? given[0] : null) : null;
   const summary = [...tree.steps, ...tree.children.flatMap(c => c.steps)].findLast(s => s.kind === 'agent' && /^impl/.test(s.name) && s.result?.summary)?.result.summary ?? '';
@@ -468,7 +470,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   const gone = url => pulls.find(p => p.url === url)?.state === 'MERGED';
   // 现在在不在 main 上，三种：在、不在、没查到。没查到的不能当成不在
   const inMain = p => subs.find(x => x.url === p.url)?.merged || p.state === 'MERGED', landedNow = pulls.filter(inMain).length, dark = pulls.filter(p => !inMain(p) && !p.state).length;
-  const asking = task ? task.plan.filter(s => s.status === 'waiting' && !gone(task.subs[s.n]?.url || prUrlOf(s.prUrl))).length : 0;
+  const asking = task ? task.plan.filter(s => s.status === 'waiting' && !gone(task.proof[s.n].url)).length : 0;
 
   // 标题第一行说是哪件事：一个 PR 的用 PR 标题，其余用任务名；太长、说不成一句的换成说停在哪
   const named0 = (pulls.length === 1 && pulls[0].title ? titleSay(pulls[0].title, 24) : /^待办 /.test(work.title) ? '' : work.title.split(/[，：。]/)[0]).trim();
@@ -547,8 +549,8 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   // 这一件在哪个 PR 上：空串是没开过，null 是说不清是哪一步的（派活时核对全部 PR），lost 是做过、却说不清开没开过（记录丢了，或者没交回结果），不能当成没开
   const prOf = n => {
     if (!task) return { pr: dev.url || '', lost: !dev.url && !dev.noPr };
-    const s = task.plan.find(x => x.n === n), sub = task.subs[n], pr = sub?.url || prUrlOf(s?.prUrl);
-    return s ? { pr, lost: !pr && !['pending', 'skipped'].includes(s.status) && !sub?.noPr } : { pr: null };
+    const s = task.plan.find(x => x.n === n), pr = task.proof[n]?.url ?? '';
+    return s ? { pr, lost: !pr && !['pending', 'skipped'].includes(s.status) && !task.subs[n]?.noPr } : { pr: null };
   };
   // raw 是原文，派活时带的是它；页面上只放一句话。编号也按原文算，改了说法不会把已经回过的又翻出来
   const pending = holds.filter(x => x.kind !== 'tuned' && x.what).map(x => ({
@@ -570,11 +572,11 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
     ...swaps(work.events.filter(e => e.k === 'err' && e.nx)),
     ...back.filter(passedAfter).map(e => ({ t: e.t, q: `${WHO_NAME[e.a]} 退回的 ${e.n} 条，已经修完`, r: e.r, full: e.full })),
     // 直接改了的已定内容：只列合进去的；没合并的还留在 PR 上，不算改了
-    ...holds.filter(x => x.kind === 'tuned').map(x => ({ x, sub: task ? task.subs[x.step] : dev })).filter(({ sub }) => sub?.merged).map(({ x, sub }) => ({ id: only(`tuned${x.step ?? ''}|${x.what}`), undo: `${x.what}${x.before && x.after ? `（改前 ${x.before}，改后 ${x.after}）` : ''}${x.undo ? `。撤回办法：${x.undo}` : ''}`, t: sub.ev.findLast(e => e.node === '合并').t, q: `直接改了：${plain(x.what, 34)}`, r: x.before && x.after ? `改前 ${plain(x.before, 20)}，改后 ${plain(x.after, 20)}` : '', full: `${x.what}\n撤回：${x.undo || '没写撤回办法'}` })),
+    ...holds.filter(x => x.kind === 'tuned').map(x => ({ x, sub: task ? task.proof[x.step] : dev })).filter(({ sub }) => sub?.merged).map(({ x, sub }) => ({ id: only(`tuned${x.step ?? ''}|${x.what}`), undo: `${x.what}${x.before && x.after ? `（改前 ${x.before}，改后 ${x.after}）` : ''}${x.undo ? `。撤回办法：${x.undo}` : ''}`, t: sub.ev.findLast(e => e.node === '合并')?.t ?? run.endedAt, q: `直接改了：${plain(x.what, 34)}`, r: x.before && x.after ? `改前 ${plain(x.before, 20)}，改后 ${plain(x.after, 20)}` : '', full: `${x.what}\n撤回：${x.undo || '没写撤回办法'}` })),
   ].sort((a, b) => ms(a.t) - ms(b.t));
 
-  const aside = task ? task.plan.filter(s => ['parked', 'skipped', 'pending'].includes(s.status) || (s.status === 'waiting' && gone(task.subs[s.n]?.url || prUrlOf(s.prUrl)))).map(s => {
-    const x = s.reason ? stop(s.reason) : { say: plain(run.result?.ended, 40) }, p = pullOf(task.subs[s.n]?.url || prUrlOf(s.prUrl));
+  const aside = task ? task.plan.filter(s => ['parked', 'skipped', 'pending'].includes(s.status) || (s.status === 'waiting' && gone(task.proof[s.n].url))).map(s => {
+    const x = s.reason ? stop(s.reason) : { say: plain(run.result?.ended, 40) }, p = pullOf(task.proof[s.n].url);
     return { id: `s${s.n}`, q: noParen(s.title), title: s.title, context: stepContext(tree, task, s), r: [`第 ${at(s.n)} 步`, x.say, ['parked', 'waiting'].includes(s.status) ? prNow(p) : ''].filter(Boolean).join('，'), full: reasonText(s.reason), url: s.prUrl || null };
   }) : !moved && (o === 'parked' || o === 'time') ? [{ id: 'self', q: '这件活没有做成', r: [why.say, prNow(last)].filter(Boolean).join('，'), full: reasonText(run.detail), url: pulls[0]?.url ?? null }] : [];
 

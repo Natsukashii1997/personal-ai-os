@@ -619,6 +619,41 @@ test('子运行还在、但没留下 PR 地址：执行方明说没开的照常�
   assert.deepEqual(await go([{ summary: '没按约定交回 PR 地址' }, { who: 'claude' }]), ['PR_LINK_LOST 0', 'PR_LINK_LOST 0']);
 });
 
+test('子运行还在、没记到 PR 地址，父计划记着：照那个 PR 现在的样子办，绕不过核对', async t => {
+  const go = async (act, state) => {
+    const runs = nightRuns(), job = runs.find(r => r.id === 'job'), sub = runs.find(r => r.id === 'job-1');
+    job.result = { ...job.result, steps: job.result.steps.map(s => (s.n === 1 ? { ...s, status: 'waiting', merged: '', reason: '等常浩：要你定版式' } : s)) };
+    Object.assign(sub, { status: 'stopped', result: null, prs: [], detail: '等常浩：要你定版式', steps: [['impl-0', 'agent', at('0:05'), at('0:40'), { prUrl: '', summary: '先问清楚', blocked: '要你定版式' }, { who: 'claude' }]] });
+    const { api, started } = makeApi(t, { runs, github: { issues: async () => [], prs: async urls => Object.fromEntries(urls.map(u => [u.toLowerCase(), { state, head: 'paios/x-s1', main: null }])) } });
+    const { work } = await api.getWork('job'), item = work.report.pending.find(p => p.act === act);
+    assert.deepEqual(work.art.prs.map(p => [p.url, p.state]), [[PR(1), state]], '父计划记下的 PR 要查得到');
+    if (item.gone) return '不再问';
+    await api.act('job', { kind: 'answer', id: item.id, choice: 'yes' }).catch(err => { throw Object.assign(err, { started: started.length }); });
+    return started[0].input;
+  };
+  for (const act of ['change', 'resume']) {
+    const open = await go(act, 'OPEN');
+    assert.deepEqual([open.resume.url, open.resume.touched], [PR(1), ['claude']], `${act}：开着就接着它做，不另开`);
+    await assert.rejects(go(act, null), { code: 'PR_STATE_UNKNOWN', started: 0 }, `${act}：查不到先不派`);
+    assert.match((await go(act, 'CLOSED')).task, /PR #1 已经关闭、没有合并/);
+  }
+  assert.match((await go('change', 'MERGED')).task, /PR #1 已经合并，在最新的 main 上接着改/);
+  assert.equal(await go('resume', 'MERGED'), '不再问');
+});
+
+test('父计划写明已合并、子运行没记到合并、GitHub 又查不到：照样算合并，过程和报告都不说没查到', t => {
+  const runs = nightRuns(), sub = runs.find(r => r.id === 'job-1');
+  Object.assign(sub, { result: null, status: 'stopped', detail: '放一边：T3 重启，记录没写完', steps: sub.steps.filter(([n]) => !/^(merge|main)/.test(n)) });
+  const w = buildWork(load(t, { runs }).work('job'));
+  assert.deepEqual(w.art.prs.map(p => [p.num, p.state, p.merged]), [['1', null, true]]);
+  assert.equal(w.report.live, '已上线');
+  assert.doesNotMatch(w.report.lead, /没查到|main 没有变/);
+  assert.deepEqual(w.report.handled.filter(h => h.q.startsWith('直接改了')).map(h => h.q), ['直接改了：甲页圆角 28 改 24']);
+  // 合进去的不是审过的版本，父计划写什么都不算正常合并
+  Object.assign(sub, { detail: `等常浩：${mergedCheck('a'.repeat(40), 'b'.repeat(40))}，需要人看。` });
+  assert.equal(buildWork(load(t, { runs }).work('job')).art.prs[0].merged, false);
+});
+
 test('打回返修：还没定的事带着原文一起交过去，已经回过的不带', async t => {
   const runs = nightRuns(), job = runs.find(r => r.id === 'job');
   const long = '甲页的标题要不要换成短的（现在 24 个字，docs/a/甲页.html:31 在 1280 宽下折成两行）';
