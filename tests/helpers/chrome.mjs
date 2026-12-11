@@ -61,7 +61,7 @@ export async function openPage(t, { width = 1440, height = 900 } = {}) {
     await mouse('mouseReleased', p);
   };
   return {
-    run, has, text, until, click, errors,
+    run, has, text, until, click, mouse, errors,
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
     go: async to => { await send('Page.navigate', { url: 'about:blank' }); await until('空白页', () => run(`location.href === 'about:blank'`)); await send('Page.navigate', { url: to }); await until('页面读完', () => run(`document.readyState === 'complete' && !!document.querySelector('#projName')?.textContent`)); },

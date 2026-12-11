@@ -1,11 +1,12 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
-import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, motion, put, seatBot, sleep, toast, when } from './ui.js';
+import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, mascot, motion, put, sleep, toast, when } from './ui.js';
 import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
-import { enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
+import { enterSetup, hostWindow, initSetup, setMode, setup, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
 import { initReport, showReport } from './report.js';
 import { UNSURE } from './workflows.js';
 import { queueView } from './queue.js';
+import { dutyLitter, dutyStatus, freshOf } from './duty.js';
 
 // view：正在看哪一件。id 为空是还没发出去的新活；queue-<编号> 是排在今晚队列里的
 const view = { step: 1, id: null, work: null };
@@ -39,7 +40,6 @@ async function show(step) {
   $('#stepRail').style.setProperty('--i', step - 1);
   all('#stepRail button').forEach((b, i) => { b.className = i < step - 1 ? 'done' : i === step - 1 ? 'on' : ''; });
   if (step === 1 || step === 4) $('#navNew').setAttribute('aria-current', 'page'); else $('#navNew').removeAttribute('aria-current');
-  seatBot(step);
   autoTo(0);
   renderSide();
   return true;
@@ -62,7 +62,7 @@ async function openWork(id, step) {
     if (view.id !== id) return;
     view.work = work;
     const to = step ?? (work.report ? 4 : 3);
-    if (to === 4 && work.report) { $('#s4live').innerHTML = ''; if (await show(4)) showReport(work, { enter: true }); } else { $('#s3live').innerHTML = ''; showWork(work); if (await show(3)) enterProcess(); }
+    if (to === 4 && work.report) { $('#s4live').innerHTML = ''; if (await show(4)) { readReport(id); showReport(work, { enter: true }); } } else { $('#s3live').innerHTML = ''; showWork(work); if (await show(3)) enterProcess(); }
     remember();
     poll();
   } catch (err) {
@@ -70,7 +70,7 @@ async function openWork(id, step) {
     if (await show(3)) $('#s3live').innerHTML = `<p class="load">${esc(err.message)}</p>`;
   } finally { clearTimeout(slow); }
 }
-const toReport = async () => { if (!view.work?.report) { toast('收工以后才有报告'); return; } $('#s4live').innerHTML = ''; if (await show(4)) { showReport(view.work, { enter: true }); remember(); } };
+const toReport = async () => { if (!view.work?.report) { toast('收工以后才有报告'); return; } $('#s4live').innerHTML = ''; if (await show(4)) { readReport(view.id); showReport(view.work, { enter: true }); remember(); } };
 const toProcess = async () => { if (!view.id) { toast('还没开始，先在「设置」里点开始'); return; } if (queueId()) { if (await show(3)) renderQueue(); return; } showWork(view.work); if (await show(3)) { enterProcess(); remember(); } };
 
 // 顶上四步：看着一件已有的工程点「交代」「设置」，是拿它当底稿再做一件，不会动原来那件
@@ -310,8 +310,27 @@ fit();
 
 addEventListener('popstate', fromHash);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(timer); else refresh().then(poll); });
-seatBot(1);
 await refresh();
+
+/* ───── 煤球怪值班 ───── */
+
+// 看过哪些报告记在浏览器里；头一次打开时，已经收工的都当看过，不翻旧账
+let seen = keep.get('seen', null) ?? S?.works.filter(w => w.endedAt).map(w => w.id) ?? [];
+function readReport(id) { if (seen.includes(id)) return; seen = [...seen, id].slice(-300); keep.set('seen', seen); }
+keep.set('seen', seen);
+const PAGE = { 1: 'home', 2: 'settings', 3: 'process', 4: 'report' };
+Object.assign(mascot, window.MeiqiuDuty({
+  page: () => PAGE[view.step],
+  status: () => dutyStatus(S, seen),
+  litter: () => dutyLitter({ page: PAGE[view.step], S, wf: setup.wf, work: view.work }),
+  draft: () => view.step === 1 && document.activeElement === $('#ta') && $('#ta').value.trim() !== '',
+  open: k => {
+    if (k === 'wait') { openPop('#waitPop', $('#waitBtn'), 'right'); return; }
+    const w = k === 'report' ? freshOf(S.works, seen) : S.works.find(x => x.outcome === 'run') ?? S.works.find(x => x.outcome === 'wait');
+    if (w) openWork(w.id, k === 'report' ? 4 : 3);
+  },
+}));
+
 fromHash();
 loadIdeas();
 poll();

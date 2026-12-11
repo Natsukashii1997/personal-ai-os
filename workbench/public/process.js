@@ -1,7 +1,7 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE } from './workflows.js';
-import { $, AG, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, put, toast } from './ui.js';
+import { $, AG, I, api, c01, dur, esc, ex, glue, hm, ic, mascot, minsOf, motion, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
@@ -510,6 +510,7 @@ function step() {
   if (RUN.paused || atEnd()) return false;
   RUN.n += 1;
   renderRun('new');
+  if (!RUN.replay) mascot.event('news');
   if (!atEnd()) return true;
   if (isEnd(E().at(-1))) {
     const live = !RUN.replay, id = RUN.w.id;

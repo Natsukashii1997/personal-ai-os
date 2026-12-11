@@ -305,9 +305,7 @@ html[data-v="b"] .send.ready,html[data-v="b"] .send:hover{background:#141418;box
 html[data-v="b"] .send:hover{transform:translateY(-1px)}
 html[data-v="b"] .send:active{transform:scale(.94)}
 html[data-v="b"] .chip[aria-pressed=true]{box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-/* 煤球怪躲在输入框右上角后面，只探出头和眼睛（输入框盖住身子），右上框角仍在它外侧 */
 html[data-v="b"] .cmp-surface{z-index:2}
-html[data-v="b"] .composer>pixel-meiqiu{position:absolute;top:-64px;right:8px;z-index:1;transition:transform .45s var(--spring)}
 /* 输入框周边「终端框角」（12-09 常浩选定）：背景在输入框四周清出 48px 留白，四个墨色直角框住输入框；
    平时灰色、离框 12px，鼠标移上去或正在输入时变黑并往里收到 6px */
 html[data-v="b"] .cmp-frame{position:absolute;inset:-12px;pointer-events:none;z-index:0;transition:inset .28s var(--ease)}
@@ -319,7 +317,6 @@ html[data-v="b"] .cmp-frame i:nth-child(4){right:0;bottom:0;border-width:0 2px 2
 html[data-v="b"] .composer:is(:hover,.focus) .cmp-frame{inset:-6px}
 html[data-v="b"] .composer:is(:hover,.focus) .cmp-frame i{border-color:#141418}
 html[data-v="a"] .cmp-frame{display:none}
-html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 
 /* 三项建议来源 TODO / NEXT / TRIGGER：弹出收回照参考站做——
    鼠标移到输入框上：先从发送键底下分出一个同色小圆点往左滑（前 32% 时间），再向左拉长成灰色胶囊（34%–76%），最后文字淡入；
@@ -735,9 +732,6 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s4 .bt:disabled{opacity:.5;cursor:default}
 #s4 .rp-q.on.fade .rp-qb{animation:rpIn .3s var(--ease) .08s backwards}
 
-/* 煤球怪趴在报告框右上沿，和首页、设置页同一种趴法；做完的报告它会高兴一下 */
-#s4 .rp-cat{position:relative;z-index:0;width:920px;height:0;margin:0 auto;transform:translateX(-36px)}
-#s4 .rp-cat pixel-meiqiu{position:absolute;top:-64px;right:24px}
 #s4 h1 em{font-style:normal;color:var(--c)}
 #s4 .rp-jump{margin-left:auto;height:24px;display:inline-flex;align-items:center;gap:8px;font-weight:500;color:var(--p-warn);border-radius:4px}
 #s4 .rp-jump i{background:#e8930c}
@@ -1006,7 +1000,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
   </section>
 
   <!-- ④ 报告 -->
-  <section class="s4" id="s4"><div class="rp-cat" id="rpCat"></div><div id="s4live"></div></section>
+  <section class="s4" id="s4"><div id="s4live"></div></section>
 </main>
 </div>
 </div>
@@ -1029,6 +1023,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 <button type="button" class="newpill" id="newpill"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></svg><span></span></button>
 
 <script src="bg-field.js"></script>
+<script src="../../../workbench/public/meiqiu.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -1073,12 +1068,8 @@ const WAIT=[
   ['L-06 要不要提升为全局坑？','开机自启修复','提升','2026-12-05T10:40:00+08:00']
 ];
 
-/* B 版：像素煤球怪趴在输入框右上沿，跟着输入状态换表情；A 版没有它，ip() 什么也不做 */
-const bot=document.documentElement.dataset.v==='b'?(()=>{const s=document.createElement('script');s.src='pixel-meiqiu.js';document.body.appendChild(s);const b=document.createElement('pixel-meiqiu');Object.entries({id:'bot',size:'104',interactive:'','track-mouse':'','aria-label':'煤球怪'}).forEach(([k,v])=>b.setAttribute(k,v));$('#composer').prepend(b);return b;})():null;
-/* 煤球怪状态只从这里改：直接设状态会取消还没执行的延时状态，免得首页的延时动作在切到设置页后才生效 */
-let ipT=0;
-const ip=(m,...a)=>{if(m==='setState')clearTimeout(ipT);if(bot&&typeof bot[m]==='function')bot[m](...a);};
-const ipAfter=(s,ms)=>{clearTimeout(ipT);ipT=setTimeout(()=>ip('setState',s),ms);};
+/* 煤球怪值班（B 版）：组件和真页面共用 workbench/public/meiqiu.js，页面发生了什么报给它；A 版没有它，报了也没事。接线在文末 */
+const mascot={event(){}};
 const ta=$('#ta'),ghost=$('#ghost'),gtext=$('#gtext'),comp=$('#composer'),send=$('#send'),compBox=$('#compBox');
 let proj='personal-ai-os',active=-1,gen=0,current=null,composing=false;
 
@@ -1102,15 +1093,16 @@ chips.forEach(c=>{
   c.addEventListener('click',()=>{
     const k=+c.dataset.k;active=active===k?-1:k;
     chips.forEach(x=>x.setAttribute('aria-pressed',+x.dataset.k===active));
-    renderRecs();if(active>=0)ip('nod');
+    renderRecs();
     if(!hasText()&&document.activeElement!==ta)run();
     else if(hasText())stopGhost();
   });
 });
 $('#recs').addEventListener('click',e=>{const b=e.target.closest('.rec');if(!b)return;const[t,p]=SRC[active].items[+b.dataset.j];fill(t,p)});
+let typed=0,NOPICK=false;
 function fill(t,p){
-  stopGhost();ta.value=t;if(p)setProj(p);ta.focus();ta.setSelectionRange(t.length,t.length);update();
-  ip('setState','happy');ipAfter('listening',750);
+  stopGhost();ta.value=t;typed=t.length;if(p)setProj(p);ta.focus();ta.setSelectionRange(t.length,t.length);update();
+  if(!NOPICK)mascot.event('pick');
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1132,7 +1124,7 @@ async function run(){
     for(let i=1;i<=t.length;i++){
       if(g!==gen||hasText()){if(hasText())stopGhost();return;}
       gtext.textContent=t.slice(0,i);
-      if(i%3===0)ip('lookAt',-.7+1.4*i/t.length,.75,260);
+      if(i%3===0)mascot.event('gaze',{x:-.7+1.4*i/t.length});
       await sleep(46+Math.random()*38);
     }
     if(g!==gen||hasText()){if(hasText())stopGhost();return;}
@@ -1151,22 +1143,23 @@ ta.addEventListener('compositionstart',()=>{composing=true;stopGhost();});
 ta.addEventListener('compositionend',()=>{composing=false;if(hasText())stopGhost();update();});
 ta.addEventListener('focus',()=>{
   comp.classList.add('focus');
-  if(hasText()){stopGhost();ip('setState','listening');return;}
+  mascot.event('focus');
+  if(hasText()){stopGhost();return;}
   gen++;
   if(current){gtext.textContent=current[1];ghost.classList.add('idle');ghost.hidden=false;}
-  ip('setState','listening');
 });
 ta.addEventListener('blur',()=>{
   comp.classList.remove('focus');
   if(hasText()){stopGhost();return;}
-  ip('setState','idle');
   setTimeout(()=>{if(document.activeElement!==ta&&!hasText())run();},320);
 });
 ta.addEventListener('input',()=>{
   if(hasText())stopGhost();
   else if(document.activeElement===ta&&current){gtext.textContent=current[1];ghost.classList.add('idle');ghost.hidden=false;}
   update();
-  if(ta.value)ip('nod',Math.min(1,ta.value.length/40));
+  const n=ta.value.length,col=ta.value.slice(0,ta.selectionStart).split('\n').pop().length;
+  if(n)mascot.event('type',{big:n-typed>80,gx:col<38?-1:0});else if(typed>1)mascot.event('clear');
+  typed=n;
 });
 /* 方向右键 → 直接填入建议（零文字提示干扰） */
 ta.addEventListener('keydown',e=>{
@@ -1186,13 +1179,12 @@ function setStepRail(idx){
 function submit(instant=false){
   const t=ta.value.trim();
   if(!t){
-    compBox.classList.remove('err-shake');void compBox.offsetWidth;compBox.classList.add('err-shake');ip('setState','curious');ipAfter('idle',1000);ta.focus();return;
+    compBox.classList.remove('err-shake');void compBox.offsetWidth;compBox.classList.add('err-shake');mascot.event('empty');ta.focus();return;
   }
-  stopGhost();comp.classList.add('think');ip('setState','thinking');
+  stopGhost();comp.classList.add('think');if(!instant)mascot.event('submit');
   const finishSubmit=()=>{
     comp.classList.remove('think');
     $('#crumbName').textContent=t.length>28?t.slice(0,28)+'…':t;$('#s2Task').textContent=t;$('#s2Task').title=t;
-    ip('setState','idle');
     mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','设置中',new Date(DEMO_NOW).toISOString()];
     renderRunSide();$('#navNew').removeAttribute('aria-current');setStepRail(1);
     if(instant){$('#s1').classList.add('done');$('#s2').classList.add('show');autoTo(0);}
@@ -1412,12 +1404,6 @@ $('#ansRec').addEventListener('click',()=>{$('#ansRec').setAttribute('aria-press
 $('#ansCustomBtn').addEventListener('click',()=>{$('#ansCustomBtn').setAttribute('aria-pressed','true');$('#ansRec').setAttribute('aria-pressed','false');$('#customAnsBox').classList.add('show');$('#customAnsInput').focus();});
 $('#customAnsSave').addEventListener('click',()=>{const v=$('#customAnsInput').value.trim();if(!v){$('#customAnsInput').focus();return;}toast('预检决定已保存');});
 $('#customAnsInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#customAnsSave').click();}});
-/* 煤球怪跟着当前的主操作区走：首页趴在输入框上，设置页趴在主面板上 */
-if(bot){
-  /* 煤球怪跟着当前这一步换地方：设置页面板、报告框右上沿，其余在首页输入框 */
-  const seat=()=>{const on=q=>$(q).classList.contains('show')&&!$(q).classList.contains('done'),to=on('#s2')?$('#s2Panel'):on('#s4')?$('#rpCat'):comp;if(bot.parentNode!==to)to.prepend(bot);};
-  const mo=new MutationObserver(seat);['#s2','#s4'].forEach(q=>mo.observe($(q),{attributes:true,attributeFilter:['class']}));
-}
 $('#start').addEventListener('click',()=>startRun(false));
 
 /* ======================= ③ 过程 & ④ 报告 ======================= */
@@ -2192,7 +2178,7 @@ function step(){
   const all=evAll(),L=all.slice(0,RUN.n),last=L[L.length-1];
   if(last&&last.k==='cp'&&last.st==='wait')return false;
   if(RUN.n>=all.length)return false;
-  RUN.n++;RUN.secBump=0;renderRun('new');
+  RUN.n++;RUN.secBump=0;renderRun('new');if(!PLAY)mascot.event('news');
   if(all[RUN.n-1].k==='end'){RUN.timer=setTimeout(()=>{if(RUN.phase!==2)return;if(PLAY)replay();else finish(false);},Math.round((PLAY?4200:2400)/RUN.speed));return false;}
   return true;
 }
@@ -2234,14 +2220,12 @@ let rpIO=null;
 /* 第一次打开：数字从 0 数上来，煤球怪高兴一下 */
 function rpGreet(){
   RS.seen=true;
-  /* 直接打开报告页时，煤球怪的脚本可能还没加载完，等它就绪再打招呼 */
-  const k=NAV;customElements.whenDefined('pixel-meiqiu').then(()=>{if(k!==NAV)return;if(RS.end==='done')ipMood();else{ip('setState','curious');ipAfter('idle',3200);}});
+  mascot.event(RS.end==='done'?'done':'fail');const k=NAV;
   if(reduce)return;
   const n=[...document.querySelectorAll('#s4 [data-n]')].map(e=>[e,+String(e.dataset.n).replace('+','')]),t0=performance.now();
   const f=t=>{if(k!==NAV)return;const p=Math.min(1,(t-t0)/800),q=1-Math.pow(1-p,3);n.forEach(([e,v])=>{if(e.isConnected)e.textContent=(e.dataset.n.startsWith('+')?'+':'')+Math.round(v*q);});if(p<1)requestAnimationFrame(f);};
   f(t0);
 }
-const ipMood=()=>{ip('setState','happy');ipAfter('idle',3200);};
 /* 白卡垫在当前这一件下面；was 是上一件的位置，有就滑过去。报告页还没显示时量不到尺寸，显示之后再摆一次 */
 function rpPlace(was){
   const sel=$('#s4 .rp-sel'),on=$('#s4 .rp-q.on');if(!sel||!on||!on.offsetHeight)return;
@@ -2269,7 +2253,7 @@ function executePendingAction(id,choice){
   RS.ans[id]={status:'busy'};renderReport();
   setTimeout(()=>{
     if(k!==NAV)return;
-    RS.ans[id]={status:'done',receipt:choice==='yes'?p.yesR:p.noR,time:'刚刚'};ipMood();
+    RS.ans[id]={status:'done',receipt:choice==='yes'?p.yesR:p.noR,time:'刚刚'};mascot.event('decided');
     renderReport();
     if(had)($('#s4 [data-k="yes"]')||$('#s4 [data-k="ps"]'))?.focus({preventScroll:true});
   },360);
@@ -2358,7 +2342,7 @@ function openPop(pop,btn,align='left',dir='down'){
 }
 $('#projList').innerHTML=PROJ.map(([id,n,c])=>`<button class="opt" role="option" data-id="${id}" aria-selected="${id===proj}">${folder(c,18)}<span>${esc(en(n))}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
 $('#projBtn').addEventListener('click',e=>{e.stopPropagation();document.querySelectorAll('#projList .opt').forEach(o=>o.setAttribute('aria-selected',o.dataset.id===proj));openPop($('#projPop'),e.currentTarget,'left','down')});
-$('#projList').addEventListener('click',e=>{const o=e.target.closest('.opt');if(!o)return;setProj(o.dataset.id);closeAll();ip('nod');});
+$('#projList').addEventListener('click',e=>{const o=e.target.closest('.opt');if(!o)return;setProj(o.dataset.id);closeAll();});
 $('#waitBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#waitPop'),e.currentTarget,'right','down')});
 $('#acctBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#statusPop'),e.currentTarget,'left','up')});
 popPairs.forEach(([p])=>p.addEventListener('click',e=>e.stopPropagation()));
@@ -2411,7 +2395,7 @@ function jumpToStep(key,opts={}){
   closeAll();clearTimeout(RUN.timer);stopClock();
   goBackToStep1();
   if(key==='1'){ta.value='';update();run();return;}
-  fill(SRC[1].items[0][0],'personal-ai-os');
+  NOPICK=true;fill(SRC[1].items[0][0],'personal-ai-os');NOPICK=false;
   submit(true);
   if(key==='2'){setMode(false);return;}
   if(key==='2h'){setMode(true);return;}
@@ -2442,6 +2426,28 @@ window.__demo=(n,mode)=>jumpToStep(n===2&&mode==='host'?'2h':String(n),{mode});
   if(q&&chips[+q])chips[+q].click();
   else setTimeout(run,420);
 })();
+
+/* 煤球怪接线：真实页面从 /api/state 算（workbench/public/duty.js），这里用 DUTY 里的示例数。window.__duty 给试玩页拨状态、点播动作 */
+const DUTY={run:1,host:false,low:'',online:true,fresh:''};
+if(document.documentElement.dataset.v==='b'){
+  const pageOf=()=>{const on=q=>$(q).classList.contains('show')&&!$(q).classList.contains('done');return on('#s4')?'report':on('#s3')?'process':on('#s2')?'settings':'home';};
+  Object.assign(mascot,window.MeiqiuDuty({
+    page:pageOf,
+    status:()=>({...DUTY,wait:WAIT.length+extraWait().length}),
+    draft:()=>pageOf()==='home'&&document.activeElement===ta&&ta.value.trim()!=='',
+    say:(what,why)=>window.__duty?.say?.(what,why),
+    frame:h=>window.__duty?.frame?.(h,pageOf()),
+    litter:()=>{
+      const p=pageOf(),w=getSelWf(),n=Math.max(...w.flow.map(c=>c.length));
+      if(p==='settings')return n>1?{n,busy:false,text:`${w.name}：${n} 条线同时做`}:null;
+      if(p==='process'&&RUN.phase===2){const left=6-Math.min(6,state(shownEv()).s+1)+1;return{n:Math.min(3,left),busy:state(shownEv()).k!=='wait',text:`分步推进：还剩 ${left} 步`};}
+      if(p==='report')return RS.end==='done'?{n:3,busy:false,party:true,text:'分步推进做完了'}:null;
+      return p==='home'&&DUTY.host?{n:3,busy:true,text:'夜班在跑，后面还排着 2 件'}:null;
+    },
+    open:k=>{if(k==='wait')$('#waitBtn').click();else jumpToStep(k==='report'?'4':'3',{live:true});}
+  }));
+  window.__duty={DUTY,WAIT,mascot,ta,fill:(t,p)=>{NOPICK=true;try{fill(t,p);}finally{NOPICK=false;}},submit,update,jumpToStep,selectWorkflow,renderWait,step,RUN,page:pageOf};
+}
 }
 </script>
 </body>

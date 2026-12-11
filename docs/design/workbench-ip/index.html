@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>煤球怪值班</title>
+<meta name="claude:search" content="工作台像素玩偶「煤球怪」值班的试玩页：姿势就是工作台现在的状态，左边电脑是在做几件，右手牌子是几件等你定，特殊工作流会冒出一窝小的。左边是能点、能打字的工作台，右边点播动作、拨状态。像一个会报状态的桌面宠物。">
+<style>
+/* VOICE  给常浩挑方案用的试玩台，话少，东西直接能玩
+   IDEA   一台接着真工作台的「玩偶试机台」：左边是真页面，右边是它的开关
+   PICTURE 真实工作台画板，煤球怪就在里面
+   COLOUR 工作台自己的黑、白、浅灰；黄只给煤球怪和「你」，靛蓝只给在跑
+   TYPE   跟工作台一致：Inter + 苹方
+   LAYOUT 电脑上画板在左、开关在右；手机上画板钉在上面、开关在下面滚 */
+:root{color-scheme:light dark;--bg:light-dark(#eeeff2,#17181b);--card:light-dark(#fff,#222428);--soft:light-dark(#f5f5f5,#2b2d32);--track:light-dark(#e4e4e9,#34363c);--ink:light-dark(#1d1d1f,#f0f0f2);--sub:light-dark(#5f5f65,#a9abb2);--line:light-dark(rgba(0,0,0,.1),rgba(255,255,255,.13));--sel:light-dark(#fff,#4b4e57);--on:light-dark(#1d1d1f,#f0f0f2);--onink:light-dark(#fff,#17181b);--ind:light-dark(#5856d6,#a3a1f5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--ind);outline-offset:2px}
+.wrap{max-width:1560px;margin:0 auto;padding:24px 24px 64px}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 32px}
+h1{margin:0;font-size:32px;line-height:1.1;font-weight:700}
+.lead{margin:0;color:var(--sub);max-width:80ch}
+main{display:grid;grid-template-columns:minmax(0,1fr) 348px;gap:20px;margin-top:20px;align-items:start}
+.left{position:sticky;top:16px}
+.stage{position:relative;overflow:hidden;border-radius:16px;background:#eeeff2;box-shadow:0 0 0 1px var(--line);height:var(--sh,600px)}
+.stage iframe{position:absolute;left:0;top:0;width:1440px;height:900px;border:0;transform-origin:0 0;background:#eeeff2}
+.under{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 16px;align-items:center;margin-top:12px}
+.say{min-height:48px;display:flex;flex-direction:column;justify-content:center}
+.say b{font-weight:600}.say span{font-size:14px;color:var(--sub)}
+.seg{display:inline-flex;background:var(--track);border-radius:10px;padding:3px}
+.seg button{padding:0 12px;height:34px;border-radius:8px;font-size:14px;font-weight:500;white-space:nowrap;text-align:center}
+.seg [aria-pressed=true]{background:var(--sel);box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.views{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+aside{display:grid;gap:20px;background:var(--card);border-radius:16px;padding:20px;box-shadow:0 0 0 1px var(--line)}
+h2{margin:0 0 10px;font-size:16px;font-weight:600;line-height:1.35}
+h2 small{font-size:13px;font-weight:400;color:var(--sub);margin-left:6px}
+.acts{display:grid;gap:2px;margin:0 -10px}
+.acts button{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:center;min-height:40px;padding:6px 10px;border-radius:8px}
+.acts button:hover{background:var(--soft)}
+.acts button[data-on]{background:var(--soft);box-shadow:inset 0 0 0 1px var(--line)}
+.acts b{font-size:14px;font-weight:600;white-space:nowrap}.acts span{font-size:13px;line-height:1.4;color:var(--sub)}
+.knobs{display:grid;gap:8px}
+.knobs>div{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
+.knobs .seg button{height:30px;padding:0 10px;font-size:13px}
+.cards{margin-top:40px}
+.cards h2{font-size:24px;margin-bottom:6px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+article{background:var(--card);border-radius:16px;padding:20px;box-shadow:0 0 0 1px var(--line)}
+article p{margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--sub)}
+article h3{margin:0;font-size:18px;font-weight:600}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr)}.left{top:0;z-index:5;background:var(--bg);padding-block:8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}aside{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.wrap{padding:16px 16px 48px}h1{font-size:26px}.lead{font-size:15px}.under{grid-template-columns:minmax(0,1fr);gap:6px}.views{justify-content:flex-start}.views .seg button{padding:0 10px;font-size:13px;height:38px}.grid{grid-template-columns:minmax(0,1fr)}.acts button{min-height:44px}.knobs .seg button{height:38px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>煤球怪值班</h1><p class="lead">长相就是现在这只，加了两只圆手。画面里的工作台能点、能打字：摸它、戳它、拎它，点它手里的牌子。任务文字都是示例。</p></header>
+<main>
+  <div class="left">
+    <div class="stage" id="stage"><iframe id="app" title="工作台示例页"></iframe></div>
+    <div class="under">
+      <div class="say" aria-live="polite"><b id="what"></b><span id="why"></span></div>
+      <div class="views"><div class="seg" id="pages" role="group" aria-label="看哪一页"></div><div class="seg" id="zoom" role="group" aria-label="远近"><button data-z="near">凑近看</button><button data-z="all">看整页</button></div></div>
+    </div>
+  </div>
+  <aside>
+    <section id="knobBox"><h2>拨真实状态<small>拨哪个，它身上哪处变</small></h2><div class="knobs" id="knobs"></div></section>
+    <section><h2>彩蛋：一窝小的<small>平时一只都没有</small></h2><div class="acts" id="eggs"></div></section>
+    <section><h2>点播动作<small>灰字是平时什么时候会做</small></h2><div class="acts" id="acts"></div></section>
+  </aside>
+</main>
+<section class="cards"><h2>怎么看懂它</h2><div class="grid" id="cards"></div></section>
+</div>
+<script>
+{
+const $ = (q) => document.querySelector(q), app = $('#app'), stage = $('#stage');
+const EGGS = [['nest', '选分步推进', '设置页选中几条线同时做的工作流，几条线来几只'], ['nestback', '换回一次做完', '小的蹦回大的身体里'], ['nestrun', '分步推进在做', '还剩几步就几只在搬，最多 3 只'], ['nestnight', '夜班在跑', '替它搬队列里的活'], ['scatter', '吓散', '鼠标从小的头上快速划过']];
+const ACTS = [['event', '来一件新事', '过程页时间线每多一件'], ['done', '做成了', '打开做成的报告'], ['fail', '没做成', '打开没做成的报告'], ['decided', '定完一件', '报告里按一次推荐'], ['type', '打字', '每敲一个字，眼睛追光标'], ['pause', '写一半停', '停 4 秒，歪头等你'], ['paste', '贴一大段', '一次超过 80 字'], ['empty', '空着就发', '没写就按发送'], ['submit', '发送', '缩下去，到设置页再探头'], ['pet', '摸头', '鼠标在头上来回划'], ['poke', '戳一下', '点它'], ['poke4', '连戳 4 下', '烦了，躲下去'], ['pull', '拎着拉长', '按住往上拖，松手弹回'], ['idle', '久不动', '90 秒没人动就睡着，动一下惊醒']];
+const KN = [['wait', '等你定', [[0, '0'], [1, '1'], [2, '2'], [3, '3']]], ['run', '进行中', [[0, '0'], [1, '1'], [2, '2'], [3, '3']]], ['fresh', '没看的新报告', [['', '没有'], ['ok', '做成'], ['fail', '没做成']]], ['host', '夜班', [[false, '没开'], [true, '在跑']]], ['low', '额度', [['', '够用'], ['Claude 额度只剩 8%', '快没了']]], ['online', 'T3 连线', [[true, '在线'], [false, '断了']]]];
+const PG = [['home', '交代'], ['settings', '设置'], ['process', '过程'], ['report', '报告']];
+const CARDS = [['右手：找你的事', '橙色牌子写几件等你定，点它打开待处理。有没看过的报告就举报告，两样都有时轮着举。'], ['左边：在做的活', '电脑亮几盏灯就是几件进行中，点它去看正在做的那件。'], ['身子和眼睛', 'Claude 或 Codex 额度剩 10% 以下就瘫下去；T3 没在运行，眼睛灭掉，插头掉在框沿上。'], ['头顶和小的', '月亮是夜班在跑。几条线同时做的工作流、夜班在跑时，才会冒出一窝小的。']];
+let S = {}, rect = { x: 1077, y: 413 }, zoom = 'near', page = 'home';
+const send = (m) => app.contentWindow?.postMessage({ mq: 1, ...m }, '*');
+
+$('#pages').innerHTML = PG.map(([k, n]) => `<button data-p="${k}">${n}</button>`).join('');
+$('#knobs').innerHTML = KN.map(([k, n, o]) => `<div><span>${n}</span><span class="seg" role="group" aria-label="${n}">${o.map(([, t], i) => `<button data-kn="${k}" data-i="${i}">${t}</button>`).join('')}</span></div>`).join('');
+$('#cards').innerHTML = CARDS.map(([t, d]) => `<article><h3>${t}</h3><p>${d}</p></article>`).join('');
+for (const [id, l] of [['#eggs', EGGS], ['#acts', ACTS]]) $(id).innerHTML = l.map(([k, n, d]) => `<button data-a="${k}"><b>${n}</b><span>${d}</span></button>`).join('');
+function paint() {
+  document.querySelectorAll('[data-p]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.p === page));
+  document.querySelectorAll('[data-z]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.z === zoom));
+  document.querySelectorAll('[data-kn]').forEach((b) => { const o = KN.find((x) => x[0] === b.dataset.kn)[2][b.dataset.i][0]; b.setAttribute('aria-pressed', S[b.dataset.kn] === o); });
+}
+
+/* 镜头：凑近时跟着煤球怪走，整页时缩到放得下 */
+let cam = null, raf = 0;
+const goal = () => { const W = stage.clientWidth, H = stage.clientHeight, fit = W / 1440; if (zoom === 'all') return { s: fit, x: 0, y: 0 }; const s = Math.max(fit, W < 700 ? 0.9 : 1.4), clamp = (v, a, b) => Math.max(a, Math.min(b, v)); return { s, x: clamp(rect.x * s - W * 0.7, 0, 1440 * s - W), y: clamp((rect.y - 20) * s - H * 0.46, 0, 900 * s - H) }; };
+function shoot() { app.style.transform = `translate(${-cam.x}px,${-cam.y}px) scale(${cam.s})`; }
+function fly() { cancelAnimationFrame(raf); const f = () => { const g = goal(), dx = g.x - cam.x, dy = g.y - cam.y, ds = g.s - cam.s; if (Math.abs(dx) + Math.abs(dy) < 0.6 && Math.abs(ds) < 0.002 || matchMedia('(prefers-reduced-motion: reduce)').matches) { cam = g; shoot(); return; } cam = { s: cam.s + ds * 0.14, x: cam.x + dx * 0.14, y: cam.y + dy * 0.14 }; shoot(); raf = requestAnimationFrame(f); }; raf = requestAnimationFrame(f); }
+function layout() { const W = stage.clientWidth; stage.style.setProperty('--sh', `${Math.round(W < 700 ? W * 0.72 : W * 0.625)}px`); if (!cam) { cam = goal(); shoot(); } else fly(); }
+const ro = new ResizeObserver(() => { cam = null; layout(); }); ro.observe(stage);
+
+addEventListener('message', (e) => {
+  const m = e.data; if (!m?.mq || e.source !== app.contentWindow) return;
+  if (m.t === 'say') { $('#what').textContent = m.what; $('#why').textContent = m.why; }
+  if (m.t === 'state') { S = m.S; page = m.page; paint(); }
+  if (m.t === 'rect') { const far = Math.hypot(m.x - rect.x, m.y - rect.y) > 24; rect = m; if (far && zoom === 'near') fly(); }
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.p) { page = d.p; send({ t: 'page', p: d.p }); paint(); }
+  if (d.z) { zoom = d.z; paint(); fly(); }
+  if (d.kn) { const v = KN.find((x) => x[0] === d.kn)[2][d.i][0]; S[d.kn] = v; send({ t: 'knob', k: d.kn, v }); paint(); }
+  if (d.a) { document.querySelectorAll('[data-a]').forEach((x) => x.toggleAttribute('data-on', x === b)); send({ t: 'do', k: d.a }); }
+});
+app.src = 'app.html';
+paint(); layout();
+}
+</script>
+</body>
+</html>

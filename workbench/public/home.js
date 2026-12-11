@@ -1,9 +1,9 @@
 // ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
-import { $, all, api, byPlace, en, esc, folder, ip, ipAfter, keep, motion, sleep, toast } from './ui.js';
+import { $, all, api, byPlace, en, esc, folder, keep, mascot, motion, sleep, toast } from './ui.js';
 import { generateTaskId } from './time.js';
 
 export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: keep.get('idea', null), id: null, sig: '' };
-let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, onSubmit = () => {};
+let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, typed = 0, onSubmit = () => {};
 
 const ta = $('#ta'), ghost = $('#ghost'), gtext = $('#gtext'), comp = $('#composer'), send = $('#send'), compBox = $('#compBox');
 const usable = () => projects.filter(p => p.writeAllowed);
@@ -96,7 +96,7 @@ export async function run() {
     if (motion.off) { gtext.textContent = t; await sleep(3600); continue; }
     for (let i = 1; i <= t.length && !dead(); i += 1) {
       gtext.textContent = t.slice(0, i);
-      if (i % 3 === 0) ip('lookAt', -0.7 + 1.4 * i / t.length, 0.75, 260);
+      if (i % 3 === 0) mascot.event('gaze', { x: -0.7 + 1.4 * i / t.length });
       await sleep(46 + Math.random() * 38);
     }
     if (!dead()) await sleep(2200);
@@ -117,34 +117,35 @@ export function update() {
 export function fill(text, project, { focus = true, task = null } = {}) {
   stopGhost();
   ta.value = text;
+  typed = text.length;
   if (project) setProject(project);
   draft.idea = task && task !== text ? { text: text.trim(), task } : null;
   keep.set('idea', draft.idea);
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
 }
-export const clearDraft = () => { ta.value = ''; draft.idea = null; keep.set('idea', null); update(); };
+export const clearDraft = () => { ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); };
 export const focusDraft = () => ta.focus();
 
 export function nudge() {
   compBox.classList.remove('err-shake');
   void compBox.offsetWidth;
   compBox.classList.add('err-shake');
-  ip('setState', 'curious');
-  ipAfter('idle', 1000);
+  mascot.event('empty');
   ta.focus();
 }
 function submit() {
   if (!ta.value.trim()) { nudge(); return; }
   stopGhost();
   comp.classList.add('think');
-  ip('setState', 'thinking');
-  setTimeout(() => { comp.classList.remove('think'); ip('setState', 'idle'); onSubmit(); }, motion.off ? 0 : 620);
+  mascot.event('submit');
+  setTimeout(() => { comp.classList.remove('think'); onSubmit(); }, motion.off ? 0 : 620);
 }
 
 export function initHome({ submitted }) {
   onSubmit = submitted;
   ta.value = draft.text;
+  typed = ta.value.length;
   update();
   renderChips();
   $('#chips').addEventListener('click', e => {
@@ -154,7 +155,6 @@ export function initHome({ submitted }) {
     active = active === k ? -1 : k;
     all('.chip').forEach(x => x.setAttribute('aria-pressed', Number(x.dataset.k) === active));
     renderRecs();
-    if (active >= 0) ip('nod');
     if (!hasText() && document.activeElement !== ta) run(); else if (hasText()) stopGhost();
   });
   $('#recs').addEventListener('click', e => {
@@ -162,22 +162,22 @@ export function initHome({ submitted }) {
     if (!b) return;
     const x = src[active].items[Number(b.dataset.j)];
     fill(x.full ?? x.t, x.project, { task: taskOf(x) });
-    ip('setState', 'happy');
-    ipAfter('listening', 750);
+    mascot.event('pick');
   });
   ta.addEventListener('compositionstart', () => { composing = true; stopGhost(); });
   ta.addEventListener('compositionend', () => { composing = false; if (hasText()) stopGhost(); update(); });
-  ta.addEventListener('focus', () => { comp.classList.add('focus'); ip('setState', 'listening'); if (hasText()) { stopGhost(); return; } gen += 1; showIdle(); });
+  ta.addEventListener('focus', () => { comp.classList.add('focus'); mascot.event('focus'); if (hasText()) { stopGhost(); return; } gen += 1; showIdle(); });
   ta.addEventListener('blur', () => {
     comp.classList.remove('focus');
     if (hasText()) { stopGhost(); return; }
-    ip('setState', 'idle');
     setTimeout(() => { if (document.activeElement !== ta && !hasText()) run(); }, 320);
   });
   ta.addEventListener('input', () => {
     if (hasText()) stopGhost(); else if (document.activeElement === ta) showIdle();
     update();
-    if (ta.value) ip('nod', Math.min(1, ta.value.length / 40));
+    const n = ta.value.length, col = ta.value.slice(0, ta.selectionStart).split('\n').at(-1).length;
+    if (n) mascot.event('type', { big: n - typed > 80, gx: col < 38 ? -1 : 0 }); else if (typed > 1) mascot.event('clear');
+    typed = n;
   });
   ta.addEventListener('keydown', e => {
     if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current) }); return; }
@@ -188,7 +188,6 @@ export function initHome({ submitted }) {
     const o = e.target.closest('.opt');
     if (!o) return;
     setProject(o.dataset.path);
-    ip('nod');
     if (ideas) { sortIdeas(); renderRecs(); }
   });
   // 附件存到本机，路径写进任务说明

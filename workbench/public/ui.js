@@ -1,4 +1,4 @@
-// 四页共用的小件：取元素、转义、请求、图标、执行方、时长、煤球怪、提示条
+// 四页共用的小件：取元素、转义、请求、图标、执行方、时长、报给煤球怪的事、提示条
 import { formatBeijingTime, getBeijingParts } from './time.js';
 
 export const $ = s => document.querySelector(s);
@@ -94,14 +94,5 @@ export function toast(m, ms = 2400) {
   toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-// 煤球怪：只从这里改状态，直接设状态会取消还没执行的延时状态
-const bot = document.createElement('pixel-meiqiu');
-Object.entries({ id: 'bot', size: '104', interactive: '', 'track-mouse': '', 'aria-label': '煤球怪' }).forEach(([k, v]) => bot.setAttribute(k, v));
-let ipT = 0;
-export const ip = (m, ...a) => { if (m === 'setState') clearTimeout(ipT); if (typeof bot[m] === 'function') bot[m](...a); };
-export const ipAfter = (s, ms) => { clearTimeout(ipT); ipT = setTimeout(() => ip('setState', s), ms); };
-// 跟着当前这一步换地方：首页输入框、设置页面板、报告框的右上沿
-export function seatBot(step) {
-  const to = $(step === 2 ? '#s2Panel' : step === 4 ? '#rpCat' : '#composer');
-  if (bot.parentNode !== to) to.prepend(bot);
-}
+// 煤球怪：页面发生了什么报给它（mascot.js 接上它，见 meiqiu.js）；还没接上时报了也没事
+export const mascot = { event() {} };
