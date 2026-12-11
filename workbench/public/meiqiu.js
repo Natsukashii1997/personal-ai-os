@@ -60,7 +60,7 @@
     moon: () => ({ x: -28, y: 24, pal: { m: '#8a8a93', l: '#b4b4bb' }, map: ['.mmm..', 'mml...', 'ml....', 'ml...m', 'mmllmm', '.mmmm.'] }),
     zzz(t) {
       const k = Math.floor(t / 500) % 4, z = ['zzz', '.z.', 'zzz'];
-      return [k > 0 && { x: 13, y: 23, pal: { z: C.greyD }, map: z }, k > 1 && { x: 18, y: 29, pal: { z: '#97979f' }, map: z }].filter(Boolean);
+      return [k > 0 && { x: -1, y: 22, pal: { z: C.greyD }, map: z }, k > 1 && { x: 5, y: 26, pal: { z: '#97979f' }, map: z }].filter(Boolean);
     },
     battery: on => ({ x: -7, y: 25, pal: { g: C.greyD, m: on ? C.amber : C.greyL, w: C.paper }, map: ['gggggggggg.', 'gmwwwwwwwgg', 'gmwwwwwwwgg', 'gggggggggg.'] }),
     plug: () => ({ x: -35, y: 5, top: true, pal: { g: C.greyD, l: '#a5a5ad', d: '#55555d' }, map: ['lldddg..........', '..dddgg...ggg...', 'lldddg.ggg...ggg', '..ddd...........'] }),

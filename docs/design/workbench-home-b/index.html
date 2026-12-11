@@ -839,6 +839,8 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 .tip b{font-weight:600}
 
 @media (prefers-reduced-motion:reduce){*{transition-duration:0s!important;animation-duration:.01ms!important;animation-delay:0s!important;transition-delay:0s!important}}
+/* 减少动态效果时整页切换不滑：只有一瞬的动画偶尔停在起点，页面会低 38 像素，等下一次操作才跳回来 */
+@media (prefers-reduced-motion:reduce){.s2.show,.s3.show,.s4.show{animation:none!important}}
 </style>
 </head>
 <body>
