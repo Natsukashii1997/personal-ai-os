@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +96,46 @@ test("第 7 版真的跑一遍：实现 → 审查通过 → 交合并执行器 
   assert.equal(r.value.merged, "已合并");
   assert.equal(r.value.prUrl, PR);
   assert.ok(w.calls.some((c) => c.includes(`merge_act.py auto o/r#7@${A}`)), "合并执行器收到的是审查通过的那个提交");
+});
+
+// #80 审查 PAIOS80-P1-01：静态检查只看得到源码写法，这里查真正交给 T3 的那个对象（tests/helpers/fake-t3.mjs 每次派活都查，不对就抛错）
+test("派活的最终参数：真跑一遍，每次交给执行方的都是 full-access 加从 origin/main 开的 worktree；调用处展开后再覆盖的一跑就抛错", async () => {
+  const go = async (file) => {
+    const w = world();
+    const wf = loadWorkflows(file, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents({ impl: IMPL, review: PASS }) });
+    return { wf, r: await wf.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1" }) };
+  };
+  const ok = await go(FILE);
+  assert.equal(ok.r.outcome, "completed", JSON.stringify(ok.r));
+  assert.ok(ok.wf.threads.length >= 2, "实现和审查至少各派一次");
+  for (const t of ok.wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], t.name);
+  const src = readFileSync(FILE, "utf8"), site = "{ ...mk(who), model: MODELS[who] }";
+  assert.ok(src.includes(site), site);
+  for (const [extra, re] of [['workspace: { type: "project" }', /派活参数不对（impl-0）.*"project"/], ['runtimeMode: "approval-required"', /派活参数不对（impl-0）.*approval-required/], ["workspace: undefined", /派活参数不对（impl-0）/]]) {
+    const file = join(mkdtempSync(join(tmpdir(), "paios-thread-")), "paios.ts");
+    writeFileSync(file, src.replace(site, `{ ...mk(who), model: MODELS[who], ${extra} }`));
+    await assert.rejects(go(file), re, extra);
+  }
+});
+
+// #80 审查 PAIOS80-P2-02：合并执行器没合上时按返回码分流（docs/接口约定.md 第 5.7 节），第 7、8 版都真跑一遍
+test("合并执行器返回 3：停下等常浩并照录执行器原话；返回 1：放一边并附原话；两种都不再盯主干、不自己合", async () => {
+  for (const version of [7, 8]) {
+    for (const [code, out, re] of [
+      [3, "例外：改了 docs/DECIDED.md 原有的行，要常浩回「合并」", /^等常浩：合并执行器没按策略合（返回 3.*执行器原话：例外：改了 docs\/DECIDED\.md 原有的行，要常浩回「合并」$/],
+      [1, "名册里没有这个仓库", /^放一边：合并执行器返回 1（名册里没有这个仓库），PR 保留 /],
+    ]) {
+      const w = world(), sh0 = w.sh;
+      w.sh = (cmd, args) => (cmd === "python3" && args.join(" ").includes("merge_act.py auto") ? (w.calls.push(`${cmd} ${args.join(" ")}`), { code, out }) : sh0(cmd, args));
+      const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: w.agents({ impl: IMPL, review: PASS }) });
+      const r = await wf.run("paios-dev", { project: "/p", task: "精修设置页", id: "t1" }, version);
+      assert.equal(r.outcome, "stopped", `第 ${version} 版返回 ${code}：${JSON.stringify(r)}`);
+      assert.match(r.reason, re, `第 ${version} 版返回 ${code}`);
+      assert.equal(w.calls.filter((c) => c.includes("merge_act.py auto")).length, 1, "只交一次，不重试");
+      assert.ok(!w.calls.some((c) => /gh pr merge|merge_act\.py revert/.test(c)), "不自己合、不退回");
+      assert.ok(!wf.log.some((x) => /^(wait merged|step merge-verify|step merged-verify-final)/.test(x)), wf.log.filter((x) => /merge/.test(x)).join(","));
+    }
+  }
 });
 
 test("复核 P2：第 7 版白天（autoloop 为 false）实现方有要选的事就停下问；夜里不问、照做", async () => {

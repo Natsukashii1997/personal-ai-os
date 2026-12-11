@@ -439,6 +439,19 @@ const threadProblems = (src) => {
   const modes = src.match(/runtimeMode\b[^,}\n]*/g) ?? [];
   for (const m of modes) if (m !== 'runtimeMode: "full-access"') out.push(`runtimeMode 只许 full-access：${m}`);
   if (modes.length !== calls.length) out.push(`带 runtimeMode 的有 ${modes.length} 处，派给执行方的调用有 ${calls.length} 处，对不上`);
+  // 整个文件里 workspace 这个词每出现一次都得是这两种写法之一：调用处展开之后再覆盖、换成变量、写成带引号的键，都过不去
+  const spaces = [...src.matchAll(/\bworkspace\b/g)].map((m) => src.slice(m.index, src.indexOf("\n", m.index)).slice(0, 70));
+  for (const s of spaces) if (!/^workspace: (ws\b|\{ type: "worktree", baseRef: "origin\/main" \})/.test(s)) out.push(`workspace 只许写成 ws 或从 origin/main 开的 worktree：${s}`);
+  if (spaces.length !== calls.length) out.push(`写了 workspace 的有 ${spaces.length} 处，派给执行方的调用有 ${calls.length} 处，对不上`);
+  // 调用处：要么直接写全（带 brief 和 returns），要么展开一份配置后只补 model；派活只有 agent.try 一个入口
+  for (const m of src.matchAll(/\bagent\.try\(/g)) {
+    const open = src.indexOf("{", src.indexOf(",", m.index));
+    let b = open, d = 0;
+    for (; b < src.length; b += 1) { if (src[b] === "{") d += 1; else if (src[b] === "}") { d -= 1; if (d === 0) break; } }
+    const arg = src.slice(open, b + 1);
+    if (arg.includes("...") ? !/^\{ \.\.\.mk\([\w[\]]+\), model: MODELS\[[\w[\]]+\] \}$/.test(arg) : !(/[{,]\s*brief: /.test(arg) && /[{,]\s*returns: /.test(arg))) out.push(`调用处展开之后只许补 model：${arg.replace(/\s+/g, " ").slice(0, 90)}`);
+  }
+  for (const m of src.matchAll(/\bagent\.(?!try\()\w+\(|(?<![.\w])agent\(/g)) out.push(`派活只许走 agent.try：${m[0]}`);
   for (const m of src.matchAll(/const ws = ([^;]*);/g)) if (!/^\{ type: "worktree"( as const)?, baseRef: "origin\/main" \}$/.test(m[1])) out.push(`ws 不是从 origin/main 开的 worktree：${m[1]}`);
   return { calls: calls.length, out };
 };
@@ -458,6 +471,15 @@ test("反例：漏写 runtimeMode、换成别的权限、不开 worktree、ws �
   assert.match(bad('runtimeMode: "full-access", timeout: "1 minute"', 'runtimeMode: "approval-required", timeout: "1 minute"'), /只许 full-access/);
   assert.match(bad('model: CLAUDE, workspace: ws,', 'model: CLAUDE,'), /没在 worktree 里做/);
   assert.match(bad('const ws = { type: "worktree" as const, baseRef: "origin/main" };', 'const ws = { type: "project" as const };'), /ws 不是从 origin\/main 开的 worktree/);
+  // #80 审查 PAIOS80-P1-01：配置对象本身没问题，调用处展开之后再覆盖
+  const main = readFileSync(T, "utf8"), site = "{ ...mk(who), model: MODELS[who] }";
+  const over = (extra) => { assert.ok(main.includes(site), site); return threadProblems(main.replace(site, `{ ...mk(who), model: MODELS[who], ${extra} }`)).out.join("\n"); };
+  assert.match(over('workspace: { type: "project" }'), /workspace 只许写成.*\n写了 workspace 的有.*对不上\n调用处展开之后只许补 model/);
+  assert.match(over("workspace: here"), /workspace 只许写成/);
+  assert.match(over('"workspace": { type: "project" }'), /对不上\n调用处展开之后只许补 model/);
+  assert.match(over('runtimeMode: "approval-required"'), /只许 full-access.*\n.*对不上\n调用处展开之后只许补 model/);
+  assert.match(over("...loose"), /调用处展开之后只许补 model/);
+  assert.match(threadProblems(main.replace(site, site + "; yield* agent.run(name, mk(who))")).out.join("\n"), /派活只许走 agent\.try/);
 });
 
 test("各家默认模型：paios-verify.ts 里那三行和 paios.ts 的 MODELS 逐字一致", () => {
