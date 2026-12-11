@@ -654,6 +654,32 @@ test('父计划写明已合并、子运行没记到合并、GitHub 又查不到�
   assert.equal(buildWork(load(t, { runs }).work('job')).art.prs[0].merged, false);
 });
 
+test('反过来：子运行记着 PR 和合并、父计划空着，标题、做成了什么、搁置的链接、派活的上下文都不漏', async t => {
+  const blank = over => {
+    const runs = nightRuns(), job = runs.find(r => r.id === 'job');
+    job.result = { ...job.result, steps: job.result.steps.map(s => ({ ...s, prUrl: '', merged: '', ...over[s.n] })) };
+    return runs;
+  };
+  const done = blank({ 2: { status: 'done', reason: '' }, 3: { status: 'done', reason: '' } });
+  Object.assign(done.find(r => r.id === 'job').result, { outcome: 'done' });
+  const all = buildWork(load(t, { runs: done }).work('job')).report;
+  assert.equal(all.h.join(''), '三个页面都改一遍，3 步里合并了 1 步');
+  assert.deepEqual(all.out, ['改甲页，PR #1 已合并', '改乙页', '改丙页']);
+
+  // 第 1 步没做成、PR 还留着：搁置那一行的链接、接着做第 2 步时带的上下文
+  const runs = blank({ 1: { status: 'parked', reason: '放一边：等检查超时' }, 2: { status: 'waiting', reason: '等常浩：要你定版式' } }), one = runs.find(r => r.id === 'job-1');
+  Object.assign(one, { status: 'stopped', result: null, detail: '放一边：等检查超时', steps: one.steps.filter(([n]) => !/^(merge|main)/.test(n)) });
+  runs.find(r => r.id === 'job-2').steps = [['impl-0', 'agent', at('0:41'), at('2:00'), { prUrl: PR(2), summary: '先做了一半', blocked: '要你定版式' }, { who: 'claude' }]];
+  const { report } = buildWork(load(t, { runs }).work('job'), { prs: Object.fromEntries([1, 2].map(n => [PR(n).toLowerCase(), { state: 'OPEN', main: null }])) });
+  assert.equal(report.aside.find(x => x.title === '改甲页').url, PR(1));
+  const { context } = report.pending.find(p => p.act === 'resume');
+  assert.ok(context.includes(`这一步之前的 PR：${PR(2)}`), context);
+  assert.ok(context.includes(`「改甲页」 ${PR(1)}`), context);
+
+  const merged = buildWork(load(t, { runs: blank({ 2: { status: 'waiting', reason: '等常浩：要你定版式' } }) }).work('job')).report;
+  assert.ok(merged.pending.find(p => p.act === 'resume').context.includes(`「改甲页」 ${PR(1)} 已合并`));
+});
+
 test('打回返修：还没定的事带着原文一起交过去，已经回过的不带', async t => {
   const runs = nightRuns(), job = runs.find(r => r.id === 'job');
   const long = '甲页的标题要不要换成短的（现在 24 个字，docs/a/甲页.html:31 在 1280 宽下折成两行）';

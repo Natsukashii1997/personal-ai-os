@@ -258,9 +258,10 @@ function taskEvents({ run, steps, children }) {
   }
   ev.sort((a, b) => ms(a.t) - ms(b.t));
   // 一步的 PR 和合没合并有两处记录：子运行自己的、父运行计划里的。逐项合起来，哪边缺了用另一边补，子运行记得不全不会盖掉父运行已经确认的。
-  // 合进去的不是审过的版本（stray）除外：那一条只认子运行的。别处要 PR 地址、合没合并都从这里取，不直接读 subs
+  // 合进去的不是审过的版本（stray）除外：那一条只认子运行的。合好以后写回计划的 prUrl、merged：交出去的计划只有这一份说法，别处读哪个都一样
   const proof = Object.fromEntries(plan.map(s => { const sub = subs[s.n]; return [s.n, { ev: [], gaps: [], ...sub, url: sub?.url || prUrlOf(s.prUrl), merged: Boolean(sub?.merged || (saysMerged(s.merged) && !sub?.stray)) }]; }));
-  return { ev, spans, decisions, plan, subs, proof };
+  const sure = plan.map(s => { const { url, merged } = proof[s.n]; return { ...s, prUrl: url, merged: merged ? (saysMerged(s.merged) ? s.merged : '已合并') : saysMerged(s.merged) ? '' : s.merged }; });
+  return { ev, spans, decisions, plan: sure, subs, proof };
 }
 
 // ───── 合成一件工程 ─────
