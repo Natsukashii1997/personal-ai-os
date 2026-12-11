@@ -7,12 +7,13 @@ import path from 'node:path';
 import { commandSay, decisionSay, didSay, issuesSay, nextSay, noParen, plain, stopSay, testsOf, titleSay } from '../workbench/say.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { buildWork } from '../workbench/works.mjs';
-import { PR, at, devRun, makeT3Db } from './helpers/t3-db.mjs';
+import { PR, at, devRun, makeT3Db, nightRuns } from './helpers/t3-db.mjs';
 
-const build = (t, run, opts) => {
+const build = (t, run, opts) => buildAll(t, [run], run.id, opts);
+const buildAll = (t, runs, id, opts) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-say-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return buildWork(readT3(makeT3Db(path.join(dir, 't3.sqlite'), { runs: [run] }), db => db.work(run.id)), opts);
+  return buildWork(readT3(makeT3Db(path.join(dir, 't3.sqlite'), { runs }), db => db.work(id)), opts);
 };
 
 test('取一句话：去掉括号、路径、行号和反引号，停在分句的边上，不留半个词', () => {
@@ -23,6 +24,7 @@ test('取一句话：去掉括号、路径、行号和反引号，停在分句�
   assert.equal(plain('按接入方轮换并发时，吊销会留下可用的新密钥', 12), '按接入方轮换并发时，吊…', '「……时」没说完，不停在这里');
   assert.equal(plain('审查第 1 条没做：版式要常浩定。'), '审查第 1 条没做：版式要你定');
   assert.equal(noParen('甲（乙（丙）丁）戊(己)'), '甲戊');
+  assert.equal(noParen('甲（乙）丙）丁（戊'), '甲丙）丁（戊', '落单的括号留着');
   assert.equal(plain(''), '');
 });
 
@@ -49,17 +51,17 @@ test('停止原因：工作流写的每种句式都有一句固定的话，「�
 
 test('空的、没有标点的、几万字的都不抛错，也不会卡住', () => {
   const t0 = performance.now();
-  for (const x of [null, undefined, '', 'abc'.repeat(20_000), 'a/'.repeat(20_000), '1'.repeat(40_000), '（'.repeat(20_000), '文件名'.repeat(10_000)]) {
-    for (const f of [plain, decisionSay, titleSay, nextSay, commandSay, testsOf, y => stopSay(y).say, y => didSay(y, y), y => issuesSay([y, y])]) assert.ok((f(x)?.length ?? 0) <= 70);
+  for (const x of [null, undefined, '', 'abc'.repeat(20_000), 'a/'.repeat(20_000), '1'.repeat(40_000), '（'.repeat(20_000), '（'.repeat(20_000) + '）'.repeat(20_000), '文件名'.repeat(10_000)]) {
+    for (const f of [plain, decisionSay, titleSay, nextSay, commandSay, testsOf, y => stopSay(y, null).say, y => didSay(y, y), y => issuesSay([y, y]), y => issuesSay(y), y => noParen(y).slice(0, 70)]) assert.ok((f(x)?.length ?? 0) <= 70);
   }
   assert.ok(performance.now() - t0 < 3000, `用了 ${Math.round(performance.now() - t0)} 毫秒`);
 });
 
 test('测试数、代定的事、标题、下一步', () => {
-  assert.deepEqual(testsOf('全量测试（89 通过、0 失败、1 跳过）'), [89, 0]);
-  assert.deepEqual(testsOf('node --test 通过 171 / 失败 2 / 跳过 1'), [171, 2]);
-  assert.deepEqual(testsOf('全量测试 171 pass / 0 fail（1 skipped）'), [171, 0]);
-  assert.deepEqual(testsOf('全量 357 项测试通过'), [357, 0]);
+  assert.deepEqual(testsOf('全量测试（89 通过、0 失败、1 跳过）'), [89, 0, 1]);
+  assert.deepEqual(testsOf('node --test 通过 171 / 失败 2 / 跳过 1'), [171, 2, 1]);
+  assert.deepEqual(testsOf('全量测试 171 pass / 0 fail（1 skipped）'), [171, 0, 1]);
+  assert.deepEqual(testsOf('全量 357 项测试通过'), [357, 0, 0]);
   assert.equal(testsOf('全量 12 项，还没跑'), null);
   assert.equal(testsOf('改了 3 个文件'), null);
   assert.equal(decisionSay('第 1 步仅因 docs/审核.md 第 92 行被拦下；为避免全部跳过，决定严格保留 28px 圆角，再推进后面。'), '严格保留 28px 圆角，再推进后面');
@@ -103,11 +105,53 @@ test('收工以后别处又合了这个 PR：说清后来合并了，不报对�
   assert.deepEqual([r.st, r.h[2], r.live, r.walked, r.aside.length], ['后来合并了', '后来合并了', '后来上线了', '当时停在审查', 0]);
 });
 
-test('停下等你的：PR 后来合了或关了就不再问「接着做」，还开着的才问；修完还没复审的照实说', t => {
+test('停下等你的：PR 后来合了就不再问「接着做」，关掉的、还开着的照样问；修完还没复审的照实说', t => {
   const run = { ...stopped(2, 1), detail: '等常浩：审查第 1 条没做：版式要常浩定。要你在两种里选一种。' };
   const on = state => build(t, run, { prs: { [PR(7).toLowerCase()]: { state, main: null } } }).report;
-  assert.deepEqual(['OPEN', 'MERGED', 'CLOSED'].map(s => on(s).pending[0].gone), [false, true, true]);
+  assert.deepEqual(['OPEN', 'MERGED', 'CLOSED'].map(s => on(s).pending[0].gone), [false, true, false]);
+  assert.equal(on('CLOSED').pending[0].cost, 'PR #7 已经关了，接着做会另开一个。');
   assert.equal(on('OPEN').pending[0].why, '审查第 1 条没做：版式要你定。要你在两种里选一种。', '要他拿主意的，一句不够就带上第二句');
   const redo = { ...run, steps: [...run.steps, ['fix-1-0', 'agent', at('0:35'), at('0:38'), { summary: '改了' }, { who: 'claude' }]] };
   assert.equal(build(t, redo).report.fig.find(f => f[2] === '审查退回的问题')[3], '改完 1 条，还没复审');
+});
+
+test('几个 PR 各是各的样子：后来合了的算进去，关掉的、开着的不算，查不到的单独说；没查到的不说成没合并', t => {
+  const runs = nightRuns().filter(r => !/^job-/.test(r.id)), job = runs.find(r => r.id === 'job');
+  job.result = { ...job.result, pending: [], steps: [1, 2, 3, 4].map(n => ({ n, title: `第${n}件`, status: 'parked', prUrl: PR(n), merged: '', reason: '放一边：等检查超时' })) };
+  const size = { additions: 1, deletions: 0, files: 1 }, later = new Date(Date.parse(job.to) + 3_600_000).toISOString();
+  const on = (...states) => buildAll(t, runs, 'job', { prs: Object.fromEntries(states.map((state, i) => [PR(i + 1).toLowerCase(), { ...size, state, mergedAt: state === 'MERGED' ? later : null, main: null }])) }).report;
+  const note = r => r.fig.find(f => f[2] === '代码改动')[3].split('，').slice(1).join('，');
+  const mix = on('MERGED', 'OPEN', 'CLOSED', null);
+  assert.equal(note(mix), '合并 1 / 4 个 PR，1 个没查到');
+  assert.equal(mix.live, '后来上线了 1 个');
+  assert.doesNotMatch(mix.lead, /main 没有变/);
+  const none = on('OPEN', 'OPEN', 'CLOSED', 'OPEN');
+  assert.deepEqual([note(none), none.live], ['合并 0 / 4 个 PR', '还没上线']);
+  assert.match(none.lead, /main 没有变/);
+  const dark = on('OPEN', null, 'CLOSED', 'OPEN');
+  assert.equal(dark.live, '没查到合没合并');
+  assert.doesNotMatch(dark.lead, /main 没有变/);
+  // 一个 PR 都没查到的单件活也一样
+  const solo = build(t, stopped(2, 1)).report;
+  assert.equal(solo.live, '没查到合没合并');
+  assert.match(solo.lead, /没查到 PR #7 现在合没合并/);
+  assert.doesNotMatch(solo.lead, /main 没有变/);
+});
+
+test('拆解没拆出步骤：报告和过程页都算拆解没做成，不说「1 步都走了」', t => {
+  const runs = nightRuns().filter(r => !/^job-/.test(r.id)), job = runs.find(r => r.id === 'job');
+  const go = (result, steps) => { Object.assign(job, { result, steps }); return buildAll(t, runs, 'job'); };
+  const empty = { outcome: 'parked', ended: '拆解结果不合格，放一边', decisions: [], blockers: ['拆解结果不合格：步骤太多'], steps: [], pending: [] };
+  for (const steps of [[['plan-0', 'agent', at('0:00'), at('0:05'), { steps: [], questions: [] }, { who: 'claude' }]], [['plan-0', 'agent', at('0:00'), at('0:05'), null, { who: 'claude', failed: 'limit' }]], []]) {
+    const w = go(empty, steps);
+    assert.deepEqual([w.steps[0].state, w.report.n, w.report.miss], ['stop', 0, ['拆解']]);
+  }
+});
+
+test('跳过的测试不算通过：单独说出来', t => {
+  const run = devRun();
+  run.steps = run.steps.map(s => (s[0] === 'fix-0-0' ? [...s.slice(0, 4), { ...s[4], summary: '两处都改了。全量 89 通过、0 失败、1 跳过。' }, s[5]] : s));
+  const w = build(t, run), f = w.report.fig.find(x => /^测试/.test(x[2]));
+  assert.deepEqual(f.slice(0, 4), [89, '/ 90', '测试通过', '1 条跳过，没有没过的']);
+  assert.equal(w.events.find(e => /条都修完/.test(e.ti)).r, '测试 89 条通过，1 条跳过');
 });

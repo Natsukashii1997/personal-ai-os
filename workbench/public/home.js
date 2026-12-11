@@ -70,7 +70,7 @@ export async function loadIdeas() {
 }
 
 // 待办要写成执行方能照着做的说明
-const taskOf = x => (x.url ? `完成待办 ${x.ref}「${x.full ?? x.t}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes ${x.ref}。` : x.full ?? x.t);
+const taskOf = x => (x.url ? `完成待办 ${x.ref}「${x.full ?? x.t}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes ${x.ref}。` : x.task ?? x.full ?? x.t);
 
 function pool() {
   if (active >= 0) return src[active]?.items ?? [];

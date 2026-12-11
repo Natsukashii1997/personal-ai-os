@@ -57,8 +57,8 @@ export function report(D, M = {}) {
   const ask = asks0.map(p => {
     const a = ans[p.id], busy = RS.busy === p.id;
     if (a) return `<div class="rp-q ok"><div class="rp-qh">${ic('<path d="m3.5 8.5 3 3 6-7"/>')}<b>${esc(RECEIPT[p.act][a.choice])}</b><span>${justNow(a.at)}</span></div></div>`;
-    if (p !== cur) return `<div class="rp-q"><button type="button" class="rp-qh" data-pend-open="${p.id}" data-k="q-${p.id}" aria-expanded="false"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></button></div>`;
-    return `<div class="rp-q on"><div class="rp-qh"><i></i><b>${esc(p.q)}</b><span>${esc(p.from)}</span></div><div class="rp-qb"><p${more(p.raw.why || p.raw.q)}>${esc(p.why)}${esc(p.cost)}</p><div class="rp-act">
+    if (p !== cur) return `<div class="rp-q"><button type="button" class="rp-qh" data-pend-open="${p.id}" data-k="q-${p.id}" aria-expanded="false"><i></i><b${more(p.raw.q)}>${esc(p.q)}</b><span>${esc(p.from)}</span></button></div>`;
+    return `<div class="rp-q on"><div class="rp-qh"><i></i><b${more(p.raw.q)}>${esc(p.q)}</b><span>${esc(p.from)}</span></div><div class="rp-qb"><p${more([p.raw.why, p.raw.cost].filter(Boolean).join('\n'))}>${esc(p.why)}${esc(p.cost)}</p><div class="rp-act">
       <button type="button" class="bt pr" data-pend="${p.id}" data-choice="yes" data-k="yes"${busy ? ' disabled' : ''}>${BTN[p.act][0]}</button><button type="button" class="bt" data-pend="${p.id}" data-choice="no" data-k="no"${busy ? ' disabled' : ''}>${BTN[p.act][1]}</button></div></div></div>`;
   }).join('');
 

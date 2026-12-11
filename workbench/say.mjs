@@ -10,10 +10,18 @@ const AT = new RegExp(`(${NAME}?\\.${EXT})${LINES}+`, 'g');
 // 意见开头的「哪个文件第几行」和它自己的编号
 const LEAD = new RegExp(`^(?:(?:重要|阻断|建议)\\s*[｜|]\\s*)?(?:(?:${NAME}\\.${EXT})[\\s、和]*)*(?:第\\s*[\\d、\\s]+行)?\\s*(?:(?:与|和)\\s*PR 正文)?\\s*(?:的\\s*)?(?:[A-Z]+\\d*-\\d+\\s*)?`);
 
+// 去掉成对的括号和里面的字，一遍扫完；落单的括号留着
 export const noParen = text => {
-  let t = String(text ?? ''), was;
-  do { was = t; t = t.replace(/\s*（[^（）]*）|\s*\([^()]*\)/g, (m, i, all) => (/[\w.]/.test(all[i - 1] ?? '') && /[一-鿿\w]/.test(all[i + m.length] ?? '') ? ' ' : '')); } while (t !== was);
-  return t.trim();
+  const t = String(text ?? ''), open = { '（': [], '(': [] }, pair = { '）': '（', ')': '(' }, end = new Map();
+  for (let i = 0; i < t.length; i += 1) { if (open[t[i]]) open[t[i]].push(i); else if (pair[t[i]] && open[pair[t[i]]].length) end.set(open[pair[t[i]]].pop(), i); }
+  let s = '';
+  for (let i = 0; i < t.length; i += 1) {
+    if (!end.has(i)) { s += t[i]; continue; }
+    i = end.get(i);
+    s = s.trimEnd();
+    if (/[\w.]$/.test(s) && /[一-鿿\w]/.test(t[i + 1] ?? '')) s += ' ';
+  }
+  return s.trim();
 };
 // 一句话只用得着开头这一段；不设上限的话，一条几万字没有标点的记录会让正则跑上好几秒
 const head = (text, max = 3000) => String(text ?? '').slice(0, max);
@@ -64,7 +72,9 @@ function issueSay(text, max = 42) {
   const [a, b] = clauses(tidy(text).replace(LEAD, '')), s = !a ? '' : HALF.test(a[0]) ? (b ? `${a[0]}，${b[0]}` : '') : a[0];
   return s.length < 6 || s.length > max || CODE.test(s) ? '' : s;
 }
-export function issuesSay(list, max = 42) {
+export function issuesSay(issues, max = 42) {
+  const list = Array.isArray(issues) ? issues : [];
+  if (!list.length) return '';
   const said = list.map(x => issueSay(x, max)).filter(Boolean), first = said[0];
   const two = said.length > 1 && first.length + said[1].length <= max ? said[1] : '';
   const left = list.length - (two ? 2 : 1);
@@ -73,16 +83,19 @@ export function issuesSay(list, max = 42) {
   return files.length ? `集中在 ${files.slice(0, 2).join('、')}${files.length > 2 ? ` 等 ${files.length} 个文件` : ''}` : '';
 }
 
-// 执行方在总结里报的测试结果：[通过, 没过]。没写、写得认不出就是 null
+// 执行方在总结里报的测试结果：[通过, 没过, 跳过]。没写、写得认不出就是 null
 export function testsOf(text) {
   const t = head(text, 8000);
   const m = t.match(/(\d+)\s*(?:项|条|个)?\s*(?:通过|pass(?:ed)?)[\s、，,/]*(\d+)\s*(?:项|条|个)?\s*(?:失败|fail)/) ?? t.match(/通过\s*(\d+)[\s、，,/]*失败\s*(\d+)/)
     ?? t.match(/全量\s*(\d+)\s*(?:项|条|个)[^。；没未]*?通过/) ?? t.match(/(\d+)\s*(?:项|条|个)测试(?:全部|都)?通过/);
-  return m && Number(m[1]) + Number(m[2] ?? 0) > 0 ? [Number(m[1]), Number(m[2] ?? 0)] : null;
+  if (!m || Number(m[1]) + Number(m[2] ?? 0) === 0) return null;
+  const s = t.slice(m.index + m[0].length).match(/^[^。；]{0,12}?(?:(\d+)\s*(?:项|条|个)?\s*(?:跳过|skipped)|跳过\s*(\d+))/);
+  return [Number(m[1]), Number(m[2] ?? 0), Number(s?.[1] ?? s?.[2] ?? 0)];
 }
 
 // 停在哪、为什么：kind 给标题用，say 是一句话（不带句号），who 是判定的那一家。认得出的句式是 workflows/paios.ts 写的
-export function stopSay(text, { name = x => x, at = () => null } = {}) {
+export function stopSay(text, opts) {
+  const at = opts?.at ?? (() => null);
   const t = head(text, 8000).trim();
   let m = t.match(/^审查方（(\w+)）判定碰到了硬清单或要常浩定的事（[^）]*）：([\s\S]*)$/);
   if (m) return { kind: 'hard', who: m[1], say: (x => (x ? `有一处该由你定：${x}` : '碰到了该由你定的内容'))(issueSay(m[2].split(/；(?=P\d[：:])/)[0])) };

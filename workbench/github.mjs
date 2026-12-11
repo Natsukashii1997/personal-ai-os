@@ -27,7 +27,8 @@ export function parsePr(node) {
 
 export function createGithub({ gh = runGh, now = Date.now } = {}) {
   const cache = new Map();
-  const done = p => p?.state === 'CLOSED' || (p?.state === 'MERGED' && p.main && p.main !== 'pending');
+  // 关掉的 PR 还能重新打开，不当成终态
+  const done = p => p?.state === 'MERGED' && p.main && p.main !== 'pending';
   return {
     // 一次问完一批 PR；已经合并且主干检查有结果的不再问
     async prs(urls) {

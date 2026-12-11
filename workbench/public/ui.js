@@ -4,8 +4,8 @@ import { formatBeijingTime, getBeijingParts } from './time.js';
 export const $ = s => document.querySelector(s);
 export const all = s => [...document.querySelectorAll(s)];
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-// 数字和量词、PR 和编号不分在两行
-export const glue = html => html.replace(/PR #(?=\d)/g, 'PR\u00a0#').replace(/(\d) (?=[条步轮次件]($|[^一-鿿]|[，。；、<]))/g, '$1\u00a0').replace(/(第|另有|还剩) (?=\d)/g, '$1\u00a0');
+// 数字和量词、PR 和编号不分在两行；只动看得见的字，title 里的原文一个字符不变
+export const glue = html => html.replace(/(^|>)([^<>]+)/g, (_, a, t) => a + t.replace(/PR #(?=\d)/g, 'PR\u00a0#').replace(/(\d) (?=[条步轮次件](?:$|[^一-鿿]))/g, '$1\u00a0').replace(/(第|另有|还剩) (?=\d)/g, '$1\u00a0'));
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // 定时刷新时内容没变就不重画：重画会换掉正按着的按钮，那一下就点空了
 export function put(el, html) {
