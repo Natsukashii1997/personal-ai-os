@@ -15,7 +15,9 @@ export const noParen = text => {
   do { was = t; t = t.replace(/\s*（[^（）]*）|\s*\([^()]*\)/g, (m, i, all) => (/[\w.]/.test(all[i - 1] ?? '') && /[一-鿿\w]/.test(all[i + m.length] ?? '') ? ' ' : '')); } while (t !== was);
   return t.trim();
 };
-const tidy = text => noParen(String(text ?? '').replace(/https?:\/\/[^\s，。；）]+/g, '').replace(/\*\*/g, '').replace(PATH, '$1').replace(AT, '$1').replace(/`/g, '').replace(/在分支 [\w./-]+ ?/g, '').replace(/常浩(?:本人)?/g, '你'))
+// 一句话只用得着开头这一段；不设上限的话，一条几万字没有标点的记录会让正则跑上好几秒
+const head = (text, max = 3000) => String(text ?? '').slice(0, max);
+const tidy = text => noParen(head(text).replace(/https?:\/\/[^\s，。；）]+/g, '').replace(/\*\*/g, '').replace(PATH, '$1').replace(AT, '$1').replace(/`/g, '').replace(/在分支 [\w./-]+ ?/g, '').replace(/常浩(?:本人)?/g, '你'))
   .replace(/^P\d\s*[：:]\s*/, '').replace(/\s+/g, ' ').replace(/([一-鿿]) (?=[一-鿿])/g, '$1').trim();
 
 // 按句读切开，「」里面的不切
@@ -73,7 +75,7 @@ export function issuesSay(list, max = 42) {
 
 // 执行方在总结里报的测试结果：[通过, 没过]。没写、写得认不出就是 null
 export function testsOf(text) {
-  const t = String(text ?? '');
+  const t = head(text, 8000);
   const m = t.match(/(\d+)\s*(?:项|条|个)?\s*(?:通过|pass(?:ed)?)[\s、，,/]*(\d+)\s*(?:项|条|个)?\s*(?:失败|fail)/) ?? t.match(/通过\s*(\d+)[\s、，,/]*失败\s*(\d+)/)
     ?? t.match(/全量\s*(\d+)\s*(?:项|条|个)[^。；没未]*?通过/) ?? t.match(/(\d+)\s*(?:项|条|个)测试(?:全部|都)?通过/);
   return m && Number(m[1]) + Number(m[2] ?? 0) > 0 ? [Number(m[1]), Number(m[2] ?? 0)] : null;
@@ -81,7 +83,7 @@ export function testsOf(text) {
 
 // 停在哪、为什么：kind 给标题用，say 是一句话（不带句号），who 是判定的那一家。认得出的句式是 workflows/paios.ts 写的
 export function stopSay(text, { name = x => x, at = () => null } = {}) {
-  const t = String(text ?? '').trim();
+  const t = head(text, 8000).trim();
   let m = t.match(/^审查方（(\w+)）判定碰到了硬清单或要常浩定的事（[^）]*）：([\s\S]*)$/);
   if (m) return { kind: 'hard', who: m[1], say: (x => (x ? `有一处该由你定：${x}` : '碰到了该由你定的内容'))(issueSay(m[2].split(/；(?=P\d[：:])/)[0])) };
   m = t.match(/^返修 (\d+) 次仍未通过审查/);
@@ -113,10 +115,10 @@ export function decisionSay(text, max = 34) {
 // 提交式的 PR 标题去掉前缀：「feat: #49 导航收窄」写成「导航收窄」
 // 做成了什么：执行方的总结；说的是返修、变基这些过程，或者满是代码的，换成 PR 的标题
 export function didSay(summary, title, max = 70) {
-  const s = plain(String(summary ?? '').replace(/^(?:已)?完成(?:了)?(?:[^：，。]{0,60})?第 \d+ 步[^：，。]*[：，]?/, ''), max), t = titleSay(title, max);
+  const s = plain(head(summary).replace(/^(?:已)?完成(?:了)?(?:[^：，。]{0,60})?第 \d+ 步[^：，。]*[：，]?/, ''), max), t = titleSay(title, max);
   return t && (s.length < 12 || s.endsWith('…') || /返修|意见|变基|[a-z][A-Z]\w/.test(s)) ? t : s;
 }
-export const titleSay = (text, max = 40) => plain(String(text ?? '').replace(/^(?:feat|fix|docs|chore|refactor|test|perf|style|ci|build|新增|优化|修复|调整|审核)(?:\([^)]*\))?!?\s*[：:]\s*/i, '').replace(/^#\d+\s*/, ''), max);
+export const titleSay = (text, max = 40) => plain(head(text).replace(/^(?:feat|fix|docs|chore|refactor|test|perf|style|ci|build|新增|优化|修复|调整|审核)(?:\([^)]*\))?!?\s*[：:]\s*/i, '').replace(/^#\d+\s*/, ''), max);
 
 // 正在跑的命令说成一件事。一行里串了好几条的，挑最要紧的那条说；认不出的写「跑命令」，原文悬停看得到
 const DOES = [
@@ -134,4 +136,4 @@ const DOES = [
   [/^(?:python3?|node)\b/, () => '跑脚本核对'],
 ];
 const fileIn = c => { const f = c.match(new RegExp(`(?:^|[\\s/"':])(${NAME}\\.${EXT})`))?.[1] ?? ''; return f.length > 28 ? '' : f; };
-export const commandSay = cmd => DOES.find(([re]) => re.test(cmd))?.[1](cmd) ?? '跑命令';
+export const commandSay = cmd => { const c = head(cmd); return DOES.find(([re]) => re.test(c))?.[1](c) ?? '跑命令'; };

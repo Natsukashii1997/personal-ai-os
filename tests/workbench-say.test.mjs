@@ -47,6 +47,14 @@ test('停止原因：工作流写的每种句式都有一句固定的话，「�
   assert.equal(say('依赖的第 19 步（很长的名字（严格版））没做成', { at: n => (n === 19 ? 5 : null) }), '前面的第 5 步没做成，没轮到它');
 });
 
+test('空的、没有标点的、几万字的都不抛错，也不会卡住', () => {
+  const t0 = performance.now();
+  for (const x of [null, undefined, '', 'abc'.repeat(20_000), 'a/'.repeat(20_000), '1'.repeat(40_000), '（'.repeat(20_000), '文件名'.repeat(10_000)]) {
+    for (const f of [plain, decisionSay, titleSay, nextSay, commandSay, testsOf, y => stopSay(y).say, y => didSay(y, y), y => issuesSay([y, y])]) assert.ok((f(x)?.length ?? 0) <= 70);
+  }
+  assert.ok(performance.now() - t0 < 3000, `用了 ${Math.round(performance.now() - t0)} 毫秒`);
+});
+
 test('测试数、代定的事、标题、下一步', () => {
   assert.deepEqual(testsOf('全量测试（89 通过、0 失败、1 跳过）'), [89, 0]);
   assert.deepEqual(testsOf('node --test 通过 171 / 失败 2 / 跳过 1'), [171, 2]);
