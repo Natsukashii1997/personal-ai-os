@@ -50,7 +50,7 @@
 
 - 现象：12-02 00:41 Codex 额度刚重置，到 01:31 已经 100%（5 小时窗口），每周额度从 50% 涨到 65%。期间它跑了：1 个验证步骤、4 次 PR 审查（推理档 max）。
 - 根因：Plus 档额度小，max 档每次审查消耗大。
-- 正确做法：夜班审查不能只靠 Codex；工作流按额度自动换家（`tryAgents` + `paios/quota/<家>`），Codex 恢复后再接回。要不要把 Codex 审查档位从 max 降下来，由常浩定（12-01 他定的是「极高」）。
+- 正确做法：夜班审查不能只靠 Codex；工作流按额度自动换家（`tryAgents` + `paios/quota/<家>`），Codex 恢复后再接回。Codex 审查档位 12-02 已从 max 降到 high（常浩回「都按推荐」，见 docs/DECIDED.md）。
 - 证据：`node agent-kit/tools/probe-agents.mjs` 00:41 与 01:31 两次输出。
 - 升级：〔提醒〕未升级。
 
@@ -60,7 +60,7 @@
 - 根因：工作台从 `t3 workflow show` 的步骤名反推执行方，和 `workflows/paios.ts` 的 `tryAgents` 命名是隐式约定，改一边另一边不会报错。
 - 正确做法（2026-12-10 更新）：执行方不再从步骤名推断，工作台直接读线程记录里的执行方（`workbench/t3-db.mjs`）。步骤名仍用来分阶段：改 `workflows/paios.ts` 的步骤名时，同时改 `workbench/works.mjs` 的 `phaseOf`、`taskEvents`、`nowOf`，在 `tests/workbench-works.test.mjs` 补用例。
 - 证据：12-02 01:54 只读打开真实工作台，issue-2 一行「impl-0 | Antigravity」；修后同一行「实现中 | Claude」（证据目录 `issue-2-workbench/workbench-v3-real-readonly.png`）。
-- 升级：〔提醒〕未升级。
+- 升级：〔结构〕执行方这半条 12-10 已消除（工作台直接读线程记录里的执行方）；步骤名和 `phaseOf` 同步这半条仍是〔提醒〕。
 
 ## L-05 T3 里的执行方中途读不了「文稿」下的主仓库 git 数据，提交和推送全失败（2026-12-02）
 
@@ -74,7 +74,7 @@
 
 - 现象：12-05 工作台装成开机自启后，整机负载平均 100 多（别的应用占满 CPU）时，总览和放进队列全部报「调用 t3 超时（15000ms）」；同一时刻终端里 `t3 workflow store list` 只要 6～9 秒。
 - 根因：plist 没写 `ProcessType`，launchd 对这类任务施加轻度限流（CPU 和磁盘带宽，等同 `Standard`），机器一忙它起的子进程（t3）就被压得更慢，并行几条就超过 15 秒。
-- 正确做法：本项目工作台写 `<key>ProcessType</key><string>Interactive</string>`。适用条件：工作台的活都由页面引起（点按钮，以及页面开着时的自动刷新和预检进度查询，条件和间隔以 `workbench/public/app.js` 的 pollMs、precheckPollMs 及其调用处为准），哪项查询超时，页面上那部分数据就刷不出来、那次操作就失败（12-05 那次是总览里运行、队列、问题全部超时）。没用 `Adaptive`：它按 XPC 连接的活跃程度在后台档和交互档之间切换，工作台是普通 HTTP 服务、不走 XPC，用了等于一直在后台档（按 man 手册推断，未实测）。代价：工作台干活时不再让着别的应用，可能和它们抢 CPU 和磁盘，页面开着时的自动查询会周期性带来这种抢占。权衡下来接受：页面开着就是常浩在用，慢到超时更糟。纯后台定时任务（夜班检查、备份）不照搬，留默认或写 `Background`。
+- 正确做法：本项目工作台写 `<key>ProcessType</key><string>Interactive</string>`。适用条件：工作台的活都由页面引起（点按钮，以及页面开着时的自动刷新和预检进度查询，条件和间隔以 `workbench/public/app.js` 的 `poll()` 为准），哪项查询超时，页面上那部分数据就刷不出来、那次操作就失败（12-05 那次是总览里运行、队列、问题全部超时）。没用 `Adaptive`：它按 XPC 连接的活跃程度在后台档和交互档之间切换，工作台是普通 HTTP 服务、不走 XPC，用了等于一直在后台档（按 man 手册推断，未实测）。代价：工作台干活时不再让着别的应用，可能和它们抢 CPU 和磁盘，页面开着时的自动查询会周期性带来这种抢占。权衡下来接受：页面开着就是常浩在用，慢到超时更糟。纯后台定时任务（夜班检查、备份）不照搬，留默认或写 `Background`。
 - 证据：本会话 12-05 09:50 的对照实验（同一负载下，已装 plist 加这一项前后各测 `/api/overview`：15.7 秒且全部超时 → 约 5 秒、无报错）；`man launchd.plist` 的 ProcessType 一节。
 - 升级：〔机检〕已升级（2026-12-05）：`tests/workbench-service.test.mjs` 断言安装写出的 plist 顶层字典里有 `ProcessType Interactive`（注释掉或写进嵌套字典都会变红）。别的项目里同样「平时空闲、点一下要马上出结果」的 launchd 服务也没写。
 - 提升：已提升为全局 G-50（2026-12-05，agent-kit#234，常浩回「都按推荐」）。
