@@ -2,14 +2,12 @@
 (() => {
   const D = window.__duty, $ = q => document.querySelector(q), post = m => parent.postMessage({ mq: 1, ...m }, '*'), nap = ms => new Promise(r => setTimeout(r, ms));
   const TEXT = '把待处理的三个入口合成一个，回一处三处都消失';
-  // 输入框宽度的三档，只在试玩页里比
-  const css = document.head.appendChild(document.createElement('style'));
-  let box = 1113, job = 0, sayT = 0, last = '', where = '';
+  let job = 0, sayT = 0, last = '', where = '';
   const rest = () => post({ t: 'say', what: D.mascot.line(), why: '它身上拿着的就是这些' });
   D.say = (what, why) => { post({ t: 'say', what: what ?? D.mascot.line(), why }); clearTimeout(sayT); sayT = setTimeout(rest, 4200); };
   D.frame = (h, page) => {
-    const n = +$('#waitCount').textContent || 0, s = JSON.stringify([page, D.DUTY, n, box]);
-    if (s !== last) { last = s; post({ t: 'state', page, S: { ...D.DUTY, wait: n, box } }); }
+    const n = +$('#waitCount').textContent || 0, s = JSON.stringify([page, D.DUTY, n]);
+    if (s !== last) { last = s; post({ t: 'state', page, S: { ...D.DUTY, wait: n } }); }
     if (!h) return;
     const r = h.getBoundingClientRect(), k = [page, Math.round(r.left / 8), Math.round(r.top / 8)].join();
     if (k !== where) { where = k; post({ t: 'rect', x: r.left, y: r.top }); }
@@ -46,7 +44,7 @@
     const m = e.data;
     if (!m?.mq || e.source !== parent) return;
     if (m.t === 'page') { job += 1; go(m.p); }
-    if (m.t === 'knob') { if (m.k === 'wait') { D.WAIT.length = 0; D.WAIT.push(...WAITS.slice(0, m.v)); D.renderWait(); } else if (m.k === 'box') { box = m.v; css.textContent = `.hero .col{width:min(calc(${box}*var(--u)),calc(100% - 72px))!important}`; dispatchEvent(new Event('resize')); last = ''; } else D.DUTY[m.k] = m.v; }
+    if (m.t === 'knob') { if (m.k === 'wait') { D.WAIT.length = 0; D.WAIT.push(...WAITS.slice(0, m.v)); D.renderWait(); } else D.DUTY[m.k] = m.v; }
     if (m.t === 'do') { job += 1; const [k, sub] = m.k.split(':'); DO[k]?.(job, sub); }
   });
   rest();

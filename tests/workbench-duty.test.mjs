@@ -97,8 +97,8 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     for (const k of [...DAILY, ...RARE]) for (const kind of RARE.includes(k) ? [0, 1, 2, 3] : [0]) {
       const l = [];
       for (let t = 0; t < ACTS[k].ms; t += 40) {
-        const pose = { sink: 8, clip: GY, pawL: {}, pawR: {}, ...ACTS[k].f(t, { kind }) }, d = (s.draw(pose), s.g.getImageData(0, 0, 56, GY).data), on = (x, y) => d[(y * 56 + x) * 4 + 3] > 0, rows = [], eyes = new Set();
-        for (let y = 0; y < GY; y += 1) for (let x = 0; x < 56; x += 1) { if (on(x, y)) rows[y] = true; const i = (y * 56 + x) * 4; if (d[i] === 255 && d[i + 1] === 217) eyes.add(y); }
+        const pose = { sink: 8, clip: GY, pawL: {}, pawR: {}, ...ACTS[k].f(t, { kind }) }, z = (s.draw(pose), s.el.width / 56), d = s.g.getImageData(0, 0, 56 * z, GY * z).data, at = (x, y) => (y * z * 56 * z + x * z) * 4, on = (x, y) => Array.from({ length: z * z }, (_, n) => d[at(x, y) + (n % z + Math.floor(n / z) * 56 * z) * 4 + 3]).some(Boolean), rows = [], eyes = new Set();
+        for (let y = 0; y < GY; y += 1) for (let x = 0; x < 56; x += 1) { if (on(x, y)) rows[y] = true; const i = at(x, y); if (d[i] === 255 && d[i + 1] === 217) eyes.add(y); }
         const top = rows.indexOf(true), xs = top < 0 ? [] : [...Array(56).keys()].filter(x => on(x, top));
         l.push({ t, tall: top < 0 ? 0 : GY - top, eyes: eyes.size, hands: !!(pose.pawL || pose.pawR), handsUp: !!(pose.pawL?.y || pose.pawR?.y), side: xs.length ? (xs[0] + xs.at(-1)) / 2 - 27.5 : 0, form: !!pose.form, talk: pose.talk?.[1] ?? '' });
       }

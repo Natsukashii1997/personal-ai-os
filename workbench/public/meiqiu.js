@@ -82,7 +82,7 @@
   ];
   const BLOCKS = [[C.indigo, C.indigoL, C.indigoD], [C.slate, C.slateL, C.slateD], [C.grey, '#cfcfd4', '#88888f']];
 
-  /* ───── 变身：整只换成另一副样子，格子还是同一种。k 最外圈 ───── */
+  /* ───── 变身：整只换成另一副样子。k 最外圈 ───── */
 
   // 蛋四种花色：b 底色、o 花纹、s 两侧暗面
   const EGGS = [
@@ -106,16 +106,26 @@
     CRACK.slice(0, crack * 4).forEach(([x, y]) => { m[y][x] = 'k'; });
     return { pal, map: m.map(r => r.join('')), lean };
   };
-  // 大耳朵怪：只写左半边，右半边照镜子。p 身子、q 下巴暗面、i 耳朵里面、g 耳尖、m 嘴、w 牙
+  // 大耳朵怪照常浩给的 52 格像素图画：细节多，一格 2 像素（别的都是 4 像素），整只和煤球怪差不多大。
+  // e 身子、i 耳朵里面、q 下巴和腮红、a 牙（每边三颗，从外到里 下、上、下）；眼睛单独画，左右看时整只眼睛挪一格
   const EARED = [
-    'k...kkkkk.......', 'kk.kpppppkk.....', 'kggkiiikkpppk...', 'kggkiiik.kpppk..', '.kgkiiik..kppk..', '.kgkiik...kppkkk', '..kkkk..kkpppqpp', '.......kpppppppp', '......kppppppppp', '......kppppppppp',
-    '.....kpppppppppp', '.....kpppppppppp', '....kppppppppppp', '....kppppppppppp', '....kppppwpppmmm', '....kppmmmmmmppp', '.....kpwpppwpppp', '.....kkqqqqqqqqq', '.......kkqqqqqqq', '.........kkkkkkk'];
-  const PEEP = { '-1': ['wdr', 'ddr', 'rrr'], 0: ['wwd', 'wdd', 'rrr'], 1: ['rwd', 'rdd', 'rrr'] };
+    'k..............................................k', 'kk.....kkkkkkk....................kkkkkkk.....kk', 'kek..kkeeeeeeekk................kkeeeeeeekk..kek',
+    'keeekkekkkeeeeekk..............kkeeeeekkkekkeeek', 'keeekiiiiikeeeeeek............keeeeeekiiiiikeeek', 'keeekiiiiiikkkeeeek..........keeeekkkiiiiiikeeek',
+    '.keekiiiik....kkeeekkkkkkkkkkeeekk....kiiiikeek.', '.keekiiiik......keekeeeeeeeekeek......kiiiikeek.', '..kekiiik......kkkeekeeeeeekeekkk......kiiikek..',
+    '..kkeiikk....kkeeekeekeeeekeekeeekk....kkiiekk..', '....kkk.....keeeeeeeeeeeeeeeeeeeeeek.....kkk....', '...........keeeeeeeeeeeeeeeeeeeeeeeek...........',
+    '..........kkeeeeeeeeeeeeeeeeeeeeeeeekk..........', '..........keeeeeeeeeeeeeeeeeeeeeeeeeek..........', '.........kkeeeeeeeeeeeeeeeeeeeeeeeeeekk.........',
+    '.........keeeeeeeeeeeeeeeeeeeeeeeeeeeek.........', '........keeeeeeeeeeeeeeeeeeeeeeeeeeeeeek........', '........keeeeeeeeeeeeeeeeeeeeeeeeeeeeeek........',
+    '.......keeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeek.......', '.......keeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeek.......', '......keeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeek......',
+    '......keeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeek......', '......keeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeek......', '.....keeeeeeeeeeeeeeeeeeeeeeeeeekkekeeeeeek.....',
+    '.....keeeeekeekeeeeeeeeeeeeeeeekaakakeeeeek.....', '......keeekakkakekeeeekkkkkeeeekkkkakeeeek......', '......keeekakeeekakkkkeeeeekkkkakeekeqeeek......',
+    '.......keqekeeeeekeeeeeeeeeeeeekeeeeeeeek.......', '.......kkeeeeeeeeeeeeeeeeeeeeeeeeeeeeeqkk.......', '........kkeeeeeeeeeeeeeeeeeeeeeeeeeeqqkk........',
+    '..........kkeeeeeeeeeeeeeeeeeeeeeeqqkk..........', '...........kkqqqqeeeeeeeeeeeeeeqqqqkk...........', '.............kkkqqqqqqqqqqqqqqqqkkk.............',
+    '................kkkkkqqqqqqkkkkk................', '.....................kkkkkk.....................'];
+  const EYES = [[10, ['...kkkk..', '..kwwddk.', 'kkdwwkdk.', '.kdrkkdk.', '.krrkkdkk', '..krrwrkk', '...kkkkkk']], [29, ['...kkkk..', '..kwdddk.', '.kwwdkdkk', '.kwwkkdk.', 'kkdkkwkk.', 'kkrrrrk..', 'kkkkkk...']]], SHUT = ['', '', '', '', '.kkkkkk.'];
   const eared = ({ look = 0, shut = false } = {}) => {
-    const m = EARED.map(r => [...r, ...[...r].reverse()]), [a, b, c] = PEEP[look], put = (x, rows) => rows.forEach((r, j) => [...r].forEach((q, i) => { if (q !== '.') m[8 + j][x + i] = q; }));
-    put(8, shut ? ['', '', '', 'kkkkk'] : ['.kkk.', `k${a}k`, `k${b}k`, `k${c}k`, '.kkkk']);
-    put(19, shut ? ['', '', '', 'kkkkk'] : ['.kkk.', `k${a}k`, `k${b}k`, `k${c}k`, 'kkkk.']);
-    return { pal: { k: C.rim, p: '#ebc6cf', q: '#e196a6', i: '#f08a9d', g: '#d3cdd6', m: '#5a3943', w: C.paper, r: '#cf2436', d: '#3d0a12' }, map: m.map(r => r.join('')), lean: 0, drop: 2 };
+    const m = EARED.map(r => [...r]);
+    EYES.forEach(([x, eye]) => (shut ? SHUT : eye).forEach((r, j) => [...r].forEach((c, i) => { if (c !== '.') m[15 + j][x + i + look] = c; })));
+    return { pal: { k: C.rim, e: '#fbe2da', i: '#f8cbd0', q: '#f5a5ad', a: '#fdf3c4', w: C.paper, r: '#ee463d', d: '#5b2026' }, map: m.map(r => r.join('')), lean: 0, drop: 3, fine: 2 };
   };
   // 变身前后闪白几下：[换没换过去, 这一拍是不是白的]，一拍 110 毫秒
   const MORPH = [[0, 1], [0, 0], [0, 1], [1, 1], [0, 1], [1, 1], [1, 0], [1, 1]], MORPH_MS = 110 * MORPH.length;
@@ -214,7 +224,8 @@
       this.sig = sig;
       this.clip = p.clip;
       this.mask.fill(0);
-      this.g.clearRect(0, 0, COLS, ROWS);
+      const fine = p.form?.fine ?? 1;
+      if (this.el.width !== COLS * fine) { this.el.width = COLS * fine; this.el.height = ROWS * fine; this.g.scale(fine, fine); } else this.g.clearRect(0, 0, COLS, ROWS);
       if (this.kid) this.drawKid(p); else if (p.form) this.drawForm(p); else this.drawBody(p);
       p.props?.filter(q => !q.top).forEach(q => this.stamp(q));
       if (!p.form) [p.pawL, p.pawR].forEach((q, i) => { if (q) this.hand(CX + (i ? 5 : -10) + Math.round((q.x || 0) * U), GY - 3 - Math.round((q.y || 0) * U)); });
@@ -249,16 +260,17 @@
       if (p.blush && top + 3 < p.clip) { g.fillStyle = C.pink; for (const x of [-7, 5]) g.fillRect(cx + x + sh, top + 3, 2, 1); }
       [[-5, p.eye], [2, p.eyeR || p.eye]].forEach(([ex, k], i) => this.eye(k, Math.round(cx + ex * p.sx) + sh + p.gx, top, i, p.clip));
     }
-    // 变身以后的样子：坐在框沿上，drop 是沉到框沿下面几格，lean 是顶上歪几格
-    drawForm({ form: { map, pal, lean, drop = 0 }, white, dx, dy, clip }) {
-      const h = map.length, x0 = CX - map[0].length / 2 + dx;
+    // 变身以后的样子：坐在框沿上，drop 是沉到框沿下面几格，lean 是顶上歪几格，fine 是一个大方格里横竖各几小格
+    drawForm({ form: { map, pal, lean, drop = 0, fine = 1 }, white, dx, dy, clip }) {
+      const h = map.length, u = 1 / fine, x0 = CX - map[0].length * u / 2 + dx;
       map.forEach((r, j) => {
-        const y = GY - h + drop + j - dy, sh = Math.round(lean * (h - 1 - j) / (h - 1));
+        const y = GY - (h - drop - j) * u - dy, sh = Math.round(lean * (h - 1 - j) / (h - 1));
         if (y < clip) [...r].forEach((c, i) => {
           if (c === '.') return;
-          this.mask[y * COLS + x0 + sh + i] = 1;
+          const x = x0 + sh + i * u;
+          this.mask[Math.floor(y) * COLS + Math.floor(x)] = 1;
           this.g.fillStyle = white && c !== 'k' ? C.eyeHi : pal[c];
-          this.g.fillRect(x0 + sh + i, y, 1, 1);
+          this.g.fillRect(x, y, u, u);
         });
       });
     }
@@ -359,7 +371,7 @@
       if (!bubble.isConnected) me.host.append(bubble);
       const key = t.join('|');
       if (key !== bubble.dataset.key) { bubble.dataset.key = key; const rest = document.createElement('i'); rest.textContent = t[0].slice(t[1].length); bubble.replaceChildren(t[1], rest); }
-      bubble.style.maxWidth = `${Math.floor((innerWidth / zoom() - me.host.getBoundingClientRect().left / zoom() - 84) / 4) * 4}px`;
+      bubble.style.maxWidth = `${Math.floor((innerWidth / zoom() - me.host.getBoundingClientRect().left / zoom() - 92) / 4) * 4}px`;
     }
 
     /* 现在这一页它待的那条边：首页输入框、设置面板、报告框的上沿；过程页是那块浅灰底，头顶快顶到顶栏时换成顶栏那条线 */

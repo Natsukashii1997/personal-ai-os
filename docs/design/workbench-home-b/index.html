@@ -193,12 +193,12 @@ main{position:relative}
 @keyframes bump{40%{transform:scale(1.25)}}
 @keyframes shake{20%{transform:translateX(-4px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 
-/* ================= ① 交代（对标 Atom Class 首页：同一套尺寸单位 --u；标题 71.809u/600、副标题 24u/200、输入框 1113u 宽 156u 高） ================= */
+/* ================= ① 交代（对标 Atom Class 首页：同一套尺寸单位 --u；标题 71.809u/600、副标题 24u/200、输入框 1240u 宽 156u 高（2026-12-11 从 1113u 加长）） ================= */
 .dot-field{position:fixed;left:16px;top:16px;width:calc(100*var(--vw) - 32px);height:calc(100*var(--vh) - 32px);border-radius:15px;z-index:0;pointer-events:none;display:block}
 .app:has(#s1.done):not(:has(#s2.show:not(.done))) .dot-field{display:none}
 .hero{min-height:calc(100*var(--vh) - 32px - 88px);padding-top:calc(max(85px,46.34*var(--vh) - 212.5*var(--u)) - 88px);padding-bottom:65px;font-family:var(--a-font);transform:translateX(-36px);transition:transform .24s var(--rail-ease)}
 .app:has(.side:hover,.side.open) .hero{transform:none}
-.hero .col{width:min(calc(1113*var(--u)),calc(100% - 72px));margin:0 auto}
+.hero .col{width:min(calc(1240*var(--u)),calc(100% - 72px));margin:0 auto}
 .hero h1{position:relative;isolation:isolate;width:fit-content;max-width:100%;margin:0 auto;text-align:center;font-size:calc(71.809*var(--u));line-height:1.32;font-weight:600;letter-spacing:normal;color:var(--a-head)}
 .hero-sub{margin:0;text-align:center;font-size:calc(24*var(--u));line-height:1.34;font-weight:200;color:var(--a-fine)}
 
