@@ -179,6 +179,28 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   await p.run("window.duty2.daily('laugh')");
   await p.until('站直了笑', async () => await now() === 'laugh' && await p.run('window.tall2()') >= 12, 2000);
   await p.until('做完瘫回去', async () => await quiet() && await p.run('window.tall2()') <= 11, 6000);
+  assert.ok(await p.run(`(() => { const { rise, flop } = window.MeiqiuDuty.ACTS, a = JSON.stringify(rise.f(0)); return a === JSON.stringify(flop.f(flop.ms - 1)) && /"sy":0.66/.test(a); })()`), '爬起来的头一下、瘫回去的最后一下就是瘫着的样子');
+  // 演到一半额度变了：恢复了就不白瘫一次，变低了也有过渡
+  const rest = async low => {
+    await p.run(`window.seen2 = []; clearInterval(window.poll2); window.poll2 = setInterval(() => { const { act } = window.duty2.state; if (act !== window.seen2.at(-1)) window.seen2.push(act); }, 30); window.duty2.daily('laugh')`);
+    await p.until('在笑', async () => await now() === 'laugh', 3000);
+    await p.run(`window.S2 = { ...window.S2, low: ${JSON.stringify(low)} }; void 0`);
+    await p.until('笑完', async () => await now() !== 'laugh', 4000);
+    await p.until('歇下来', quiet, 3000);
+    return p.run("window.seen2.includes('flop')");
+  };
+  assert.equal(await rest(''), false, '额度恢复了，不再瘫');
+  assert.equal(await rest('Codex 额度只剩 10%'), true, '中途变低，做完瘫下去');
+  // 刚爬起来就来活：后面那段不演了，直接瘫回去
+  await p.run("window.seen2 = []; window.duty2.daily('laugh'); window.S2 = { ...window.S2, run: 1 }; void 0");
+  await p.until('瘫回去', async () => await p.run("window.seen2.includes('flop')") && await quiet(), 4000);
+  assert.equal(await p.run("window.seen2.includes('laugh')"), false);
+  await p.run('window.S2 = { ...window.S2, run: 0 }; void 0');
+  // 躲到一半来活：马上出来，不用等它躲完
+  await p.run("window.duty2.daily('hide')");
+  await p.until('躲着', async () => await now() === 'hide', 3000);
+  await p.run('window.S2 = { ...window.S2, run: 1 }; void 0');
+  await p.until('来活了就出来', async () => await now() !== 'hide', 3500);
   assert.deepEqual(p.errors, []);
 });
 

@@ -137,6 +137,8 @@
   /* ───── 动作表：f(t) 给出这一刻的姿势；ms 是时长，没有的一直做；still 是关了动效时的定格 ───── */
 
   const UP = { pawL: { y: 9, x: -4 }, pawR: { y: 9, x: 4 } };
+  // 额度快没了瘫着的样子
+  const SLUMP = { sink: 2, dy: 0, sy: 0.66, sx: 1.14, earH: 0.5, eye: 'half' };
   const ACTS = {
     idle: { f: t => ({ dy: flip(t, 600) }), still: {} },
     blink: { ms: 140, f: () => ({ eye: 'shut' }), still: {} },
@@ -162,9 +164,9 @@
     doze: { f: t => ({ eye: 'sleep', dy: flip(t, 1100), props: P.zzz(t) }), still: { eye: 'sleep', props: P.zzz(1100) } },
     startle: { ms: 900, f: t => ({ eye: 'wide', dy: at(t, [[83, 4], [83, 6], [83, 3], [651, 0]]), dx: t > 250 && t < 600 ? flip(t, 83) : 0 }), still: { eye: 'wide' } },
     droop: { ms: 3200, f: t => ({ eye: 'sad', ears: [-30, -30], sy: flip(t, 900) ? 0.94 : 0.9 }), still: { eye: 'sad', ears: [-30, -30], sy: 0.92 } },
-    /* 额度快没了瘫着的时候：爬起来做一个，做完瘫回去 */
-    rise: { ms: 440, f: t => at(t, [[110, { sink: 4, sy: 0.76, sx: 1.1, earH: 0.7, eye: 'half' }], [110, { sink: 6, sy: 0.84, sx: 1.1 }], [110, { sy: 1.1 }], [110, {}]]), still: {} },
-    flop: { ms: 440, f: t => at(t, [[110, { sy: 1.1, eye: 'squint' }], [110, { sink: 6, sy: 0.84, sx: 1.1, eye: 'half' }], [220, { sink: 4, sy: 0.76, sx: 1.1, earH: 0.7, eye: 'half' }]]), still: {} },
+    /* 额度快没了瘫着的时候：爬起来做一个，做完瘫回去。两头都从瘫着的样子接上 */
+    rise: { ms: 523, f: t => at(t, [[83, SLUMP], [110, { sink: 4, sy: 0.76, sx: 1.1, earH: 0.7, eye: 'half' }], [110, { sink: 6, sy: 0.84, sx: 1.1 }], [110, { sy: 1.1 }], [110, {}]]), still: {} },
+    flop: { ms: 413, f: t => at(t, [[110, { sy: 1.1, eye: 'squint' }], [110, { sink: 6, sy: 0.84, sx: 1.1, eye: 'half' }], [110, { sink: 4, sy: 0.76, sx: 1.1, earH: 0.7, eye: 'half' }], [83, SLUMP]]), still: {} },
     /* 没事时的日常：一两秒一个，动静小，做完就接着待着 */
     heart: { ms: 2300, f: t => ({ eye: t < 1900 ? 'content' : 'open', dy: t < 1500 ? flip(t, 250) : 0, props: t < 2000 ? [P.heart(t < 300 ? -1 : -4, 20 + Math.floor(t / 420), t >= 300)] : [] }), still: { eye: 'content', props: [P.heart(-4, 23, true)] } },
     love: { ms: 2100, f: t => ({ eye: t < 1800 ? 'heart' : 'open', dy: at(t, [[90, 2], [90, 4], [90, 2], [1830, 0]]), ears: [8, 8], blush: t > 250 && t < 1800 }), still: { eye: 'heart', blush: true } },
@@ -173,7 +175,7 @@
     wink: { ms: 1300, f: t => ({ eye: 'open', eyeR: t > 150 && t < 900 ? 'happy' : 'open', lean: t < 1000 ? 2 : 0, props: t > 220 && t < 900 ? [P.star(11 + Math.floor(t / 300) * 2, 18 + Math.floor(t / 220))] : [] }), still: { eyeR: 'happy', props: [P.star(13, 20)] } },
     hum: { ms: 3400, f: t => ({ eye: 'content', lean: Math.floor(t / 420) % 2 ? 2 : -2, props: [0, 1].filter(i => t > i * 1300 + 200 && t < i * 1300 + 1900).map(i => P.note((i ? 9 : -14) + flip(t, 300), 20 + Math.floor((t - i * 1300) / 330))) }), still: { eye: 'content', props: [P.note(10, 22)] } },
     // 整只缩下去，停一下；先冒耳朵尖，再冒到露眼睛，左右瞄；发现你在看，缩回去，再大大方方出来
-    hide: { ms: 7100, f: t => ({ dy: 0, sink: at(t, [[83, 11], [83, 16], [83, 21], [750, 26], [110, 22], [700, 20], [110, 18], [110, 16], [110, 13], [2050, 12], [83, 16], [83, 21], [500, 26], [83, 17], [83, 10], [83, 5], [83, 6], [1900, 8]]), eye: at(t, [[4100, 'open'], [300, 'wide'], [500, 'open'], [1600, 'happy'], [600, 'open']]), gx: at(t, [[2350, 0], [650, -1], [750, 1], [400, 0]]), ears: at(t, [[1350, [0, 0]], [90, [-9, 0]], [90, [0, 0]], [90, [0, -9]], [90, [0, 0]]]), ...(t < 5000 ? { pawL: null, pawR: null } : {}) }), still: { eye: 'happy' } },
+    hide: { ms: 7100, out: 4855, f: t => ({ dy: 0, sink: at(t, [[83, 11], [83, 16], [83, 21], [750, 26], [110, 22], [700, 20], [110, 18], [110, 16], [110, 13], [2050, 12], [83, 16], [83, 21], [500, 26], [83, 17], [83, 10], [83, 5], [83, 6], [1900, 8]]), eye: at(t, [[4100, 'open'], [300, 'wide'], [500, 'open'], [1600, 'happy'], [600, 'open']]), gx: at(t, [[2350, 0], [650, -1], [750, 1], [400, 0]]), ears: at(t, [[1350, [0, 0]], [90, [-9, 0]], [90, [0, 0]], [90, [0, -9]], [90, [0, 0]]]), ...(t < 5000 ? { pawL: null, pawR: null } : {}) }), still: { eye: 'happy' } },
     // 两只手一直按着框沿：先往下压，再慢慢拔高，抖一抖，松下来
     stretch: { ms: 2900, f: t => ({ dy: 0, eye: t < 2150 ? 'squint' : t < 2600 ? 'content' : 'open', sy: at(t, [[110, 0.9], [380, 0.84], [110, 0.96], [110, 1.1], [110, 1.16], [1250, 1.26], [110, 1.1], [110, 0.94], [610, 1]]), sx: at(t, [[110, 1.05], [380, 1.1], [110, 1.05], [110, 1], [1360, 0.94], [110, 1], [110, 1.05], [610, 1]]), dx: t > 1150 && t < 1950 ? flip(t, 83) : 0 }), still: { eye: 'squint', sy: 1.2, sx: 0.94 } },
     /* 没事时的彩蛋：整只变一下再变回来。out 是开始往回变的时刻，被打断时直接跳到那里 */
@@ -405,8 +407,8 @@
 
     // 没事：首页上手里什么都没拿。额度快没了也算没事（常浩 2026-12-11「照常玩」）。日常小动作轮着来，一轮里不重样
     const offDuty = () => page === 'home' && S.ready !== false && S.online && !S.run && !S.host && !held();
-    // up：这一串是站着做的，额度快没了也不压扁
-    const perform = a => play(...(S.low ? ['rise', a, 'flop'] : [a]).map(x => ({ ...(typeof x === 'string' ? { name: x } : x), up: true })));
+    // up：站着做的，额度快没了也不压扁；做完那一刻额度还低才瘫回去，中途恢复或变低都跟着当时的来
+    const perform = a => play(...(S.low ? ['rise', a] : [a]).map(x => ({ ...(typeof x === 'string' ? { name: x } : x), up: true })));
     const SAY = { heart: '冒个桃心', laugh: '笑', hello: '跟你招手', wink: '抛个媚眼', hum: '哼歌', love: '桃心眼', hide: '躲起来又冒出来', stretch: '伸懒腰', egg: '变回一颗蛋', talk: '说要进化', eared: '偷偷变成大耳朵怪' };
     function daily(name) {
       if (!bag.length) bag = [...DAILY].sort(() => Math.random() - 0.5);
@@ -415,7 +417,7 @@
       say(SAY[k], '没事的时候，隔十来秒一个');
     }
 
-    // 变身、说要进化：比日常少见，三样轮着来。有活了、你开始写字、戳它一下，就提前变回来
+    // 变身、说要进化：比日常少见，三样轮着来。有活了、你开始写字、戳它一下，就提前变回来（躲猫猫太长，也这样提前出来）
     const rare = () => ACTS[act?.name]?.out, rush = () => { act.t = Math.max(act.t, rare()); };
     function special(name) {
       if (!rares.length) rares = [...RARE].sort(() => Math.random() - 0.5);
@@ -443,7 +445,7 @@
         if (calm && free && h === 'report' && (pose.eye ?? 'open') === 'open') { o.eye = ok ? 'happy' : 'sad'; if (!ok) o.ears = [-30, -30]; }
       }
       if (S.host) { props.push(P.moon()); if (calm && free && !still() && !o.gx && !near) o.gx = [0, -1, 0, 1][Math.floor(t / 1600) % 4]; }
-      if (S.low && !act?.up) { Object.assign(o, { badge: '', sink: 2, dy: 0, sy: 0.66, sx: 1.14, earH: 0.5 }); props.push(P.battery(still() || flip(t, 600))); if (/open|tall/.test(o.eye ?? pose.eye ?? 'open')) o.eye = 'half'; }
+      if (S.low && !act?.up) { const { eye, ...flat } = SLUMP; Object.assign(o, { badge: '', ...flat }); props.push(P.battery(still() || flip(t, 600))); if (/open|tall/.test(o.eye ?? pose.eye ?? 'open')) o.eye = eye; }
       return o;
     }
 
@@ -455,7 +457,7 @@
         act.t += dt;
         if (rare() && !offDuty()) rush();
         const ms = ACTS[act.name].ms;
-        if (act.t >= (still() ? Math.min(900, ms) : ms)) { const { end } = act; act = queue.shift() ?? null; end?.(); }
+        if (act.t >= (still() ? Math.min(900, ms) : ms)) { const { end } = act; let next = queue.shift(); if (next?.up && !offDuty()) next = null; act = next ?? (S.low && act.up && act.name !== 'flop' ? { name: 'flop', t: 0, up: true } : null); end?.(); }
       }
       let pose = { sink: 8, clip: GY, pawL: {}, pawR: {}, ...run({ name: mode, t: mt }), ...(act ? run(act) : {}) };
       if (gaze) { gaze.ms -= dt; if (gaze.ms <= 0) gaze = null; }

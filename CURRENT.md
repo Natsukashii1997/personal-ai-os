@@ -10,6 +10,7 @@
 - 测试：`node --test tests/*.test.mjs` ℹ pass 236 / ℹ fail 0（1 跳过，缺 Playwright）。拨快时钟各走 20 分钟：额度低时三个彩蛋和出来走走都出现过，额度低又有活时不出；瘫着、站直了做、做完瘫回去按画面高度查。
 - 验证环境：替身（无头 Chrome 加示例数据），截了爬起来、笑、大耳朵怪、瘫回去的连续帧。未在真实环境验证：线上回读见本节所在 PR。
 - 外部前提与实测：无。
+- 审查：ChatGPT 第 1 轮（40b543c）通过，3 条 P2 合并前都改了（起落两头接不上、中途额度变化照旧演、来活后躲猫猫不提前出来），补改未复审。
 - 截图：`~/Library/Application Support/personal-ai-os/evidence/meiqiu-ip-1211/成图/额度低时.png`。
 - 发布与回读：见本节所在 PR。回滚：`merge_act.py revert personal-ai-os#<PR 号>`，再拉齐主目录、`scripts/workbench-service.sh install`。
 - 与授权不一致之处、遗留问题、范围外发现：无。
