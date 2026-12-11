@@ -27,7 +27,7 @@ TRIES="${WORKBENCH_WAIT_TRIES:-60}"
 PLIST="${AGENTS_DIR}/${LABEL}.plist"
 SERVICE="gui/$(id -u)/${LABEL}"
 URL="http://127.0.0.1:${PORT}/"
-PAGE_MARK="Personal AI OS 工作台"
+PAGE_MARK="Personal AI OS — 新建"
 
 die() { echo "错误：$*" >&2; exit 1; }
 
