@@ -14,7 +14,8 @@
       "@playwright/test"
     ],
     "budgets": {
-      "AGENTS.md": 8000
+      "AGENTS.md": 8000,
+      "CLAUDE.md": 20000
     }
   }
 }
