@@ -645,7 +645,8 @@
     }, true);
     // 按在它身上不抢输入框的焦点，也不触发底下的点击
     addEventListener('mousedown', e => { if (eat) e.preventDefault(); }, true);
-    addEventListener('click', e => { if (eat) { eat = false; e.preventDefault(); e.stopPropagation(); } }, true);
+    // 键盘按出来的点击（detail 是 0）不归它管
+    addEventListener('click', e => { if (eat && e.detail) { eat = false; e.preventDefault(); e.stopPropagation(); } }, true);
     const letGo = () => {
       const d = touch.down;
       touch.down = null;
@@ -663,8 +664,9 @@
       touch.prop = null;
       if (p && propAt(e) === p.prop && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 7) setTimeout(() => env.open?.(p.prop));
       letGo();
+      root.classList.toggle('mq-over', !yields(e.target) && onMe(e));
     }, true);
-    addEventListener('pointercancel', () => { touch.prop = null; letGo(); }, true);
+    addEventListener('pointercancel', () => { eat = false; touch.prop = null; letGo(); root.classList.remove('mq-over', 'mq-prop'); }, true);
 
     /* ───── 页面报来的事 ───── */
 
@@ -683,7 +685,7 @@
       sleep: () => { nap(); say('打哈欠，睡着了', '90 秒没人动'); },
     };
     const event = (k, o = {}) => { if (k !== 'gaze') { quiet = 0; if (mode === 'doze') setMode('idle'); } if (rare() && /^(focus|type|clear)$/.test(k)) { if (k === 'type') typed = 0; rush(); return; } ON[k]?.(o); };
-    document.addEventListener('visibilitychange', () => { last = performance.now(); if (!document.hidden) tick(); });
+    document.addEventListener('visibilitychange', () => { last = performance.now(); if (document.hidden) hint(null, ''); else tick(); });
     tick();
     return { event, line, get kids() { return kids.filter(k => !k.leave).length; }, get state() { return { page, mode, act: act?.name ?? '', held: held() ?? '', pull, hidden: me.hidden, S }; }, host: me.host, poke, hold: p => { pull = p; setMode(p ? 'pulled' : 'idle'); if (!p) play('boing'); }, stroke: on => { act = null; setMode(on ? 'purr' : 'idle'); }, daily, special, tour: () => { if (!tour) tourIn = 0; }, scatter: () => kids.forEach(k => { k.scare = 1300; k.dir = pick([-1, 1]); }) };
   };

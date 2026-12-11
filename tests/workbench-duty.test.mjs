@@ -210,6 +210,15 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.mouse('mouseReleased', { x: sign.x - 300, y: sign.y - 60 });
     await new Promise(r => setTimeout(r, 400));
     assert.equal(await p.has('#waitPop.show'), false, '拖走了再松手');
+    // 按在它身上被系统打断（没有松手）以后，键盘按按钮照样管用
+    const body = await spot(0, 30);
+    await p.mouse('mouseMoved', body);
+    await p.mouse('mousePressed', body);
+    await p.run("dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })); document.querySelector('#waitBtn').click()");
+    await p.until('键盘打开待处理', () => p.has('#waitPop.show'));
+    await p.mouse('mouseReleased', body);
+    await p.run('document.body.click()');
+    await p.until('弹层关上', async () => !await p.has('#waitPop.show'));
     await press(await spot(54, 70));
     await p.until('点牌子打开待处理', () => p.has('#waitPop.show'));
     // 1280 宽时弹层正好盖住它，点的是弹层自己，这一条只在 1440 看
