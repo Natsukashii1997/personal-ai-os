@@ -79,7 +79,7 @@ test('色条按真实条数画：退回 25 条就是 25 格，最后一轮没修
   assert.equal(w.report.fig.find(f => f[2] === '审查退回的问题')[3], '审了 2 轮，还剩 7 条');
   assert.deepEqual(cellsOf(w, '走完的步骤'), [1, 1, 2]);
   assert.deepEqual(cellsOf(build(t, stopped(90, 1)), '审查退回的问题'), [20, 1, 0], '太多就按比例缩，没过的至少留一格');
-  assert.deepEqual(w.report.h, ['审了 2 轮没过，', 'PR #7 ', '没有合并']);
+  assert.deepEqual(w.report.h, ['给导出按钮加上进度，', 'PR #7 ', '审了 2 轮没过']);
   assert.deepEqual(w.report.miss, ['审查', '合并', '主干检查'], '停在的那一步也算没走完');
 });
 
@@ -90,4 +90,16 @@ test('收工以后别处又合了这个 PR：说清后来合并了，不报对�
   assert.match(on(3_600_000).lead, /PR #7 后来合并了/);
   assert.doesNotMatch(on(3_600_000).lead, /main 没有变/);
   assert.deepEqual(on(-60_000).check[0], ['PR', '#7 没合并', '#7 已合并']);
+  // 一页只有一个结论：标题、数字说明、上线情况都说后来合并了，底部不再说没做成
+  const r = on(3_600_000);
+  assert.deepEqual([r.st, r.h[2], r.live, r.walked, r.aside.length], ['后来合并了', '后来合并了', '后来上线了', '当时停在审查', 0]);
+});
+
+test('停下等你的：PR 后来合了或关了就不再问「接着做」，还开着的才问；修完还没复审的照实说', t => {
+  const run = { ...stopped(2, 1), detail: '等常浩：审查第 1 条没做：版式要常浩定。要你在两种里选一种。' };
+  const on = state => build(t, run, { prs: { [PR(7).toLowerCase()]: { state, main: null } } }).report;
+  assert.deepEqual(['OPEN', 'MERGED', 'CLOSED'].map(s => on(s).pending[0].gone), [false, true, true]);
+  assert.equal(on('OPEN').pending[0].why, '审查第 1 条没做：版式要你定。要你在两种里选一种。', '要他拿主意的，一句不够就带上第二句');
+  const redo = { ...run, steps: [...run.steps, ['fix-1-0', 'agent', at('0:35'), at('0:38'), { summary: '改了' }, { who: 'claude' }]] };
+  assert.equal(build(t, redo).report.fig.find(f => f[2] === '审查退回的问题')[3], '改完 1 条，还没复审');
 });

@@ -118,7 +118,7 @@ function devEvents({ run, steps, refs }, stageOf) {
         put({ ...base, t, d, k: 'err', to: next?.who ?? null, ti: `${WHO_NAME[a]} 没做完`, r: failText(s.detail), nx: next ? `换 ${WHO_NAME[next.who]} 接着做` : '' });
       } else if (ph.p === 'impl') {
         question = String(v.question || '').trim() ? v : null;
-        put({ ...base, t, d, k: 'ev', ok: 1, ti: question ? '先做到要你定的地方' : '实现做完', r: doneSay(v.summary, ref?.title), full: v.summary });
+        put({ ...base, t, d, k: 'ev', ok: 1, ti: question ? '先做到要你定的地方' : v.blocked ? '做到一半停下' : '实现做完', r: doneSay(v.summary, ref?.title), full: v.summary });
         openPr(t);
       } else if (ph.p === 'fix') {
         put({ ...base, t, d, k: 'ev', ok: 1, ti: `${issues.length} 条都修完`, r: testSay(v.summary) || `改动已经推到 ${pr}`, full: v.summary });
@@ -359,21 +359,24 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   return { ...work, report: ended ? buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify }) : null };
 }
 
+// 一步从什么时候开始：头一件事带着用时的（主干检查只在出结果时记一笔），往前推
+const startOf = e => (!e ? null : e.d ? new Date(ms(e.t) - e.d).toISOString() : e.t);
 function devStages(dev, ev, outcome, ended, now) {
   const cur = now ? Math.max(0, ...ev.map(e => e.s ?? 0)) : -1;
   return DEV_NODES.map((n, i) => {
     const own = ev.filter(e => e.s === i && e.k !== 'start' && e.ti !== '收工'), reached = dev.nodes.some(x => x.n === n);
     const state = i >= 2 && outcome === 'review' ? 'skip' : i >= 2 && outcome === 'unknown' ? 'pend' : !reached ? (dev.gaps.includes(n) ? 'gap' : i === cur ? 'run' : 'pend') : i === cur ? 'run'
       : ended && !['done', 'review'].includes(outcome) && dev.nodes.at(-1).n === n ? 'stop' : 'done';
-    return { n, state, from: own[0]?.t ?? null, to: own.length ? (own.at(-1).at ?? own.at(-1).t) : null };
+    return { n, state, from: startOf(own[0]), to: own.length ? (own.at(-1).at ?? own.at(-1).t) : null };
   });
 }
 function taskStages(task, ev, ended) {
-  const range = i => { const own = ev.filter(e => e.s === i && e.k !== 'start' && e.ti !== '收工'); return { from: own[0]?.t ?? null, to: own.length ? (own.at(-1).at ?? own.at(-1).t) : null }; };
+  const range = i => { const own = ev.filter(e => e.s === i && e.k !== 'start' && e.ti !== '收工'); return { from: startOf(own[0]), to: own.length ? (own.at(-1).at ?? own.at(-1).t) : null }; };
   const MAP = { done: 'done', waiting: 'stop', parked: 'stop', skipped: 'skip' };
   return [{ n: '拆解', state: task.plan.length || ended ? 'done' : 'run', ...range(0) }, ...task.plan.map((s, i) => {
     const sub = task.subs[s.n], live = sub && isRunning(sub.run);
-    return { n: noParen(s.title), full: s.title, no: s.n, state: live ? 'run' : MAP[s.status] ?? 'pend', status: s.status, gaps: sub?.gaps ?? [], ...range(i + 1) };
+    const same = task.plan.slice(0, i + 1).filter(x => noParen(x.title) === noParen(s.title)).length;
+    return { n: `${same > 1 ? `第 ${same} 次：` : ''}${noParen(s.title)}`, full: s.title, no: s.n, state: live ? 'run' : MAP[s.status] ?? 'pend', status: s.status, gaps: sub?.gaps ?? [], ...range(i + 1) };
   })];
 }
 
@@ -385,7 +388,7 @@ function artifacts(pulls, ev) {
     prs: pulls.map(p => ({ num: p.num, url: p.url, state: p.state ?? null, head: p.head ?? null, by: p.by })),
     diff: known.length ? { files: add('files'), add: add('additions'), del: add('deletions') } : null,
     checks: known.at(-1)?.checks ?? null,
-    tests: ev.map(e => (/^(实现做完|先做到|\d+ 条都修完)/.test(e.ti) ? testsOf(e.full) : null)).findLast(Boolean) ?? null,
+    tests: ev.map(e => (/^(实现做完|做到一半|先做到|\d+ 条都修完)/.test(e.ti) ? testsOf(e.full) : null)).findLast(Boolean) ?? null,
     review: reviews.length ? { round: reviews.at(-1).round, verdict: reviews.at(-1).verdict, n: reviews.at(-1).n ?? 0 } : null,
   };
 }
@@ -402,6 +405,13 @@ function cells(g, w = 0, n = 0) {
 function ownCells(value, unit) {
   const n = Number(value), of = Number(String(unit ?? '').match(/^\/\s*(\d+)/)?.[1] ?? n);
   return Number.isInteger(n) && n > 0 && of >= n ? cells(n, of - n) : cells(1);
+}
+
+// 「已替你处理」里换人接手的：一两次照常一行一次，再多就合成一行
+function swaps(list) {
+  if (list.length < 3) return list.map(e => ({ t: e.t, q: `${e.ti}，${e.nx}`, r: e.r }));
+  const why = [...new Set(list.map(e => e.r))].map(r => `${r}${list.filter(e => e.r === r).length > 1 ? ` ${list.filter(e => e.r === r).length} 次` : ''}`);
+  return [{ t: list[0].t, q: `中途换过 ${list.length} 次执行方`, r: why.join('；'), full: list.map(e => `${e.ti}，${e.nx}：${e.r}`).join('\n') }];
 }
 
 // 分步推进里接着做某一步，要交给新任务的：只做哪一步、它的目标和验收、前面做完了什么。
@@ -448,53 +458,69 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   const rounds = work.events.filter(e => e.verdict), back = rounds.filter(e => e.verdict === 'fix'), caught = back.reduce((n, e) => n + e.n, 0);
   const passedAfter = e => rounds.some(x => x.run === e.run && x.verdict === 'pass' && x.t > e.t);
 
+  const stuckAt = dev && !ok ? dev.nodes.at(-1)?.n ?? '实现' : '';
+  // 这次运行没合，PR 却已经合进去了（之后别处接着做完的，或者合了没记到）：以 GitHub 现在的为准说，不再当成没做成、等你定
+  const moved = Boolean(dev) && ['parked', 'owner', 'time', 'stop', 'fail'].includes(o) && !dev.stray && last?.state === 'MERGED';
+  const gone = url => ['MERGED', 'CLOSED'].includes(pulls.find(p => p.url === url)?.state);
+  const asking = task ? task.plan.filter(s => s.status === 'waiting' && !gone(task.subs[s.n]?.url || prUrlOf(s.prUrl))).length : 0;
+
+  // 标题第一行说是哪件事：一个 PR 的用 PR 标题，其余用任务名；太长、说不成一句的换成说停在哪
+  const named0 = (pulls.length === 1 && pulls[0].title ? titleSay(pulls[0].title, 24) : /^待办 /.test(work.title) ? '' : work.title.split(/[，：。]/)[0]).trim();
+  const thing = named0.length >= 4 && named0.length <= 24 && !named0.endsWith('…') ? `${named0}，` : '';
   const h = own?.headline?.length === 3 ? own.headline
-    : ok ? (task && task.plan.length > 1 ? (task.plan.every(s => saysMerged(s.merged)) ? ['都做完了，', `${task.plan.length} 步`, '全部合并'] : ['都做完了，', '', `合并了 ${task.plan.filter(s => saysMerged(s.merged)).length} 步`]) : ['做完了，', onPr, '已经合并'])
+    : ok ? (task && task.plan.length > 1 ? [thing || '都做完了，', `${task.plan.length} 步`, task.plan.every(s => saysMerged(s.merged)) ? '全部合并' : `里合并了 ${task.plan.filter(s => saysMerged(s.merged)).length} 步`] : [thing || '做完了，', onPr, '已经合并'])
       : o === 'review' ? ['审查通过了，', onPr, '按要求没有合并']
       : o === 'unknown' ? ['跑完了，', '', task ? '没有交回结果' : '合没合并没有记录']
       : dev?.stray ? ['PR 已经合并，', '', STRAY]
-      : task ? (!task.plan.length ? ['没有拆出步骤，', '', o === 'owner' ? '等你定' : '放在一边']
-        : [o === 'time' ? `到点收工，${total} 步` : `${total} 步走完 ${done} 步，`, '', o === 'time' ? `走完 ${done} 步` : waiting ? `${waiting} 件等你定` : done === total ? '已经合并' : '其余没做成'])
-      : why.kind === 'merge' ? ['审查已经通过，', onPr, o === 'owner' ? '等你点头合并' : '没有合上']
-      : o === 'owner' ? ['做到一半，', onPr, '等你定一件事']
-      : o === 'time' ? ['到点收工，', onPr, prs[0] ? '留到下一班' : '还没做完']
-      : why.kind === 'cut' && prs[0] ? [`${why.stage}没做完，`, onPr, '没有合并']
-      : rounds.length && prs[0] && why.kind === 'review' ? [back.length === rounds.length ? `审了 ${rounds.length} 轮没过，` : '没人能接着审，', onPr, '没有合并']
-      : ['没有做成，', onPr, prs[0] ? '没有合并' : '没有开 PR'];
+      : moved ? [thing || `停在${stuckAt}，`, onPr, later(last) ? '后来合并了' : '已经合并']
+      : task ? (!task.plan.length ? [thing || '没有拆出步骤，', thing ? '没有拆出步骤，' : '', o === 'owner' ? '等你定' : '放在一边']
+        : [thing || (o === 'time' ? '到点收工，' : '没有全做完，'), `${total} 步走完 ${done} 步，`, asking ? `${asking} 件等你定` : done === total ? '已经合并' : o === 'time' ? '其余留到下一班' : '其余没做成'])
+      : why.kind === 'merge' ? [thing || '审查已经通过，', onPr, o === 'owner' ? '等你点头合并' : '没有合上']
+      : o === 'owner' ? [thing || '做到一半，', onPr, '等你定一件事']
+      : o === 'time' ? [thing || '到点收工，', onPr, prs[0] ? '留到下一班' : '到点还没做完']
+      : [thing || '没有做成，', onPr, !prs[0] ? (thing ? '没有做成' : '没有开 PR') : why.kind === 'cut' ? `${why.stage}没做完` : why.kind === 'review' && rounds.length && back.length === rounds.length ? `审了 ${rounds.length} 轮没过` : '没有合并'];
 
   // 一句话说清停在哪、为什么、现在什么样。main 变没变只看这次运行自己合没合并
   const still = parts.some(x => x.merged) || pulls.some(p => p.state === 'MERGED') ? '' : 'main 没有变';
   const says = xs => dot(xs.filter(Boolean).join('，'));
   const taskLead = () => {
-    const bad = count('parked'), skip = count('skipped') + count('pending');
+    const bad = count('parked') + waiting - asking, skip = count('skipped') + count('pending');
     const first = task.plan.find(s => ['waiting', 'parked'].includes(s.status));
-    return `${says([waiting && `${waiting} 步停下等你定`, bad && `${bad} 步没做成`, skip && `${skip} 步没轮到`])}${first ? `${dot(`先停的是第 ${at(first.n)} 步，${stop(first.reason).say}`)}` : ''}${still ? `${still}。` : ''}`;
+    return `${says([asking && `${asking} 步停下等你定`, bad && `${bad} 步没做成`, skip && `${skip} 步没轮到`])}${first ? `${dot(`先停的是第 ${at(first.n)} 步，${stop(first.reason).say}`)}` : ''}${still ? `${still}。` : ''}`;
   };
-  const stuckAt = dev && !ok ? dev.nodes.at(-1)?.n ?? '实现' : '';
-  const lead = own?.lead || (ok || o === 'review' ? dot(didSay(summary, pulls.length === 1 ? pulls[0].title : ''))
+  const checked = work.events.findLast(e => e.node === '主干检查');
+  const lead = own?.lead || (ok ? okLead() : o === 'review' ? dot(didSay(summary, pulls.length === 1 ? pulls[0].title : ''))
     : o === 'unknown' ? `运行记录里没有交回能认的结果。${last?.state ? `GitHub 上 PR #${last.num} ${last.state === 'MERGED' ? '已经合并' : '还没有合并'}。` : '到 T3 或 GitHub 看一眼。'}`
       : task ? (task.plan.length ? taskLead() : dot(plain(list(run.result?.blockers)[0], 60)))
-        : dev.stray ? dot(why.say) : `停在第 ${DEV_NODES.indexOf(stuckAt) + 1} 步${stuckAt}。${says([why.say])}${prNow(last) || still ? says([prNow(last), still]) : ''}`);
+        : dev.stray ? dot(why.say) : `${moved ? '当时' : ''}停在第 ${DEV_NODES.indexOf(stuckAt) + 1} 步${stuckAt}。${says([why.say])}${prNow(last) || still ? says([prNow(last), still]) : ''}`);
+  // 做完的：导语说这件活审得怎样、合得怎样，「做成了什么」说做了什么，两处不重复
+  function okLead() {
+    const fixers = [...new Set(work.events.filter(e => /条都修完$/.test(e.ti)).map(e => WHO_NAME[e.a]))].join('、');
+    return says([caught ? `审查退回 ${caught} 条，${fixers ? `${fixers} 都修完了` : '都修完了'}` : rounds.length ? '审查一次通过' : '没有审查就合并了', checked?.ok ? '合并以后主干检查也过了' : '主干检查没有记录']);
+  }
+  function didWhat() { const s = didSay(summary, ''); return s && !/…$|返修|意见|变基|[a-z][A-Z]\w/.test(s) ? s : titleSay(pulls[0]?.title || work.title); }
   // 停下的原文，页面上悬停看得到；打回返修时带给执行方
   const full = own?.lead || (ok || o === 'review' ? summary : task ? task.plan.filter(s => s.reason).map(s => `第 ${at(s.n)} 步「${s.title}」：${reasonText(s.reason)}`).join('\n') || list(run.result?.blockers).join('\n') : reasonText(run.detail)) || lead;
 
   const diff = work.art.diff;
   const mergedPrs = subs.filter(s => s.merged).length;
-  const one = mergedPrs ? '已合并' : dev?.stray ? `已合并，但${STRAY}` : o !== 'unknown' ? '没有合并' : last?.state === 'MERGED' ? 'GitHub 上已经合并' : '合没合并没有记录';
+  const one = mergedPrs ? '已合并' : dev?.stray ? `已合并，但${STRAY}` : moved ? (later(last) ? '后来合并了' : '已合并') : o !== 'unknown' ? '没有合并' : last?.state === 'MERGED' ? 'GitHub 上已经合并' : '合没合并没有记录';
   const fig = [...list(own?.figs).slice(0, 2).map(f => [f.value, f.unit ?? '', f.label, f.note ?? '', ownCells(f.value, f.unit)])];
   if (diff) fig.push([`+${diff.add}`, `−${diff.del}`, '代码改动', `${diff.files} 个文件，${prs.length > 1 ? `合并 ${mergedPrs} / ${prs.length} 个 PR` : `${prs[0]} ${one}`}`, [[Math.max(1, diff.add), 'g'], [diff.del, 'n']].filter(x => x[0])]);
   const tests = work.art.tests;
   if (tests) fig.push([tests[0], `/ ${tests[0] + tests[1]}`, tests[1] ? '测试通过' : '测试全过', tests[1] ? `还有 ${tests[1]} 条没过` : '执行方自己跑的', cells(...tests)]);
   // 退回的问题一条一格：后来审查通过了的算修完，每个没过的 PR 最后一轮退回的还没修完
-  const open = [...new Set(back.map(e => e.run))].map(id => back.findLast(e => e.run === id)).filter(e => !passedAfter(e)).reduce((n, e) => n + e.n, 0);
+  const lastBack = [...new Set(back.map(e => e.run))].map(id => back.findLast(e => e.run === id)).filter(e => !passedAfter(e)), sum = xs => xs.reduce((n, e) => n + e.n, 0);
+  const open = sum(lastBack), redone = sum(lastBack.filter(e => work.events.some(x => x.run === e.run && x.t > e.t && /条都修完$/.test(x.ti))));
   const whoBack = [...new Set(back.map(e => WHO_NAME[e.a]))].join('、'), fixer = [...new Set(work.events.filter(e => /条都修完$/.test(e.ti)).map(e => WHO_NAME[e.a]))].join('、');
   const figBack = !rounds.length ? null
     : !caught ? [rounds.length, '轮', '审查一次通过', `${[...new Set(rounds.map(e => WHO_NAME[e.a]))].join('、')} 没有退回问题`, cells(rounds.length)]
       : !open ? [caught, `/ ${caught}`, mergedPrs ? '问题拦在上线前' : '退回的都修完了', `${whoBack} 退回${fixer ? `，${fixer} 修完` : ''}`, cells(caught)]
-        : [caught, '条', '审查退回的问题', `审了 ${rounds.length} 轮，还剩 ${open} 条`, cells(caught - open, open)];
+        : [caught, '条', '审查退回的问题', redone === open ? `改完 ${open} 条，还没复审` : `审了 ${rounds.length} 轮，还剩 ${open} 条`, cells(caught - open, open)];
+  const unseen = dev ? DEV_NODES.filter(n => !dev.nodes.some(x => x.n === n)).join('、') : '';
   const halt = task ? waiting + count('parked') : ok || o === 'review' ? 0 : 1;
-  const figSteps = [done, `/ ${total}`, '走完的步骤', done === total ? '一步没落' : ok ? `${DEV_NODES.filter(n => !dev?.nodes.some(x => x.n === n)).join('、')}没有记录`
-    : o === 'review' ? '按要求不合并' : task ? (waiting ? `${waiting} 步等你定` : task.plan.length ? `${total - done} 步没做成` : '没有拆出步骤') : `停在${stuckAt}`, cells(done, Math.min(halt, total - done), Math.max(0, total - done - halt))];
+  const figSteps = [done, `/ ${total}`, '走完的步骤', done === total ? '一步没落' : ok ? `${unseen}没有记录`
+    : o === 'review' ? '按要求不合并' : task ? (asking ? `${asking} 步等你定` : task.plan.length ? `${total - done} 步没做成` : '没有拆出步骤') : `停在${stuckAt}`, cells(done, Math.min(halt, total - done), Math.max(0, total - done - halt))];
   // 做成的先讲问题拦住了几条，没做成的先讲停在哪一步；有测试数时放不下的那个让位
   fig.push(...(ok ? [figBack, figSteps] : tests && diff ? [figSteps, figBack] : [figBack, figSteps]).filter(Boolean));
 
@@ -506,7 +532,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   // 「原来 / 现在」只认执行方按固定字段交回的；没有就列做成了什么
   const gain = landed.filter(Boolean).flatMap(g => list(g.gain)).map(g => [g.what, g.before, g.after]);
   const out = task ? task.plan.filter(s => s.status === 'done').map(s => `${noParen(s.title)}${s.prUrl ? `，PR #${prNum(s.prUrl)} ${s.merged || ''}`.trimEnd() : ''}`)
-    : ok ? [titleSay(pulls[0]?.title || work.title)] : o === 'review' ? [`改动在 ${prs.join('、')} 上，审查通过，没有合并`] : o === 'unknown' ? [] : prs.length ? [pulls.every(later) ? `${prs.join('、')} 后来合并了` : `改动留在 ${prs.join('、')} 上，修好可以接着走`] : [];
+    : ok ? [didWhat()] : moved ? (thing ? [] : [titleSay(last.title || work.title)]) : o === 'review' ? [`改动在 ${prs.join('、')} 上，审查通过，没有合并`] : o === 'unknown' ? [] : prs.length ? [`改动留在 ${prs.join('、')} 上，修好可以接着走`] : [];
 
   const holds = list(run.result?.pending).length ? run.result.pending : list(held);
   // 同一份报告里可能有两条写得一样的：编号带上是第几步，再一样的加序号，回一条不会带走另一条
@@ -518,9 +544,9 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
     raw: { q: x.what, why: x.why || '', cost: x.recommend ? `推荐：${x.recommend}` : '' }, act: 'change', pr: (task ? task.subs[x.step]?.url : dev.url) || '',
   }));
   const pullOf = url => pulls.find(p => p.url === url);
-  const leave = p => (!p ? '' : later(p) ? `PR #${p.num} 后来已经合并了。` : p.state === 'CLOSED' ? `PR #${p.num} 后来已经关了。` : p.state === 'OPEN' ? `不接的话，PR #${p.num} 会一直开着。` : `不接的话，PR #${p.num} 就停在这里。`);
+  const leave = p => (!p ? '' : p.state === 'OPEN' ? `不接的话，PR #${p.num} 会一直开着。` : `不接的话，PR #${p.num} 就停在这里。`);
   const fromOf = (x, editor) => (x.kind === 'hard' ? `${WHO_NAME[x.who] ?? x.who} · 审查时拦下` : x.kind === 'merge' ? '工作台 · 合并前' : editor ? `${WHO_NAME[editor]} · 实现时停下` : '停下等你');
-  const resume = (id, reason, extra) => { const x = stop(reason); return { id, kind: x.kind, why: dot(x.say), raw: { q: extra.q, why: reasonText(reason), cost: '' }, cost: leave(pullOf(extra.pr)), act: 'resume', from: fromOf(x, extra.editor), ...extra }; };
+  const resume = (id, reason, extra) => { const x = stop(reason); return { id, kind: x.kind, why: dot(x.say), raw: { q: extra.q, why: reasonText(reason), cost: '' }, cost: leave(pullOf(extra.pr)), gone: gone(extra.pr), act: 'resume', from: fromOf(x, extra.editor), ...extra }; };
   const owners = task ? task.plan.filter(s => s.status === 'waiting').map(s => {
     const name = named(s), e = resume(only(`${s.n}${s.reason}`), s.reason, { q: `${name}接着做？`, context: stepContext(tree, task, s), no: s.n, pr: task.subs[s.n]?.url || prUrlOf(s.prUrl), editor: task.subs[s.n]?.editor });
     return name.startsWith('「') ? e : { ...e, why: `「${noParen(s.title)}」${e.kind === 'hard' ? '里' : '停在这里：'}${e.why}` };
@@ -529,16 +555,16 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
 
   const handled = [
     ...(task?.decisions ?? []).map(d => ({ id: only(`dg${d.t}${d.what}`), t: d.t, q: `代你定了：${decisionSay(d.what)}`, r: d.s ? `第 ${d.s + 1} 步之后定的` : '拆解之后定的', full: d.what, undo: d.what })),
-    ...work.events.filter(e => e.k === 'err' && e.nx).map(e => ({ t: e.t, q: `${e.ti}，${e.nx}`, r: e.r })),
+    ...swaps(work.events.filter(e => e.k === 'err' && e.nx)),
     ...back.filter(passedAfter).map(e => ({ t: e.t, q: `${WHO_NAME[e.a]} 退回的 ${e.n} 条，已经修完`, r: e.r, full: e.full })),
     // 直接改了的已定内容：只列合进去的；没合并的还留在 PR 上，不算改了
     ...holds.filter(x => x.kind === 'tuned').map(x => ({ x, sub: task ? task.subs[x.step] : dev })).filter(({ sub }) => sub?.merged).map(({ x, sub }) => ({ id: only(`tuned${x.step ?? ''}|${x.what}`), undo: `${x.what}${x.before && x.after ? `（改前 ${x.before}，改后 ${x.after}）` : ''}${x.undo ? `。撤回办法：${x.undo}` : ''}`, t: sub.ev.findLast(e => e.node === '合并').t, q: `直接改了：${plain(x.what, 34)}`, r: x.before && x.after ? `改前 ${plain(x.before, 20)}，改后 ${plain(x.after, 20)}` : '', full: `${x.what}\n撤回：${x.undo || '没写撤回办法'}` })),
   ].sort((a, b) => ms(a.t) - ms(b.t));
 
-  const aside = task ? task.plan.filter(s => ['parked', 'skipped', 'pending'].includes(s.status)).map(s => {
+  const aside = task ? task.plan.filter(s => ['parked', 'skipped', 'pending'].includes(s.status) || (s.status === 'waiting' && gone(task.subs[s.n]?.url || prUrlOf(s.prUrl)))).map(s => {
     const x = s.reason ? stop(s.reason) : { say: plain(run.result?.ended, 40) }, p = pullOf(task.subs[s.n]?.url || prUrlOf(s.prUrl));
-    return { id: `s${s.n}`, q: noParen(s.title), title: s.title, r: [`第 ${at(s.n)} 步`, x.say, s.status === 'parked' ? prNow(p) : ''].filter(Boolean).join('，'), full: reasonText(s.reason), url: s.prUrl || null };
-  }) : o === 'parked' || o === 'time' ? [{ id: 'self', q: '这件活没有做成', r: [why.say, prNow(last)].filter(Boolean).join('，'), full: reasonText(run.detail), url: pulls[0]?.url ?? null }] : [];
+    return { id: `s${s.n}`, q: noParen(s.title), title: s.title, r: [`第 ${at(s.n)} 步`, x.say, ['parked', 'waiting'].includes(s.status) ? prNow(p) : ''].filter(Boolean).join('，'), full: reasonText(s.reason), url: s.prUrl || null };
+  }) : !moved && (o === 'parked' || o === 'time') ? [{ id: 'self', q: '这件活没有做成', r: [why.say, prNow(last)].filter(Boolean).join('，'), full: reasonText(run.detail), url: pulls[0]?.url ?? null }] : [];
 
   const you = spans.filter(s => s.a === 'you').length;
   const note = {};
@@ -551,11 +577,12 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   for (const a of ['claude', 'codex', 'antigravity']) if (work.events.some(e => e.k === 'err' && e.a === a && e.r === '额度用完')) quota[a] = '额度用完';
   const mergedAt = work.events.findLast(e => e.ti === '已合并')?.t ?? null;
   return {
-    wf: work.wfName, host: work.mode === 'host', t0: run.startedAt, t1: run.endedAt, st: { done: '已做完', parked: '没做成', owner: '等你定', time: '到点收工', stop: '被打断', fail: '没做成', review: '审完了', unknown: '没确认' }[o],
-    c: ok ? 'ok' : ['time', 'review'].includes(o) ? 'neu' : 'warn', ok, h, lead, full, fig: fig.slice(0, 3), gain, out,
-    live: subs.some(s => s.merged) ? '已上线' : pulls.length && pulls.every(later) ? '后来上线了' : dev?.stray ? STRAY : o === 'unknown' ? '合没合并没有记录' : '还没上线', liveAt: mergedAt, n: done,
+    wf: work.wfName, host: work.mode === 'host', t0: run.startedAt, t1: run.endedAt, st: moved ? (later(last) ? '后来合并了' : '已合并') : { done: '已做完', parked: '没做成', owner: '等你定', time: '到点收工', stop: '被打断', fail: '没做成', review: '审完了', unknown: '没确认' }[o === 'owner' && task?.plan.length && !asking && !holds.some(x => x.kind !== 'tuned') ? 'parked' : o],
+    c: ok ? 'ok' : moved || ['time', 'review'].includes(o) ? 'neu' : 'warn', ok, h, lead, full, fig: fig.slice(0, 3), gain, out,
+    live: subs.some(s => s.merged) ? '已上线' : moved ? (later(last) ? '后来上线了' : '已上线') : dev?.stray ? STRAY : o === 'unknown' ? '合没合并没有记录' : '还没上线', liveAt: mergedAt, n: done,
     steps: (task ? [{ n: '拆解', from: run.startedAt }, ...work.steps.slice(1).map((s, i) => ({ n: noParen(s.n).length <= 6 ? noParen(s.n) : `第 ${i + 2} 步`, from: s.from }))] : work.steps).filter(s => s.from).map(s => [s.n, s.from]),
     miss: task ? task.plan.filter(s => s.status !== 'done').map(s => noParen(s.title)) : ok ? [] : o === 'review' ? DEV_NODES.slice(2) : [...new Set([stuckAt, ...dev.miss])].filter(n => !(dev.stray && n === '合并')), gaps: work.gaps,
+    walked: moved ? `当时停在${stuckAt}` : ok && done < total ? `${done} 步走完，${unseen}没有记录` : '',
     spans, note, quota, pending: [...owners, ...pending], handled, aside,
     check: checkRows({ run, night, pulls, subs, verify, later, unknown: o === 'unknown' }), src: 'GitHub 和 T3 的记录', cmd: prs.length ? `gh pr diff ${pulls.at(-1).num} -R ${parsePrUrl(pulls.at(-1).url).full}` : '',
   };
@@ -597,9 +624,10 @@ export function activityLine(item) {
 // 飞书私发的文字版报告
 export function reportText(work) {
   const r = work.report;
-  const lines = [`${r.st}｜${work.title}`, r.h.join(''), r.lead];
+  const lines = [`${r.st}｜${work.title}`, r.h.slice(r.h[0] === `${work.title}，` ? 1 : 0).join(''), r.lead];
   for (const [n, u, k, d] of r.fig) lines.push(`${k}：${n}${u ? ` ${u}` : ''}${d ? `（${d}）` : ''}`);
-  if (r.pending.length) lines.push('', `等你定 ${r.pending.length} 件：`, ...r.pending.map((p, i) => `${i + 1}. ${p.q}${p.why ? `：${brief(p.why, 80)}` : ''}`), '到工作台的报告页里回。');
+  const asks = r.pending.filter(p => !p.gone);
+  if (asks.length) lines.push('', `等你定 ${asks.length} 件：`, ...asks.map((p, i) => `${i + 1}. ${p.q}${p.why ? `：${brief(p.why, 80)}` : ''}`), '到工作台的报告页里回。');
   if (r.aside.length) lines.push('', '放一边：', ...r.aside.map(a => `· ${a.q}${a.r ? `：${a.r}` : ''}`));
   return lines.filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
 }

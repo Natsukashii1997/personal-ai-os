@@ -227,7 +227,7 @@ test('页面：步骤名再长、再多，「走到了哪一步」也横着一�
   await p.until('报告', () => p.has('.rp'));
   const got = JSON.parse(await p.run(`(async () => {
     const { report } = await import('/report.js'), { work } = await (await fetch('/api/works/gap')).json();
-    const long = '三页改前整页截图与深度视觉审核严守已定规格版', D = { ...work.report, ok: false, gaps: [], n: 0, miss: Array(8).fill(long) };
+    const long = '三页改前整页截图与深度视觉审核严守已定规格版', D = { ...work.report, ok: false, gaps: [], walked: '', n: 0, miss: Array(8).fill(long) };
     D.fig = [[25, '条', '审查退回的问题', '', Array(25).fill([1, 'w'])]];
     const box = document.querySelector('#s4live');
     box.innerHTML = report(D);

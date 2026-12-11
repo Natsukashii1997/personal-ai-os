@@ -50,7 +50,9 @@ export function plain(text, max = 40) {
 // 截断：不留半个英文词、半个符号
 const cut = (s, max) => { const t = s.slice(0, max - 1); return `${(/[\w.]$/.test(t) && /[\w.]/.test(s[max - 1]) ? t.replace(/[\w./-]+$/, '') : t).replace(/[\s+·、，-]+$/, '').replace(/(?:及|和|与|并|的)(?:全部|所有)?$/, '')}…`; };
 // 下一步要做的事：开头一句常常是前提，太长放不下时取后面第一句放得下的
-export const nextSay = (text, max = 34) => clauses(tidy(text)).map(([c]) => c).find(c => c.length >= 6 && c.length <= max) ?? plain(text, max);
+export const nextSay = (text, max = 34) => clauses(tidy(text)).map(([c]) => c.replace(/^[A-Z]\d+ /, '')).find(c => c.length >= 6 && c.length <= max) ?? plain(text, max);
+// 认不出的原因要他拿主意：一句不够就带上第二句
+const two = (text, max = 100) => { const s = tidy(text).split(/(?<=[。！？])/).map(x => x.trim()).filter(Boolean), one = plain(s[0] ?? '', 60); return s[1] && !one.endsWith('…') && one.length + s[1].length <= max ? `${dot(one)}${plain(s[1], 60)}` : one; };
 // 补上句号；截断的不补
 export const dot = s => (!s || /[。…！？]$/.test(s) ? s : `${s}。`);
 
@@ -100,7 +102,7 @@ export function stopSay(text, { name = x => x, at = () => null } = {}) {
   if (m) return { kind: 'rule', say: `这件活要「${m[1]}」，夜里按规矩不做` };
   m = t.match(/^依赖的第 (\d+) 步/);
   if (m) return { kind: 'skip', say: at(Number(m[1])) ? `前面的第 ${at(Number(m[1]))} 步没做成，没轮到它` : '前面的步骤没做成，没轮到它' };
-  return { kind: '', say: plain(t, 60) };
+  return { kind: '', say: two(t) };
 }
 
 // 代常浩定的事：原文常常先讲来龙去脉，真正定下的在「决定」后面

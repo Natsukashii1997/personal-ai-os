@@ -1034,6 +1034,8 @@ export function createWorkbenchApi(options = {}) {
 
   const minutes = ms => Math.round(ms / 60_000);
   const median = xs => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+  // 做完的不到 3 件，中位数说明不了什么：不给，页面用定稿里的估计
+  const typical = xs => (xs.length < 3 ? null : median(xs));
   const daysAgo = days => now().getTime() - days * DAY_MS;
   const askOf = q => ({ ...q, rec: q.data?.recommendation ?? '' });
 
@@ -1071,14 +1073,11 @@ export function createWorkbenchApi(options = {}) {
   // 报告里还没回的：签收过的、太久以前的、PR 后来已经合掉或关掉的都不算
   function openItems(tree, entries, own) {
     if (own.sign || isRunning(tree.run) || Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS)) return [];
-    const work = buildWork(tree, { held: heldOf(entries, tree) });
-    if (!work.report.pending.length) return [];
-    const { known, prs } = peekPulls(work.art.prs.map(p => p.url)), settled = work.report.pending.every(p => p.act === 'resume') && work.art.prs.length;
-    // 还不知道 PR 关没关时先不列：列出来过几秒又消失，右上角的数字会先多后少
-    if (settled && !known) return [];
-    const gone = url => ['MERGED', 'CLOSED'].includes(prs[String(url).toLowerCase()]?.state);
-    if (settled && work.art.prs.every(p => gone(p.url))) return [];
-    return work.report.pending.filter(p => !own.answers?.[p.id]).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
+    const held = heldOf(entries, tree), first = buildWork(tree, { held });
+    if (!first.report.pending.length) return [];
+    const { known, prs } = peekPulls(first.art.prs.map(p => p.url)), work = buildWork(tree, { held, prs });
+    // 停下等他接着做的：PR 合了、关了就不用再问；还不知道关没关时先不列，免得列出来过几秒又消失，右上角的数字先多后少
+    return work.report.pending.filter(p => !own.answers?.[p.id] && !p.gone && (p.act !== 'resume' || !p.pr || known)).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
   }
 
   async function getState() {
@@ -1093,7 +1092,7 @@ export function createWorkbenchApi(options = {}) {
     const works = trees.map(t => ({ ...summarizeWork(t, { waiting }), sign: saved.works[t.run.runId]?.sign?.status ?? null }));
     const queue = extractQueueItems(entries);
     const precheck = extractPrecheck(entries);
-    const etas = Object.fromEntries(Object.keys(WORKFLOW_BY_KIND).map(k => [k, median(works.filter(w => w.workflow === k && w.outcome === 'done').map(w => minutes(Date.parse(w.endedAt) - Date.parse(w.startedAt))))]));
+    const etas = Object.fromEntries(Object.keys(WORKFLOW_BY_KIND).map(k => [k, typical(works.filter(w => w.workflow === k && w.outcome === 'done').map(w => minutes(Date.parse(w.endedAt) - Date.parse(w.startedAt))))]));
     const waits = [
       ...t3.questions.map(q => {
         const own = trees.find(t => runIds(t).includes(q.runId));

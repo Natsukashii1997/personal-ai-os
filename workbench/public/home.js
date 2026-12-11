@@ -76,7 +76,8 @@ function pool() {
   if (active >= 0) return src[active]?.items ?? [];
   const out = [];
   for (let j = 0; j < 3; j += 1) for (const k of [1, 0, 2]) if (src[k]?.items[j]) out.push(src[k].items[j]);
-  return out;
+  // 当前选中的项目排前面
+  return out.sort((a, b) => Number(b.project === draft.project) - Number(a.project === draft.project));
 }
 
 // 打字建议：自己打出一条、停一会、吞回去，换下一条。页面不在首页时停下

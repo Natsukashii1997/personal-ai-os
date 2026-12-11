@@ -37,10 +37,10 @@ test('一次做完：每一步谁做、交给谁、退回几条、合并和主�
 test('报告：数字从记录里算，拿不到的不写；没有「原来 / 现在」就列做成了什么', t => {
   const tree = load(t, { runs: [devRun()] }).work('dev-ok');
   const bare = buildWork(tree).report;
-  assert.deepEqual(bare.h, ['做完了，', 'PR #7 ', '已经合并']);
-  assert.equal(bare.lead, '导出时按钮上显示进度。');
+  assert.deepEqual(bare.h, ['给导出按钮加上进度，', 'PR #7 ', '已经合并'], '标题第一行说得出是哪件事');
+  assert.equal(bare.lead, '审查退回 2 条，Claude 都修完了，合并以后主干检查也过了。');
   assert.deepEqual(bare.gain, []);
-  assert.deepEqual(bare.out, ['给导出按钮加上进度']);
+  assert.deepEqual(bare.out, ['导出时按钮上显示进度'], '和导语不说同一句话');
   assert.ok(!bare.fig.some(f => f[2] === '代码改动'), '没查到 GitHub 的改动行数就不显示这个数');
   assert.deepEqual(bare.fig.map(f => f[2]), ['问题拦在上线前', '上手的执行方', '走完的步骤']);
   assert.equal(bare.handled.at(-1).q, 'Codex 退回的 2 条，已经修完');
@@ -95,7 +95,7 @@ test('夜班的分步推进：每一步连同它的子运行排成一条线，�
   assert.ok(w.events.some(e => e.k === 'dg' && e.full === '图标沿用现有的'));
 
   const r = w.report;
-  assert.deepEqual(r.h, ['4 步走完 2 步，', '', '其余没做成'], '步数和过程页一样，拆解也算一步');
+  assert.deepEqual(r.h, ['三个页面都改一遍，', '4 步走完 2 步，', '其余没做成'], '步数和过程页一样，拆解也算一步');
   assert.equal(r.lead, '1 步没做成，1 步没轮到。先停的是第 3 步，实现 3 小时没做完，停下了。');
   assert.match(r.full, /「改乙页」：实现失败：3 小时没做完，停下了/, '原文留着，悬停看得到');
   assert.deepEqual(r.pending.map(p => [p.q, p.why, p.cost, p.act]), [['甲页的标题要不要换成短的', '长标题会折行。', '推荐：换。', 'change']]);
@@ -330,7 +330,7 @@ test('分步推进：子运行的记录丢了，用父运行记下的 PR 和合�
 
   runs.find(r => r.id === 'job-1').result.report = { headline: ['甲页的', '标题', '不折行了'], lead: '以后不折行。', gain: [] };
   const one = buildWork(load(t, { runs }).work('job'));
-  assert.equal(one.report.h.join(''), '4 步走完 2 步，其余没做成');
+  assert.equal(one.report.h.join(''), '三个页面都改一遍，4 步走完 2 步，其余没做成');
   assert.doesNotMatch(one.report.lead, /以后不折行/);
 
   const bare = runs.find(r => r.id === 'job');
