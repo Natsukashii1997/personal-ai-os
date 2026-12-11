@@ -1187,7 +1187,7 @@ function submit(instant=false){
   const finishSubmit=()=>{
     comp.classList.remove('think');
     $('#crumbName').textContent=t.length>28?t.slice(0,28)+'…':t;$('#s2Task').textContent=t;$('#s2Task').title=t;
-    mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','设置中',new Date(DEMO_NOW).toISOString()];
+    mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','选模版中',new Date(DEMO_NOW).toISOString()];
     renderRunSide();$('#navNew').removeAttribute('aria-current');setStepRail(1);
     if(instant){$('#s1').classList.add('done');$('#s2').classList.add('show');autoTo(0);}
     else advance($('#s1'),'done',$('#s2'));
@@ -2445,6 +2445,7 @@ if(document.documentElement.dataset.v==='b'){
       if(p!=='home')return null;
       return DUTY.task?{n:3,busy:true,text:'分步推进：还剩 3 步'}:DUTY.host?{n:3,busy:true,text:'夜班在跑，后面还排着 2 件'}:null;
     },
+    touched:closeAll,
     open:k=>{if(k==='wait')$('#waitBtn').click();else jumpToStep(k==='report'?'4':'3',{live:true});}
   }));
   window.__duty={DUTY,WAIT,mascot,ta,fill:(t,p)=>{NOPICK=true;try{fill(t,p);}finally{NOPICK=false;}},submit,update,jumpToStep,selectWorkflow,renderWait,step,RUN,page:pageOf};

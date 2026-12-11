@@ -9,14 +9,15 @@ export const freshOf = (works, seen, now = Date.now()) => works
   .filter(w => w.endedAt && !w.sign && w.outcome !== 'stop' && !seen.includes(w.id) && now - Date.parse(w.endedAt) < FRESH_HOURS * 3_600_000)
   .sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt))[0] ?? null;
 
-// 看过的报告：浏览器里记过就用记的；头一次用，已经收工的都当看过，不翻旧账。真实状态还没读到时不定，给 null
-export const firstSeen = (saved, S) => saved ?? S?.works.filter(w => w.endedAt).map(w => w.id) ?? null;
+// 看过的报告：浏览器里记过就用记的；头一次用，已经收工的都当看过，不翻旧账。真实状态还没读到、或者 T3 的记录读失败时不定，给 null
+const known = S => !!S && !S.errors?.t3;
+export const firstSeen = (saved, S) => saved ?? (known(S) ? S.works.filter(w => w.endedAt).map(w => w.id) : null);
 
-// ready 为 false：还没读到过真实状态，别说成「没事」
+// ready 为 false：没读到真实状态，别说成「没事」
 export function dutyStatus(S, seen, now) {
   if (!S) return { ready: false, run: 0, wait: 0, host: false, low: '', online: true, fresh: '' };
   const fresh = freshOf(S.works, seen, now), low = NEEDED.filter(([a]) => S.quota[a] !== null && S.quota[a] <= LOW).map(([a, n]) => `${n} 额度只剩 ${S.quota[a]}%`);
-  return { ready: true, run: S.works.filter(doing).length, wait: S.waits.length, host: !!S.hosting.nightActive, low: low.join('，'), online: S.t3.online, fresh: fresh ? (['done', 'review'].includes(fresh.outcome) ? 'ok' : 'fail') : '' };
+  return { ready: known(S), run: S.works.filter(doing).length, wait: S.waits.length, host: !!S.hosting.nightActive, low: low.join('，'), online: S.t3.online, fresh: fresh ? (['done', 'review'].includes(fresh.outcome) ? 'ok' : 'fail') : '' };
 }
 
 // 有活时的彩蛋：几只小的。首页上，分步推进还剩几步就有几只在搬，夜班在跑时替它搬队列里的活；报告页上，分步推进做完了来三只。别的页没有

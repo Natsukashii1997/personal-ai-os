@@ -14,6 +14,7 @@
  *   page()    现在是哪一页；只有 home、report 出来，别的页不画
  *   status()  { ready, run, wait, host, low, online, fresh }：ready 为 false 是还没读到真实状态，low 是空或一句话，fresh 是空、'ok' 或 'fail'
  *   litter()  空，或 { n, busy, text }：几只、在不在搬、鼠标指上去说什么
+ *   touched() 点在它身上了：页面的点击被它接走，开着的弹层要自己关
  *   open(k)   点了牌子 wait、报告 report、电脑 run
  *   draft()   输入框正在写、里面有字
  *   say(做了什么, 为什么)  只有预览页用
@@ -351,8 +352,9 @@
     const css = document.createElement('style');
     css.textContent = `.mq-page{position:absolute;left:0;top:0;width:0;height:0;z-index:29}.mq-host{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}html.mq-over,html.mq-over *{cursor:grab!important}html.mq-hold,html.mq-hold *{cursor:grabbing!important;user-select:none!important}html.mq-prop,html.mq-prop *{cursor:pointer!important}.mq-tip{position:fixed;left:0;top:0;z-index:85;pointer-events:none;padding:8px 12px;border-radius:9px;background:#141418;color:#fff;font-size:12px;line-height:1.5;white-space:nowrap;opacity:0;transition:opacity .12s}.mq-tip.show{opacity:1}.mq-talk{position:absolute;left:60px;bottom:32px;width:max-content;box-sizing:border-box;padding:6px 10px;background:#fff;color:${C.ink};font:500 14px/20px Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;box-shadow:0 -4px ${C.rim},0 4px ${C.rim},-4px 0 ${C.rim},4px 0 ${C.rim}}.mq-talk::before{content:"";position:absolute;left:-4px;bottom:8px;width:4px;height:4px;background:#fff;box-shadow:-4px 0 ${C.rim},0 4px #fff,-4px 4px #fff,-8px 4px ${C.rim},-4px 8px ${C.rim}}.mq-talk i{font-style:normal;visibility:hidden}`;
     document.head.append(css);
-    const mk = cls => { const e = document.createElement('div'); e.className = cls; e.setAttribute('aria-hidden', 'true'); document.body.append(e); return e; };
-    const layer = mk('mq-page'), tip = mk('mq-tip'), say = env.say ?? (() => {});
+    const mk = (cls, to) => { const e = document.createElement('div'); e.className = cls; e.setAttribute('aria-hidden', 'true'); to.append(e); return e; };
+    // 和顶栏放在同一层里、比它低一级：往下滚时从顶栏底下过，不骑上去
+    const layer = mk('mq-page', $('#toprow')?.parentElement ?? document.body), tip = mk('mq-tip', document.body), say = env.say ?? (() => {});
     const me = new Spot(false);
     let S = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }, page = '', seated = false, gone = false;
     let mode = 'idle', mt = 0, act = null, queue = [], look = { x: 0, y: 0 }, gaze = null, near = false, pull = null;
@@ -391,7 +393,7 @@
     }
 
     const line = () => {
-      if (S.ready === false) return '还没读到工作台的状态';
+      if (S.ready === false) return '没读到工作台的状态';
       if (!S.online) return 'T3 Code 没在运行，看不到新消息';
       return [S.wait && `${S.wait} 件等你定`, S.fresh && (S.fresh === 'ok' ? '有一份做成了的报告没看' : '有一份停下来的报告没看'), S.run && `${S.run} 件进行中`, S.host && '夜班在跑', S.low].filter(Boolean).join('，') || '没有在做的，也没有等你的';
     };
@@ -549,9 +551,10 @@
       if (me.host.dataset.say !== line()) me.host.dataset.say = line();
       if (p !== page) { page = p; gone = false; seated = false; }
       const s = seat();
+      if (!me.hidden && (!s || gone)) { touch.prop = touch.down = null; root.classList.remove('mq-over', 'mq-hold', 'mq-prop'); hint(null, ''); }
       me.show(!!s && !gone);
       if (s) {
-        if (!seated) { seated = true; act = null; queue = []; pull = null; touch.down = null; setMode('idle'); kids.forEach(k => k.spot.host.remove()); kids = []; popIn = 500; play('enter'); }
+        if (!seated) { seated = true; pull = null; touch.down = null; setMode('idle'); kids.forEach(k => k.spot.host.remove()); kids = []; popIn = 500; if (act?.name !== 'enter' || act.t) play('enter'); }
         me.put(layer, s.x, s.y);
         litter(s, dt);
       } else if (kids.length) { kids.forEach(k => k.spot.host.remove()); kids = []; }
@@ -575,7 +578,7 @@
 
     /* ───── 手：摸、戳、拎着拉长。只有真的落在身上才接，底下是按钮、输入框就让给它们 ───── */
 
-    const touch = { prop: null, down: null, x: null, path: 0, turns: 0, dir: 0, pet: 0 }, yields = t => t.closest?.('button,a,input,textarea,[role=button],[role=radio],.pop');
+    const touch = { prop: null, down: null, x: null, path: 0, turns: 0, dir: 0, pet: 0 }, yields = t => t.closest?.('button,a,input,textarea,[role=button],[role=radio],.pop,.toprow.scrolled');
     const wake = () => { if (mode === 'doze') { setMode('idle'); play('startle'); say('惊醒', '你回来了'); } quiet = 0; };
     // 牌子、报告、电脑各占哪一块（从身体中线和框沿量，3 像素一档）
     function propAt(e) {
@@ -627,13 +630,15 @@
     let eat = false;
     addEventListener('pointerdown', e => {
       eat = false;
-      if (e.button || yields(e.target)) return;
+      // Mac 上按住 Control 点是右键，可能收不到松手
+      if (e.button || e.ctrlKey || yields(e.target)) return;
       const prop = propAt(e), kid = kidAt(e);
       if (!prop && !kid && !onMe(e)) return;
       eat = true;
       e.preventDefault();
       hint(null, '');
       if (prop) { touch.prop = { prop, x: e.clientX, y: e.clientY }; return; }
+      env.touched?.();
       if (kid) { kid.vy = 5; kid.h = 0.1; kid.scare = 500; return; }
       touch.down = { x: e.clientX, y: e.clientY };
       root.classList.add('mq-hold');

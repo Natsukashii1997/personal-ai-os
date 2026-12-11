@@ -37,6 +37,9 @@ test('第一次读状态失败：不说成没事，也不把看过的报告定�
   assert.deepEqual(firstSeen(null, S), ['old']);
   assert.equal(dutyStatus(S, firstSeen(null, S), NOW).fresh, '', '旧报告不当新的举起来');
   assert.deepEqual(firstSeen([], S), [], '浏览器里记过的照记的来');
+  const broken = state({ errors: { t3: '记录读不出来' } });
+  assert.equal(firstSeen(null, broken), null, '连上了但记录读失败，也先不定');
+  assert.equal(dutyStatus(broken, []).ready, false);
 });
 
 test('彩蛋：平时一只都没有；首页上分步推进在做、夜班在跑才出来，报告页上分步推进做完了才出来，别的页没有', () => {
@@ -166,6 +169,20 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   assert.deepEqual(p.errors, []);
 });
 
+test('从别的页打开报告：做成了欢呼，没做成耳朵耷拉', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t, { motion: true });
+  await p.go(`${w.url}#/dev-ok/report`);
+  await p.until('报告', () => p.has('#s4.show'));
+  await p.run(`window.S2 = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }; window.page2 = 'process'; window.duty2 = window.MeiqiuDuty({ page: () => window.page2, status: () => window.S2 }); void 0`);
+  for (const [event, act] of [['done', 'cheer'], ['fail', 'droop']]) {
+    await p.run("window.page2 = 'process'; void 0");
+    await p.until('先在别的页', () => p.run('window.duty2.state.hidden'));
+    await p.run(`window.page2 = 'report'; window.duty2.event('${event}')`);
+    await p.until(act, async () => await p.run('window.duty2.state.act') === act, 4000);
+  }
+  assert.deepEqual(p.errors, []);
+});
+
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
   test(`值班 ${width}：只在任务页和报告页；牌子、电脑点得动，戳它不抢输入框焦点`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
@@ -195,7 +212,9 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     assert.equal(await p.has('#waitPop.show'), false, '拖走了再松手');
     await press(await spot(54, 70));
     await p.until('点牌子打开待处理', () => p.has('#waitPop.show'));
-    await p.run('document.body.click()');
+    // 1280 宽时弹层正好盖住它，点的是弹层自己，这一条只在 1440 看
+    if (width === 1440) await press(await spot(0, 30)); else await p.run('document.body.click()');
+    await p.until('点它身上，开着的弹层照样关掉', async () => !await p.has('#waitPop.show'));
     await press(await spot(-68, 12));
     await p.until('点电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
     assert.equal((await p.text('#s3 [data-replay]')).trim(), '重播');
@@ -205,13 +224,17 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.until('回到任务页又出来', there);
     await p.click('#ta');
     await p.type('值班测试');
-    await p.click('#send');
+    await p.mouse('mouseMoved', await spot(0, 30));
+    await p.until('鼠标停在它身上有提示', () => p.has('.mq-tip.show'));
+    await p.run("document.querySelector('#send').click()");
     await p.until('模版页', () => p.has('#s2.show'));
+    await p.until('它走了，提示和抓手光标一起收掉', async () => !await p.has('.mq-tip.show') && !await p.run("/mq-/.test(document.documentElement.className)"));
     await p.click('.wfr[data-wf="task"]');
     await nobody('模版页');
 
     await p.go(`${w.url}#/dev-ok/report`);
     await p.until('报告页有煤球怪', there);
+    assert.ok(await p.run(`(() => { const l = document.querySelector('.mq-page'), t = document.querySelector('#toprow'); return l.parentElement === t.parentElement && +getComputedStyle(l).zIndex < +getComputedStyle(t).zIndex; })()`), '往下滚时从顶栏底下过');
     assert.deepEqual(p.errors, []);
   });
 }

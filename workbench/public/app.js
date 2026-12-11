@@ -113,7 +113,7 @@ function renderSide() {
   const host = hostWindow();
   // 正在写、还没发出去的这一件排在最前
   const title = draft.text.trim();
-  const mine = view.step === 2 && !view.id && title ? `<button class="si" aria-current="page" title="${esc(`${nameOf(draft.project)} · — · — · ${fmt(new Date())}`)}"><span class="sd"><i class="idle"></i></span><span class="t">${esc(title.length > 16 ? `${title.slice(0, 16)}…` : title)}</span><span class="st ">设置中</span></button>` : '';
+  const mine = view.step === 2 && !view.id && title ? `<button class="si" aria-current="page" title="${esc(`${nameOf(draft.project)} · — · — · ${fmt(new Date())}`)}"><span class="sd"><i class="idle"></i></span><span class="t">${esc(title.length > 16 ? `${title.slice(0, 16)}…` : title)}</span><span class="st ">选模版中</span></button>` : '';
   const live = S.works.filter(w => ['run', 'wait'].includes(w.outcome)).map(w => runRow({ id: w.id, title: w.title, st: w.outcome === 'wait' ? '等你确认' : steps(w), dot: w.outcome === 'wait' ? 'w' : '', tip: `${nameOf(w.project)} · ${tipOf(w)}` }));
   const opens = !host?.armed ? '没开托管' : host.from ? when(host.from) : S.hosting.nightActive ? '今晚' : '马上开工';
   const queued = S.queue.map(q => runRow({ id: `queue-${q.id}`, title: q.task.split('\n')[0], st: opens, dot: '', tip: `${nameOf(q.project)} · 托管 · ${opens}` }));
@@ -324,6 +324,7 @@ Object.assign(mascot, window.MeiqiuDuty({
   status: () => dutyStatus(S, seenList()),
   litter: () => dutyLitter({ page: PAGE[view.step], S, work: view.work }),
   draft: () => view.step === 1 && document.activeElement === $('#ta') && $('#ta').value.trim() !== '',
+  touched: closeAll,
   open: k => {
     if (k === 'wait') { openPop('#waitPop', $('#waitBtn'), 'right'); return; }
     const w = k === 'report' ? freshOf(S.works, seenList()) : S.works.find(x => x.outcome === 'run') ?? S.works.find(x => x.outcome === 'wait');
