@@ -54,6 +54,9 @@ test('彩蛋：平时一只都没有；首页上分步推进在做、夜班在�
   assert.equal(at('report', S, { ...task, outcome: 'done' }).party, true);
   assert.equal(at('report', S, { ...task, outcome: 'parked' }), null);
   for (const page of ['settings', 'process']) for (const T of [S, night]) assert.equal(at(page, T, task), null);
+  // 记录读失败：剩下的是旧的或空的，一只都不出来
+  const broken = { errors: { t3: '记录读不出来' } };
+  assert.deepEqual([at('home', { ...S, ...broken }), at('home', { ...night, ...broken }), at('report', { ...S, ...broken }, { ...task, outcome: 'done' })], [null, null, null]);
 });
 
 // 定稿那只（2026-12-09 选 B）待机时的 26×26 格：. 空 R 最外圈 H 亮面 B 身子 D 下沿 Y 眼睛 W 眼睛高光。改形象要常浩点头，这里先红
@@ -224,7 +227,10 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     // 1280 宽时弹层正好盖住它，点的是弹层自己，这一条只在 1440 看
     if (width === 1440) await press(await spot(0, 30)); else await p.run('document.body.click()');
     await p.until('点它身上，开着的弹层照样关掉', async () => !await p.has('#waitPop.show'));
+    await p.run("document.querySelector('#projBtn').click()");
+    await p.until('项目弹层开着', () => p.has('#projPop.show'));
     await press(await spot(-68, 12));
+    await p.until('跳走了，开着的弹层跟着关', async () => !await p.has('.pop.show'));
     await p.until('点电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
     assert.equal((await p.text('#s3 [data-replay]')).trim(), '重播');
     await nobody('流程页');

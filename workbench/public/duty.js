@@ -22,7 +22,7 @@ export function dutyStatus(S, seen, now) {
 
 // 有活时的彩蛋：几只小的。首页上，分步推进还剩几步就有几只在搬，夜班在跑时替它搬队列里的活；报告页上，分步推进做完了来三只。别的页没有
 export function dutyLitter({ page, S, work }) {
-  if (!S) return null;
+  if (!known(S)) return null;
   if (page === 'report') return work?.workflow === 'task' && work.outcome === 'done' ? { n: 3, busy: false, party: true, text: '分步推进做完了' } : null;
   if (page !== 'home') return null;
   const own = S.works.find(w => doing(w) && w.workflow === 'task');

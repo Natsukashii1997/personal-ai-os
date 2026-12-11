@@ -50,11 +50,13 @@ test('停止原因：工作流写的每种句式都有一句固定的话，「�
 });
 
 test('空的、没有标点的、几万字的都不抛错，也不会卡住', () => {
-  const t0 = performance.now();
+  // 看这个进程自己用掉的处理器时间：机器忙、别的测试在抢时，墙上的时间会拖长，不算它慢
+  const t0 = process.cpuUsage();
   for (const x of [null, undefined, '', 'abc'.repeat(20_000), 'a/'.repeat(20_000), '1'.repeat(40_000), '（'.repeat(20_000), '（'.repeat(20_000) + '）'.repeat(20_000), '文件名'.repeat(10_000)]) {
     for (const f of [plain, decisionSay, titleSay, nextSay, commandSay, testsOf, y => stopSay(y, null).say, y => didSay(y, y), y => issuesSay([y, y]), y => issuesSay(y), y => noParen(y).slice(0, 70)]) assert.ok((f(x)?.length ?? 0) <= 70);
   }
-  assert.ok(performance.now() - t0 < 3000, `用了 ${Math.round(performance.now() - t0)} 毫秒`);
+  const { user, system } = process.cpuUsage(t0), ms = Math.round((user + system) / 1000);
+  assert.ok(ms < 3000, `用了 ${ms} 毫秒处理器时间`);
 });
 
 test('测试数、代定的事、标题、下一步', () => {

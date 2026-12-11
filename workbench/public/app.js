@@ -327,6 +327,7 @@ Object.assign(mascot, window.MeiqiuDuty({
   touched: closeAll,
   open: k => {
     if (k === 'wait') { openPop('#waitPop', $('#waitBtn'), 'right'); return; }
+    closeAll();
     const w = k === 'report' ? freshOf(S.works, seenList()) : S.works.find(x => x.outcome === 'run') ?? S.works.find(x => x.outcome === 'wait');
     if (w) openWork(w.id, k === 'report' ? 4 : 3);
   },
