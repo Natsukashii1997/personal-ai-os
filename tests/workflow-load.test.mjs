@@ -314,3 +314,98 @@ test("分步推进真的跑一遍：两步都交给第 7 版做完，挂起项�
   assert.deepEqual(r.value.steps.map((s) => s.status), ["done", "done"]);
   assert.deepEqual(r.value.pending.map((x) => [x.step, x.what, x.recommend]), [[1, "左侧栏改成顶栏", "先不改"]]);
 });
+
+// ───── paios-dev 第 8 版的报告字段、paios-task 第 3 版的拆解后确认（issue #65） ─────
+
+test("第 8 版：实现方交回的报告字段随结果带回，返修重写了就用新的；第 7 版不要这个字段", async () => {
+  const report = (x) => ({ headline: ["导出时，", "", x], lead: "", gain: [{ what: "点导出", before: "没反应", after: x }] });
+  const briefs = [];
+  const go = async (version, fixReport) => {
+    const w = world();
+    let n = 0;
+    const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: (name, cfg) => {
+      briefs.push([version, name, cfg.brief]);
+      if (name.startsWith("impl")) return done({ ...IMPL, report: report("有进度") });
+      if (name.startsWith("fix")) { w.pr = { ...w.pr, headRefOid: B }; return done({ ...IMPL, ...(fixReport ? { report: report("有进度和剩余时间") } : {}) }); }
+      return done(n++ === 0 ? { verdict: "fix", issues: ["P1：x"], summary: "" } : PASS);
+    } });
+    return wf.run("paios-dev", { project: "/p", task: "导出加进度", id: "t1" }, version);
+  };
+  const kept = await go(8, false);
+  assert.equal(kept.value?.report.headline[2], "有进度", JSON.stringify(kept));
+  assert.equal((await go(8, true)).value.report.headline[2], "有进度和剩余时间");
+  await go(7, false);
+  const asks = (v) => briefs.filter(([x, name]) => x === v && /^(impl|fix)/.test(name)).map(([, , b]) => b.includes("## 报告（交回的 report 字段）"));
+  assert.ok(asks(8).length >= 4 && asks(8).every(Boolean));
+  assert.ok(asks(7).length >= 2 && asks(7).every((x) => !x));
+});
+
+test("第 8 版接着做：用原来 PR 的分支、不另开，之前动过它的不当审查方；那个 PR 不在了就停下，不偷偷另开", async () => {
+  const on = (over = {}) => { const w = world(); w.pr = { ...w.pr, headRefName: "paios/old-1", ...over }; return w; };
+  const resume = { url: PR, id: "old-1", touched: ["codex"] };
+  const go = (w) => { const wf = loadWorkflows(FILE, { sh: w.sh, prWait: (...a) => w.prWait(...a), agent: async (name, cfg) => { w.briefs[name] = cfg.brief; return done(name.startsWith("impl") ? { ...IMPL, prUrl: "" } : PASS); } }); return wf.run("paios-dev", { project: "/p", task: "接着做", id: "go-1", resume }, 8); };
+  const w = on();
+  const r = await go(w);
+  assert.equal(r.outcome, "completed", JSON.stringify(r));
+  assert.equal(r.value.prUrl, PR);
+  assert.equal(r.value.reviewer, "antigravity", "实现的是 claude，codex 之前动过，都不能审");
+  const brief = w.briefs["impl-0"];
+  assert.match(brief, /不要新建分支、不要另开 PR：先 git fetch origin，再 git checkout paios\/old-1/);
+  assert.match(brief, /接着已经开着的 PR https/);
+  assert.doesNotMatch(brief, /2\. 新建分支|paios\/go-1/);
+  assert.ok(!w.calls.some((c) => /pr create/.test(c)), "没有另开 PR");
+  // 动手之前就核对：关了、别的仓库、别的分支、跨仓库、目标不是 main，一样不对就不让执行方碰
+  for (const over of [{ state: "CLOSED" }, { state: "MERGED" }, { url: "https://github.com/x/y/pull/7" }, { headRefName: "paios/else" }, { isCrossRepository: true }, { baseRefName: "dev" }]) {
+    const bad = on(over), got = await go(bad);
+    assert.equal(got.outcome, "stopped", JSON.stringify(over));
+    assert.match(got.reason, /^放一边：要接着做的 PR .* 接不了/);
+    assert.deepEqual(Object.keys(bad.briefs), [], `${JSON.stringify(over)}：没有派任何执行方`);
+  }
+});
+
+test("第 3 版分步推进：在场时拆完停一次等常浩看；要重拆就带着他的话再拆；没人答就停下；托管和第 2 版不停", async () => {
+  const plan = (...titles) => ({ steps: titles.map((t) => ({ title: t, goal: t, acceptance: `${t}完成`, dependsOn: [] })), questions: [] });
+  const go = async ({ answers = [], autoloop = false, version = 3 }) => {
+    const w = world();
+    const seen = { asks: [], briefs: [] };
+    const wf = loadWorkflows(FILE, {
+      sh: w.sh, prWait: w.prWait,
+      agent: async (name, cfg) => { seen.briefs.push([name, cfg.brief]); return done(name.startsWith("plan-r") ? plan("只改工程页") : name.startsWith("plan") ? plan("工程页", "数据页") : { finished: false, summary: "", decisions: [], adjust: false, steps: [] }); },
+      ask: async (name) => { seen.asks.push(name); return answers.shift() ?? null; },
+      invoke: async (_n, child) => { seen.child = child.version; return { outcome: "completed", value: { prUrl: PR, merged: "已合并" } }; },
+    });
+    const r = await wf.run("paios-task", { project: "/p", task: "改两页", id: "t1", autoloop }, version);
+    return { ...seen, r };
+  };
+  const ok = await go({ answers: [{ choice: "按这个拆" }] });
+  assert.deepEqual(ok.asks, ["ask-plan-ok-0"]);
+  assert.equal(ok.r.value.outcome, "done");
+  assert.equal(ok.child, 8);
+
+  const redo = await go({ answers: [{ choice: "再拆一次", reason: "数据页先不动" }, { choice: "按这个拆" }] });
+  assert.deepEqual(redo.r.value.steps.map((s) => s.title), ["只改工程页"]);
+  assert.match(redo.briefs.find(([n]) => n === "plan-r0-0")[1], /数据页先不动/);
+
+  const silent = await go({});
+  assert.equal(silent.r.value.outcome, "waiting-owner");
+  assert.ok(silent.r.value.steps.every((s) => s.status === "pending"), "没点头就一步都不开工");
+  assert.match(silent.r.value.blockers[0], /没人答复/);
+
+  assert.deepEqual((await go({ autoloop: true })).asks, []);
+  const v2 = await go({ version: 2 });
+  assert.deepEqual(v2.asks, []);
+  assert.equal(v2.child, 7);
+});
+
+test("开关已经关了才冒出来的夜班：一件活也不取，队列原样留着（关掉托管以后就算漏了一班，也不会开工）", async () => {
+  for (const mode of ["assigned", undefined]) {
+    const item = { id: "k1", project: "/p", task: "精修设置页", implementer: "claude", workflow: "dev", order: 1, addedAt: "2026-12-08T12:00:00Z" };
+    const store = new Map([["paios/autoloop", { on: false, mode, until: "2099-01-01T07:00:00+08:00" }], ["paios/queue/k1", item]]);
+    const w = world();
+    const wf = loadWorkflows(FILE, { sh: (cmd, args) => (cmd === "gh" ? { code: 0, out: "[]" } : w.sh(cmd, args)), prWait: w.prWait, agent: w.agents({ impl: IMPL, review: PASS }) }, store);
+    const r = await wf.run("paios-night", { date: "2026-12-08", until: "2099-01-01T07:00:00+08:00", maxItems: 10, repos: ["o/r"], implementer: "claude" }).catch((e) => ({ outcome: "threw", reason: String(e) }));
+    assert.deepEqual(wf.log.filter((x) => /^(agent|invoke|ask) /.test(x)), [], JSON.stringify(r));
+    assert.ok(wf.log.some((x) => /^step (apick|pick)-/.test(x)), "真的走到取活那一步：" + wf.log.join("、"));
+    assert.deepEqual(store.get("paios/queue/k1"), item);
+  }
+});

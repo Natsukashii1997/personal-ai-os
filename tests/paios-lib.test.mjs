@@ -23,10 +23,12 @@ test("版本：paios-dev 第 4 版原样保留、新版本已升，旧版辅助�
   const t = readFileSync(T, "utf8");
   assert.match(t, /const devV4 = workflow\(\s*"paios-dev",\s*\{ version: 4,/);
   assert.match(t, /const devV5 = workflow\(\s*"paios-dev",\s*\{ version: 5,/);
-  assert.match(t, /const dev = workflow\(\s*"paios-dev",\s*\{ version: 7,/);
+  assert.match(t, /const devV7 = workflow\("paios-dev", \{ version: 7, .*devBody\(7\)\);/);
+  assert.match(t, /const dev = workflow\("paios-dev", \{ version: 8, .*devBody\(8\)\);/);
   assert.match(t, /const nightV3 = workflow\(\s*"paios-night",\s*\{ version: 3,/);
   assert.match(t, /const night = workflow\(\s*"paios-night",\s*\{ version: 5,/);
-  assert.match(t, /const taskWf = workflow\(\s*"paios-task",\s*\{ version: 2,/);
+  assert.match(t, /workflow\("paios-task", \{ version: 2, .*taskBody\(2\)\);/);
+  assert.match(t, /const taskWf = workflow\("paios-task", \{ version: 3, .*taskBody\(3\)\);/);
   assert.match(t, /"paios-precheck-assigned",\s*\{ version: 1,/);
   assert.match(t, /"paios-review",\s*\{ version: 3,/);
   assert.match(t, /"paios-precheck",\s*\{ version: 3,/);
@@ -305,7 +307,7 @@ test("测试模式不变：night 第 5 版去掉指派模式新增的部分后�
 test("paios-dev 第 7 版：autoloop 缺省 true，false 才问；asks 注册了 decide", () => {
   const t = readFileSync(T, "utf8");
   // 在第 7 版自己的入口里核对（分步推进里也有同样的写法，整份文件里搜会被它顶替）
-  const v7 = t.slice(t.indexOf('const dev = workflow(\n  "paios-dev",'), t.indexOf("// ───────────────────────── paios-night ─────────────────────────"));
+  const v7 = t.slice(t.indexOf('const devBody = '), t.indexOf("// ───────────────────────── paios-night ─────────────────────────"));
   assert.match(v7, /\{ version: 7, payload: DevPayloadV7, returns: DevResult, concurrency: 4, asks: \{ decide:/);
   assert.match(v7, /const auto = p\.autoloop !== false;/);
   assert.match(v7, /yield\* ask\(`ask-impl-\$\{q\}`/);
@@ -346,8 +348,8 @@ test("拆解问题：只挡某几步的把那几步标成等常浩，依赖它�
 test("指派模式修复点：分步的每一步和指派的一次做完都不带截止时间（开工门已查过），拆解问题不再按推荐记成代定", () => {
   const t = readFileSync(T, "utf8");
   const task = t.slice(t.indexOf('"paios-task",'), t.indexOf("// ───────────────────────── paios-precheck-assigned"));
-  assert.match(task, /invoke\(`step-\$\{s\.n\}`, dev, \{[^}]*\}/);
-  assert.doesNotMatch(task.match(/invoke\(`step-\$\{s\.n\}`, dev, \{[^}]*\}/)[0], /until/);
+  assert.match(task, /invoke\(`step-\$\{s\.n\}`, v === 3 \? dev : devV7, \{[^}]*\}/);
+  assert.doesNotMatch(task.match(/invoke\(`step-\$\{s\.n\}`, v === 3 \? dev : devV7, \{[^}]*\}/)[0], /until/);
   assert.match(task, /lastGate\(haltDate, p\.night !== undefined, p\.until\)/); // 截止只管开不开下一步
   assert.match(task, /returns: ProgressOut[^\n]*\n\s*\}\), \{ halt: p\.night \}\)/); // 进度复核也不受截止限制
   assert.doesNotMatch(task, /按推荐（已问过）/);
@@ -361,7 +363,7 @@ test("指派模式修复点：分步的每一步和指派的一次做完都不�
 
 test("paios-dev 第 7 版：独立审查排除所有派过实现的执行方；第 3 轮答复也会交给实现方", () => {
   const t = readFileSync(T, "utf8");
-  const v6 = t.slice(t.indexOf("{ version: 7, payload: DevPayloadV7"), t.indexOf("// ───────────────────────── paios-review"));
+  const v6 = t.slice(t.indexOf("const devBody = "), t.indexOf("// ───────────────────────── paios-review"));
   assert.match(v6, /for \(const x of im\.ran \?\? \[\]\)/);
   assert.match(v6, /for \(let q = 0; q < 4; q\+\+\)/);
   assert.match(v6, /if \(q === 3\) return yield\* stop\(`等常浩：问了 3 轮/);

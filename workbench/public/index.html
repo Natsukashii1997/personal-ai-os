@@ -1,259 +1,201 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-v="b">
 <head>
-  <meta charset="UTF-8">
-  <title>Personal AI OS 工作台</title>
-  <link rel="stylesheet" href="/styles.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal AI OS — 新建</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='30 -2 38 36'><g fill='%23141418'><circle cx='37.6' cy='5.2' r='4.7'/><circle cx='48' cy='16' r='5.1'/><circle cx='37.6' cy='26.6' r='5.5'/><circle cx='60.4' cy='5.4' r='4.5'/><circle cx='60.4' cy='26.4' r='5.6'/></g><path d='M37.6 5.2L48 16L37.6 26.6' fill='none' stroke='%23141418' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- 字体连不上时不挡页面：先用系统字体画出来，到了再换 -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wdth,wght@75..125,500&text=AIOS&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- 块 1：顶栏（夜班开关 + 结束时间 + 全部停止） -->
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand-group">
-        <h1 class="brand-title">Personal AI OS 工作台</h1>
-        <span class="sync-meta">
-          <span id="sync-time" class="num">正在同步…</span>
-          <button id="btn-refresh" type="button" class="btn btn-ghost" title="立即从 T3 刷新数据">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.62"></path>
-              <path d="M13.5 2.75v2.75h-2.75"></path>
-            </svg>
-            刷新
-          </button>
-        </span>
-      </div>
+<div class="app" id="app">
+<canvas class="dot-field" id="dotField" aria-hidden="true"></canvas>
+<!-- 左侧悬停展开侧栏：静止 72px（A 版露三枚功能图标，B 版只露左上角应用图标和左下角头像），悬停展开 -->
+<aside class="side" id="side"><div class="side-in">
+  <div class="logo">
+    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="nxt-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><filter id="nxtGoo" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.6"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/></filter></defs></svg><svg class="app-ico" viewBox="-6 -6 112 92" role="img" aria-label="NXT AIOS"><g fill="none" stroke="#141418" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 28.25V3.75l18.5 24.5V3.75M74 3.75h22.25M85.1 3.75v24.5"/></g><g fill="#141418" filter="url(#nxtGoo)"><circle cx="37.6" cy="5.2" r="4.7"/><circle cx="48" cy="16" r="5.1"/><circle cx="37.6" cy="26.6" r="5.5"/><path d="M37.6 5.2L48 16L37.6 26.6" fill="none" stroke="#141418" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></g><g fill="#141418"><circle cx="60.4" cy="5.4" r="4.5"/><circle cx="60.4" cy="26.4" r="5.6"/></g><g transform="translate(14.86 0) skewX(-12)"><text x="0" y="74" textLength="97.84" lengthAdjust="spacing" fill="#141418" style="font-family:Fredoka,'Arial Rounded MT Bold',sans-serif;font-weight:500;font-stretch:92%;font-size:44.6px">AIOS</text></g></svg></div>
+    <div class="brand-full">Personal AI OS</div>
+  </div>
 
-      <div class="topbar-controls">
-        <div class="autoloop-bar">
-          <span class="autoloop-label" id="autoloop-switch-label">夜班开关</span>
-          <button
-            id="autoloop-switch"
-            type="button"
-            class="switch-btn"
-            role="switch"
-            aria-checked="false"
-            aria-labelledby="autoloop-switch-label"
-          >
-            <span class="switch-thumb"></span>
-          </button>
-          <span id="autoloop-state-text" class="autoloop-state-text">未开启</span>
+  <div class="side-scroll" id="sideScroll">
+    <nav class="snav" aria-label="主导航">
+      <button class="nav-item" id="navNew" aria-current="page">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M18.4 3.6a2 2 0 0 1 2.8 2.8L13 14.6l-3.6.9.9-3.6z"/></svg>
+        <span class="nav-lbl">新建</span>
+      </button>
+      <a class="nav-item" aria-disabled="true">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/></svg>
+        <span class="nav-lbl">结果</span>
+      </a>
+      <a class="nav-item" aria-disabled="true">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+        <span class="nav-lbl">设置</span>
+      </a>
+    </nav>
 
-          <div class="until-group">
-            <label class="until-label" for="autoloop-until">结束时间</label>
-            <input
-              id="autoloop-until"
-              type="datetime-local"
-              class="input input-datetime"
-              aria-label="夜班结束时间（北京时间）"
-            >
-            <span id="autoloop-until-note" class="until-note" hidden></span>
-          </div>
-        </div>
-
-        <span class="topbar-divider" aria-hidden="true"></span>
-
-        <button id="btn-stop-all" type="button" class="btn btn-danger-outline">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="3.5" y="3.5" width="9" height="9" rx="1.5"></rect>
-          </svg>
-          全部停止
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <main class="page-main">
-    <div id="global-banner" class="global-banner" role="status" aria-live="polite" hidden>
-      <span id="global-banner-text"></span>
-      <button id="global-banner-close" type="button" class="btn btn-ghost">关闭</button>
+    <div class="side-sec first-quick" id="secRun">
+      <button type="button" class="sec-head" data-fold="secRun" aria-expanded="true"><span>进行</span><svg class="i chev" viewBox="0 0 16 16"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button>
+      <div class="sec-list" id="runSide"></div>
     </div>
 
-    <div class="workspace-grid">
-      <!-- 块 2：派单与今晚队列 -->
-      <section aria-labelledby="heading-dispatch">
-        <div class="section-header">
-          <h2 id="heading-dispatch" class="section-title">派单</h2>
-          <span class="section-meta">直接启动或排入夜班</span>
-        </div>
-
-        <form id="dispatch-form" class="panel dispatch-panel" novalidate>
-          <div class="field">
-            <label class="field-label" for="task-input">任务说明</label>
-            <textarea
-              id="task-input"
-              class="textarea"
-              placeholder="写清要做什么、改哪里或验收标准，支持多行…"
-              required
-            ></textarea>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="workflow-select">工作流</label>
-            <select id="workflow-select" class="select">
-              <option value="dev" selected>一次做完（默认）</option>
-              <option value="task">分步推进</option>
-            </select>
-            <p id="workflow-hint" class="field-hint"></p>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label class="field-label" for="project-select">项目</label>
-              <select id="project-select" class="select">
-                <option value="">正在加载项目…</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="implementer-select">执行方</label>
-              <select id="implementer-select" class="select">
-                <option value="claude" selected>Claude（默认）</option>
-                <option value="antigravity">Antigravity</option>
-                <option value="codex">Codex</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="dispatch-actions">
-            <button id="btn-dispatch-now" type="submit" class="btn btn-primary">现在做</button>
-            <button id="btn-enqueue" type="button" class="btn btn-secondary">放进今晚队列</button>
-          </div>
-
-          <div id="dispatch-feedback" class="inline-feedback" role="status" aria-live="polite" hidden></div>
-        </form>
-
-        <div class="queue-block" aria-labelledby="heading-queue">
-          <div class="section-header">
-            <h3 id="heading-queue" class="section-title">今晚队列</h3>
-            <span id="queue-count" class="section-meta num">0 件</span>
-          </div>
-          <div id="queue-container">
-            <p class="empty-note">正在读取队列…</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- 块 3：进行中与等你 -->
-      <section class="right-column" aria-labelledby="heading-runs">
-        <!-- 等你：单独一栏 -->
-        <div class="waiting-block" aria-labelledby="heading-waiting">
-          <div class="section-header">
-            <h2 id="heading-waiting" class="section-title">等你</h2>
-            <span id="waiting-count" class="section-meta num">0 件需要你处理</span>
-          </div>
-          <div id="waiting-panel" class="waiting-panel">
-            <p class="waiting-empty">正在读取待办问题…</p>
-          </div>
-        </div>
-
-        <!-- 进行中与最近运行 -->
-        <div aria-labelledby="heading-runs">
-          <div class="section-header">
-            <h2 id="heading-runs" class="section-title">进行中与最近运行</h2>
-            <span id="runs-count" class="section-meta num">0 条记录</span>
-          </div>
-
-          <div class="panel runs-panel">
-            <table class="runs-table">
-              <thead>
-                <tr>
-                  <th class="col-title" scope="col">任务</th>
-                  <th class="col-status" scope="col">状态</th>
-                  <th class="col-step" scope="col">当前步骤</th>
-                  <th class="col-who" scope="col">谁在做</th>
-                  <th class="col-duration" scope="col">已用多久</th>
-                  <th class="col-pr" scope="col">PR</th>
-                </tr>
-              </thead>
-              <tbody id="runs-tbody">
-                <tr>
-                  <td colspan="6" class="table-empty-cell">正在从 T3 读取运行记录…</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <!-- 块 4：早上的报告与核对结果并排 -->
-    <section class="report-section" aria-labelledby="heading-report">
-      <div class="section-header">
-        <h2 id="heading-report" class="section-title">早上的报告</h2>
-        <div class="report-header-right">
-          <span id="report-window" class="section-meta num"></span>
-          <select id="report-date-select" class="select date-select" aria-label="选择报告日期" hidden></select>
-        </div>
-      </div>
-
-      <div class="report-grid">
-        <article class="panel report-card" aria-labelledby="heading-morning-report">
-          <h3 id="heading-morning-report" class="report-card-title">
-            <span>夜班产出汇报</span>
-            <span id="report-date-badge" class="section-meta num"></span>
-          </h3>
-          <div id="report-body">
-            <p class="empty-note">正在读取最新报告…</p>
-          </div>
-        </article>
-
-        <article class="panel report-card" aria-labelledby="heading-verify-report">
-          <h3 id="heading-verify-report" class="report-card-title">
-            <span>独立核对结果</span>
-            <span id="verify-status-label" class="section-meta"></span>
-          </h3>
-          <div id="verify-body">
-            <p class="empty-note">正在读取核对结果…</p>
-          </div>
-        </article>
-      </div>
-    </section>
-  </main>
-
-  <!-- 打开夜班开关：选到几点 → 开班；睡前预检可选，不挡开班（docs/接口约定.md 第 5.1 节） -->
-  <div id="assign-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assign-modal-title" hidden>
-    <div class="modal-dialog modal-dialog-wide">
-      <h2 id="assign-modal-title" class="modal-title">开班</h2>
-      <p class="modal-body">今晚按队列顺序一件一件做你指派的任务，做完就收工。夜里能替你定的直接做；必须你定的只挂起那一处、其余照做，早上看早报「等你确认」。想睡前先定几件，可以点「预检」，答了的会附进任务说明；不点也能开班。</p>
-
-      <div class="assign-until-row">
-        <label class="field-label" for="assign-until">做到几点（北京时间）</label>
-        <input id="assign-until" type="datetime-local" class="input input-datetime">
-      </div>
-
-      <ol id="assign-queue" class="assign-queue"></ol>
-
-      <div class="assign-precheck-bar">
-        <button id="btn-precheck" type="button" class="btn btn-secondary">预检</button>
-        <span id="assign-precheck-status" class="section-meta">可选：想睡前先定几件事就点预检，不点也能开班</span>
-      </div>
-
-      <div id="assign-questions" class="assign-questions"></div>
-
-      <div id="assign-feedback" class="inline-feedback" role="status" aria-live="polite" hidden></div>
-
-      <div class="modal-actions">
-        <button id="btn-assign-cancel" type="button" class="btn btn-secondary">先不开</button>
-        <button id="btn-assign-start" type="button" class="btn btn-primary">开班</button>
-      </div>
+    <div class="side-sec" id="secProj">
+      <button type="button" class="sec-head" data-fold="secProj" aria-expanded="true"><span>项目</span><svg class="i chev" viewBox="0 0 16 16"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button>
+      <div class="sec-list" id="projSide"></div>
     </div>
   </div>
 
-  <!-- 全部停止二次确认弹窗 -->
-  <div id="stop-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-modal-title" hidden>
-    <div class="modal-dialog">
-      <h2 id="stop-modal-title" class="modal-title">确认全部停止？</h2>
-      <p id="stop-modal-desc" class="modal-body">
-        这会立刻关闭夜班开关，并取消当前所有正在运行的 Personal AI OS 任务。已经提交的分支和 PR 会保留。
-      </p>
-      <ul id="stop-modal-runs" class="modal-run-list" hidden></ul>
-      <div class="modal-actions">
-        <button id="btn-stop-cancel" type="button" class="btn btn-secondary">先不停</button>
-        <button id="btn-stop-confirm" type="button" class="btn btn-danger-solid">确认全部停止</button>
+  <div class="side-sys">
+    <button type="button" class="sys-btn acct" id="acctBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="账户与运行状态">
+      <span class="sys-ico"><span class="avatar">N</span></span>
+      <span class="sys-txt">常浩</span>
+    </button>
+  </div>
+</div></aside>
+
+<div class="mainc">
+<!-- 顶栏：极致纯净，右上角仅保留「待处理」精工按钮 -->
+<header class="toprow" id="toprow">
+  <nav class="steps" id="stepRail" aria-label="当前工程阶段">
+    <button type="button" data-step="1" data-label="交代" class="on"><span>交代</span></button>
+    <button type="button" data-step="2" data-label="设置"><span>设置</span></button>
+    <button type="button" data-step="3" data-label="过程"><span>过程</span></button>
+    <button type="button" data-step="4" data-label="报告"><span>报告</span></button>
+  </nav>
+  <div class="l">
+    <span class="cur" id="crumbName"></span>
+  </div>
+  <div class="top-r">
+    <button class="tb-btn" id="waitBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="待处理">
+      <svg class="i" viewBox="0 0 16 16"><path d="M2.5 9.2h3.1l1.1 1.6h2.6l1.1-1.6h3.1"/><path d="M3.5 3.5h9l1 5.7v3.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.2z"/></svg>
+      <span class="tb-lbl">待处理</span>
+      <span class="count num" id="waitCount" style="display:none">0</span>
+    </button>
+  </div>
+</header>
+
+<main>
+  <!-- ① 交代 -->
+  <section class="s1 hero" id="s1">
+    <div class="col">
+      <h1><span class="h-lead">我需要</span><span class="h-gap" aria-hidden="true"> </span>一些<span class="mark"><span class="mark-word">没有意义</span><svg class="mark-art" viewBox="0 0 200 113" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M38 20C78 10 150 9 178 24C196 34 197 74 176 88C146 104 62 106 30 91C8 80 5 44 24 29C40 17 76 13 104 15"/></svg></span>的时间</h1>
+      <p class="hero-sub">交给多 Agent 协同推进、审查并安全合入</p>
+      <div class="entry">
+        <div class="composer" id="composer">
+          <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="cmp-surface" id="compBox">
+            <div class="cmp-in">
+              <div class="field">
+                <textarea id="ta" rows="2" aria-label="交代任务"></textarea>
+                <div class="ghost" id="ghost" aria-hidden="true"><span id="gtext"></span><span class="caret"></span></div>
+              </div>
+              <div class="cmp-tools">
+                <div class="cmp-lead">
+                  <button type="button" class="cmp-add" id="addBtn" aria-label="添加附件"><svg viewBox="0 0 16 16"><path d="M1 8h14M8 1v14"/></svg></button>
+                  <button type="button" class="proj" id="projBtn" aria-haspopup="listbox" aria-expanded="false"><span id="projIcon"></span><span id="projName"></span></button>
+                </div>
+                <div class="cmp-trail">
+                  <div class="chips" id="chips" role="group" aria-label="建议来源"></div>
+                  <button type="button" class="send" id="send" aria-label="发出"><svg viewBox="0 0 16 16"><path d="M8 14V2.5M2.8 7.7 8 2.5l5.2 5.2"/></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="recs" id="recs" role="list"></div>
+    </div>
+  </section>
+
+  <!-- ② 设置：居中标题 + 一块浅灰底；左选工作流，右看它怎么走、什么时候等你 -->
+  <section class="s2" id="s2">
+    <div class="s2b">
+      <header class="s2b-head">
+        <h2>选好方式，开始推进</h2>
+        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改交代</button></p>
+      </header>
+
+      <div class="composer s2b-panel" id="s2Panel">
+        <div class="s2b-surface">
+          <div class="s2b-body">
+            <div class="wfl">
+              <label class="wfl-search">
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
+                <input type="search" id="wfSearch" placeholder="搜索名称、步骤或执行方" aria-label="搜索工作流" autocomplete="off">
+                <span class="wfl-count num" id="wfCountMeta" aria-live="polite"></span>
+              </label>
+              <div class="wfl-list" id="wfGallery" role="radiogroup" aria-label="工作流"></div>
+            </div>
+            <div class="wfd">
+              <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
+              <div class="wfv" id="wfViz" role="img"></div>
+              <!-- 选夜间托管时，预检有没答的问题才出现 -->
+              <div class="host" id="host">
+                <p class="q-title" id="hostQ"></p>
+                <div class="q-act">
+                  <p class="q-sub" id="hostSub"></p>
+                  <div class="custom-ans" id="customAnsBox">
+                    <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
+                    <button type="button" id="customAnsSave">确定</button>
+                  </div>
+                  <button type="button" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
+                  <button type="button" id="ansCustomBtn" data-ans="custom" aria-pressed="false">自己填</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="s2b-bar">
+            <div class="mode-seg" role="radiogroup" aria-label="协作方式">
+              <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
+              <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
+            </div>
+            <span class="s2b-sum num" id="footHint"></span>
+            <button type="button" class="s2b-go" id="start">开始推进</button>
+          </div>
+        </div>
       </div>
     </div>
-  </div>
+  </section>
 
-  <script type="module" src="/app.js"></script>
+  <!-- ③ 过程（竖向时间线 + 实时掌控舱） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="tlmb" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0 0"/></filter></svg>
+  <section class="s3" id="s3">
+    <div class="s3-wrap">
+      <div class="live3" id="s3live"></div>
+    </div>
+  </section>
+
+  <!-- ④ 报告 -->
+  <section class="s4" id="s4"><div class="rp-cat" id="rpCat"></div><div id="s4live"></div></section>
+</main>
+</div>
+</div>
+
+<!-- 弹层 -->
+<div class="pop" id="projPop" role="listbox" aria-label="项目空间"><div class="pop-head"><h3 class="pop-h">项目空间</h3></div><div id="projList"></div></div>
+<div class="pop" id="waitPop" role="dialog" aria-label="待处理" style="width:400px"><div class="pop-head"><h3 class="pop-h">需要你定的事</h3><button type="button" class="pop-batch" id="waitAllRec" hidden>全部按推荐</button></div><div id="waitList"></div></div>
+<div class="pop up" id="statusPop" role="dialog" aria-label="账户与运行状态" style="width:316px">
+  <div class="pop-head"><h3 class="pop-h">当前登录</h3><span style="font-size:12px;color:var(--ink-2);font-weight:500">常浩 · 本机 CLI 订阅</span></div>
+  <div class="hr"></div>
+  <div class="pop-head"><h3 class="pop-h">运行状态</h3></div>
+  <div class="stat"><span class="k">T3 Code</span><span id="stT3" style="display:inline-flex;align-items:center;gap:7px"><span class="sys-dot" style="width:6px;height:6px;box-shadow:none"></span>在线</span><span class="k">进行中</span><span class="num" id="stRunCnt">0 个</span><span class="k">托管</span><span id="stHostTxt">未开</span></div>
+  <div class="hr"></div>
+  <div class="pop-head"><h3 class="pop-h">额度余量</h3></div>
+  <div class="quota" id="stQuota"><span>Claude</span><span class="meter"><i style="width:0"></i></span><span class="num">—</span><span>Codex</span><span class="meter"><i style="width:0"></i></span><span class="num">—</span><span>Antigravity</span><span class="meter"><i style="width:0"></i></span><span class="num">—</span></div>
+</div>
+
+<input type="file" id="filePick" hidden>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="tip" id="tip" role="tooltip"></div>
+<button type="button" class="newpill" id="newpill"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></svg><span></span></button>
+
+<script src="/bg-field.js"></script>
+<script src="/pixel-meiqiu.js"></script>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

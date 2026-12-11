@@ -1,0 +1,98 @@
+// 只读 T3 Code 的运行记录（~/.t3/userdata/statev2.sqlite）。
+// 为什么不走 t3 命令行：命令行要 T3 Code 开着才能用，早上收报告、翻历史时它常常关着；父子运行、线程的执行方、
+// PR 归属也只有库里有。写入（启动、答复、队列、开关）一律仍走 t3 命令行。表结构是 T3 内部的，缺表缺列时报清楚，不猜。
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+
+export class T3DbError extends Error {
+  constructor(message) {
+    super(message);
+    this.code = 'T3_DB_UNREADABLE';
+  }
+}
+
+const WORK_WORKFLOWS = ['paios-dev', 'paios-task'];
+const PROVIDER = { claudeAgent: 'claude', codex: 'codex', antigravity: 'antigravity' };
+
+function parse(text) {
+  if (typeof text !== 'string' || !text) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+const toRun = r => ({
+  runId: r.run_id, workflow: r.workflow, version: r.version, key: r.idempotency_key, title: r.title, status: r.status,
+  detail: r.detail, result: parse(r.result_json), input: parse(r.input_json),
+  startedAt: r.started_at, updatedAt: r.updated_at, endedAt: r.ended_at, parentRunId: r.parent_run_id,
+});
+const toStep = s => ({
+  runId: s.run_id, name: s.name, kind: s.kind, status: s.status, detail: s.detail, threadId: s.thread_id,
+  startedAt: s.started_at, endedAt: s.ended_at, result: parse(s.result_json), who: PROVIDER[s.provider] ?? null,
+});
+
+const RUN_COLS = 'run_id, workflow, version, idempotency_key, title, status, detail, result_json, input_json, started_at, updated_at, ended_at, parent_run_id';
+
+// 打开一次、读一批、关掉：fn 拿到读接口，返回值原样带回
+export function readT3(dbPath, fn) {
+  if (!fs.existsSync(dbPath)) throw new T3DbError(`没找到 T3 的运行记录：${dbPath}`);
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    return fn(reader(db));
+  } catch (err) {
+    if (err instanceof T3DbError) throw err;
+    throw new T3DbError(`读不了 T3 的运行记录：${err.message}`);
+  } finally {
+    db?.close();
+  }
+}
+
+function reader(db) {
+  const marks = list => list.map(() => '?').join(',');
+  const stepsOf = ids => (ids.length ? db.prepare(
+    `SELECT s.run_id, s.name, s.kind, s.status, s.detail, s.thread_id, s.started_at, s.ended_at, s.result_json, t.default_provider AS provider
+       FROM workflow_steps s LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+      WHERE s.run_id IN (${marks(ids)}) ORDER BY s.started_at, s.rowid`).all(...ids).map(toStep) : []);
+  const refsOf = ids => (ids.length ? db.prepare(
+    `SELECT run_id, title, url, state, noted_at FROM workflow_run_references WHERE kind = 'pullRequest' AND run_id IN (${marks(ids)}) ORDER BY noted_at`)
+    .all(...ids).map(r => ({ runId: r.run_id, title: r.title, url: r.url, at: r.noted_at })) : []);
+  const group = (rows, ids) => Object.fromEntries(ids.map(id => [id, rows.filter(r => r.runId === id)]));
+
+  // 一次运行连同它派出的子运行、派出它的夜班；steps、refs 按运行编号分好
+  const trees = tops => {
+    const ids = tops.map(r => r.runId);
+    const children = ids.length ? db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE parent_run_id IN (${marks(ids)}) ORDER BY started_at`).all(...ids).map(toRun) : [];
+    const parents = [...new Set(tops.map(r => r.parentRunId).filter(Boolean))];
+    const nights = parents.length ? db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id IN (${marks(parents)})`).all(...parents).map(toRun) : [];
+    const all = [...ids, ...children.map(c => c.runId)];
+    const steps = group(stepsOf(all), all);
+    const refs = group(refsOf(all), all);
+    const node = run => ({ run, steps: steps[run.runId], refs: refs[run.runId] });
+    return tops.map(run => ({
+      ...node(run),
+      children: children.filter(c => c.parentRunId === run.runId).map(node),
+      night: nights.find(n => n.runId === run.parentRunId) ?? null,
+    }));
+  };
+
+  return {
+    // 工程：手动派的，和夜班派出来的；分步推进自己派的每一步不算单独的工程
+    works: () => trees(db.prepare(
+      `SELECT ${RUN_COLS.split(', ').map(c => `r.${c}`).join(', ')} FROM workflow_runs r LEFT JOIN workflow_runs p ON p.run_id = r.parent_run_id
+        WHERE r.workflow IN (${marks(WORK_WORKFLOWS)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ORDER BY r.started_at DESC`)
+      .all(...WORK_WORKFLOWS).map(toRun)),
+    work: runId => {
+      const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);
+      return row && WORK_WORKFLOWS.includes(row.workflow) ? trees([toRun(row)])[0] : null;
+    },
+    // 所有「一次做完」的运行，连同分步推进派出的每一步：看哪个 PR 分支上有人在改
+    devRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow = 'paios-dev'`).all().map(toRun),
+    nights: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow = 'paios-night' ORDER BY started_at DESC`).all().map(toRun),
+    store: prefix => db.prepare('SELECT key, value_json FROM workflow_store WHERE substr(key, 1, ?) = ? ORDER BY key').all(prefix.length, prefix)
+      .map(r => ({ key: r.key, value: parse(r.value_json) })),
+    // 线程里最近几条动手的记录（命令、改文件、查网页），不取对话内容
+    activity: (threadId, limit = 4) => db.prepare(
+      `SELECT type, status, payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ? AND type IN ('command_execution', 'file_change', 'web_search') ORDER BY ordinal DESC LIMIT ?`)
+      .all(threadId, limit).reverse().map(r => ({ type: r.type, status: r.status, ...parse(r.payload_json) })),
+  };
+}
