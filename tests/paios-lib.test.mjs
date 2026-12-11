@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import * as L from "../scripts/paios-lib.mjs";
 
 const grab = (file) => {
@@ -417,4 +418,70 @@ test("执行器返回 3 的停班说明：第 5、7 版照录原话、写明名�
   const old = [...src.matchAll(/合并执行器判为例外，要常浩回「合并」/g)].map((m) => m.index);
   assert.equal(old.length, 1);
   assert.ok(old[0] > v4[0] && old[0] < v4[1], "旧说法只留在第 4 版副本");
+});
+
+// 派给执行方的调用（选项里同时有 brief 和 returns 的那个对象）：一律 full-access，且在独立 worktree 里做。
+// Antigravity 的审批卡看不到命令，夜里不给全权限就卡在没人批的卡上；不开 worktree 会改到主目录。
+const threadProblems = (src) => {
+  const out = [];
+  const objAt = (i) => {
+    let a = i, b = i, d = 0;
+    for (; a >= 0; a -= 1) { if (src[a] === "}") d += 1; else if (src[a] === "{") { if (d === 0) break; d -= 1; } }
+    for (d = 0; b < src.length; b += 1) { if (src[b] === "{") d += 1; else if (src[b] === "}") { if (d === 0) break; d -= 1; } }
+    return src.slice(a, b + 1);
+  };
+  const calls = [...src.matchAll(/[{,]\s*brief: /g)].map((m) => objAt(m.index + m[0].length)).filter((o) => /[{,]\s*returns: /.test(o));
+  for (const o of calls) {
+    const head = o.replace(/\s+/g, " ").slice(0, 90);
+    if (!/runtimeMode: "full-access"/.test(o)) out.push(`没带 runtimeMode: "full-access"：${head}`);
+    if (!/workspace: (ws\b|\{ type: "worktree")/.test(o)) out.push(`没在 worktree 里做：${head}`);
+  }
+  const modes = src.match(/runtimeMode\b[^,}\n]*/g) ?? [];
+  for (const m of modes) if (m !== 'runtimeMode: "full-access"') out.push(`runtimeMode 只许 full-access：${m}`);
+  if (modes.length !== calls.length) out.push(`带 runtimeMode 的有 ${modes.length} 处，派给执行方的调用有 ${calls.length} 处，对不上`);
+  for (const m of src.matchAll(/const ws = ([^;]*);/g)) if (!/^\{ type: "worktree"( as const)?, baseRef: "origin\/main" \}$/.test(m[1])) out.push(`ws 不是从 origin/main 开的 worktree：${m[1]}`);
+  return { calls: calls.length, out };
+};
+
+test("派给执行方的每一处调用都是 full-access 加独立 worktree（workflows/ 下每个文件）", () => {
+  for (const [f, atLeast] of [["paios.ts", 20], ["paios-verify.ts", 4]]) {
+    const r = threadProblems(readFileSync(new URL(`../workflows/${f}`, import.meta.url), "utf8"));
+    assert.ok(r.calls >= atLeast, `${f} 里只认出 ${r.calls} 处派给执行方的调用，认法失效了`);
+    assert.deepEqual(r.out, [], f);
+  }
+});
+
+test("反例：漏写 runtimeMode、换成别的权限、不开 worktree、ws 改成主目录，各自变红", () => {
+  const src = readFileSync(new URL("../workflows/paios-verify.ts", import.meta.url), "utf8");
+  const bad = (from, to) => { assert.ok(src.includes(from), from); return threadProblems(src.replace(from, to)).out.join("\n"); };
+  assert.match(bad(', runtimeMode: "full-access", timeout: "1 minute"', ', timeout: "1 minute"'), /没带 runtimeMode.*\n.*对不上/);
+  assert.match(bad('runtimeMode: "full-access", timeout: "1 minute"', 'runtimeMode: "approval-required", timeout: "1 minute"'), /只许 full-access/);
+  assert.match(bad('model: CLAUDE, workspace: ws,', 'model: CLAUDE,'), /没在 worktree 里做/);
+  assert.match(bad('const ws = { type: "worktree" as const, baseRef: "origin/main" };', 'const ws = { type: "project" as const };'), /ws 不是从 origin\/main 开的 worktree/);
+});
+
+test("各家默认模型：paios-verify.ts 里那三行和 paios.ts 的 MODELS 逐字一致", () => {
+  const main = readFileSync(T, "utf8"), verify = readFileSync(new URL("../workflows/paios-verify.ts", import.meta.url), "utf8");
+  const lit = (src, re) => { const m = src.match(re); assert.ok(m, String(re)); return m[1]; };
+  for (const [who, name] of [["claude", "CLAUDE"], ["codex", "CODEX"], ["antigravity", "AGY"]]) {
+    assert.equal(lit(verify, new RegExp(`const ${name} = (\\{.*\\});`)), lit(main, new RegExp(`^  ${who}: (\\{.*\\}),$`, "m")), who);
+  }
+});
+
+// 第 4 版是原样副本：还没结束的旧运行靠它按原路径重放，改一个字重放就对不上（PR #50 第一次提交就误改过 devV4 的停班说明）。
+const v4Print = (src) => {
+  const a = src.indexOf("const quotaUntilV4 = "), d = src.indexOf("const devV4 = workflow("), b = src.indexOf("\n);\n", d) + 4, r = src.indexOf("const reviewBriefV4 = ");
+  assert.ok(a > 0 && d > a && b > d && r > 0, "没找到第 4 版副本的起止");
+  const parts = [src.slice(a, b), src.match(/^const MERGE_EXECUTOR_REPOS_V4 = .*$/m)[0], src.slice(r, src.indexOf("`;\n", r) + 2)];
+  return createHash("sha256").update(parts.join("\n")).digest("hex");
+};
+const V4_PRINT = "da19c1093401b55a37eaae66903bce7a6cdad4c0a168dd7a5b42c962c0968cb0";
+
+test("第 4 版原样副本一个字不改：quotaUntilV4 到 devV4 结尾、旧的 7 个仓库名单、reviewBriefV4 的指纹不变", () => {
+  const src = readFileSync(T, "utf8");
+  assert.equal(v4Print(src), V4_PRINT, "第 4 版副本被改了。它只为旧运行重放保留，新行为写进第 5 版起的代码；确实要动它，先用 t3 workflow list 确认没有还没结束的第 4 版运行，再更新这里的指纹");
+  // 反例：副本里改一个字、名单里加一个仓库，指纹都会变；副本之外的改动不影响
+  assert.notEqual(v4Print(src.replace("合并执行器判为例外，要常浩回「合并」", "合并执行器没按策略合")), V4_PRINT);
+  assert.notEqual(v4Print(src.replace('const MERGE_EXECUTOR_REPOS_V4 = ["digital-twin"', 'const MERGE_EXECUTOR_REPOS_V4 = ["personal-ai-os", "digital-twin"')), V4_PRINT);
+  assert.equal(v4Print(src.replace("const devV5 = workflow(", "/* 别处的改动 */ const devV5 = workflow(")), V4_PRINT);
 });
