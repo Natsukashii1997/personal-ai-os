@@ -4,19 +4,32 @@
 // 替身：T3、执行方、gh 都是假的（tests/helpers/fake-t3.mjs），真实 T3 的重放、并发、超时不在这里验。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadWorkflows } from "./helpers/fake-t3.mjs";
 import { makeT3Db } from "./helpers/t3-db.mjs";
-import { createWorkbenchApi } from "../workbench/server.mjs";
-import { parsePr } from "../workbench/github.mjs";
-import { readT3 } from "../workbench/t3-db.mjs";
 import { NEED_REASON } from "../workbench/public/workflows.js";
-import { runVerify } from "../verify/check.mjs";
 
-const FILE = fileURLToPath(new URL("../workflows/paios.ts", import.meta.url));
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const FILE = join(ROOT, "workflows/paios.ts");
+// 工作台和核对脚本的模块；side 是对它们的改动（反例用）：整套拷到临时目录里改了再加载，仓库里的文件不动
+async function modules(dir, side = []) {
+  let root = ROOT;
+  if (side.length) {
+    root = join(dir, "repo");
+    for (const d of ["workbench", "verify", "scripts"]) cpSync(join(ROOT, d), join(root, d), { recursive: true });
+    for (const [file, from, to] of side) {
+      const p = join(root, file), src = readFileSync(p, "utf8"), out = src.replace(from, to);
+      assert.notEqual(out, src, `${file}：没找到要改的地方，这条反例失效了`);
+      writeFileSync(p, out);
+    }
+  }
+  const load = (f) => import(pathToFileURL(join(root, f)).href);
+  const [{ createWorkbenchApi }, { parsePr }, { readT3 }, { runVerify }] = await Promise.all(["workbench/server.mjs", "workbench/github.mjs", "workbench/t3-db.mjs", "verify/check.mjs"].map(load));
+  return { createWorkbenchApi, parsePr, readT3, runVerify };
+}
 const PAIOS = "/home/test/Documents/ChatGPT/个人/work/personal-ai-os";
 const REPO = "Natsukashii1997/personal-ai-os";
 const DATE = "2026-12-08", UNTIL = "2026-12-09T07:00:00+08:00";
@@ -26,8 +39,9 @@ const VISUAL = { what: "首页换成深色", recommend: "先看三版" };
 const REPORT = { headline: ["以后", "导出时", "看得到进度"], lead: "原来不知道导到哪了，现在有进度。", gain: [{ what: "导出", before: "没有反应", after: "显示进度" }] };
 
 // 一台假的机器：同一份 store、同一个时钟，GitHub 上的 PR 按来源分支记
-function machine({ source } = {}) {
+async function machine({ source, side } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "paios-contract-"));
+  const { createWorkbenchApi, parsePr, readT3, runVerify } = await modules(dir, side);
   const dataDir = join(dir, "data");
   mkdirSync(join(dataDir, "reports"), { recursive: true });
   let file = FILE;
@@ -57,11 +71,13 @@ function machine({ source } = {}) {
   };
   // 执行方：任务说明里写着「做不成」的两家都失败，写着「这件要人定」的和分步的第 2 步停下等常浩，其余做完，并挂起一处
   const agent = async (name, cfg) => {
-    const done = (value) => ({ outcome: "done", value }), brief = cfg.brief;
-    if (name.startsWith("pc-")) return done({ questions: [{ q: "导出放哪", recommendation: "放右上角", why: "" }] });
-    if (name.startsWith("plan")) return done({ steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
-    if (name.startsWith("prog")) return done({ finished: false, summary: "接着做", decisions: ["接口按推荐命名"], adjust: false, steps: [] });
-    if (name.startsWith("review")) return done({ verdict: "pass", issues: [], summary: "通过" });
+    // 按要交回的结果分派，不看步骤名：步骤改名是反例要测的东西
+    const done = (value) => ({ outcome: "done", value }), brief = cfg.brief, has = (k) => k in (cfg.returns?.fields ?? {});
+    if (has("questions") && !has("steps")) return done({ questions: [{ q: "导出放哪", recommendation: "放右上角", why: "" }] });
+    if (has("questions") && has("steps")) return done({ steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
+    if (has("finished")) await hooks.progress?.();
+    if (has("finished")) return done({ finished: false, summary: "接着做", decisions: ["接口按推荐命名"], adjust: false, steps: [] });
+    if (has("verdict")) return done({ verdict: "pass", issues: [], summary: "通过" });
     if (brief.includes("做不成")) return { outcome: "failed", reason: "没做完" };
     const pr = openPr(brief.match(/paios\/[A-Za-z0-9-]+/)[0]);
     briefs[pr.headRefName] = brief;
@@ -83,7 +99,7 @@ function machine({ source } = {}) {
     if (what === "list") return out(t3.records.map(cli));
     if (what === "questions") return out(asking.map(({ resolve, ...q }) => q));
     if (what === "signal") { const i = asking.findIndex((q) => q.runId === a[a.indexOf("--run") + 1] && q.name === a[a.indexOf("--wait") + 1]); asking.splice(i, 1)[0].resolve(JSON.parse(a.at(-1))); return out({}); }
-    if (what === "show") return out({ run: cli(t3.records.find((r) => r.id === a[0])), steps: t3.records.find((r) => r.id === a[0]).steps.map((s) => ({ name: s.name, status: s.to ? "completed" : "running", result: s.result })) });
+    if (what === "show") return out({ run: cli(t3.records.find((r) => r.id === a[0])), steps: t3.records.find((r) => r.id === a[0]).steps.map((s) => ({ name: s.name, status: s.failed ? "failed" : s.to ? "completed" : "running", result: s.result })) });
     if (what === "start") { jobs.push(t3.run(a[0], JSON.parse(a[a.indexOf("--input") + 1]), undefined, a[a.indexOf("--key") + 1])); return out({ run: cli(t3.records.at(-1)) }); } // 和真的一样：启动了就返回，不等它做完
     throw new Error(`没有桩：t3 workflow ${what}`);
   };
@@ -113,6 +129,10 @@ function machine({ source } = {}) {
   return { store, t3, prs, briefs, hooks, wb, verify, report, idle, question, clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+// 按先后顺序出现过（中间可以夹别的）
+const inOrder = (list, want) => { let i = 0; for (const x of list) if (x === want[i]) i += 1; assert.equal(i, want.length, `少了「${want[i]}」：\n${list.join("\n")}`); };
+// 分步推进在工作台流程页上的样子：第几步｜谁｜做了什么（拆解是第 0 步）
+const STEPS_STORY = ["0｜claude｜开始拆解", "0｜claude｜拆解完成", "1｜claude｜开始实现", "1｜codex｜审查通过", "1｜sys｜已合并", "1｜claude｜看了一眼整体进度", "2｜claude｜开始实现", "2｜claude｜做到一半停下", "2｜sys｜这一步停下，等你定"];
 const IDS = { ok: "item-ok", steps: "item-steps", fail: "item-fail", ask: "item-ask", gone: "item-gone" };
 // 从排活到收工，三处对一遍：一次做完的一件、分步推进的一件（第 2 步要常浩定）、做不成的一件、要常浩定才能做的一件、刚取到就被移除的一件
 async function oneNight(m) {
@@ -131,13 +151,21 @@ async function oneNight(m) {
   assert.equal(m.t3.started.length, 1, `定时检查没有开出夜班：${JSON.stringify(tick)}`);
   const s = m.t3.started.shift();
   // 做到一半想移除：已经开工的移除不了。取到了还没开工的，队列里没了就不做
-  let refused = null;
-  m.hooks.working = async (branch) => { if (branch.endsWith(`q-${IDS.ok}`) && !refused) refused = await wb.deleteQueueItem(IDS.ok).catch((e) => e.code); };
+  let refused = null, building = null;
+  m.hooks.working = async (branch) => {
+    if (!branch.endsWith(`q-${IDS.ok}`) || refused) return;
+    refused = await wb.deleteQueueItem(IDS.ok).catch((e) => e.code);
+    building = (await wb.getWork(m.t3.records.findLast((r) => r.workflow === "paios-dev").id)).work.now?.t;
+  };
   const set = m.store.set.bind(m.store);
   m.store.set = (k, v) => { set(k, v); if (k.endsWith(`/claimed/q-${IDS.gone}`)) m.store.delete(`paios/queue/${IDS.gone}`); return m.store; };
+  // 进度员正在看的时候，流程页写着在看整体进度（按步骤名认的）
+  let looking = null;
+  m.hooks.progress = async () => { looking ??= (await wb.getWork(m.t3.records.findLast((r) => r.workflow === "paios-task").id)).work.now?.t ?? "没有"; };
   const night = await m.t3.run(s.workflow, s.payload, s.version, s.key);
   assert.equal(night.outcome, "completed", JSON.stringify(night));
   assert.equal(refused, "QUEUE_ITEM_STARTED");
+  assert.deepEqual([building, looking], ["在实现", "在看整体进度"]);
 
   // 夜班：照工作台排的顺序和工作流做，睡前答复送到了执行方，做完从队列里删掉
   const rep = m.report();
@@ -168,21 +196,25 @@ async function oneNight(m) {
   // 流程页：工作台按步骤名认出每一步是谁、在做什么（docs/LESSONS.md L-04：工作流改了步骤名，工作台不报错、只显示错）
   const story = async (id) => (await wb.getWork(works[id].id)).work.events.filter((e) => e.node).map((e) => `${e.node}｜${e.a}｜${e.ti}`);
   assert.deepEqual(await story(IDS.ok), ["实现｜claude｜开始实现", "实现｜claude｜实现做完", "实现｜sys｜开了 PR #1", "审查｜claude｜交给 Codex 审查", "审查｜codex｜审查通过", "合并｜sys｜PR #1 的检查通过", "合并｜sys｜已合并", "主干检查｜sys｜主干检查通过"]);
+  inOrder((await wb.getWork(works[IDS.steps].id)).work.events.map((e) => `${e.s}｜${e.a}｜${e.ti}`), STEPS_STORY);
   assert.deepEqual(await story(IDS.fail), ["实现｜claude｜开始实现", "实现｜claude｜Claude 没做完", "实现｜antigravity｜Antigravity 没做完", "实现｜codex｜Codex 没做完"]);
   assert.ok((await wb.getWork(works[IDS.ask].id)).work.report.pending.some((p) => p.q === VISUAL.what), "停下的那件挂着的事，工作台没读到");
 }
 
 test("托管一晚：工作台排活、预检、开班，夜班做完写报告，核对脚本和工作台读同一份记录——三处逐项对得上", async () => {
-  const m = machine();
+  const m = await machine();
   try { await oneNight(m); } finally { m.clean(); }
 });
 
-test("白天：工作台派的活工作流接得住；拆完停下提问，工作台的答复工作流读得懂；报告里点「改」派出去的活也接得住", async () => {
-  const m = machine();
-  try {
+// 白天：派活、停下提问、答复、报告里点「改」「接着做」
+async function day(m) {
     const { wb } = m;
     await wb.dispatchNow({ project: PAIOS, task: "导出分两步改", workflow: "task", implementer: "claude", id: "day-task" });
     const q1 = await m.question();
+    // 停下来问的时候，流程页写着在等你确认拆法
+    const paused = (await wb.getWork(q1.runId)).work;
+    assert.equal(paused.now?.t, "等你确认");
+    assert.equal(paused.events.at(-1)?.ti, "拆解后确认");
     assert.deepEqual([q1.rec, q1.choices.map((c) => c.value)], ["按这个拆", ["按这个拆", "再拆一次"]]);
     assert.equal((await wb.answerQuestion({ runId: q1.runId, wait: q1.wait, choice: "再拆一次", reason: "界面先不动" })).verified, true);
     const q2 = await m.question();
@@ -191,6 +223,7 @@ test("白天：工作台派的活工作流接得住；拆完停下提问，工�
     await m.idle();
     const task = m.t3.records.find((r) => r.workflow === "paios-task");
     assert.deepEqual(task.result.steps.map((s) => s.status), ["done", "waiting"]);
+    inOrder((await wb.getWork(task.id)).work.events.map((e) => `${e.s}｜${e.a}｜${e.ti}`), ["0｜you｜拆解后确认", "0｜claude｜重新拆解", "0｜you｜拆解后确认", ...STEPS_STORY.slice(2)]);
 
     await wb.dispatchNow({ project: PAIOS, task: "给导出加进度", workflow: "dev", implementer: "claude", id: "day-dev" });
     await m.idle();
@@ -211,7 +244,11 @@ test("白天：工作台派的活工作流接得住；拆完停下提问，工�
     assert.equal(go.status, "completed", go.detail);
     assert.equal(go.input.resume.url, go.result.prUrl);
     assert.equal(m.prs.size, before);
-  } finally { m.clean(); }
+}
+
+test("白天：工作台派的活工作流接得住；拆完停下提问，工作台的答复工作流读得懂；报告里点「改」派出去的活也接得住", async () => {
+  const m = await machine();
+  try { await day(m); } finally { m.clean(); }
 });
 
 // 故意改坏工作流这一边，另外两处没跟着改：上面那一圈必须红。每条都是真发生过或很容易发生的改法
@@ -230,23 +267,48 @@ const BREAKS = [
   ["取活的步骤换了名字", "step(`apick-${k}`", "step(`take-${k}`"],
   ["实现的步骤换了名字", 'tryAgents(q === 0 ? "impl" : `impl-q${q}`', 'tryAgents(q === 0 ? "build" : `build-q${q}`'],
   ["审查的步骤换了名字", /tryAgents\(`review-\$\{r\}`/g, "tryAgents(`check-${r}`"],
+  ["拆解的步骤换了名字", 'tryAgents("plan"', 'tryAgents("split"'],
+  ["进度员的步骤换了名字", "tryAgents(`prog-${k}`", "tryAgents(`look-${k}`"],
   ["开工前那道门换了名字", /step\(`gate-\$\{/g, "step(`door-${"],
   ["等常浩的开头换了说法", /"等常浩" : "放一边"|等常浩：已做部分的 PR/g, (x) => x.replace("等常浩", "待定")],
 ];
 test("反例：工作流那边单独改了键名、字段、类型、状态或步骤名，走一圈就会红", async () => {
   for (const [what, from, to] of BREAKS) {
-    const m = machine({ source: (src) => { const out = src.replace(from, to); assert.notEqual(out, src, `${what}：没找到要改的地方，这条反例失效了`); return out; } });
+    const m = await machine({ source: (src) => { const out = src.replace(from, to); assert.notEqual(out, src, `${what}：没找到要改的地方，这条反例失效了`); return out; } });
     try { await assert.rejects(oneNight(m), undefined, `${what}，却没有红`); } finally { m.clean(); }
   }
 });
 
+// 故意改坏工作台或核对脚本这一边，工作流没跟着改：同样必须红
+const SIDE_BREAKS = [
+  ["工作台入队写的字段换了名字", "workbench/server.mjs", "workflow,\n        order,\n        answers: '',", "kind: workflow,\n        order,\n        answers: '',"],
+  ["工作台开班写的模式换了叫法", "workbench/server.mjs", "mode: 'assigned', ...(from", "mode: 'host', ...(from"],
+  ["工作台读挂起项的键换了名字", "workbench/server.mjs", "paios/pending/${tree.run.input?.id}`)?.value", "paios/held/${tree.run.input?.id}`)?.value"],
+  ["工作台答复的理由换了字段名（白天）", "workbench/server.mjs", "const value = reason ? { choice, reason } : { choice };", "const value = reason ? { choice, why: reason } : { choice };"],
+  ["工作台认「等常浩」的开头换了", "workbench/works.mjs", "/^等常浩/.test(run.detail ?? '')) return 'owner'", "/^等你/.test(run.detail ?? '')) return 'owner'"],
+  ["核对脚本认取活步骤换了名字", "verify/check.mjs", /apick-/g, "take-"],
+  ["核对脚本认开工门步骤换了名字", "verify/check.mjs", /gate-/g, "door-"],
+  ["核对脚本认「等常浩」的开头换了", "verify/check.mjs", "return reason.startsWith('等常浩') ? 'waiting-owner' : 'parked';", "return reason.startsWith('等你') ? 'waiting-owner' : 'parked';"],
+];
+test("反例：工作台或核对脚本那边单独改了字段、键名、步骤名或状态的认法，走一圈就会红", async () => {
+  for (const [what, file, from, to] of SIDE_BREAKS) {
+    const m = await machine({ side: [[file, from, to]] });
+    try { await assert.rejects(what.includes("白天") ? day(m) : oneNight(m), undefined, `${what}，却没有红`); } finally { m.clean(); }
+  }
+});
+
 test("store 里的东西格式不对，工作流一读就失败，不会带着错数据往下跑", async () => {
-  const m = machine();
+  const m = await machine();
   try {
     m.store.set("paios/autoloop", { on: true, until: UNTIL, mode: "assigned" });
     m.store.set("paios/queue/x", { id: "x", project: PAIOS, task: "t", order: "1" });
     await assert.rejects(m.t3.run("paios-night", { date: DATE, until: UNTIL, maxItems: 10, repos: [], implementer: "claude" }), /数据格式不对（store paios\/queue\/x\.order）：要 number，实际 "1"/);
     await assert.rejects(m.t3.run("paios-dev", { project: PAIOS, task: "t", id: "x", implementer: "gpt" }), /数据格式不对（paios-dev 的输入\.implementer）/);
+    // 和真 T3 一样：可省的字段写成 null 当成没写，数字可以存成 "NaN"
+    m.store.set("paios/queue/x", { id: "x", project: PAIOS, task: "t", order: "NaN", implementer: null, workflow: null });
+    m.store.set("paios/autoloop", { on: false, until: UNTIL, mode: "assigned", from: null });
+    const r = await m.t3.run("paios-night", { date: DATE, until: UNTIL, maxItems: 10, repos: [], implementer: "claude" });
+    assert.equal(r.outcome, "completed", JSON.stringify(r));
   } finally { m.clean(); }
 });
 

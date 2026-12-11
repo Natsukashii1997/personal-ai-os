@@ -60,7 +60,7 @@
 - 根因：工作台从 `t3 workflow show` 的步骤名反推执行方，和 `workflows/paios.ts` 的 `tryAgents` 命名是隐式约定，改一边另一边不会报错。
 - 正确做法（2026-12-10 更新）：执行方不再从步骤名推断，工作台直接读线程记录里的执行方（`workbench/t3-db.mjs`）。步骤名仍用来分阶段：改 `workflows/paios.ts` 的步骤名时，同时改 `workbench/works.mjs` 的 `phaseOf`、`taskEvents`、`nowOf`，跑 `tests/contract.test.mjs`。
 - 证据：12-02 01:54 只读打开真实工作台，issue-2 一行「impl-0 | Antigravity」；修后同一行「实现中 | Claude」（证据目录 `issue-2-workbench/workbench-v3-real-readonly.png`）。
-- 升级：〔机检〕已升级（2026-12-12）：执行方这半条 12-10 已消除（工作台直接读线程记录里的执行方）；步骤名这半条由 `tests/contract.test.mjs` 守着：夜班真跑一晚，断言工作台流程页把每件活的实现、审查、合并、主干检查和换家认对，实现、审查的步骤单独改名会红。
+- 升级：〔机检〕已升级（2026-12-12）：执行方这半条 12-10 已消除（工作台直接读线程记录里的执行方）；步骤名这半条由 `tests/contract.test.mjs` 守着：真实工作流代码在假 T3 里完整执行一晚，断言工作台流程页把每件活的实现、审查、合并、主干检查和换家认对，实现、审查的步骤单独改名会红。
 
 ## L-05 T3 里的执行方中途读不了「文稿」下的主仓库 git 数据，提交和推送全失败（2026-12-02）
 

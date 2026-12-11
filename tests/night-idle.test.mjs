@@ -786,7 +786,13 @@ test("确认点分类表是唯一来源：实现、审查、拆解三份说明�
   const doc = readFileSync(new URL("../docs/接口约定.md", import.meta.url), "utf8");
   const sec = doc.slice(doc.indexOf("### 5.7 "), doc.indexOf("### 5.8 "));
   assert.match(sec, /CONFIRM_POINTS[\s\S]*CONFIRM_SWITCH/, "接口约定第 5.7 节要指到分类表和开关");
-  for (const p of L.CONFIRM_POINTS) assert.ok(!sec.includes(p.text.slice(0, 12)), `接口约定第 5.7 节又抄了一条：${p.text}`);
+  // 只留汉字再比，任何一条里连着 10 个汉字出现在文档里就算抄了（换个开头、改个标点绕不过去；路径、代号这类字母不算）
+  const bare = (t) => t.replace(/[^\p{Script=Han}]/gu, "");
+  const flat = bare(sec);
+  for (const p of L.CONFIRM_POINTS) {
+    const t = bare(p.text.replace("{HARD_LIST}", ""));
+    for (let i = 0; i + 10 <= t.length; i += 1) assert.ok(!flat.includes(t.slice(i, i + 10)), `接口约定第 5.7 节又抄了一条：${p.text}`);
+  }
   // 常浩 12-08 的决定登记在已定内容登记表里
   assert.match(readFileSync(new URL("../docs/DECIDED.md", import.meta.url), "utf8"), /\| 2026-12-08 \| 无人托管确认点分类/);
 });

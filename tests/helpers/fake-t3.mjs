@@ -26,22 +26,43 @@ export class Stop extends Error {
 }
 const some = (value) => ({ _tag: "Some", value });
 const none = { _tag: "None" };
-// 数据格式：只实现工作流用到的那几种，按声明核对类型，多出来的字段丢掉（和 Effect Schema 解码结构体的默认做法一样）。
-// store 的读写、步骤结果、工作流的输入和返回值都过这一关：别处写进 store 的东西格式不对，真 T3 里读到就失败，这里也失败
+// 数据格式：只实现工作流用到的那几种。真 T3 存取 store 用 Schema.fromJsonString(Schema.toCodecJson(声明))，存的是 JSON 文本；
+// 这里照它的规矩先编码成 JSON、再按声明解码（2026-12-12 用 T3 Code 自带的 effect 实测过，记录在证据目录 reconcile-1212/）：
+// 类型不对、取值不在列表里报错；可省的字段写成 null 当成没写；数字的 NaN、Infinity 存成字符串；多出来的字段丢掉。
+// store 的读写、步骤结果、工作流的输入和返回值、执行方交回的结果都过这一关
 const bad = (want, v, at) => { throw new Error(`数据格式不对（${at}）：要 ${want}，实际 ${v === undefined ? "没有" : JSON.stringify(v)}`); };
-const prim = (type) => ({ parse: (v, at) => (typeof v === type ? v : bad(type, v, at)) });
+const same = (ok, want) => { const f = (v, at) => (ok(v) ? v : bad(want, v, at)); return { decode: f, encode: f }; };
+const ODD = { NaN: NaN, Infinity: Infinity, "-Infinity": -Infinity };
 const Schema = {
-  String: prim("string"), Number: prim("number"), Boolean: prim("boolean"), Void: { parse: () => undefined },
-  Literals: (all) => ({ parse: (v, at) => (all.includes(v) ? v : bad(all.join(" / "), v, at)) }),
-  NullOr: (s) => ({ parse: (v, at) => (v === null ? null : s.parse(v, at)) }),
-  Array: (s) => ({ parse: (v, at) => (Array.isArray(v) ? v.map((x, i) => s.parse(x, `${at}[${i}]`)) : bad("数组", v, at)) }),
-  optional: (s) => ({ optional: true, parse: (v, at) => (v === undefined ? undefined : s.parse(v, at)) }),
-  Struct: (fields) => ({ fields, parse: (v, at) => {
-    if (!v || typeof v !== "object" || Array.isArray(v)) bad("对象", v, at);
-    return Object.fromEntries(Object.entries(fields).filter(([k, s]) => !(s.optional && v[k] === undefined)).map(([k, s]) => [k, s.parse(v[k], `${at}.${k}`)]));
-  } }),
+  String: same((v) => typeof v === "string", "string"), Boolean: same((v) => typeof v === "boolean", "boolean"),
+  Number: {
+    decode: (v, at) => (typeof v === "number" ? v : typeof v === "string" && v in ODD ? ODD[v] : bad("number", v, at)),
+    encode: (v, at) => (typeof v !== "number" ? bad("number", v, at) : Number.isFinite(v) ? v : String(v)),
+  },
+  Void: { decode: () => undefined, encode: () => null },
+  Literals: (all) => same((v) => all.includes(v), all.join(" / ")),
+  NullOr: (s) => ({ decode: (v, at) => (v === null ? null : s.decode(v, at)), encode: (v, at) => (v === null ? null : s.encode(v, at)) }),
+  Array: (s) => ({ decode: (v, at) => (Array.isArray(v) ? v.map((x, i) => s.decode(x, `${at}[${i}]`)) : bad("数组", v, at)), encode: (v, at) => (Array.isArray(v) ? v.map((x, i) => s.encode(x, `${at}[${i}]`)) : bad("数组", v, at)) }),
+  optional: (s) => ({ optional: true, decode: (v, at) => s.decode(v, at), encode: (v, at) => s.encode(v, at) }),
+  Struct: (fields) => {
+    const walk = (dir) => (v, at) => {
+      if (!v || typeof v !== "object" || Array.isArray(v)) bad("对象", v, at);
+      const out = {};
+      for (const [k, s] of Object.entries(fields)) {
+        if (s.optional && (v[k] === undefined || v[k] === null)) { if (dir === "encode" && k in v) out[k] = null; continue; }
+        out[k] = s[dir](v[k], `${at}.${k}`);
+      }
+      return out;
+    };
+    return { fields, decode: walk("decode"), encode: walk("encode") };
+  },
 };
-const parse = (schema, v, at) => (schema && schema !== P && schema.parse ? schema.parse(v, at) : v);
+const real = (schema) => schema && schema !== P && schema.decode;
+// 存进去的样子：按声明编码后的 JSON 值（真 T3 里是这段 JSON 文本）
+const encode = (schema, v, at) => JSON.parse(JSON.stringify(real(schema) ? schema.encode(v, at) : v) ?? "null");
+const decode = (schema, v, at) => (real(schema) ? schema.decode(v, at) : v);
+// 交出去再取回来：工作流读到的是 T3 存过一遍的样子
+const parse = (schema, v, at) => (real(schema) ? decode(schema, encode(schema, v, at), at) : v);
 // 什么都能点、能调、能 new 的占位（Schema、Duration、Schedule 这些只是描述，不参与走向）
 const P = new Proxy(function () {}, { get: (_, k) => (k === "then" || typeof k === "symbol" ? undefined : P), apply: () => P, construct: () => P });
 
@@ -61,6 +82,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     static now() { return now(); }
   }
   const at = () => new Date(now()).toISOString();
+  const touch = (pr) => { const r = current.getStore(), url = typeof pr === "string" ? pr : pr?.url; if (r && url && !r.prs.some((p) => p.url === url)) r.prs.push({ url, title: url, at: at() }); };
   // 记一步：做完记结果，抛错记失败。库里存的是值本身：执行方做完的存它交回的结果，等到的存等到的东西，没等到的是空
   const stored = (v) => (v?._tag === "Some" ? v.value : v?._tag === "None" ? null : v?.outcome === "done" ? v.value : v?.outcome === "failed" ? null : v);
   const note = (name, kind, f, extra = {}) => eff(async () => {
@@ -80,8 +102,8 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
   };
   const Option = { isSome: (o) => Boolean(o) && o._tag === "Some", isNone: (o) => !o || o._tag !== "Some", getOrElse: (o, f) => (o && o._tag === "Some" ? o.value : f()), some, none: () => none };
   const entry = (key, schema) => {
-    const read = () => (store.has(key) ? some(parse(schema, store.get(key), `store ${key}`)) : none);
-    const write = (v) => { store.set(key, parse(schema, v, `store ${key}`)); };
+    const read = () => (store.has(key) ? some(decode(schema, store.get(key), `store ${key}`)) : none);
+    const write = (v) => { store.set(key, encode(schema, v, `store ${key}`)); };
     return {
       get get() { return eff(async () => read()); },
       set: (v) => eff(async () => write(v)),
@@ -91,7 +113,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
   };
   const runWf = async (wf, payload, { key, wait } = {}) => {
     const n = records.filter((r) => r.workflow === wf.name).length;
-    const rec = { id: `run-${wf.name}${n ? `-${n + 1}` : ""}`, workflow: wf.name, version: wf.version, key, title: key, status: "running", detail: null, result: null, input: payload, from: at(), to: null, parent: current.getStore()?.id ?? null, wait: wait ?? null, steps: [] };
+    const rec = { id: `run-${wf.name}${n ? `-${n + 1}` : ""}`, workflow: wf.name, version: wf.version, key, title: key, status: "running", detail: null, result: null, input: payload, from: at(), to: null, parent: current.getStore()?.id ?? null, wait: wait ?? null, steps: [], prs: [] };
     records.push(rec);
     const end = (status, over) => { Object.assign(rec, { status, to: at(), ...over }); };
     try {
@@ -132,10 +154,11 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     runs: ({ workflow, keyPrefix }) => eff(async () => [...records, ...started].filter((r) => r.workflow === workflow.name && String(r.key ?? "").startsWith(keyPrefix))),
     store: {
       entry,
-      entries: (prefix, schema) => eff(async () => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value: parse(schema, value, `store ${key}`) }))),
+      entries: (prefix, schema) => eff(async () => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value: decode(schema, value, `store ${key}`) }))),
       transaction: (e) => e,
     },
-    pullRequests: { wait: (name, pr, opts) => note(name, "wait", async () => { log.push(`wait ${name}`); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }), act: (_pr, what) => eff(async () => { log.push(`act ${what}`); }) },
+    // 工作流代码碰到哪个 PR，真 T3 就把它记成这次运行关联的 PR（workflow_run_references）
+    pullRequests: { wait: (name, pr, opts) => note(name, "wait", async () => { log.push(`wait ${name}`); touch(pr); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }), act: (pr, what) => eff(async () => { log.push(`act ${what}`); touch(pr); }) },
     sleep: (name) => eff(async () => { log.push(`sleep ${name}`); }),
     every: P, daily: P, Tick: P,
   };
