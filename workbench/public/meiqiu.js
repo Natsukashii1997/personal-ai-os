@@ -5,7 +5,7 @@
  * 只多了两只圆手和更多眼神。压扁、拉长、歪头是先变形再落到格子上，始终是完整的方格。
  *
  * 读法：左边电脑亮几盏灯 = 几件在做；右手牌子 = 几件等你定，没看过的报告也举在右手；头顶月亮 = 夜班在跑；
- *       身子瘫下去 = 额度快没了；眼睛灭了、插头掉在框沿 = T3 没在运行。牌子、报告、电脑都能点。
+ *       身子瘫下去 = 额度快没了（没别的事时照常做小动作和彩蛋，爬起来做完再瘫回去）；眼睛灭了、插头掉在框沿 = T3 没在运行。牌子、报告、电脑都能点。
  * 没事的时候（大多数时候）：在首页每隔十来秒做个小动作，冒桃心、笑、招手、哼歌……。
  * 没事时的彩蛋，同一时间只出一个：隔几分钟变成一颗蛋、说要进化、变成大耳朵怪，三样轮着来；隔几分钟有三只小的出来溜一圈，头上各顶一家的颜色。
  * 有活时的彩蛋：几条线同时做的工作流、夜班在跑时，会冒出几只小的搬方块。
@@ -162,6 +162,9 @@
     doze: { f: t => ({ eye: 'sleep', dy: flip(t, 1100), props: P.zzz(t) }), still: { eye: 'sleep', props: P.zzz(1100) } },
     startle: { ms: 900, f: t => ({ eye: 'wide', dy: at(t, [[83, 4], [83, 6], [83, 3], [651, 0]]), dx: t > 250 && t < 600 ? flip(t, 83) : 0 }), still: { eye: 'wide' } },
     droop: { ms: 3200, f: t => ({ eye: 'sad', ears: [-30, -30], sy: flip(t, 900) ? 0.94 : 0.9 }), still: { eye: 'sad', ears: [-30, -30], sy: 0.92 } },
+    /* 额度快没了瘫着的时候：爬起来做一个，做完瘫回去 */
+    rise: { ms: 440, f: t => at(t, [[110, { sink: 4, sy: 0.76, sx: 1.1, earH: 0.7, eye: 'half' }], [110, { sink: 6, sy: 0.84, sx: 1.1 }], [110, { sy: 1.1 }], [110, {}]]), still: {} },
+    flop: { ms: 440, f: t => at(t, [[110, { sy: 1.1, eye: 'squint' }], [110, { sink: 6, sy: 0.84, sx: 1.1, eye: 'half' }], [220, { sink: 4, sy: 0.76, sx: 1.1, earH: 0.7, eye: 'half' }]]), still: {} },
     /* 没事时的日常：一两秒一个，动静小，做完就接着待着 */
     heart: { ms: 2300, f: t => ({ eye: t < 1900 ? 'content' : 'open', dy: t < 1500 ? flip(t, 250) : 0, props: t < 2000 ? [P.heart(t < 300 ? -1 : -4, 20 + Math.floor(t / 420), t >= 300)] : [] }), still: { eye: 'content', props: [P.heart(-4, 23, true)] } },
     love: { ms: 2100, f: t => ({ eye: t < 1800 ? 'heart' : 'open', dy: at(t, [[90, 2], [90, 4], [90, 2], [1830, 0]]), ears: [8, 8], blush: t > 250 && t < 1800 }), still: { eye: 'heart', blush: true } },
@@ -400,13 +403,15 @@
     // 右手一次只举一样：又有等你定的又有新报告就轮着举，报告刚出来先举报告
     const held = () => { const l = [S.wait && 'wait', S.fresh && 'report'].filter(Boolean); return l.length < 2 ? l[0] : freshT > 0 ? 'report' : l[Math.floor(mt / 5000) % 2]; };
 
-    // 没事：首页上手里什么都没拿。日常小动作轮着来，一轮里不重样
-    const offDuty = () => page === 'home' && S.ready !== false && S.online && !S.run && !S.low && !S.host && !held();
+    // 没事：首页上手里什么都没拿。额度快没了也算没事（常浩 2026-12-11「照常玩」）。日常小动作轮着来，一轮里不重样
+    const offDuty = () => page === 'home' && S.ready !== false && S.online && !S.run && !S.host && !held();
+    // up：这一串是站着做的，额度快没了也不压扁
+    const perform = a => play(...(S.low ? ['rise', a, 'flop'] : [a]).map(x => ({ ...(typeof x === 'string' ? { name: x } : x), up: true })));
     const SAY = { heart: '冒个桃心', laugh: '笑', hello: '跟你招手', wink: '抛个媚眼', hum: '哼歌', love: '桃心眼', hide: '躲起来又冒出来', stretch: '伸懒腰', egg: '变回一颗蛋', talk: '说要进化', eared: '偷偷变成大耳朵怪' };
     function daily(name) {
       if (!bag.length) bag = [...DAILY].sort(() => Math.random() - 0.5);
       const k = name ?? bag.pop();
-      play(k);
+      perform(k);
       say(SAY[k], '没事的时候，隔十来秒一个');
     }
 
@@ -416,7 +421,7 @@
       if (!rares.length) rares = [...RARE].sort(() => Math.random() - 0.5);
       const k = name ?? rares.pop();
       rareIn = rnd(120_000, 240_000);
-      play({ name: k, kind: Math.floor(Math.random() * 4) });
+      perform({ name: k, kind: Math.floor(Math.random() * 4) });
       say(SAY[k], '没事的时候，隔几分钟一个');
     }
 
@@ -438,7 +443,7 @@
         if (calm && free && h === 'report' && (pose.eye ?? 'open') === 'open') { o.eye = ok ? 'happy' : 'sad'; if (!ok) o.ears = [-30, -30]; }
       }
       if (S.host) { props.push(P.moon()); if (calm && free && !still() && !o.gx && !near) o.gx = [0, -1, 0, 1][Math.floor(t / 1600) % 4]; }
-      if (S.low) { Object.assign(o, { badge: '', sink: 2, dy: 0, sy: 0.68, sx: 1.14, earH: 0.5 }); props.push(P.battery(still() || flip(t, 600))); if (/open|tall/.test(o.eye ?? pose.eye ?? 'open')) o.eye = 'half'; }
+      if (S.low && !act?.up) { Object.assign(o, { badge: '', sink: 2, dy: 0, sy: 0.66, sx: 1.14, earH: 0.5 }); props.push(P.battery(still() || flip(t, 600))); if (/open|tall/.test(o.eye ?? pose.eye ?? 'open')) o.eye = 'half'; }
       return o;
     }
 
@@ -568,7 +573,7 @@
       if (touch.pet > 0) { touch.pet -= dt; if (touch.pet <= 0) { touch.path = touch.turns = 0; if (mode === 'purr') setMode('idle'); } }
       if (quiet > 90_000 && mode === 'idle' && !act) { nap(); say('打哈欠，睡着了', '90 秒没人动'); }
       // 没事的时候只打个盹，自己醒：不然开着页面就一直在睡
-      if (mode === 'doze' && mt > napAt && offDuty()) { setMode('idle'); quiet = 0; play('stretch'); say('睡醒了，伸个懒腰', '打盹一分钟左右'); }
+      if (mode === 'doze' && mt > napAt && offDuty()) { setMode('idle'); quiet = 0; perform('stretch'); say('睡醒了，伸个懒腰', '打盹一分钟左右'); }
       if (typed > 4000 && typed - dt <= 4000 && env.draft?.()) { play('tilt'); say('歪头等你写完', '写到一半停了 4 秒'); }
       tickMe(dt);
       env.frame?.(me.hidden ? null : me.host);

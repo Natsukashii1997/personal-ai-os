@@ -154,6 +154,8 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     return { seen: Object.keys(seen).sort(), both };
   })()`);
   assert.deepEqual(await day({}, false), { seen: ['eared', 'egg', 'talk', 'tour'], both: 0 });
+  assert.deepEqual(await day({ low: 'Codex 额度只剩 10%' }, false), { seen: ['eared', 'egg', 'talk', 'tour'], both: 0 }, '额度快没了也照常玩');
+  assert.deepEqual((await day({ run: 1, low: 'Codex 额度只剩 10%' }, false)).seen.filter(k => k !== 'tour'), []);
   assert.deepEqual((await day({ run: 1 }, false)).seen.filter(k => k !== 'tour'), []);
   assert.deepEqual((await day({}, true)).seen, []);
   assert.deepEqual((await day({ ready: false }, false)).seen, [], '还没读到状态，不当没事');
@@ -169,6 +171,14 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   await p.until('冒出气泡', () => p.has('.mq-talk'));
   await p.run("window.duty2.event('type', {})");
   await p.until('一写字气泡就收掉', async () => !await p.has('.mq-talk'), 1500);
+
+  // 额度快没了：平时瘫着，爬起来站直了做，做完瘫回去
+  await p.run(`window.tall2 = () => { const c = window.duty2.host.querySelector('canvas'), z = c.width / 56, d = c.getContext('2d').getImageData(18 * z, 0, 20 * z, 38 * z).data; for (let y = 0; y < 38 * z; y += 1) for (let x = 0; x < 20 * z; x += 1) { const i = (y * 20 * z + x) * 4; if (d[i + 3] && d[i] < 70) return 38 - y / z; } return 0; }; window.S2 = { ...window.S2, low: 'Codex 额度只剩 10%' }; void 0`);
+  const quiet = () => p.run("!window.duty2.state.act || window.duty2.state.act === 'blink'");
+  await p.until('先瘫着', async () => await quiet() && await p.run('window.tall2()') <= 11, 6000);
+  await p.run("window.duty2.daily('laugh')");
+  await p.until('站直了笑', async () => await now() === 'laugh' && await p.run('window.tall2()') >= 12, 2000);
+  await p.until('做完瘫回去', async () => await quiet() && await p.run('window.tall2()') <= 11, 6000);
   assert.deepEqual(p.errors, []);
 });
 
