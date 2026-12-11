@@ -104,6 +104,8 @@
       cl: X(box.left), cr: X(box.right), ct: Y(box.top), cb: Y(box.bottom),
       /* 设置页的标题比主面板窄，单独清一块，字符不从字后面穿过去 */
       head: s1 ? null : { l: X(title.left), r: X(title.right), t: Y(title.top), b: Y(title.bottom) },
+      /* 首页的标题、副标题按字真正占的地方清空：平时这里本来就淡，鼠标的亮圈和点出来的涟漪以前会从字后面穿过去 */
+      words: s1 ? ['#s1 h1', '#s1 .hero-sub'].map((q) => { const g = document.createRange(), e = document.querySelector(q); if (!e) return null; g.selectNodeContents(e); const r = g.getBoundingClientRect(); return { l: X(r.left), r: X(r.right), t: Y(r.top), b: Y(r.bottom) }; }).filter(Boolean) : [],
     };
   }
 
@@ -154,6 +156,8 @@
           if (dh < 64) clear = smooth(Math.max(0, (dh - 16) / 48));
           v *= clear;
         }
+        for (const q of box.words || []) { const dw = Math.hypot(Math.max(q.l - x, 0, x - q.r), Math.max(q.t - y, 0, y - q.b)); if (dw < 30) clear = Math.min(clear, smooth(Math.max(0, (dw - 12) / 18))); }
+        if (box.words?.length) v *= clear;
         if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = Math.max(heat, glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away) * clear); }
         if (heat > 0.06) hot.push(x, y, heat);
         else if (v > 0.14) plain[Math.min(tiers, Math.round(v * tiers))].push(x, y);
