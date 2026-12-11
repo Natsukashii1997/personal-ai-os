@@ -110,3 +110,19 @@
   - 给检查起名、写结论时按它实际查到的说：`--check` 过了只能说「--check 过了」，不能说「能加载」。结果一直是绿的检查，先问一句它有没有可能变红——拿一个已知是坏的输入喂它一次。
 - 证据：`evidence/2026-12-08-night-idle-fix/red-round5-load-before-fix.txt`（新测试在修之前的提交上报出这条 SyntaxError）；PR #43 第二轮复核记录。
 - 升级：〔机检〕已升级（2026-12-08）：`tests/workflow-load.test.mjs` 的真实导入和反例两条，随 `node --test tests/*.test.mjs` 在推送前和 CI 跑；旧的 `--check` 用例已删。这一条换个项目也成立（「检查的名字比它实际查的宽」），建议提升为全局坑。
+
+## L-09 停掉卡在工具调用中间的 Claude 会话进程，正在做的那一步被硬切断、结果不明（2026-12-08）
+
+- 现象：12-08 释放闲置会话时，向「数字分身 AGENTS 篇幅缩减」会话的进程发了停止信号。它当时停在一个终端命令上（`sudo kill`，等开机密码），侧栏显示「等你回话」。进程退出后，记录里那一步写成「Tool call interrupted … outcome is unknown」；常浩 12:36:10 在界面点开它发了「Try again」，它才接着干。同批停掉的另外 18 个会话这一轮都已结束，停后都没有新写入。
+- 根因：进程被停时正在跑的工具调用被切断，执行到哪一步不知道。应用不会自动重试，「Try again」是从界面发的（`~/Library/Logs/Claude/main.log` 12:36:01 `setFocusedSession`、12:36:10 `sendMessage … messageLength=9`）。侧栏的「等你回话」既可能是一轮已结束、等人回答，也可能是卡在工具中间，靠它分不出来。
+- 正确做法：只停「这一轮已结束」的会话进程：会话记录里最后一条消息是 AI 的正常收尾（`stop_reason` 为 `end_turn`，没有未出结果的工具调用）。另外名下有终端子进程的（后台命令、监视器）也不停，应用自己在日志里记作「Skipping pause … active background task(s)」。停之前再看一眼记录有没有新写入。
+- 证据：`~/.claude/projects/-Users-nat-Documents-ChatGPT----work-digital-twin--claude-worktrees-agents-slim-plan-cf9b5c/01162c20-*.jsonl` 12-08 04:36:11（UTC）起的记录；`main.log` 同一时段；同批其余会话记录末尾均为 `end_turn`。
+- 升级：〔结构〕已升级（2026-12-08）：`scripts/idle-sessions.mjs` 只认 `end_turn` 收尾、没有终端子进程的会话，`tests/idle-sessions.test.mjs` 断言卡在工具中间、用户消息待处理、末尾看不懂、有后台命令的会话都留着（去掉前两条判断测试分别变红）。别的脚本、手工停会话进程仍会踩，可提议提升为全局坑。
+
+## L-10 Claude 会话的后台命令跑完了，记录里不一定有结束通知（2026-12-08）
+
+- 现象：会话 `4934ffec`（数字分身派单网关）12-07 14:42 用后台方式跑了两条全量测试，输出文件 14:42、14:55 就写完了，会话进程底下也没有任何命令进程；可会话记录里始终没有这两条的结束通知（`<task-notification>…<status>`）。按「启动了、没收到结束通知就算还在跑」判断，这个会话会被永远当成忙。
+- 根因：未查实。推断是会话闲着时结束通知只排进队列、要等下一轮才写进记录，而这个会话之后一直没有下一轮（依据：同一会话 08:19 UTC 之后没有任何写入；缺应用侧的通知日志）。
+- 正确做法：判断后台命令和监视器还在不在跑，看会话进程底下有没有终端子进程（此刻的真实状态），不靠记录里有没有结束通知。只有跑在会话进程内部、没有子进程可看的后台活（后台子代理、工作流）才按记录配对；配对时只认当前进程启动之后、真正的通知消息（以 `<task-notification>` 开头的用户消息），请求副本和引用不算。
+- 证据：`~/.claude/projects/-Users-nat-Documents-ChatGPT----work-digital-twin--claude-worktrees-vigorous-elgamal-49de71/4934ffec-*.jsonl` 里 `b66sqg31u`、`b44jmde0g` 的启动记录；`/private/tmp/claude-501/…/4934ffec-…/tasks/` 下两个输出文件的修改时间；`ps` 看进程 71929 只有 5 个插件服务子进程。
+- 升级：〔结构〕已升级（2026-12-08）：`scripts/idle-sessions.mjs` 按上面分两类判断，`tests/idle-sessions.test.mjs` 断言跑完的后台命令缺结束通知也放行、有终端子进程就留、子代理和工作流按配对判断。
