@@ -8,9 +8,9 @@ import path from 'node:path';
 export const CHROME = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function openPage(t, { width = 1440, height = 900 } = {}) {
+export async function openPage(t, { width = 1440, height = 900, motion = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-chrome-'));
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', '--force-prefers-reduced-motion', 'about:blank'], { stdio: 'ignore', detached: true });
+  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'], { stdio: 'ignore', detached: true });
   t.after(async () => {
     // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同整组一起关，再等目录删得掉
     const gone = proc.exitCode !== null || proc.signalCode !== null ? null : new Promise(r => proc.once('exit', r));

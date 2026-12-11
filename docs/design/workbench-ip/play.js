@@ -34,6 +34,7 @@
     idle: async () => D.mascot.event('sleep'),
     tour: async () => { await off(); D.mascot.tour(); },
     day: async (j, k) => { await off(); D.mascot.daily(k); },
+    rare: async (j, k) => { await off(); D.mascot.special(k); },
     nest: async () => { await at('settings', 1900); D.selectWorkflow('dev'); await nap(900); D.selectWorkflow('task'); },
     nestback: async () => { await at('settings', 1900); D.selectWorkflow('dev'); },
     nestrun: async () => go('process'),

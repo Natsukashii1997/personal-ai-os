@@ -88,6 +88,77 @@ test('待机的长相：轮廓、明暗、眼睛和定稿那只逐格一致', { 
   assert.equal(now, LOOK);
 });
 
+test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t, { motion: true });
+  await p.go(w.url);
+  // 每 40 毫秒画一格，量框沿以上露出来的部分：几行高、黄眼睛几行、有没有手、头往哪边偏
+  const film = await p.run(`(() => {
+    const { Sprite, ACTS, DAILY, RARE } = window.MeiqiuDuty, GY = 38, s = new Sprite(), out = { DAILY, RARE, acts: {} };
+    for (const k of [...DAILY, ...RARE]) for (const kind of RARE.includes(k) ? [0, 1, 2, 3] : [0]) {
+      const l = [];
+      for (let t = 0; t < ACTS[k].ms; t += 40) {
+        const pose = { sink: 8, clip: GY, pawL: {}, pawR: {}, ...ACTS[k].f(t, { kind }) }, d = (s.draw(pose), s.g.getImageData(0, 0, 56, GY).data), on = (x, y) => d[(y * 56 + x) * 4 + 3] > 0, rows = [], eyes = new Set();
+        for (let y = 0; y < GY; y += 1) for (let x = 0; x < 56; x += 1) { if (on(x, y)) rows[y] = true; const i = (y * 56 + x) * 4; if (d[i] === 255 && d[i + 1] === 217) eyes.add(y); }
+        const top = rows.indexOf(true), xs = top < 0 ? [] : [...Array(56).keys()].filter(x => on(x, top));
+        l.push({ t, tall: top < 0 ? 0 : GY - top, eyes: eyes.size, hands: !!(pose.pawL || pose.pawR), handsUp: !!(pose.pawL?.y || pose.pawR?.y), side: xs.length ? (xs[0] + xs.at(-1)) / 2 - 27.5 : 0, form: !!pose.form, talk: pose.talk?.[1] ?? '' });
+      }
+      out.acts[k + kind] = l;
+    }
+    return out;
+  })()`), act = k => film.acts[`${k}0`];
+  assert.deepEqual([...film.DAILY].sort(), ['heart', 'hello', 'hide', 'hum', 'laugh', 'love', 'stretch', 'wink'], '日常只有常浩点名留下的 8 个');
+  assert.deepEqual([...film.RARE].sort(), ['eared', 'egg', 'talk']);
+
+  // 躲猫猫：整只不见 → 只露耳朵尖 → 露出一截眼睛停着看 → 出来
+  const phase = act('hide').map(f => (f.tall === 0 ? '没影' : f.eyes === 0 ? '耳朵' : f.tall < 12 ? '偷看' : '出来')), order = phase.filter((x, i) => x !== phase[i - 1]).join('→');
+  assert.match(order, /没影→耳朵→偷看→(耳朵→)?没影→.*出来$/);
+  assert.ok(phase.filter(x => x === '偷看').length * 40 > 1500, '露着眼睛要停够久才看得到');
+  // 笑：一只手都没有，头往两边都晃到
+  assert.ok(act('laugh').every(f => !f.hands));
+  assert.ok(act('laugh').some(f => f.side < 0) && act('laugh').some(f => f.side > 0));
+  // 伸懒腰：手一直按在框沿上，身子先矮后高
+  assert.ok(act('stretch').every(f => f.hands && !f.handsUp));
+  const tall = act('stretch').map(f => f.tall);
+  assert.ok(tall.indexOf(Math.min(...tall)) < tall.indexOf(Math.max(...tall)) && Math.max(...tall) - Math.min(...tall) >= 5);
+  // 彩蛋：都变得回来；再高就压到首页标题了
+  for (const k of film.RARE) for (const kind of [0, 1, 2, 3]) {
+    const l = film.acts[k + kind];
+    assert.ok(!l.at(-1).form && !l.at(-1).talk, `${k} 最后变回煤球怪`);
+    assert.ok(Math.max(...l.map(f => f.tall)) <= 18, `${k} 不高过 18 格`);
+    assert.equal(l.some(f => f.form), k !== 'talk');
+  }
+
+  // 自己拨钟，各走 20 分钟：没事时三样彩蛋和出来溜达都见得到，从不撞在一起；有活、在写字时一样都不出
+  const day = (S, draft) => p.run(`(() => {
+    const real = [window.setTimeout, performance.now], S = ${JSON.stringify({ run: 0, wait: 0, host: false, low: '', online: true, fresh: '', ...S })}, seen = {};
+    let T = real[1].call(performance), next = null, both = 0;
+    window.setTimeout = f => { next = f; return 0; };
+    performance.now = () => T;
+    try {
+      const duty = window.MeiqiuDuty({ page: () => 'home', status: () => S, draft: () => ${draft} });
+      for (let i = 0; i < 20 * 60_000 / 83; i += 1) { T += 83; next(); const { act } = duty.state, rare = window.MeiqiuDuty.RARE.includes(act); if (rare) seen[act] = true; if (duty.kids) seen.tour = true; if (rare && duty.kids) both += 1; }
+      duty.host.remove();
+    } finally { [window.setTimeout, performance.now] = real; }
+    return { seen: Object.keys(seen).sort(), both };
+  })()`);
+  assert.deepEqual(await day({}, false), { seen: ['eared', 'egg', 'talk', 'tour'], both: 0 });
+  assert.deepEqual((await day({ run: 1 }, false)).seen.filter(k => k !== 'tour'), []);
+  assert.deepEqual((await day({}, true)).seen, []);
+
+  // 演到一半来活了、开始写字了，马上收场
+  await p.run(`window.S2 = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }; window.duty2 = window.MeiqiuDuty({ page: () => 'home', status: () => window.S2 }); void 0`);
+  const now = () => p.run('window.duty2.state.act');
+  await p.run("window.duty2.special('egg')");
+  await p.run('window.S2 = { ...window.S2, run: 1 }; void 0');
+  await p.until('来活了就变回来', async () => await now() !== 'egg', 3500);
+  await p.run('window.S2 = { ...window.S2, run: 0 }; void 0');
+  await p.run("window.duty2.special('talk')");
+  await p.until('冒出气泡', () => p.has('.mq-talk'));
+  await p.run("window.duty2.event('type', {})");
+  await p.until('一写字气泡就收掉', async () => !await p.has('.mq-talk'), 1500);
+  assert.deepEqual(p.errors, []);
+});
+
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
   test(`值班 ${width}：牌子、电脑点得动，戳它不抢输入框焦点，四页都不挡按钮，彩蛋跟着工作流来去`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });

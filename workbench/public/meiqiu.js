@@ -6,8 +6,9 @@
  *
  * 读法：左边电脑亮几盏灯 = 几件在做；右手牌子 = 几件等你定，没看过的报告也举在右手；头顶月亮 = 夜班在跑；
  *       身子瘫下去 = 额度快没了；眼睛灭了、插头掉在框沿 = T3 没在运行。牌子、报告、电脑都能点。
- * 没事的时候（大多数时候）：在首页每隔十来秒做个小动作，冒桃心、笑、招手、哼歌……；隔几分钟有三只小的出来溜一圈，头上各顶一家的颜色。
- * 彩蛋：几条线同时做的工作流、夜班在跑时，会冒出几只小的搬方块。
+ * 没事的时候（大多数时候）：在首页每隔十来秒做个小动作，冒桃心、笑、招手、哼歌……。
+ * 没事时的彩蛋，同一时间只出一个：隔几分钟变成一颗蛋、说要进化、变成大耳朵怪，三样轮着来；隔几分钟有三只小的出来溜一圈，头上各顶一家的颜色。
+ * 有活时的彩蛋：几条线同时做的工作流、夜班在跑时，会冒出几只小的搬方块。
  *
  * 用法：const duty = MeiqiuDuty({ page, status, litter, open, draft, say })
  *   page()    现在是哪一页：home / settings / process / report
@@ -81,6 +82,48 @@
   ];
   const BLOCKS = [[C.indigo, C.indigoL, C.indigoD], [C.slate, C.slateL, C.slateD], [C.grey, '#cfcfd4', '#88888f']];
 
+  /* ───── 变身：整只换成另一副样子，格子还是同一种。k 最外圈 ───── */
+
+  // 蛋四种花色：b 底色、o 花纹、s 两侧暗面
+  const EGGS = [
+    { pal: { k: C.rim, b: '#ffad4d', o: '#1f4fa3', s: '#2c2163' }, map: [
+      '.....kkkk.....', '...kkbbbbkk...', '..ksobbbbook..', '..koooobbook..', '.kbooooooobbk.', '.kbbbooooobbk.', 'ksbbbbbooobbsk', 'koobbbbbbbbbsk', 'kooooobbbbbosk',
+      'ksoooooooooook', 'kbbbooooooobbk', 'kbbbbbbbbbbbbk', 'ksobbbbbbbbosk', 'ksoooobbbooosk', '.ksoooooooosk.', '..kkbbbbbbkk..', '....kkkkkk....'] },
+    { pal: { k: C.rim, b: '#e3d7fb', o: '#3f37b5', s: '#a9a7ee' }, map: [
+      '.....kkkk.....', '...kkboobkk...', '..ksbbobbbsk..', '..kbbbbbbbsk..', '.ksbboobbbosk.', '.kbbooobbbbok.', 'kobbooobbbbbsk', 'koobbbbbbbbbsk', 'koobbbbbboobbk',
+      'kobbbbbbooobsk', 'ksbboobbboobsk', 'kbbooobbbbbbsk', 'kbbboobbbbbosk', 'ksbbbbbbbboosk', '.ksbbboobbbsk.', '..kksooobskk..', '....kkkkkk....'] },
+    { pal: { k: C.rim, b: '#fbfdd0', o: '#4fce34', s: '#c3eda9' }, map: [
+      '.....kkkk.....', '...kkbbookk...', '..ksbbbooosk..', '..koobbbobsk..', '.koooobbbbbsk.', '.ksoobbbbbbsk.', 'ksbbbbbbbbbbsk', 'ksbbbbbbooobsk', 'kbbbbbbooooosk',
+      'koobbbbooooobk', 'kooobbbbooobsk', 'kooobbbbbbbbsk', 'koobbbbbbbbosk', 'ksbbbboobbbosk', '.ksbbooobbsk..', '..kksoobbskk..', '....kkkkkk....'] },
+    { pal: { k: C.rim, b: '#fff5dc', o: '#9b6789', s: '#d3bac0' }, map: [
+      '.....kkkk.....', '...kkobbbkk...', '..koobbbbbsk..', '..kobbbbbook..', '.ksbbbbbbooos.', '.ksbbbbbbbook.', 'ksbbbooobbbbsk', 'kbbboooobbbbsk', 'kbbboooobbbbsk',
+      'ksbbbooobbbbbk', 'kobbbbbbbbbosk', 'koobbbbbbboook', 'koobbbbbbboosk', 'ksbbbboobbbbsk', '.ksbboooobbsk.', '..kksooobskk..', '....kkkkkk....'] },
+  ];
+  // 裂纹从左往右裂过去，裂到第几格
+  const CRACK = [[1, 8], [2, 7], [3, 8], [4, 9], [5, 8], [6, 7], [7, 8], [8, 9], [9, 8], [10, 7], [11, 8], [12, 7]];
+  const egg = (kind, lean = 0, crack = 0) => {
+    const { pal, map } = EGGS[kind], m = map.map(r => [...r]);
+    CRACK.slice(0, crack * 4).forEach(([x, y]) => { m[y][x] = 'k'; });
+    return { pal, map: m.map(r => r.join('')), lean };
+  };
+  // 大耳朵怪：只写左半边，右半边照镜子。p 身子、q 下巴暗面、i 耳朵里面、g 耳尖、m 嘴、w 牙
+  const EARED = [
+    'k...kkkkk.......', 'kk.kpppppkk.....', 'kggkiiikkpppk...', 'kggkiiik.kpppk..', '.kgkiiik..kppk..', '.kgkiik...kppkkk', '..kkkk..kkpppqpp', '.......kpppppppp', '......kppppppppp', '......kppppppppp',
+    '.....kpppppppppp', '.....kpppppppppp', '....kppppppppppp', '....kppppppppppp', '....kppppwpppmmm', '....kppmmmmmmppp', '.....kpwpppwpppp', '.....kkqqqqqqqqq', '.......kkqqqqqqq', '.........kkkkkkk'];
+  const PEEP = { '-1': ['wdr', 'ddr', 'rrr'], 0: ['wwd', 'wdd', 'rrr'], 1: ['rwd', 'rdd', 'rrr'] };
+  const eared = ({ look = 0, shut = false } = {}) => {
+    const m = EARED.map(r => [...r, ...[...r].reverse()]), [a, b, c] = PEEP[look], put = (x, rows) => rows.forEach((r, j) => [...r].forEach((q, i) => { if (q !== '.') m[8 + j][x + i] = q; }));
+    put(8, shut ? ['', '', '', 'kkkkk'] : ['.kkk.', `k${a}k`, `k${b}k`, `k${c}k`, '.kkkk']);
+    put(19, shut ? ['', '', '', 'kkkkk'] : ['.kkk.', `k${a}k`, `k${b}k`, `k${c}k`, 'kkkk.']);
+    return { pal: { k: C.rim, p: '#ebc6cf', q: '#e196a6', i: '#f08a9d', g: '#d3cdd6', m: '#5a3943', w: C.paper, r: '#cf2436', d: '#3d0a12' }, map: m.map(r => r.join('')), lean: 0, drop: 2 };
+  };
+  // 变身前后闪白几下：[换没换过去, 这一拍是不是白的]，一拍 110 毫秒
+  const MORPH = [[0, 1], [0, 0], [0, 1], [1, 1], [0, 1], [1, 1], [1, 0], [1, 1]], MORPH_MS = 110 * MORPH.length;
+  const morph = (t, from, to) => { const [k, white] = MORPH[Math.floor(t / 110)]; return { dy: 0, ...(k ? to : from), white: !!white }; };
+  const CURL = { eye: 'shut', pawL: null, pawR: null };
+  // 说要进化：先夸口，憋一下，再找台阶下
+  const LINES = [['感觉……要进化了！', '……没憋出来'], ['攒够能量就进化', '还差亿点点'], ['等下一单干完，我就进化', '说话算话'], ['我要变身了，别眨眼！', '你眨眼了']];
+
   /* ───── 动作表：f(t) 给出这一刻的姿势；ms 是时长，没有的一直做；still 是关了动效时的定格 ───── */
 
   const UP = { pawL: { y: 9, x: -4 }, pawR: { y: 9, x: 4 } };
@@ -112,22 +155,43 @@
     /* 没事时的日常：一两秒一个，动静小，做完就接着待着 */
     heart: { ms: 2300, f: t => ({ eye: t < 1900 ? 'content' : 'open', dy: t < 1500 ? flip(t, 250) : 0, props: t < 2000 ? [P.heart(t < 300 ? -1 : -4, 20 + Math.floor(t / 420), t >= 300)] : [] }), still: { eye: 'content', props: [P.heart(-4, 23, true)] } },
     love: { ms: 2100, f: t => ({ eye: t < 1800 ? 'heart' : 'open', dy: at(t, [[90, 2], [90, 4], [90, 2], [1830, 0]]), ears: [8, 8], blush: t > 250 && t < 1800 }), still: { eye: 'heart', blush: true } },
-    laugh: { ms: 2200, f: t => ({ eye: t < 2000 ? 'happy' : 'open', blush: t < 2000, dy: t < 1700 ? [0, 2, 0, 2, 1][Math.floor(t / 95) % 5] : 0, pawL: { x: -3 }, pawR: { x: 3 } }), still: { eye: 'happy', blush: true, pawL: { x: -3 }, pawR: { x: 3 } } },
+    laugh: { ms: 2400, f: t => ({ eye: t < 2200 ? 'happy' : 'open', blush: t < 2200, dy: 0, lean: t < 2080 ? [0, 2, 2, 0, -2, -2][Math.floor(t / 115) % 6] : 0, pawL: null, pawR: null }), still: { eye: 'happy', blush: true, pawL: null, pawR: null } },
     hello: { ms: 1900, f: t => ({ eye: t < 1500 ? 'happy' : 'open', lean: 1, pawR: { x: 3 + (t < 1600 ? flip(t, 170) * 3 : 0), y: t < 1600 ? 14 : 6 } }), still: { eye: 'happy', pawR: { x: 6, y: 17 } } },
     wink: { ms: 1300, f: t => ({ eye: 'open', eyeR: t > 150 && t < 900 ? 'happy' : 'open', lean: t < 1000 ? 2 : 0, props: t > 220 && t < 900 ? [P.star(11 + Math.floor(t / 300) * 2, 18 + Math.floor(t / 220))] : [] }), still: { eyeR: 'happy', props: [P.star(13, 20)] } },
     hum: { ms: 3400, f: t => ({ eye: 'content', lean: Math.floor(t / 420) % 2 ? 2 : -2, props: [0, 1].filter(i => t > i * 1300 + 200 && t < i * 1300 + 1900).map(i => P.note((i ? 9 : -14) + flip(t, 300), 20 + Math.floor((t - i * 1300) / 330))) }), still: { eye: 'content', props: [P.note(10, 22)] } },
-    hide: { ms: 2600, f: t => ({ sink: at(t, [[83, 12], [83, 15], [1250, 18], [83, 13], [83, 6], [1018, 8]]), eye: at(t, [[1500, 'open'], [800, 'happy'], [300, 'open']]), gx: at(t, [[420, 0], [420, -1], [420, 1], [400, 0]]), ...(t < 1500 ? { pawL: null, pawR: null } : {}) }), still: { eye: 'happy' } },
-    peek: { ms: 2300, f: t => { const on = t < 1350; return { eye: on ? 'shut' : 'happy', blush: !on && t < 2100, dy: t > 1350 && t < 1520 ? 3 : 0, pawL: on ? { x: 5, y: 4 } : { x: -3 }, pawR: on ? { x: -5 + (t > 800 ? 3 : 0), y: 4 } : { x: 3 }, ...(t > 800 && on ? { eye: 'shut', eyeR: 'open' } : {}) }; }, still: { eye: 'happy', blush: true } },
-    clap: { ms: 1700, f: t => ({ eye: 'happy', dy: flip(t, 170), pawL: { x: flip(t, 170) ? 7 : 2, y: 2 }, pawR: { x: flip(t, 170) ? -7 : -2, y: 2 } }), still: { eye: 'happy', pawL: { x: 6, y: 2 }, pawR: { x: -6, y: 2 } } },
-    stretch: { ms: 1900, f: t => ({ eye: t < 1500 ? 'squint' : 'open', sy: at(t, [[160, 0.94], [160, 1.06], [1100, 1.16], [160, 1.04], [320, 1]]), sx: t > 320 && t < 1420 ? 0.94 : 1, ...(t > 200 && t < 1450 ? { pawL: { y: 14, x: -3 }, pawR: { y: 14, x: 3 } } : {}) }), still: { eye: 'squint', ...UP } },
-    groom: { ms: 1900, f: t => ({ eye: 'content', lean: -2, pawL: { y: 9 + flip(t, 190) * 3, x: 3 } }), still: { eye: 'content' } },
+    // 整只缩下去，停一下；先冒耳朵尖，再冒到露眼睛，左右瞄；发现你在看，缩回去，再大大方方出来
+    hide: { ms: 7100, f: t => ({ dy: 0, sink: at(t, [[83, 11], [83, 16], [83, 21], [750, 26], [110, 22], [700, 20], [110, 18], [110, 16], [110, 13], [2050, 12], [83, 16], [83, 21], [500, 26], [83, 17], [83, 10], [83, 5], [83, 6], [1900, 8]]), eye: at(t, [[4100, 'open'], [300, 'wide'], [500, 'open'], [1600, 'happy'], [600, 'open']]), gx: at(t, [[2350, 0], [650, -1], [750, 1], [400, 0]]), ears: at(t, [[1350, [0, 0]], [90, [-9, 0]], [90, [0, 0]], [90, [0, -9]], [90, [0, 0]]]), ...(t < 5000 ? { pawL: null, pawR: null } : {}) }), still: { eye: 'happy' } },
+    // 两只手一直按着框沿：先往下压，再慢慢拔高，抖一抖，松下来
+    stretch: { ms: 2900, f: t => ({ dy: 0, eye: t < 2150 ? 'squint' : t < 2600 ? 'content' : 'open', sy: at(t, [[110, 0.9], [380, 0.84], [110, 0.96], [110, 1.1], [110, 1.16], [1250, 1.26], [110, 1.1], [110, 0.94], [610, 1]]), sx: at(t, [[110, 1.05], [380, 1.1], [110, 1.05], [110, 1], [1360, 0.94], [110, 1], [110, 1.05], [610, 1]]), dx: t > 1150 && t < 1950 ? flip(t, 83) : 0 }), still: { eye: 'squint', sy: 1.2, sx: 0.94 } },
+    /* 没事时的彩蛋：整只变一下再变回来。out 是开始往回变的时刻，被打断时直接跳到那里 */
+    egg: { ms: 8200, out: 6400, f: (t, o) => {
+      if (t < MORPH_MS) return morph(t, CURL, { form: egg(o.kind) });
+      if (t >= 6400 && t < 6400 + MORPH_MS) return morph(t - 6400, { form: egg(o.kind, 0, 3) }, CURL);
+      if (t > 6400) return { eye: 'happy', dy: at(t - 6400 - MORPH_MS, [[83, 2], [83, 4], [83, 2], [651, 0]]) };
+      const rock = [0, 1, 2, 1, 0, -1, -2, -1][Math.floor(t / 95) % 8], k = t - MORPH_MS;
+      return { dy: 0, form: egg(o.kind, k < 700 || (k > 2200 && k < 2900) || (k > 4400 && k < 4700) ? 0 : rock, k < 2900 ? 0 : k < 3900 ? 1 : k < 4700 ? 2 : 3) };
+    }, still: { form: egg(0) } },
+    talk: { ms: 7200, out: 6600, f: (t, o) => {
+      const [a, b] = LINES[o.kind], say = (l, n) => ({ talk: [l, l.slice(0, Math.max(0, Math.floor(n / 110)))] });
+      if (t < 2600) return { eye: t < 1900 ? 'open' : 'happy', dy: t < a.length * 110 ? flip(t, 220) : 0, ...say(a, t) };
+      if (t < 4100) return { ...CURL, dy: 0, eye: 'squint', dx: flip(t, 83), sy: t < 2900 ? 0.9 : 1.1, white: [3200, 3600].some(k => t >= k && t < k + 140), ...say(a, 9999) };
+      return { eye: t < 5000 ? 'half' : t < 6600 ? 'content' : 'open', sy: t < 4200 ? 0.9 : 1, blush: t > 5000 && t < 6600, ...(t < 6600 ? say(b, t - 4300) : {}) };
+    }, still: { talk: [LINES[0][0], LINES[0][0]] } },
+    eared: { ms: 9300, out: 7400, f: t => {
+      if (t < 1300) return { gx: t < 600 ? -1 : 1, dy: 0, eye: 'open' };
+      const k = t - 1300;
+      if (k < MORPH_MS) return morph(k, CURL, { form: eared() });
+      if (t >= 7400 && t < 7400 + MORPH_MS) return morph(t - 7400, { form: eared() }, CURL);
+      if (t > 7400) return { eye: 'content', gx: 1, lean: Math.floor(t / 260) % 2 ? 1 : -1 };
+      return { dy: 0, form: eared({ look: at(k - MORPH_MS, [[500, 0], [1300, -1], [300, 0], [1300, 1], [2000, 0]]), shut: [1500, 3500, 3700].some(b => k >= b && k < b + 110) }) };
+    }, still: { form: eared() } },
   };
 
-  const DAILY = ['heart', 'laugh', 'hello', 'wink', 'hum', 'love', 'hide', 'peek', 'clap', 'stretch', 'groom'];
+  const DAILY = ['heart', 'laugh', 'hello', 'wink', 'hum', 'love', 'hide', 'stretch'], RARE = ['egg', 'talk', 'eared'];
 
   /* ───── 画 ───── */
 
-  const REST = { sink: 0, dx: 0, dy: 0, sx: 1, sy: 1, lean: 0, ears: [0, 0], earH: 1, eye: 'open', eyeR: null, gx: 0, gy: 0, pawL: null, pawR: null, props: null, clip: 99 };
+  const REST = { sink: 0, dx: 0, dy: 0, sx: 1, sy: 1, lean: 0, ears: [0, 0], earH: 1, eye: 'open', eyeR: null, gx: 0, gy: 0, pawL: null, pawR: null, props: null, clip: 99, form: null, white: false };
   // 小煤球：同一副长相，10×9 格手画
   const KID = ['.R......R.', 'RHR....RBR', 'RHHRRRRBBR', 'RHHHBBBBBR', 'RHHBBBBBBR', 'RHBBBBBBBR', 'RBBBBBBBDR', '.RDDDDDDR.', '..RRRRRR..'];
 
@@ -151,9 +215,9 @@
       this.clip = p.clip;
       this.mask.fill(0);
       this.g.clearRect(0, 0, COLS, ROWS);
-      if (this.kid) this.drawKid(p); else this.drawBody(p);
+      if (this.kid) this.drawKid(p); else if (p.form) this.drawForm(p); else this.drawBody(p);
       p.props?.filter(q => !q.top).forEach(q => this.stamp(q));
-      [p.pawL, p.pawR].forEach((q, i) => { if (q) this.hand(CX + (i ? 5 : -10) + Math.round((q.x || 0) * U), GY - 3 - Math.round((q.y || 0) * U)); });
+      if (!p.form) [p.pawL, p.pawR].forEach((q, i) => { if (q) this.hand(CX + (i ? 5 : -10) + Math.round((q.x || 0) * U), GY - 3 - Math.round((q.y || 0) * U)); });
       p.props?.filter(q => q.top).forEach(q => this.stamp(q));
     }
     drawBody(p) {
@@ -177,12 +241,26 @@
         const i = y * COLS + x;
         if (!on[i]) continue;
         const edge = !on[i - 1] || !on[i + 1] || !on[i - COLS] || !on[i + COLS];
-        g.fillStyle = edge ? C.rim : (src[i * 2] + src[i * 2 + 1]) / 52 < 0.42 ? C.hi : src[i * 2 + 1] > 18.01 ? C.deep : C.body;
+        g.fillStyle = edge ? C.rim : p.white ? C.eyeHi : (src[i * 2] + src[i * 2 + 1]) / 52 < 0.42 ? C.hi : src[i * 2 + 1] > 18.01 ? C.deep : C.body;
         g.fillRect(x, y, 1, 1);
       }
+      if (p.white) return;
       const top = Math.round(gy - 11 * p.sy) + p.gy, sh = Math.round(p.lean * 0.55);
       if (p.blush && top + 3 < p.clip) { g.fillStyle = C.pink; for (const x of [-7, 5]) g.fillRect(cx + x + sh, top + 3, 2, 1); }
       [[-5, p.eye], [2, p.eyeR || p.eye]].forEach(([ex, k], i) => this.eye(k, Math.round(cx + ex * p.sx) + sh + p.gx, top, i, p.clip));
+    }
+    // 变身以后的样子：坐在框沿上，drop 是沉到框沿下面几格，lean 是顶上歪几格
+    drawForm({ form: { map, pal, lean, drop = 0 }, white, dx, dy, clip }) {
+      const h = map.length, x0 = CX - map[0].length / 2 + dx;
+      map.forEach((r, j) => {
+        const y = GY - h + drop + j - dy, sh = Math.round(lean * (h - 1 - j) / (h - 1));
+        if (y < clip) [...r].forEach((c, i) => {
+          if (c === '.') return;
+          this.mask[y * COLS + x0 + sh + i] = 1;
+          this.g.fillStyle = white && c !== 'k' ? C.eyeHi : pal[c];
+          this.g.fillRect(x0 + sh + i, y, 1, 1);
+        });
+      });
     }
     // 眼睛都从定稿那条 2×4 的竖条变出来
     eye(kind, x, top, right, clip) {
@@ -260,18 +338,29 @@
   window.MeiqiuDuty = env => {
     const $ = q => document.querySelector(q), root = document.documentElement;
     const css = document.createElement('style');
-    css.textContent = '.mq-page{position:absolute;left:0;top:0;width:0;height:0;z-index:29}.mq-fix{position:fixed;left:0;top:0;width:0;height:0;z-index:31}.mq-host{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}html.mq-over,html.mq-over *{cursor:grab!important}html.mq-hold,html.mq-hold *{cursor:grabbing!important;user-select:none!important}html.mq-prop,html.mq-prop *{cursor:pointer!important}.mq-tip{position:fixed;left:0;top:0;z-index:85;pointer-events:none;padding:8px 12px;border-radius:9px;background:#141418;color:#fff;font-size:12px;line-height:1.5;white-space:nowrap;opacity:0;transition:opacity .12s}.mq-tip.show{opacity:1}';
+    css.textContent = `.mq-page{position:absolute;left:0;top:0;width:0;height:0;z-index:29}.mq-fix{position:fixed;left:0;top:0;width:0;height:0;z-index:31}.mq-host{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}html.mq-over,html.mq-over *{cursor:grab!important}html.mq-hold,html.mq-hold *{cursor:grabbing!important;user-select:none!important}html.mq-prop,html.mq-prop *{cursor:pointer!important}.mq-tip{position:fixed;left:0;top:0;z-index:85;pointer-events:none;padding:8px 12px;border-radius:9px;background:#141418;color:#fff;font-size:12px;line-height:1.5;white-space:nowrap;opacity:0;transition:opacity .12s}.mq-tip.show{opacity:1}.mq-talk{position:absolute;left:60px;bottom:32px;width:max-content;box-sizing:border-box;padding:6px 10px;background:#fff;color:${C.ink};font:500 14px/20px Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;box-shadow:0 -4px ${C.rim},0 4px ${C.rim},-4px 0 ${C.rim},4px 0 ${C.rim}}.mq-talk::before{content:"";position:absolute;left:-4px;bottom:8px;width:4px;height:4px;background:#fff;box-shadow:-4px 0 ${C.rim},0 4px #fff,-4px 4px #fff,-8px 4px ${C.rim},-4px 8px ${C.rim}}.mq-talk i{font-style:normal;visibility:hidden}`;
     document.head.append(css);
     const mk = cls => { const e = document.createElement('div'); e.className = cls; e.setAttribute('aria-hidden', 'true'); document.body.append(e); return e; };
     const layers = { page: mk('mq-page'), fix: mk('mq-fix') }, tip = mk('mq-tip'), say = env.say ?? (() => {});
     const me = new Spot(false);
     let S = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }, page = '', seatKey = '', gone = false;
     let mode = 'idle', mt = 0, act = null, queue = [], look = { x: 0, y: 0 }, gaze = null, near = false, pull = null;
-    let quiet = 0, typed = 1e9, keys = 0, pokes = [], blinkIn = 2200, fidgetIn = 4000, flash = 0, wave = 0, waveIn = 4000, freshT = 0, sparks = [], bag = [], napAt = 0;
+    let quiet = 0, typed = 1e9, keys = 0, pokes = [], blinkIn = 2200, fidgetIn = 4000, flash = 0, wave = 0, waveIn = 4000, freshT = 0, sparks = [], bag = [], napAt = 0, rareIn = rnd(40_000, 80_000), rares = [];
 
     const setMode = m => { if (mode !== m) { mode = m; mt = 0; } };
     const play = (...names) => { const [a, ...rest] = names.map(n => (typeof n === 'string' ? { name: n, t: 0 } : { t: 0, ...n })); act = a; queue = rest; };
     const zoom = () => parseFloat(root.style.zoom) || 1;
+
+    // 说话的气泡：框和尾巴是同一种大方格，字是正常的字；整句先占好位置，一个字一个字亮出来。右边放不下就折行
+    const bubble = document.createElement('div');
+    bubble.className = 'mq-talk';
+    function talk(t) {
+      if (!t) { bubble.remove(); return; }
+      if (!bubble.isConnected) me.host.append(bubble);
+      const key = t.join('|');
+      if (key !== bubble.dataset.key) { bubble.dataset.key = key; const rest = document.createElement('i'); rest.textContent = t[0].slice(t[1].length); bubble.replaceChildren(t[1], rest); }
+      bubble.style.maxWidth = `${Math.floor((innerWidth / zoom() - me.host.getBoundingClientRect().left / zoom() - 84) / 4) * 4}px`;
+    }
 
     /* 现在这一页它待的那条边：首页输入框、设置面板、报告框的上沿；过程页是那块浅灰底，头顶快顶到顶栏时换成顶栏那条线 */
     let panel = null;
@@ -312,7 +401,7 @@
 
     // 没事：首页上手里什么都没拿。日常小动作轮着来，一轮里不重样
     const offDuty = () => page === 'home' && S.online && !S.run && !S.low && !S.host && !held();
-    const SAY = { heart: '冒个桃心', laugh: '笑', hello: '跟你招手', wink: '抛个媚眼', hum: '哼歌', love: '桃心眼', hide: '躲起来又冒出来', peek: '捂脸偷看', clap: '拍手', stretch: '伸懒腰', groom: '洗脸' };
+    const SAY = { heart: '冒个桃心', laugh: '笑', hello: '跟你招手', wink: '抛个媚眼', hum: '哼歌', love: '桃心眼', hide: '躲起来又冒出来', stretch: '伸懒腰', egg: '变回一颗蛋', talk: '说要进化', eared: '偷偷变成大耳朵怪' };
     function daily(name) {
       if (!bag.length) bag = [...DAILY].sort(() => Math.random() - 0.5);
       const k = name ?? bag.pop();
@@ -320,9 +409,19 @@
       say(SAY[k], '没事的时候，隔十来秒一个');
     }
 
+    // 变身、说要进化：比日常少见，三样轮着来。有活了、你开始写字、戳它一下，就提前变回来
+    const rare = () => ACTS[act?.name]?.out, rush = () => { act.t = Math.max(act.t, rare()); };
+    function special(name) {
+      if (!rares.length) rares = [...RARE].sort(() => Math.random() - 0.5);
+      const k = name ?? rares.pop();
+      rareIn = rnd(120_000, 240_000);
+      play({ name: k, kind: Math.floor(Math.random() * 4) });
+      say(SAY[k], '没事的时候，隔几分钟一个');
+    }
+
     function dress(pose) {
       if (pull) return { sy: pull.sy, lean: pull.lean, sx: 1 / Math.sqrt(pull.sy), gx: 0, eye: 'wide', pawL: null, pawR: null };
-      if (act && /enter|duck|sulk/.test(act.name)) return {};
+      if (act && (rare() || /enter|duck|sulk/.test(act.name))) return {};
       const props = [], o = { props }, calm = !act || act.name === 'blink', free = mode === 'idle', t = mt;
       if (!S.online) { props.push(P.plug()); if (calm) Object.assign(o, { eye: 'off', dy: 0, gx: 0, gy: 0 }); return o; }
       if (S.run) {
@@ -346,8 +445,10 @@
     function tickMe(dt) {
       mt += dt;
       const run = a => (still() ? ACTS[a.name].still : ACTS[a.name].f(a.t, a));
+      rareIn -= dt;
       if (act) {
         act.t += dt;
+        if (rare() && !offDuty()) rush();
         const ms = ACTS[act.name].ms;
         if (act.t >= (still() ? Math.min(900, ms) : ms)) { const { end } = act; act = queue.shift() ?? null; end?.(); }
       }
@@ -364,9 +465,11 @@
         if (blinkIn < 0) { blinkIn = rnd(2400, 5400); if ((pose.eye ?? 'open') === 'open') play('blink'); } else if (fidgetIn < 0 && mode === 'idle') {
           const off = offDuty();
           fidgetIn = off ? rnd(7000, 14_000) : rnd(5000, 11_000);
-          if (off && !env.draft?.()) daily(); else if (!near && !gaze) play(pick(['glanceL', 'twitch', 'wink2']));
+          if (off && !env.draft?.()) { if (rareIn < 0 && !tour && !kids.length && !gone) special(); else daily(); } else if (!near && !gaze) play(pick(['glanceL', 'twitch', 'wink2']));
         }
       }
+      talk(pose.talk);
+      delete pose.talk;
       if (!me.hidden) me.sprite.draw(pose);
     }
 
@@ -492,6 +595,7 @@
       tip.style.transform = `translate(${Math.round(Math.min(innerWidth / z - tip.offsetWidth - 20, e.clientX / z + 14))}px,${Math.round(Math.max(4, e.clientY / z - 46))}px)`;
     }
     function poke() {
+      if (rare()) { rush(); say('被你发现了，赶紧变回来', '点它'); return; }
       const now = performance.now();
       pokes = [...pokes.filter(t => now - t < 2600), now];
       if (pokes.length >= 4) { pokes = []; play('huff', 'sulk'); say('烦了，躲下去', '连戳 4 下'); return; }
@@ -571,10 +675,10 @@
       gaze: o => { if (mode === 'idle') gaze = { x: Math.sign(Math.round(o.x * 2)), y: 1, ms: 260 }; },
       sleep: () => { nap(); say('打哈欠，睡着了', '90 秒没人动'); },
     };
-    const event = (k, o = {}) => { if (k !== 'gaze') { quiet = 0; if (mode === 'doze') setMode('idle'); } ON[k]?.(o); };
+    const event = (k, o = {}) => { if (k !== 'gaze') { quiet = 0; if (mode === 'doze') setMode('idle'); } if (rare() && /^(focus|type|clear)$/.test(k)) { if (k === 'type') typed = 0; rush(); return; } ON[k]?.(o); };
     document.addEventListener('visibilitychange', () => { last = performance.now(); if (!document.hidden) tick(); });
     tick();
-    return { event, line, get kids() { return kids.filter(k => !k.leave).length; }, get state() { return { page, mode, act: act?.name ?? '', held: held() ?? '', pull, hidden: me.hidden, S }; }, host: me.host, poke, hold: p => { pull = p; setMode(p ? 'pulled' : 'idle'); if (!p) play('boing'); }, stroke: on => { act = null; setMode(on ? 'purr' : 'idle'); }, daily, tour: () => { if (!tour) tourIn = 0; }, scatter: () => kids.forEach(k => { k.scare = 1300; k.dir = pick([-1, 1]); }) };
+    return { event, line, get kids() { return kids.filter(k => !k.leave).length; }, get state() { return { page, mode, act: act?.name ?? '', held: held() ?? '', pull, hidden: me.hidden, S }; }, host: me.host, poke, hold: p => { pull = p; setMode(p ? 'pulled' : 'idle'); if (!p) play('boing'); }, stroke: on => { act = null; setMode(on ? 'purr' : 'idle'); }, daily, special, tour: () => { if (!tour) tourIn = 0; }, scatter: () => kids.forEach(k => { k.scare = 1300; k.dir = pick([-1, 1]); }) };
   };
-  window.MeiqiuDuty.Sprite = Sprite;
+  Object.assign(window.MeiqiuDuty, { Sprite, ACTS, DAILY, RARE });
 })();
