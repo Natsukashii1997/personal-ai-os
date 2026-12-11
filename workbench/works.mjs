@@ -154,8 +154,11 @@ function devEvents({ run, steps, refs }, stageOf) {
   ev.sort((a, b) => ms(a.t) - ms(b.t));
   const seen = DEV_NODES.map(n => ({ n, t: ev.find(e => e.node === n)?.t ?? null }));
   const far = seen.findLastIndex(x => x.t);
+  // 没有 PR 地址时，只有执行方明说没开（按约定交回空字符串）、或者压根没开过工，才算没开过；被打断、没交回结果的说不清
+  const told = agents.findLast(s => phaseOf(s.name).p !== 'review' && s.status === 'completed');
+  const noPr = !url && (!agents.length || told?.result?.prUrl === '');
   return {
-    ev, spans, merged, stray, url, editor, by,
+    ev, spans, merged, stray, url, editor, by, noPr,
     nodes: seen.filter(x => x.t),
     // 跳过：后面的走了、它没走（顺序不对的也会落在这里）；miss：还没走到的
     gaps: seen.filter((x, i) => !x.t && i < far).map(x => x.n),
@@ -346,7 +349,7 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   // 分步推进里某一步的运行记录丢了时，用父运行记下的 PR 和合没合并补上，不当成没有
   const parts = task ? task.plan.map(s => task.subs[s.n] ?? { ev: [], gaps: [], url: prUrlOf(s.prUrl), merged: saysMerged(s.merged) }) : [dev];
   const urls = [...new Set(parts.map(x => x.url).filter(Boolean))];
-  const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u, by: parts.find(x => x.url === u)?.by ?? null }));
+  const pulls = urls.map(u => ({ num: prNum(u), ...(prs[u.toLowerCase()] ?? {}), url: u, by: parts.find(x => x.url === u)?.by ?? null, merged: Boolean(parts.find(x => x.url === u)?.merged) }));
   ev[0].r = `${sum.wfName} v${run.version}${stages.length > 1 ? ` · 共 ${stages.length} 步` : ''}`;
   // 「开了 PR」那一条写改了多少，用 GitHub 查到的数；没查到就留着 PR 标题
   for (const e of ev) { const p = /^开了 PR/.test(e.ti) && pulls.find(x => x.url === e.url); if (p?.additions !== undefined) e.r = `改了 ${p.files} 个文件，+${p.additions} −${p.deletions}`; }
@@ -385,7 +388,7 @@ function artifacts(pulls, ev) {
   const reviews = ev.filter(e => e.verdict);
   const add = k => known.reduce((n, p) => n + p[k], 0);
   return {
-    prs: pulls.map(p => ({ num: p.num, url: p.url, state: p.state ?? null, head: p.head ?? null, by: p.by })),
+    prs: pulls.map(p => ({ num: p.num, url: p.url, state: p.state ?? null, head: p.head ?? null, by: p.by, merged: p.merged })),
     diff: known.length ? { files: add('files'), add: add('additions'), del: add('deletions') } : null,
     checks: known.at(-1)?.checks ?? null,
     tests: ev.map(e => (/^(实现做完|做到一半|先做到|\d+ 条都修完)/.test(e.ti) ? testsOf(e.full) : null)).findLast(Boolean) ?? null,
@@ -507,7 +510,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
 
   const diff = work.art.diff;
   const mergedPrs = subs.filter(s => s.merged).length;
-  const one = mergedPrs ? '已合并' : dev?.stray ? `已合并，但${STRAY}` : moved ? (later(last) ? '后来合并了' : '已合并') : o !== 'unknown' ? '没有合并' : last?.state === 'MERGED' ? 'GitHub 上已经合并' : '合没合并没有记录';
+  const one = mergedPrs ? '已合并' : dev?.stray ? `已合并，但${STRAY}` : o === 'unknown' ? (last?.state === 'MERGED' ? 'GitHub 上已经合并' : '合没合并没有记录') : landedNow ? (later(last) ? '后来合并了' : '已合并') : dark ? '没查到合没合并' : '没有合并';
   const fig = [...list(own?.figs).slice(0, 2).map(f => [f.value, f.unit ?? '', f.label, f.note ?? '', ownCells(f.value, f.unit)])];
   if (diff) fig.push([`+${diff.add}`, `−${diff.del}`, '代码改动', `${diff.files} 个文件，${prs.length > 1 ? `合并 ${landedNow} / ${prs.length} 个 PR${dark ? `，${dark} 个没查到` : ''}` : `${prs[0]} ${one}`}`, [[Math.max(1, diff.add), 'g'], [diff.del, 'n']].filter(x => x[0])]);
   const tests = work.art.tests;
@@ -541,11 +544,11 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   // 同一份报告里可能有两条写得一样的：编号带上是第几步，再一样的加序号，回一条不会带走另一条
   const seen = {};
   const only = text => { const k = shortId(text), n = seen[k] = (seen[k] ?? 0) + 1; return n > 1 ? `${k}-${n}` : k; };
-  // 这一件在哪个 PR 上：空串是没开过，null 是说不清是哪一步的（派活时核对全部 PR），lost 是这一步做过、记录却丢了，说不清开没开过，不能当成没开
+  // 这一件在哪个 PR 上：空串是没开过，null 是说不清是哪一步的（派活时核对全部 PR），lost 是做过、却说不清开没开过（记录丢了，或者没交回结果），不能当成没开
   const prOf = n => {
-    if (!task) return { pr: dev.url || '' };
+    if (!task) return { pr: dev.url || '', lost: !dev.url && !dev.noPr };
     const s = task.plan.find(x => x.n === n), sub = task.subs[n], pr = sub?.url || prUrlOf(s?.prUrl);
-    return s ? { pr, lost: !pr && !sub && !['pending', 'skipped'].includes(s.status) } : { pr: null };
+    return s ? { pr, lost: !pr && !['pending', 'skipped'].includes(s.status) && !sub?.noPr } : { pr: null };
   };
   // raw 是原文，派活时带的是它；页面上只放一句话。编号也按原文算，改了说法不会把已经回过的又翻出来
   const pending = holds.filter(x => x.kind !== 'tuned' && x.what).map(x => ({

@@ -345,6 +345,7 @@ export function createWorkbenchApi(options = {}) {
   const t3DbPath = options.t3DbPath ?? path.join(homeDir, '.t3/userdata/statev2.sqlite');
   const readDb = options.readDb ?? (fn => readT3(t3DbPath, fn));
   const github = options.github ?? createGithub();
+  const pullWaitMs = options.pullWaitMs ?? 2500;
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
@@ -1063,23 +1064,24 @@ export function createWorkbenchApi(options = {}) {
 
   // 一件已经收工的工程，连同它提到的 PR 在 GitHub 上的样子（只用已经查到的，顺手在后台更新）
   const pullCache = new Map(), pullAsked = new Set();
-  // known 为 false：服务刚起来，第一次还没问回来。问过了、GitHub 查不到的也算问过
-  function peekPulls(urls) {
+  // 服务刚起来时等第一次问回来（最多 pullWaitMs），等不到的 known 是 false。问过了、GitHub 查不到的也算问过
+  async function peekPulls(urls) {
     const keys = urls.map(u => u.toLowerCase());
-    github.prs(urls).then(found => { for (const [u, p] of Object.entries(found)) pullCache.set(u, p); }).catch(() => {}).finally(() => keys.forEach(u => pullAsked.add(u)));
+    const ask = github.prs(urls).then(found => { for (const [u, p] of Object.entries(found)) pullCache.set(u, p); }).catch(() => {}).finally(() => keys.forEach(u => pullAsked.add(u)));
+    if (!keys.every(u => pullAsked.has(u))) { let timer; await Promise.race([ask, new Promise(r => { timer = setTimeout(r, pullWaitMs); })]); clearTimeout(timer); }
     return { known: keys.every(u => pullAsked.has(u)), prs: Object.fromEntries(keys.map(u => [u, pullCache.get(u)]).filter(([, p]) => p)) };
   }
 
-  // 报告里还没回的：签收过的、太久以前的、PR 后来已经合掉或关掉的都不算
-  function openItems(tree, entries, own) {
+  // 报告里还没回的：签收过的、太久以前的不算。牵着 PR 的，合了的不用再问，关掉的报告里留着、右上角不催；
+  // 还不知道 PR 关没关时先不列，免得列出来过几秒又消失，右上角的数字先多后少
+  async function openItems(tree, entries, own) {
     if (own.sign || isRunning(tree.run) || Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS)) return [];
     const held = heldOf(entries, tree), first = buildWork(tree, { held });
     if (!first.report.pending.length) return [];
-    const { known, prs } = peekPulls(first.art.prs.map(p => p.url)), work = buildWork(tree, { held, prs });
-    // 停下等他接着做的：PR 合了、关了就不用再问；还不知道关没关时先不列，免得列出来过几秒又消失，右上角的数字先多后少
-    // 关掉的：报告里照样留着等他定，右上角不催
+    const { known, prs } = await peekPulls(first.art.prs.map(p => p.url)), work = buildWork(tree, { held, prs });
     const shut = p => prs[String(p.pr).toLowerCase()]?.state === 'CLOSED';
-    return work.report.pending.filter(p => !own.answers?.[p.id] && !p.gone && (p.act !== 'resume' || !p.pr || (known && !shut(p)))).map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
+    return work.report.pending.filter(p => !own.answers?.[p.id] && !p.gone && (!p.pr || (known && !shut(p))))
+      .map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
   }
 
   async function getState() {
@@ -1098,13 +1100,13 @@ export function createWorkbenchApi(options = {}) {
     const waits = [
       ...t3.questions.map(q => {
         const own = trees.find(t => runIds(t).includes(q.runId));
-        return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, from: own ? summarizeWork(own).title : 'T3', at: q.askedAt };
+        return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, from: own ? plain(summarizeWork(own).title, 16) : 'T3', at: q.askedAt };
       }),
       ...queue.flatMap(it => (precheck[it.id] && !precheck[it.id].answeredAt ? precheck[it.id].questions : [])
         // 只答了其中一条的，答过的那条不再问
         .filter(q => !entries.find(e => e.key === it.key)?.value?.answerRows?.some(r => r.q === q.q))
         .map(q => ({ kind: 'precheck', workId: `queue-${it.id}`, queueId: it.id, q: q.q, rec: q.recommendation, from: '睡前预检', at: it.addedAt }))),
-      ...trees.flatMap(t => openItems(t, entries, saved.works[t.run.runId] ?? {})),
+      ...(await Promise.all(trees.map(t => openItems(t, entries, saved.works[t.run.runId] ?? {})))).flat(),
     ];
     // 额度余量（百分比）：工作流自己记过用完、还没到恢复时间的是 0，其余读驿窗的读数；读不到是 null
     const readings = await fs.readFile(readingsPath, 'utf8').then(JSON.parse).catch(() => null);
@@ -1288,7 +1290,7 @@ export function createWorkbenchApi(options = {}) {
     const own = id => trees.find(t => runIds(t).includes(id));
     return {
       online: t3.online,
-      questions: t3.questions.filter(q => own(q.runId)).map(q => ({ ...q, from: plain(summarizeWork(own(q.runId)).title, 16) })),
+      questions: t3.questions.filter(q => own(q.runId)).map(q => ({ ...q, from: summarizeWork(own(q.runId)).title })),
       finished: trees.filter(t => !t.night && !isRunning(t.run) && t.run.endedAt > since).map(t => ({ id: t.run.runId, text: reportText(buildWork(t)) })),
     };
   }

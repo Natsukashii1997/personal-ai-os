@@ -100,13 +100,14 @@ function buildInspector(L, st) {
   }
   // 产物四行，和定稿一样；还没有的写还没有
   const seen = k => L.some(k), a = w.art;
-  const merged = prs.filter(p => p.state === 'MERGED').length, opened = pr && seen(e => /^开了 PR/.test(e.ti));
+  // 工作流记到的合并和 GitHub 现在的都算；两边都没有、GitHub 又没查到的单独说
+  const isIn = p => p.merged || p.state === 'MERGED', merged = prs.filter(isIn).length, dark = prs.filter(p => !isIn(p) && !p.state).length, opened = pr && seen(e => /^开了 PR/.test(e.ti));
   const rv = L.findLast(e => e.verdict), handed = seen(e => /^交给 .* 审查/.test(e.ti));
   // 收工以后按 GitHub 现在的说，不再写「审查中」
   const over = full && w.endedAt && pr && !seen(e => e.ti === '已合并') ? { MERGED: '已经合并', CLOSED: '已经关了', OPEN: seen(e => e.verdict === 'pass') ? '审过，没合并' : '没过审' }[pr.state] ?? '没查到合没合并' : '';
   const prSt = over && !seen(e => e.ti === '合进去的不是审过的版本') ? over : seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.ti === '合进去的不是审过的版本') ? '已合并，版本不对' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中';
   const rows = [
-    ['PR', '', !opened ? '还没开' : prs.length > 1 ? `${prs.length} 个，${merged ? `合并了 ${merged} 个` : prs.every(p => p.state) ? '都没合并' : '没查到合没合并'}` : `#${pr.num} · ${prSt}`],
+    ['PR', '', !opened ? '还没开' : prs.length > 1 ? [`${prs.length} 个`, merged ? `合并了 ${merged} 个` : dark ? '' : '都没合并', dark ? `${dark} 个没查到` : ''].filter(Boolean).join('，') : `#${pr.num} · ${prSt}`],
     ['改动', '', opened && a.diff ? `${a.diff.files} 个文件　<span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有'],
     ['测试', 'num', opened && a.tests ? `${a.tests[0]} / ${a.tests[0] + a.tests[1] + a.tests[2]} 通过` : opened && a.checks ? (a.checks.state === 'passing' ? `${a.checks.total} 项检查通过` : a.checks.state === 'pending' ? '检查在跑' : '检查没过') : '还没跑'],
     ['审查', 'num', !rv ? (handed ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`],

@@ -155,3 +155,15 @@ test('跳过的测试不算通过：单独说出来', t => {
   assert.deepEqual(f.slice(0, 4), [89, '/ 90', '测试通过', '1 条跳过，没有没过的']);
   assert.equal(w.events.find(e => /条都修完/.test(e.ti)).r, '测试 89 条通过，1 条跳过');
 });
+
+test('分步推进只有一个 PR、收工以后才合：代码改动、导语、上线情况说的是同一件事', t => {
+  const runs = nightRuns().filter(r => !/^job-/.test(r.id)), job = runs.find(r => r.id === 'job');
+  job.result = { ...job.result, pending: [], steps: [{ n: 1, title: '改甲页', status: 'parked', prUrl: PR(1), merged: '', reason: '放一边：等检查超时' }] };
+  const on = (state, hours) => buildAll(t, runs, 'job', { prs: { [PR(1).toLowerCase()]: { state, additions: 2, deletions: 1, files: 1, main: null, mergedAt: new Date(Date.parse(job.to) + hours * 3_600_000).toISOString() } } }).report;
+  const note = r => r.fig.find(f => f[2] === '代码改动')[3];
+  const late = on('MERGED', 1);
+  assert.deepEqual([note(late), late.live, late.aside[0].r], ['1 个文件，PR #1 后来合并了', '后来上线了', '第 2 步，等检查超时，PR #1 后来合并了']);
+  assert.doesNotMatch(late.lead, /main 没有变/);
+  assert.deepEqual([note(on('MERGED', -1)), on('MERGED', -1).live], ['1 个文件，PR #1 已合并', '已上线']);
+  assert.deepEqual([note(on('OPEN', 1)), on('OPEN', 1).live], ['1 个文件，PR #1 没有合并', '还没上线']);
+});

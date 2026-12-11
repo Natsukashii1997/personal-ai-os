@@ -244,3 +244,23 @@ test('页面：步骤名再长、再多，「走到了哪一步」也横着一�
   assert.ok(got.thin >= 3, `每格至少 3 像素宽，现在 ${got.thin}`);
   assert.deepEqual(p.errors, []);
 });
+
+test('页面：过程页右栏的 PR 一行，合了几个、几个没查到都写出来；工作流记到合并的，GitHub 查不到也算', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t);
+  await p.go(w.url);
+  const say = prs => p.run(`(async () => {
+    const { showWork, enterProcess, leaveProcess } = await import('/process.js'), { work } = await (await fetch('/api/works/dev-ok')).json();
+    const pr = (x, i) => ({ num: String(i + 1), url: '', by: null, head: null, merged: false, ...x });
+    document.querySelector('#s3').classList.add('show');
+    showWork({ ...work, id: String(Math.random()), art: { ...work.art, prs: ${JSON.stringify(prs)}.map(pr) } });
+    enterProcess();
+    const text = [...document.querySelectorAll('.rkv div')].find(d => d.textContent.startsWith('PR')).querySelector('dd').textContent;
+    leaveProcess();
+    return text;
+  })()`);
+  const of = (...states) => states.map(state => ({ state }));
+  assert.equal(await say(of('MERGED', 'OPEN', 'CLOSED', null)), '4 个，合并了 1 个，1 个没查到');
+  assert.equal(await say([{ state: null, merged: true }, { state: 'OPEN' }]), '2 个，合并了 1 个');
+  assert.equal(await say(of('OPEN', null)), '2 个，1 个没查到');
+  assert.equal(await say(of('OPEN', 'CLOSED')), '2 个，都没合并');
+});

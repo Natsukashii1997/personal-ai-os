@@ -367,13 +367,38 @@ test('PR 地址只认 GitHub 的 PR 链接：别的协议、别的网站、夹�
 });
 
 const githubSaying = state => ({ prs: async urls => (state ? Object.fromEntries(urls.map(u => [u.toLowerCase(), { state, main: null, head: 'paios/20261208-a' }])) : Promise.reject(new Error('断网'))), issues: async () => [] });
-test('服务刚起来，还没问到 PR 关没关：先不算进待处理，右上角的数字不会先多后少；问过了查不到的照样列出来', async t => {
-  const stopped = devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式' });
-  for (const [state, then] of [['MERGED', 0], ['CLOSED', 0], ['OPEN', 1], [null, 1]]) {
-    const { api } = makeApi(t, { runs: [stopped], github: githubSaying(state) });
-    assert.equal((await api.getState()).waits.length, 0, `${state}：第一次还不知道`);
-    assert.equal((await api.getState()).waits.length, then, `${state}：问回来以后`);
+test('牵着 PR 的待处理：合了的不问，关掉的报告里留着、右上角不催，重新打开又催；查不到的照样列', async t => {
+  const change = devRun({ result: null, status: 'stopped', detail: '等常浩：要你定版式' });
+  const kinds = { resume: [change], change: nightRuns() };
+  for (const [act, runs] of Object.entries(kinds)) {
+    let state = 'OPEN';
+    const { api } = makeApi(t, { runs, github: { issues: async () => [], prs: async urls => Object.fromEntries(urls.map(u => [u.toLowerCase(), { state, main: null }])) } });
+    const id = runs.find(r => r.id === 'job')?.id ?? 'dev-ok';
+    // 后台每次刷新都会再问一遍，问回来的下一次生效
+    const badge = async () => { await api.getState(); return (await api.getState()).waits.filter(w => w.act === act).length; };
+    const inReport = async () => (await api.getWork(id)).work.report.pending.filter(p => p.act === act && !p.gone).length;
+    assert.deepEqual([await badge(), await inReport()], [1, 1], `${act}：开着`);
+    state = 'CLOSED';
+    assert.deepEqual([await badge(), await inReport()], [0, 1], `${act}：关掉`);
+    state = 'OPEN';
+    assert.deepEqual([await badge(), await inReport()], [1, 1], `${act}：重新打开`);
+    state = 'MERGED';
+    assert.deepEqual([await badge(), await inReport()], act === 'resume' ? [0, 0] : [1, 1], `${act}：合了。要改的那一处合进去以后照样要改`);
+    const down = makeApi(t, { runs, github: githubSaying(null) }).api;
+    assert.equal((await down.getState()).waits.filter(w => w.act === act).length, 1, `${act}：查不到`);
   }
+});
+
+test('服务刚起来：第一次就等 PR 的状态问回来；等不到先不列，右上角的数字不会先多后少', async t => {
+  const runs = [devRun({ status: 'stopped', result: null, detail: '等常浩：要你定版式' })];
+  assert.equal((await makeApi(t, { runs, github: githubSaying('MERGED') }).api.getState()).waits.length, 0);
+  assert.equal((await makeApi(t, { runs, github: githubSaying('OPEN') }).api.getState()).waits.length, 1);
+  let back;
+  const slow = makeApi(t, { runs, pullWaitMs: 5, github: { issues: async () => [], prs: () => new Promise(r => { back = () => r({ [PR(7).toLowerCase()]: { state: 'OPEN', main: null } }); }) } }).api;
+  assert.equal((await slow.getState()).waits.length, 0, '还没问回来');
+  back();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal((await slow.getState()).waits.length, 1);
 });
 
 test('停下等你的，接着做的新活真的派出去了，原来那一件才记成已回', async t => {
@@ -509,6 +534,8 @@ test('分步推进接着做某一步：带上这一步的目标、验收和前�
   const runs = nightRuns(), job = runs.find(r => r.id === 'job');
   job.input = { ...job.input, task: `三个页面都改一遍${'长'.repeat(16_000)}` };
   job.result = { ...job.result, steps: job.result.steps.map(s => (s.n === 2 ? { ...s, status: 'waiting', reason: '等常浩：要你定版式' } : s)) };
+  // 停下等他定的那一步，实现方交回过结果：没开 PR，写明为什么停
+  runs.find(r => r.id === 'job-2').steps = [['impl-0', 'agent', at('0:41'), at('2:00'), { prUrl: '', summary: '先看了版式', blocked: '要你定版式' }, { who: 'claude' }]];
   const { api, started } = makeApi(t, { runs });
   const item = (await api.getWork('job')).work.report.pending.find(p => p.act === 'resume');
   await api.act('job', { kind: 'answer', id: item.id, choice: 'yes' });
@@ -572,6 +599,24 @@ test('分步推进里回「改」：子运行的记录丢了，用父计划记�
   await assert.rejects(go(null), { code: 'PR_STATE_UNKNOWN' }, '查不到：先不派');
   assert.match((await go('MERGED'))[0].input.task, /PR #1 已经合并，在最新的 main 上接着改/);
   await assert.rejects(go('OPEN', job.result.steps.map(s => (s.n === 1 ? { ...s, prUrl: '' } : s))), { code: 'PR_LINK_LOST' });
+});
+
+test('子运行还在、但没留下 PR 地址：执行方明说没开的照常派；被打断、没交回结果的说不清，不派', async t => {
+  const go = async over => {
+    const runs = nightRuns(), job = runs.find(r => r.id === 'job'), sub = runs.find(r => r.id === 'job-1');
+    job.result = { ...job.result, steps: job.result.steps.map(s => (s.n === 1 ? { ...s, status: 'waiting', prUrl: '', merged: '', reason: '等常浩：要你定版式' } : s)) };
+    Object.assign(sub, { status: 'stopped', result: null, prs: [], detail: '等常浩：要你定版式', steps: [['impl-0', 'agent', at('0:05'), at('0:40'), ...over]] });
+    const out = [];
+    for (const act of ['change', 'resume']) {
+      const { api, started } = makeApi(t, { runs });
+      const item = (await api.getWork('job')).work.report.pending.find(p => p.act === act);
+      out.push(await api.act('job', { kind: 'answer', id: item.id, choice: 'yes' }).then(() => `派了 ${started.length} 件`, err => `${err.code} ${started.length}`));
+    }
+    return out;
+  };
+  assert.deepEqual(await go([{ prUrl: '', summary: '先问清楚', blocked: '要你定版式' }, { who: 'claude' }]), ['派了 1 件', '派了 1 件']);
+  assert.deepEqual(await go([null, { who: 'claude', failed: "the agent's turn was cut short: failed" }]), ['PR_LINK_LOST 0', 'PR_LINK_LOST 0']);
+  assert.deepEqual(await go([{ summary: '没按约定交回 PR 地址' }, { who: 'claude' }]), ['PR_LINK_LOST 0', 'PR_LINK_LOST 0']);
 });
 
 test('打回返修：还没定的事带着原文一起交过去，已经回过的不带', async t => {
