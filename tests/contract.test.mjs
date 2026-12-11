@@ -1,0 +1,258 @@
+// 夜班工作流、工作台、核对脚本各自独立，只通过 T3 的 store、T3 的运行记录和夜班报告交换数据。
+// 这里让三处真的代码用同一份数据走一圈：工作台排活、预检、开班 → 定时检查开出夜班 → 夜班一件件做完、写报告 → 核对脚本和工作台读同一份记录。
+// 哪一处改了键名、字段、类型、步骤名或状态的写法，另外两处没跟上，这里就红。数据格式不用另写文档，以代码里的声明为准。
+// 替身：T3、执行方、gh 都是假的（tests/helpers/fake-t3.mjs），真实 T3 的重放、并发、超时不在这里验。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadWorkflows } from "./helpers/fake-t3.mjs";
+import { makeT3Db } from "./helpers/t3-db.mjs";
+import { createWorkbenchApi } from "../workbench/server.mjs";
+import { parsePr } from "../workbench/github.mjs";
+import { readT3 } from "../workbench/t3-db.mjs";
+import { NEED_REASON } from "../workbench/public/workflows.js";
+import { runVerify } from "../verify/check.mjs";
+
+const FILE = fileURLToPath(new URL("../workflows/paios.ts", import.meta.url));
+const PAIOS = "/home/test/Documents/ChatGPT/个人/work/personal-ai-os";
+const REPO = "Natsukashii1997/personal-ai-os";
+const DATE = "2026-12-08", UNTIL = "2026-12-09T07:00:00+08:00";
+const SHA = "a".repeat(40), MERGED = "c".repeat(40);
+const HOLD = { what: "侧栏改成顶栏", why: "横向空间不够", recommend: "先不改" };
+const VISUAL = { what: "首页换成深色", recommend: "先看三版" };
+const REPORT = { headline: ["以后", "导出时", "看得到进度"], lead: "原来不知道导到哪了，现在有进度。", gain: [{ what: "导出", before: "没有反应", after: "显示进度" }] };
+
+// 一台假的机器：同一份 store、同一个时钟，GitHub 上的 PR 按来源分支记
+function machine({ source } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "paios-contract-"));
+  const dataDir = join(dir, "data");
+  mkdirSync(join(dataDir, "reports"), { recursive: true });
+  let file = FILE;
+  if (source) { file = join(dir, "paios.ts"); writeFileSync(file, source(readFileSync(FILE, "utf8"))); }
+  let t = Date.parse(`${DATE}T22:30:00+08:00`);
+  const now = () => (t += 5_000);
+  const prs = new Map();
+  const openPr = (branch) => {
+    if (!prs.has(branch)) prs.set(branch, { number: prs.size + 1, url: `https://github.com/${REPO}/pull/${prs.size + 1}`, state: "OPEN", baseRefName: "main", headRefName: branch, headRefOid: SHA, isCrossRepository: false, mergeCommit: null, mergedAt: null, title: branch });
+    return prs.get(branch);
+  };
+  const byNum = (n) => [...prs.values()].find((p) => p.number === Number(n));
+  const sh = (cmd, args) => {
+    const a = args.join(" "), ok = (out) => ({ code: 0, out });
+    if (cmd === "git" && a.includes("remote get-url")) return ok(`https://github.com/${REPO}.git\n`);
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "view") {
+      const pr = byNum(args[2].match(/(\d+)$/)[1]);
+      return ok(a.includes("-q .mergeCommit.oid") ? `${pr.mergeCommit?.oid ?? null}\n` : JSON.stringify(pr));
+    }
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "list") { const pr = prs.get(args[args.indexOf("--head") + 1]); return ok(JSON.stringify(pr ? [pr] : [])); }
+    if (cmd === "gh" && a.includes("/compare/")) return ok("");
+    if (cmd === "gh" && a.includes("check-runs")) return ok('{"s":"completed","c":"success"}\n');
+    if (cmd === "gh" && a.includes("/status")) return ok('{"state":"success","total":0}');
+    if (cmd === "python3" && a.includes("merge_act.py auto")) { Object.assign(byNum(a.match(/#(\d+)@/)[1]), { state: "MERGED", mergeCommit: { oid: MERGED }, mergedAt: new Date(now()).toISOString() }); return ok("已按策略合并"); }
+    if (cmd === "") return ok("{}"); // 发飞书的命令路径读自本机文件，假机器上没有
+    return { code: 1, out: `没有桩：${cmd} ${a}` };
+  };
+  // 执行方：任务说明里写着「做不成」的两家都失败，写着「这件要人定」的和分步的第 2 步停下等常浩，其余做完，并挂起一处
+  const agent = async (name, cfg) => {
+    const done = (value) => ({ outcome: "done", value }), brief = cfg.brief;
+    if (name.startsWith("pc-")) return done({ questions: [{ q: "导出放哪", recommendation: "放右上角", why: "" }] });
+    if (name.startsWith("plan")) return done({ steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
+    if (name.startsWith("prog")) return done({ finished: false, summary: "接着做", decisions: ["接口按推荐命名"], adjust: false, steps: [] });
+    if (name.startsWith("review")) return done({ verdict: "pass", issues: [], summary: "通过" });
+    if (brief.includes("做不成")) return { outcome: "failed", reason: "没做完" };
+    const pr = openPr(brief.match(/paios\/[A-Za-z0-9-]+/)[0]);
+    briefs[pr.headRefName] = brief;
+    await hooks.working?.(pr.headRefName);
+    if (brief.includes("本步：第 2 步") || brief.includes("这件要人定")) return done({ prUrl: pr.url, summary: "停下", blocked: "要定新的视觉方向", pending: [VISUAL] });
+    return done({ prUrl: pr.url, summary: "做完了", blocked: "", pending: [HOLD], report: REPORT });
+  };
+  const store = new Map(), briefs = {}, jobs = [], asking = [], hooks = {};
+  // 工作流停下提问：挂在那里，等工作台的答复送到才往下走
+  const ask = (name, cfg) => new Promise((resolve) => asking.push({ runId: t3.records.findLast((r) => r.status === "running").id, name, request: JSON.parse(JSON.stringify(cfg)), askedAt: new Date(now()).toISOString(), resolve }));
+  const t3 = loadWorkflows(file, { sh, agent, ask, now, prWait: async () => ({ state: "open", checks: "passing" }), writeFile: (p, text) => writeFileSync(join(dataDir, "reports", basename(p)), text) }, store);
+  const cli = (r) => ({ runId: r.id, workflow: r.workflow, version: r.version, title: r.title, status: r.status, detail: r.detail, idempotencyKey: r.key, startedAt: r.from, endedAt: r.to });
+  // 工作台用的 t3 命令行，接在同一份 store 和同一批运行上
+  const runT3 = async ([, what, ...a]) => {
+    const out = (v) => ({ stdout: JSON.stringify(v), stderr: "" });
+    if (what === "store" && a[0] === "list") return out([...store].filter(([k]) => k.startsWith(a[1] ?? "")).map(([key, value]) => ({ key, value })));
+    if (what === "store" && a[0] === "set") { store.set(a[1], JSON.parse(a[2])); return out({}); }
+    if (what === "store" && a[0] === "delete") { store.delete(a[1]); return out({}); }
+    if (what === "list") return out(t3.records.map(cli));
+    if (what === "questions") return out(asking.map(({ resolve, ...q }) => q));
+    if (what === "signal") { const i = asking.findIndex((q) => q.runId === a[a.indexOf("--run") + 1] && q.name === a[a.indexOf("--wait") + 1]); asking.splice(i, 1)[0].resolve(JSON.parse(a.at(-1))); return out({}); }
+    if (what === "show") return out({ run: cli(t3.records.find((r) => r.id === a[0])), steps: t3.records.find((r) => r.id === a[0]).steps.map((s) => ({ name: s.name, status: s.to ? "completed" : "running", result: s.result })) });
+    if (what === "start") { jobs.push(t3.run(a[0], JSON.parse(a[a.indexOf("--input") + 1]), undefined, a[a.indexOf("--key") + 1])); return out({ run: cli(t3.records.at(-1)) }); } // 和真的一样：启动了就返回，不等它做完
+    throw new Error(`没有桩：t3 workflow ${what}`);
+  };
+  const dbPath = join(dir, "state.sqlite");
+  const saveDb = () => { rmSync(dbPath, { force: true }); makeT3Db(dbPath, { store: Object.fromEntries(store), runs: t3.records.map((r) => ({ ...r, steps: r.steps.map((s) => [s.name, s.kind, s.from, s.to, s.result, { who: s.who, ...(s.failed ? { failed: s.failed } : {}) }]) })) }); };
+  const wb = createWorkbenchApi({ homeDir: "/home/test", personalAiOsPath: PAIOS, projectsPath: join(dir, "没有名册.json"), dataDir, readDb: (fn) => { saveDb(); return readT3(dbPath, fn); }, now: () => new Date(now()), randomHex: () => "a1b2c3", runT3, github: { prs: async (urls) => Object.fromEntries(urls.map((u) => [u.toLowerCase(), parsePr(byNum(u.match(/(\d+)$/)[1]))]).filter(([, p]) => p)), issues: async () => [] }, sendFeishu: async () => {} });
+  const verify = async () => {
+    saveDb();
+    return (await runVerify({
+      mode: "night", date: DATE, fromMs: Date.parse(`${DATE}T23:00:00+08:00`), toMs: Date.parse(UNTIL), nowMs: Date.parse("2026-12-10T12:00:00+08:00"),
+      projectsFile: join(dir, "没有名册.json"), t3Db: dbPath, reportsDir: join(dataDir, "reports"), outDir: join(dataDir, "verify"),
+      runGh: async (args) => (args.includes(REPO) && args[0] === "pr" && args.includes("merged") ? JSON.stringify([...prs.values()].filter((p) => p.state === "MERGED").map((p) => ({ ...p, createdAt: p.mergedAt, updatedAt: p.mergedAt, body: "" }))) : "[]"),
+      runRetroDay: async () => ({ ok: true, data: { coverage_status: "complete_for_found_files", coverage: { roots_missing: [] }, signals: { repeats: { short_messages_total: 0, short_equal_button_total: 0, short_equal_recommended_total: 0 } } } }),
+    })).result;
+  };
+  const report = () => JSON.parse(readFileSync(join(dataDir, "reports", `${DATE}.json`), "utf8"));
+  // 等启动过的都跑完；只要有一件抛错就抛错
+  const idle = async () => { while (jobs.length) await jobs.shift(); };
+  // 等工作流停下提问；没问就跑完了的当场报错，不干等
+  const question = async () => {
+    while (!asking.length) {
+      assert.ok(t3.records.some((r) => r.status === "running"), `没有停下提问就结束了：${JSON.stringify(t3.records.map((r) => [r.workflow, r.status, r.detail ?? r.result]))}`);
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    return (await wb.getState()).waits.find((w) => w.kind === "ask");
+  };
+  return { store, t3, prs, briefs, hooks, wb, verify, report, idle, question, clean: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+const IDS = { ok: "item-ok", steps: "item-steps", fail: "item-fail", ask: "item-ask", gone: "item-gone" };
+// 从排活到收工，三处对一遍：一次做完的一件、分步推进的一件（第 2 步要常浩定）、做不成的一件、要常浩定才能做的一件、刚取到就被移除的一件
+async function oneNight(m) {
+  const { wb } = m;
+  for (const [id, workflow, task] of [[IDS.ok, "dev", "给导出加进度"], [IDS.steps, "task", "导出分两步改"], [IDS.fail, "dev", "这件做不成"], [IDS.ask, "dev", "这件要人定"], [IDS.gone, "dev", "不做了"]]) await wb.enqueueTask({ project: PAIOS, task, workflow, implementer: "claude", id });
+  // 预检写下问题 → 工作台读得到 → 答了一件，写回队列
+  await wb.startPrecheck();
+  await m.idle();
+  const asked = (await wb.getState()).waits.filter((w) => w.kind === "precheck");
+  assert.deepEqual(asked.map((w) => [w.queueId, w.q, w.rec]), Object.values(IDS).map((id) => [id, "导出放哪", "放右上角"]));
+  await wb.startAssigned({ until: UNTIL, precheck: { versions: (await wb.getPrecheck()).versions }, answers: { [IDS.ok]: [{ q: "导出放哪", choice: "recommend" }] } });
+  assert.ok(!(await wb.getState()).waits.some((w) => w.queueId === IDS.ok), "答过的不再问");
+  // 工作台写的开关，定时检查认得，开出一班；工作台答应的「今晚会开工」是真的
+  assert.equal((await wb.getState()).hosting.willStart, true);
+  const tick = await m.t3.run("paios-night-tick", {});
+  assert.equal(m.t3.started.length, 1, `定时检查没有开出夜班：${JSON.stringify(tick)}`);
+  const s = m.t3.started.shift();
+  // 做到一半想移除：已经开工的移除不了。取到了还没开工的，队列里没了就不做
+  let refused = null;
+  m.hooks.working = async (branch) => { if (branch.endsWith(`q-${IDS.ok}`) && !refused) refused = await wb.deleteQueueItem(IDS.ok).catch((e) => e.code); };
+  const set = m.store.set.bind(m.store);
+  m.store.set = (k, v) => { set(k, v); if (k.endsWith(`/claimed/q-${IDS.gone}`)) m.store.delete(`paios/queue/${IDS.gone}`); return m.store; };
+  const night = await m.t3.run(s.workflow, s.payload, s.version, s.key);
+  assert.equal(night.outcome, "completed", JSON.stringify(night));
+  assert.equal(refused, "QUEUE_ITEM_STARTED");
+
+  // 夜班：照工作台排的顺序和工作流做，睡前答复送到了执行方，做完从队列里删掉
+  const rep = m.report();
+  assert.equal(rep.mode, "assigned");
+  assert.deepEqual(rep.items.map((x) => [x.id, x.kind, x.status]), [["q-item-ok", "dev", "merged"], ["q-item-steps", "task", "waiting-owner"], ["q-item-fail", "dev", "parked"], ["q-item-ask", "dev", "waiting-owner"], ["q-item-gone", "dev", "skipped"]]);
+  // 停下的那两件，挂着等常浩定的事没丢
+  assert.deepEqual([rep.items[1], rep.items[3]].map((x) => x.pending.some((p) => p.what === VISUAL.what)), [true, true]);
+  assert.match(m.briefs[`paios/night-${DATE}-q-item-ok`], /常浩睡前答复：\n问：导出放哪\n答：按推荐：放右上角/);
+  assert.deepEqual([...m.store.keys()].filter((k) => k.startsWith("paios/queue/") || k === "paios/night/current"), []);
+
+  // 核对脚本：独立从 T3 记录算出来的，和夜班报告逐项一致（报告多写的 stepCounts、headline、pending 不影响）
+  const v = await m.verify();
+  assert.equal(v.window.source, "assigned-parent-run");
+  assert.deepEqual(v.reportComparison.checks.filter((c) => c.status !== "一致"), []);
+  assert.equal(v.reportComparison.status, "一致");
+  for (const id of Object.values(IDS)) assert.ok(v.reportComparison.checks.some((c) => c.target.startsWith(`q-${id}`)), `核对脚本没核 ${id}`);
+  assert.deepEqual([...v.reportComparison.night.takenIds].sort(), rep.items.map((x) => x.id).sort());
+
+  // 工作台：同一份记录里每件的结局、等常浩的事、报告字段、核对结果都读得出来
+  const st = await wb.getState();
+  assert.deepEqual(st.errors, {});
+  const works = Object.fromEntries(st.works.map((w) => [w.queueId, w]));
+  assert.equal(works[IDS.gone], undefined);
+  assert.deepEqual([IDS.ok, IDS.steps, IDS.fail, IDS.ask].map((id) => [works[id]?.workflow, works[id]?.mode, works[id]?.nightDate, works[id]?.outcome]), [["dev", "host", DATE, "done"], ["task", "host", DATE, "owner"], ["dev", "host", DATE, "parked"], ["dev", "host", DATE, "owner"]]);
+  const ok = (await wb.getWork(works[IDS.ok].id)).work.report;
+  assert.deepEqual(ok.pending.map((p) => p.q), [HOLD.what]);
+  assert.ok(JSON.stringify(ok).includes(REPORT.gain[0].after), "报告里的「现在」没显示出来");
+  assert.ok((await wb.getWork(works[IDS.ask].id)).work.report.pending.some((p) => p.q === VISUAL.what), "停下的那件挂着的事，工作台没读到");
+}
+
+test("托管一晚：工作台排活、预检、开班，夜班做完写报告，核对脚本和工作台读同一份记录——三处逐项对得上", async () => {
+  const m = machine();
+  try { await oneNight(m); } finally { m.clean(); }
+});
+
+test("白天：工作台派的活工作流接得住；拆完停下提问，工作台的答复工作流读得懂；报告里点「改」派出去的活也接得住", async () => {
+  const m = machine();
+  try {
+    const { wb } = m;
+    await wb.dispatchNow({ project: PAIOS, task: "导出分两步改", workflow: "task", implementer: "claude", id: "day-task" });
+    const q1 = await m.question();
+    assert.deepEqual([q1.rec, q1.choices.map((c) => c.value)], ["按这个拆", ["按这个拆", "再拆一次"]]);
+    assert.equal((await wb.answerQuestion({ runId: q1.runId, wait: q1.wait, choice: "再拆一次", reason: "界面先不动" })).verified, true);
+    const q2 = await m.question();
+    assert.notEqual(q2.wait, q1.wait, "带着理由重拆了一次，再问一遍");
+    await wb.answerQuestion({ runId: q2.runId, wait: q2.wait, choice: q2.rec });
+    await m.idle();
+    const task = m.t3.records.find((r) => r.workflow === "paios-task");
+    assert.deepEqual(task.result.steps.map((s) => s.status), ["done", "waiting"]);
+
+    await wb.dispatchNow({ project: PAIOS, task: "给导出加进度", workflow: "dev", implementer: "claude", id: "day-dev" });
+    await m.idle();
+    const dev = m.t3.records.findLast((r) => r.workflow === "paios-dev" && r.parent === null);
+    assert.equal(dev.status, "completed", dev.detail);
+    const item = (await wb.getWork(dev.id)).work.report.pending[0];
+    await wb.act(dev.id, { kind: "answer", id: item.id, choice: "yes" });
+    await m.idle();
+    const fix = m.t3.records.at(-1);
+    assert.equal(fix.status, "completed", fix.detail);
+    assert.match(fix.input.task, /侧栏改成顶栏/);
+
+    // 停在半路的那一步，原来的 PR 还开着：点「接着做」要接着那个 PR，不另开
+    const before = m.prs.size, held = (await wb.getWork(task.id)).work.report.pending.find((p) => p.act !== "change" && p.pr);
+    await wb.act(task.id, { kind: "answer", id: held.id, choice: "yes" });
+    await m.idle();
+    const go = m.t3.records.at(-1);
+    assert.equal(go.status, "completed", go.detail);
+    assert.equal(go.input.resume.url, go.result.prUrl);
+    assert.equal(m.prs.size, before);
+  } finally { m.clean(); }
+});
+
+// 故意改坏工作流这一边，另外两处没跟着改：上面那一圈必须红。每条都是真发生过或很容易发生的改法
+const BREAKS = [
+  ["队列换了键名", /"paios\/queue\/"/g, '"paios/tonight/"'],
+  ["队列项的字段换了名字", "workflow: Schema.optional(Schema.NullOr(Schema.String)), order:", "flow: Schema.optional(Schema.NullOr(Schema.String)), order:"],
+  ["队列项的字段换了类型", "order: Schema.optional(Schema.Number), answers:", "order: Schema.optional(Schema.String), answers:"],
+  ["开关的指派模式换了叫法", /mode === "assigned"/g, 'mode === "owner"'],
+  ["预检结果换了键名", "`paios/precheck/${it.id}`", "`paios/prechecks/${it.id}`"],
+  ["挂起项换了键名", /`paios\/pending\//g, "`paios/held/"],
+  ["报告里的状态换了写法", /"waiting-owner": "waiting-owner", parked: "parked"/g, '"waiting-owner": "waiting", parked: "parked"'],
+  ["报告少写了分步明细", "reason: v.ended, steps: v.steps,", "reason: v.ended,"],
+  ["报告的计数换了名字", /waitingOwner: results/g, "waiting: results"],
+  ["派活的步骤换了名字", /invoke\(`item-\$\{it\.id\}`/g, "invoke(`job-${it.id}`"],
+  ["分步的每一步换了名字", /invoke\(`step-\$\{/g, "invoke(`part-${"],
+  ["取活的步骤换了名字", "step(`apick-${k}`", "step(`take-${k}`"],
+  ["开工前那道门换了名字", /step\(`gate-\$\{/g, "step(`door-${"],
+  ["等常浩的开头换了说法", /"等常浩" : "放一边"|等常浩：已做部分的 PR/g, (x) => x.replace("等常浩", "待定")],
+];
+test("反例：工作流那边单独改了键名、字段、类型、状态或步骤名，走一圈就会红", async () => {
+  for (const [what, from, to] of BREAKS) {
+    const m = machine({ source: (src) => { const out = src.replace(from, to); assert.notEqual(out, src, `${what}：没找到要改的地方，这条反例失效了`); return out; } });
+    try { await assert.rejects(oneNight(m), undefined, `${what}，却没有红`); } finally { m.clean(); }
+  }
+});
+
+test("store 里的东西格式不对，工作流一读就失败，不会带着错数据往下跑", async () => {
+  const m = machine();
+  try {
+    m.store.set("paios/autoloop", { on: true, until: UNTIL, mode: "assigned" });
+    m.store.set("paios/queue/x", { id: "x", project: PAIOS, task: "t", order: "1" });
+    await assert.rejects(m.t3.run("paios-night", { date: DATE, until: UNTIL, maxItems: 10, repos: [], implementer: "claude" }), /数据格式不对（store paios\/queue\/x\.order）：要 number，实际 "1"/);
+    await assert.rejects(m.t3.run("paios-dev", { project: PAIOS, task: "t", id: "x", implementer: "gpt" }), /数据格式不对（paios-dev 的输入\.implementer）/);
+  } finally { m.clean(); }
+});
+
+test("要写理由的选项，工作台都会要；停下的原因只有「放一边：」「等常浩：」两种开头", () => {
+  const src = readFileSync(FILE, "utf8");
+  const choices = [...src.matchAll(/yield\* ask\([^\n]*?choices: (\[[^\]]+\])[^\n]*?recommendation: ([^,]+),/g)].map((m) => JSON.parse(m[1]));
+  assert.ok(choices.length >= 3, `只认出 ${choices.length} 处提问`);
+  assert.equal(choices.length, src.match(/yield\* ask\(/g).length, "有提问没认出来");
+  // 每处提问第一个选项是照推荐办，其余的工作流都要一句理由（没写就停下等常浩）
+  assert.deepEqual([...new Set(choices.flatMap((c) => c.slice(1)))].sort(), Object.keys(NEED_REASON).sort());
+  // 夜班、工作台、核对脚本都按开头判是「等你」还是「放一边」；审查、预检这两条单独的工作流不进报告，不管
+  const heads = [...src.matchAll(/stop\((`(?:\$\{impl\.value\.prUrl \? [`"](等常浩)[^}]*?[`"](放一边)|([^$：`]{0,12}))|"([^："]{0,12}))/g)].flatMap((m) => [m[2], m[3], m[4], m[5]].filter(Boolean));
+  assert.ok(heads.length >= 80, `只认出 ${heads.length} 处`);
+  assert.deepEqual([...new Set(heads)].filter((h) => !/^(预检没做成|审查失败)/.test(h)).sort(), ["放一边", "等常浩"].sort());
+});

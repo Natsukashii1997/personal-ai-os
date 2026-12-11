@@ -7,7 +7,7 @@ export const at = hhmm => new Date(Date.parse('2026-12-08T22:00:00+08:00') + (Nu
 export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
   const db = new DatabaseSync(file);
   db.exec(`
-    CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, workflow TEXT, version INTEGER, idempotency_key TEXT, title TEXT, status TEXT, detail TEXT, result_json TEXT, input_json TEXT, started_at TEXT, updated_at TEXT, ended_at TEXT, parent_run_id TEXT);
+    CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, workflow TEXT, version INTEGER, idempotency_key TEXT, title TEXT, status TEXT, detail TEXT, result_json TEXT, input_json TEXT, started_at TEXT, updated_at TEXT, ended_at TEXT, parent_run_id TEXT, parent_wait TEXT);
     CREATE TABLE workflow_steps (run_id TEXT, name TEXT, kind TEXT, status TEXT, detail TEXT, thread_id TEXT, started_at TEXT, ended_at TEXT, result_json TEXT);
     CREATE TABLE workflow_run_references (run_id TEXT, kind TEXT, title TEXT, url TEXT, state TEXT, noted_at TEXT);
     CREATE TABLE workflow_store (key TEXT PRIMARY KEY, value_json TEXT);
@@ -16,7 +16,7 @@ export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
   `);
   const json = v => (v === undefined || v === null ? null : JSON.stringify(v));
   for (const r of runs) {
-    db.prepare('INSERT INTO workflow_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(r.id, r.workflow, r.version ?? 7, r.key ?? `${r.workflow}/${r.id}/`, r.title ?? r.id, r.status ?? 'completed', r.detail ?? null, json(r.result), json(r.input), r.from, r.to ?? r.from, r.to ?? null, r.parent ?? null);
+    db.prepare('INSERT INTO workflow_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(r.id, r.workflow, r.version ?? 7, r.key ?? `${r.workflow}/${r.id}/`, r.title ?? r.id, r.status ?? 'completed', r.detail ?? null, json(r.result), json(r.input), r.from, r.to ?? r.from, r.to ?? null, r.parent ?? null, r.wait ?? null);
     for (const [name, kind, from, to, result, extra = {}] of r.steps ?? []) {
       const thread = kind === 'agent' ? `th-${r.id}-${name}` : null;
       if (thread) db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?)').run(thread, PROVIDER[extra.who] ?? "unknown");
