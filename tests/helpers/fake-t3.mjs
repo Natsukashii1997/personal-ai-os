@@ -80,7 +80,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
       entries: (prefix) => eff(async () => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }))),
       transaction: (e) => e,
     },
-    pullRequests: { wait: (name, pr, opts) => eff(async () => { log.push(`wait ${name}`); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }) },
+    pullRequests: { wait: (name, pr, opts) => eff(async () => { log.push(`wait ${name}`); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }), act: (_pr, what) => eff(async () => { log.push(`act ${what}`); }) },
     sleep: (name) => eff(async () => { log.push(`sleep ${name}`); }),
     every: P, daily: P, Tick: P,
   };
@@ -90,7 +90,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
       cb(code ? Object.assign(new Error("exit"), { code }) : null, (r && r.out) || "", "");
     }, (e) => cb(Object.assign(e, { code: 1 }), "", String(e)));
   };
-  const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "");
+  const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "").replace(/^export default /m, "");
   const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync"];
   new Function(...names, src)(T3, P, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", () => false, () => {}, () => "", () => {});
   const find = (name, version) => registry.filter((w) => w.name === name && (version === undefined || w.version === version)).sort((a, b) => b.version - a.version)[0];

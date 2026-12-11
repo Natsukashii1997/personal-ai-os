@@ -116,6 +116,40 @@ test("派活的最终参数：真跑一遍，每次交给执行方的都是 full
     writeFileSync(file, src.replace(site, `{ ...mk(who), model: MODELS[who], ${extra} }`));
     await assert.rejects(go(file), re, extra);
   }
+  // 调用处不动，把共用的 worktree 配置在定义之后改掉（#80 审查第 3 轮）
+  const def = 'const ws = { type: "worktree" as const, baseRef: "origin/main" };';
+  assert.equal(src.split(def).length - 1, 4, "paios.ts 里共用配置的定义处数变了");
+  const file = join(mkdtempSync(join(tmpdir(), "paios-thread-")), "paios.ts");
+  writeFileSync(file, src.replaceAll(def, `${def} ws.baseRef = "HEAD";`));
+  await assert.rejects(go(file), /派活参数不对（impl-0）.*HEAD/);
+});
+
+// #80 审查第 3 轮：验证工作流（paios-verify.ts）原来只做了加载，没有真跑；它四次派活共用一个 ws 对象
+test("验证工作流也真跑一遍：两家并行、Claude 失败后换 Antigravity，四次派活的最终参数都对；共用的 worktree 配置中途被改写，一跑就抛错", async () => {
+  const VERIFY = join(DIR, "paios-verify.ts");
+  const go = async (file) => {
+    const wf = loadWorkflows(file, {
+      agent: async (name) => (name === "slow-claude" ? { outcome: "failed", reason: "超时" } : done(name.endsWith("-pr") ? { prUrl: PR, summary: "开了" } : { ok: true, summary: "接手了" })),
+      prWait: async () => ({ state: "open", checks: "passing" }),
+    });
+    return { wf, r: await wf.run("paios-verify", { project: "/p", label: "v9" }) };
+  };
+  const ok = await go(VERIFY);
+  assert.equal(ok.r.outcome, "completed", JSON.stringify(ok.r));
+  assert.deepEqual(ok.wf.threads.map((t) => t.name), ["codex-pr", "agy-pr", "slow-claude", "slow-fallback-agy"]);
+  for (const t of ok.wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], t.name);
+  assert.equal(ok.r.value.fallback.firstFailed, "超时");
+  assert.deepEqual(ok.r.value.fallback.final, { ok: true, summary: "接手了" });
+  const src = readFileSync(VERIFY, "utf8"), def = 'const ws = { type: "worktree" as const, baseRef: "origin/main" };';
+  assert.ok(src.includes(def), def);
+  const mutated = (from, to) => { const file = join(mkdtempSync(join(tmpdir(), "paios-verify-")), "paios-verify.ts"); writeFileSync(file, src.replace(from, to)); return file; };
+  for (const [extra, re] of [['ws.baseRef = "HEAD";', /派活参数不对（codex-pr）.*HEAD/], ['Object.assign(ws, { type: "project" });', /派活参数不对（codex-pr）.*project/]]) {
+    await assert.rejects(go(mutated(def, `${def} ${extra}`)), re, extra);
+  }
+  // 只在换家那一步之前改：前三次照常，第四次（换 Antigravity 接手）抛错
+  const gate = 'if (slow.outcome === "failed") {';
+  assert.ok(src.includes(gate), gate);
+  await assert.rejects(go(mutated(gate, `${gate} ws.type = "project";`)), /派活参数不对（slow-fallback-agy）/);
 });
 
 // #80 审查 PAIOS80-P2-02：合并执行器没合上时按返回码分流（docs/接口约定.md 第 5.7 节），第 7、8 版都真跑一遍
