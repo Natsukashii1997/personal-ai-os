@@ -94,5 +94,5 @@ export function toast(m, ms = 2400) {
   toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-// 煤球怪：页面发生了什么报给它（mascot.js 接上它，见 meiqiu.js）；还没接上时报了也没事
+// 煤球怪：页面发生了什么报给它（app.js 里接上 meiqiu.js）；还没接上时报了也没事
 export const mascot = { event() {} };
