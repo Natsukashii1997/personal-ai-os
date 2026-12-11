@@ -193,12 +193,12 @@ main{position:relative}
 @keyframes bump{40%{transform:scale(1.25)}}
 @keyframes shake{20%{transform:translateX(-4px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 
-/* ================= ① 交代（对标 Atom Class 首页：同一套尺寸单位 --u；标题 71.809u/600、副标题 24u/200、输入框 1113u 宽 156u 高） ================= */
+/* ================= ① 交代（对标 Atom Class 首页：同一套尺寸单位 --u；标题 71.809u/600、副标题 24u/200、输入框 1240u 宽 156u 高（2026-12-11 从 1113u 加长）） ================= */
 .dot-field{position:fixed;left:16px;top:16px;width:calc(100*var(--vw) - 32px);height:calc(100*var(--vh) - 32px);border-radius:15px;z-index:0;pointer-events:none;display:block}
 .app:has(#s1.done):not(:has(#s2.show:not(.done))) .dot-field{display:none}
 .hero{min-height:calc(100*var(--vh) - 32px - 88px);padding-top:calc(max(85px,46.34*var(--vh) - 212.5*var(--u)) - 88px);padding-bottom:65px;font-family:var(--a-font);transform:translateX(-36px);transition:transform .24s var(--rail-ease)}
 .app:has(.side:hover,.side.open) .hero{transform:none}
-.hero .col{width:min(calc(1113*var(--u)),calc(100% - 72px));margin:0 auto}
+.hero .col{width:min(calc(1240*var(--u)),calc(100% - 72px));margin:0 auto}
 .hero h1{position:relative;isolation:isolate;width:fit-content;max-width:100%;margin:0 auto;text-align:center;font-size:calc(71.809*var(--u));line-height:1.32;font-weight:600;letter-spacing:normal;color:var(--a-head)}
 .hero-sub{margin:0;text-align:center;font-size:calc(24*var(--u));line-height:1.34;font-weight:200;color:var(--a-fine)}
 
@@ -305,9 +305,7 @@ html[data-v="b"] .send.ready,html[data-v="b"] .send:hover{background:#141418;box
 html[data-v="b"] .send:hover{transform:translateY(-1px)}
 html[data-v="b"] .send:active{transform:scale(.94)}
 html[data-v="b"] .chip[aria-pressed=true]{box-shadow:0 1px 2px rgba(20,20,28,.06),0 0 0 1px rgba(20,20,28,.05)}
-/* 煤球怪躲在输入框右上角后面，只探出头和眼睛（输入框盖住身子），右上框角仍在它外侧 */
 html[data-v="b"] .cmp-surface{z-index:2}
-html[data-v="b"] .composer>pixel-meiqiu{position:absolute;top:-64px;right:8px;z-index:1;transition:transform .45s var(--spring)}
 /* 输入框周边「终端框角」（12-09 常浩选定）：背景在输入框四周清出 48px 留白，四个墨色直角框住输入框；
    平时灰色、离框 12px，鼠标移上去或正在输入时变黑并往里收到 6px */
 html[data-v="b"] .cmp-frame{position:absolute;inset:-12px;pointer-events:none;z-index:0;transition:inset .28s var(--ease)}
@@ -319,7 +317,6 @@ html[data-v="b"] .cmp-frame i:nth-child(4){right:0;bottom:0;border-width:0 2px 2
 html[data-v="b"] .composer:is(:hover,.focus) .cmp-frame{inset:-6px}
 html[data-v="b"] .composer:is(:hover,.focus) .cmp-frame i{border-color:#141418}
 html[data-v="a"] .cmp-frame{display:none}
-html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 
 /* 三项建议来源 TODO / NEXT / TRIGGER：弹出收回照参考站做——
    鼠标移到输入框上：先从发送键底下分出一个同色小圆点往左滑（前 32% 时间），再向左拉长成灰色胶囊（34%–76%），最后文字淡入；
@@ -735,9 +732,6 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s4 .bt:disabled{opacity:.5;cursor:default}
 #s4 .rp-q.on.fade .rp-qb{animation:rpIn .3s var(--ease) .08s backwards}
 
-/* 煤球怪趴在报告框右上沿，和首页、设置页同一种趴法；做完的报告它会高兴一下 */
-#s4 .rp-cat{position:relative;z-index:0;width:920px;height:0;margin:0 auto;transform:translateX(-36px)}
-#s4 .rp-cat pixel-meiqiu{position:absolute;top:-64px;right:24px}
 #s4 h1 em{font-style:normal;color:var(--c)}
 #s4 .rp-jump{margin-left:auto;height:24px;display:inline-flex;align-items:center;gap:8px;font-weight:500;color:var(--p-warn);border-radius:4px}
 #s4 .rp-jump i{background:#e8930c}
@@ -845,6 +839,8 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 .tip b{font-weight:600}
 
 @media (prefers-reduced-motion:reduce){*{transition-duration:0s!important;animation-duration:.01ms!important;animation-delay:0s!important;transition-delay:0s!important}}
+/* 减少动态效果时整页切换不滑：只有一瞬的动画偶尔停在起点，页面会低 38 像素，等下一次操作才跳回来 */
+@media (prefers-reduced-motion:reduce){.s2.show,.s3.show,.s4.show{animation:none!important}}
 </style>
 </head>
 <body>
@@ -896,9 +892,9 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 <!-- 顶栏：极致纯净，右上角仅保留「待处理」精工按钮 -->
 <header class="toprow" id="toprow">
   <nav class="steps" id="stepRail" aria-label="当前工程阶段">
-    <button type="button" data-step="1" data-label="交代" class="on"><span>交代</span></button>
-    <button type="button" data-step="2" data-label="设置"><span>设置</span></button>
-    <button type="button" data-step="3" data-label="过程"><span>过程</span></button>
+    <button type="button" data-step="1" data-label="任务" class="on"><span>任务</span></button>
+    <button type="button" data-step="2" data-label="模版"><span>模版</span></button>
+    <button type="button" data-step="3" data-label="流程"><span>流程</span></button>
     <button type="button" data-step="4" data-label="报告"><span>报告</span></button>
   </nav>
   <div class="l">
@@ -951,7 +947,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
     <div class="s2b">
       <header class="s2b-head">
         <h2>选好方式，开始推进</h2>
-        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改交代</button></p>
+        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改任务</button></p>
       </header>
 
       <div class="composer s2b-panel" id="s2Panel">
@@ -1006,7 +1002,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
   </section>
 
   <!-- ④ 报告 -->
-  <section class="s4" id="s4"><div class="rp-cat" id="rpCat"></div><div id="s4live"></div></section>
+  <section class="s4" id="s4"><div id="s4live"></div></section>
 </main>
 </div>
 </div>
@@ -1029,6 +1025,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 <button type="button" class="newpill" id="newpill"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></svg><span></span></button>
 
 <script src="bg-field.js"></script>
+<script src="../../../workbench/public/meiqiu.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -1073,12 +1070,8 @@ const WAIT=[
   ['L-06 要不要提升为全局坑？','开机自启修复','提升','2026-12-05T10:40:00+08:00']
 ];
 
-/* B 版：像素煤球怪趴在输入框右上沿，跟着输入状态换表情；A 版没有它，ip() 什么也不做 */
-const bot=document.documentElement.dataset.v==='b'?(()=>{const s=document.createElement('script');s.src='pixel-meiqiu.js';document.body.appendChild(s);const b=document.createElement('pixel-meiqiu');Object.entries({id:'bot',size:'104',interactive:'','track-mouse':'','aria-label':'煤球怪'}).forEach(([k,v])=>b.setAttribute(k,v));$('#composer').prepend(b);return b;})():null;
-/* 煤球怪状态只从这里改：直接设状态会取消还没执行的延时状态，免得首页的延时动作在切到设置页后才生效 */
-let ipT=0;
-const ip=(m,...a)=>{if(m==='setState')clearTimeout(ipT);if(bot&&typeof bot[m]==='function')bot[m](...a);};
-const ipAfter=(s,ms)=>{clearTimeout(ipT);ipT=setTimeout(()=>ip('setState',s),ms);};
+/* 煤球怪值班（B 版）：组件和真页面共用 workbench/public/meiqiu.js，页面发生了什么报给它；A 版没有它，报了也没事。接线在文末 */
+const mascot={event(){}};
 const ta=$('#ta'),ghost=$('#ghost'),gtext=$('#gtext'),comp=$('#composer'),send=$('#send'),compBox=$('#compBox');
 let proj='personal-ai-os',active=-1,gen=0,current=null,composing=false;
 
@@ -1102,15 +1095,16 @@ chips.forEach(c=>{
   c.addEventListener('click',()=>{
     const k=+c.dataset.k;active=active===k?-1:k;
     chips.forEach(x=>x.setAttribute('aria-pressed',+x.dataset.k===active));
-    renderRecs();if(active>=0)ip('nod');
+    renderRecs();
     if(!hasText()&&document.activeElement!==ta)run();
     else if(hasText())stopGhost();
   });
 });
 $('#recs').addEventListener('click',e=>{const b=e.target.closest('.rec');if(!b)return;const[t,p]=SRC[active].items[+b.dataset.j];fill(t,p)});
+let typed=0,NOPICK=false;
 function fill(t,p){
-  stopGhost();ta.value=t;if(p)setProj(p);ta.focus();ta.setSelectionRange(t.length,t.length);update();
-  ip('setState','happy');ipAfter('listening',750);
+  stopGhost();ta.value=t;typed=t.length;if(p)setProj(p);ta.focus();ta.setSelectionRange(t.length,t.length);update();
+  if(!NOPICK)mascot.event('pick');
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1132,7 +1126,7 @@ async function run(){
     for(let i=1;i<=t.length;i++){
       if(g!==gen||hasText()){if(hasText())stopGhost();return;}
       gtext.textContent=t.slice(0,i);
-      if(i%3===0)ip('lookAt',-.7+1.4*i/t.length,.75,260);
+      if(i%3===0)mascot.event('gaze',{x:-.7+1.4*i/t.length});
       await sleep(46+Math.random()*38);
     }
     if(g!==gen||hasText()){if(hasText())stopGhost();return;}
@@ -1151,22 +1145,23 @@ ta.addEventListener('compositionstart',()=>{composing=true;stopGhost();});
 ta.addEventListener('compositionend',()=>{composing=false;if(hasText())stopGhost();update();});
 ta.addEventListener('focus',()=>{
   comp.classList.add('focus');
-  if(hasText()){stopGhost();ip('setState','listening');return;}
+  mascot.event('focus');
+  if(hasText()){stopGhost();return;}
   gen++;
   if(current){gtext.textContent=current[1];ghost.classList.add('idle');ghost.hidden=false;}
-  ip('setState','listening');
 });
 ta.addEventListener('blur',()=>{
   comp.classList.remove('focus');
   if(hasText()){stopGhost();return;}
-  ip('setState','idle');
   setTimeout(()=>{if(document.activeElement!==ta&&!hasText())run();},320);
 });
 ta.addEventListener('input',()=>{
   if(hasText())stopGhost();
   else if(document.activeElement===ta&&current){gtext.textContent=current[1];ghost.classList.add('idle');ghost.hidden=false;}
   update();
-  if(ta.value)ip('nod',Math.min(1,ta.value.length/40));
+  const n=ta.value.length,col=ta.value.slice(0,ta.selectionStart).split('\n').pop().length;
+  if(n)mascot.event('type',{big:n-typed>80,gx:col<38?-1:0});else if(typed>1)mascot.event('clear');
+  typed=n;
 });
 /* 方向右键 → 直接填入建议（零文字提示干扰） */
 ta.addEventListener('keydown',e=>{
@@ -1186,14 +1181,13 @@ function setStepRail(idx){
 function submit(instant=false){
   const t=ta.value.trim();
   if(!t){
-    compBox.classList.remove('err-shake');void compBox.offsetWidth;compBox.classList.add('err-shake');ip('setState','curious');ipAfter('idle',1000);ta.focus();return;
+    compBox.classList.remove('err-shake');void compBox.offsetWidth;compBox.classList.add('err-shake');mascot.event('empty');ta.focus();return;
   }
-  stopGhost();comp.classList.add('think');ip('setState','thinking');
+  stopGhost();comp.classList.add('think');if(!instant)mascot.event('submit');
   const finishSubmit=()=>{
     comp.classList.remove('think');
     $('#crumbName').textContent=t.length>28?t.slice(0,28)+'…':t;$('#s2Task').textContent=t;$('#s2Task').title=t;
-    ip('setState','idle');
-    mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','设置中',new Date(DEMO_NOW).toISOString()];
+    mine=[t.length>16?t.slice(0,16)+'…':t,proj,'—','—','选模版中',new Date(DEMO_NOW).toISOString()];
     renderRunSide();$('#navNew').removeAttribute('aria-current');setStepRail(1);
     if(instant){$('#s1').classList.add('done');$('#s2').classList.add('show');autoTo(0);}
     else advance($('#s1'),'done',$('#s2'));
@@ -1412,12 +1406,6 @@ $('#ansRec').addEventListener('click',()=>{$('#ansRec').setAttribute('aria-press
 $('#ansCustomBtn').addEventListener('click',()=>{$('#ansCustomBtn').setAttribute('aria-pressed','true');$('#ansRec').setAttribute('aria-pressed','false');$('#customAnsBox').classList.add('show');$('#customAnsInput').focus();});
 $('#customAnsSave').addEventListener('click',()=>{const v=$('#customAnsInput').value.trim();if(!v){$('#customAnsInput').focus();return;}toast('预检决定已保存');});
 $('#customAnsInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#customAnsSave').click();}});
-/* 煤球怪跟着当前的主操作区走：首页趴在输入框上，设置页趴在主面板上 */
-if(bot){
-  /* 煤球怪跟着当前这一步换地方：设置页面板、报告框右上沿，其余在首页输入框 */
-  const seat=()=>{const on=q=>$(q).classList.contains('show')&&!$(q).classList.contains('done'),to=on('#s2')?$('#s2Panel'):on('#s4')?$('#rpCat'):comp;if(bot.parentNode!==to)to.prepend(bot);};
-  const mo=new MutationObserver(seat);['#s2','#s4'].forEach(q=>mo.observe($(q),{attributes:true,attributeFilter:['class']}));
-}
 $('#start').addEventListener('click',()=>startRun(false));
 
 /* ======================= ③ 过程 & ④ 报告 ======================= */
@@ -1592,7 +1580,7 @@ function report(D){
 `;
   return `<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
     <header class="rp-top"><span>工程报告 · ${D.wf} · ${D.host?'夜间托管':'在场协作'}</span>
-      <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
+      <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看流程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
     <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(lasts(D.t0,D.t1))}</span>${left.length&&D.ok?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
     <p class="rp-lead">${et(D.lead)}${bad?`<span class="b">独立核对有 ${bad} 项对不上。</span>`:''}</p>
@@ -1833,7 +1821,7 @@ function rA(L,st){
     </div>
     <div class="exec-ctrl">
       ${st.k==='run'?`<button type="button" class="ctrl-btn" data-toggle-play>${ic(isStreaming?I.pause:I.play)}${isStreaming?'暂停':'继续'}</button>`:''}
-      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播动态执行</button>
+      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播</button>
       <div class="spd-seg" role="group" aria-label="回放速度">
         <button type="button" data-spd="1" aria-pressed="${RUN.speed===1}">1×</button>
         <button type="button" data-spd="3" aria-pressed="${RUN.speed===3}">3×</button>
@@ -2234,14 +2222,12 @@ let rpIO=null;
 /* 第一次打开：数字从 0 数上来，煤球怪高兴一下 */
 function rpGreet(){
   RS.seen=true;
-  /* 直接打开报告页时，煤球怪的脚本可能还没加载完，等它就绪再打招呼 */
-  const k=NAV;customElements.whenDefined('pixel-meiqiu').then(()=>{if(k!==NAV)return;if(RS.end==='done')ipMood();else{ip('setState','curious');ipAfter('idle',3200);}});
+  mascot.event(RS.end==='done'?'done':'fail');const k=NAV;
   if(reduce)return;
   const n=[...document.querySelectorAll('#s4 [data-n]')].map(e=>[e,+String(e.dataset.n).replace('+','')]),t0=performance.now();
   const f=t=>{if(k!==NAV)return;const p=Math.min(1,(t-t0)/800),q=1-Math.pow(1-p,3);n.forEach(([e,v])=>{if(e.isConnected)e.textContent=(e.dataset.n.startsWith('+')?'+':'')+Math.round(v*q);});if(p<1)requestAnimationFrame(f);};
   f(t0);
 }
-const ipMood=()=>{ip('setState','happy');ipAfter('idle',3200);};
 /* 白卡垫在当前这一件下面；was 是上一件的位置，有就滑过去。报告页还没显示时量不到尺寸，显示之后再摆一次 */
 function rpPlace(was){
   const sel=$('#s4 .rp-sel'),on=$('#s4 .rp-q.on');if(!sel||!on||!on.offsetHeight)return;
@@ -2269,7 +2255,7 @@ function executePendingAction(id,choice){
   RS.ans[id]={status:'busy'};renderReport();
   setTimeout(()=>{
     if(k!==NAV)return;
-    RS.ans[id]={status:'done',receipt:choice==='yes'?p.yesR:p.noR,time:'刚刚'};ipMood();
+    RS.ans[id]={status:'done',receipt:choice==='yes'?p.yesR:p.noR,time:'刚刚'};mascot.event('decided');
     renderReport();
     if(had)($('#s4 [data-k="yes"]')||$('#s4 [data-k="ps"]'))?.focus({preventScroll:true});
   },360);
@@ -2277,7 +2263,7 @@ function executePendingAction(id,choice){
 
 function extraWait(){
   const o=[];
-  if(RUN.phase===2){const st=state(shownEv());if(st.k==='wait'){const e=st.last;o.push({id:'cp'+e.id,q:e.q,from:'过程确认点',rec:e.ans,go:'#s3 .cpa',act:()=>answerCp(e.id)});}}
+  if(RUN.phase===2){const st=state(shownEv());if(st.k==='wait'){const e=st.last;o.push({id:'cp'+e.id,q:e.q,from:'流程确认点',rec:e.ans,go:'#s3 .cpa',act:()=>answerCp(e.id)});}}
   if(RUN.phase===3)buildReportData().pending.filter(p=>!RS.ans[p.id]).forEach(p=>o.push({id:'rp_'+p.id,q:p.q,from:'报告',rec:p.yes,go:'#rpPend',act:()=>executePendingAction(p.id,'yes')}));
   return o;
 }
@@ -2292,7 +2278,7 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-fa]'))){RUN.fA=x.dataset.fa;renderRun(false);return;}
   if((x=t.closest('[data-dag-stage]'))){const s=+x.dataset.dagStage;RUN.focusStage=RUN.focusStage===s?null:s;renderRun(false);return;}
   if((x=t.closest('[data-clear-stage]'))){RUN.focusStage=null;renderRun(false);return;}
-  if((x=t.closest('[data-replay]'))){replay();toast('已开始动态重播全过程');return;}
+  if((x=t.closest('[data-replay]'))){replay();toast('从头重播');return;}
   if((x=t.closest('[data-toggle-play]'))){RUN.paused=!RUN.paused;renderChrome();$('#s3 [data-toggle-play]')?.focus({preventScroll:true});clearTimeout(RUN.timer);if(!RUN.paused){tlRun();loop();}return;}
   if((x=t.closest('[data-spd]'))){RUN.speed=+x.dataset.spd;renderChrome();$(`#s3 [data-spd="${RUN.speed}"]`)?.focus({preventScroll:true});if(!RUN.paused&&state(shownEv()).k==='run')loop();return;}
   if((x=t.closest('[data-goto-report]'))){finish(false);return;}
@@ -2358,7 +2344,7 @@ function openPop(pop,btn,align='left',dir='down'){
 }
 $('#projList').innerHTML=PROJ.map(([id,n,c])=>`<button class="opt" role="option" data-id="${id}" aria-selected="${id===proj}">${folder(c,18)}<span>${esc(en(n))}</span><svg class="i ck" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></button>`).join('');
 $('#projBtn').addEventListener('click',e=>{e.stopPropagation();document.querySelectorAll('#projList .opt').forEach(o=>o.setAttribute('aria-selected',o.dataset.id===proj));openPop($('#projPop'),e.currentTarget,'left','down')});
-$('#projList').addEventListener('click',e=>{const o=e.target.closest('.opt');if(!o)return;setProj(o.dataset.id);closeAll();ip('nod');});
+$('#projList').addEventListener('click',e=>{const o=e.target.closest('.opt');if(!o)return;setProj(o.dataset.id);closeAll();});
 $('#waitBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#waitPop'),e.currentTarget,'right','down')});
 $('#acctBtn').addEventListener('click',e=>{e.stopPropagation();openPop($('#statusPop'),e.currentTarget,'left','up')});
 popPairs.forEach(([p])=>p.addEventListener('click',e=>e.stopPropagation()));
@@ -2411,7 +2397,7 @@ function jumpToStep(key,opts={}){
   closeAll();clearTimeout(RUN.timer);stopClock();
   goBackToStep1();
   if(key==='1'){ta.value='';update();run();return;}
-  fill(SRC[1].items[0][0],'personal-ai-os');
+  NOPICK=true;fill(SRC[1].items[0][0],'personal-ai-os');NOPICK=false;
   submit(true);
   if(key==='2'){setMode(false);return;}
   if(key==='2h'){setMode(true);return;}
@@ -2442,6 +2428,28 @@ window.__demo=(n,mode)=>jumpToStep(n===2&&mode==='host'?'2h':String(n),{mode});
   if(q&&chips[+q])chips[+q].click();
   else setTimeout(run,420);
 })();
+
+/* 煤球怪接线：真实页面从 /api/state 算（workbench/public/duty.js），这里用 DUTY 里的示例数。window.__duty 给试玩页拨状态、点播动作 */
+const DUTY={run:1,task:false,host:false,low:'',online:true,fresh:''};
+if(document.documentElement.dataset.v==='b'){
+  const pageOf=()=>{const on=q=>$(q).classList.contains('show')&&!$(q).classList.contains('done');return on('#s4')?'report':on('#s3')?'process':on('#s2')?'settings':'home';};
+  Object.assign(mascot,window.MeiqiuDuty({
+    page:pageOf,
+    status:()=>({...DUTY,wait:WAIT.length+extraWait().length}),
+    draft:()=>pageOf()==='home'&&document.activeElement===ta&&ta.value.trim()!=='',
+    say:(what,why)=>window.__duty?.say?.(what,why),
+    frame:h=>window.__duty?.frame?.(h,pageOf()),
+    litter:()=>{
+      const p=pageOf();
+      if(p==='report')return RS.end==='done'?{n:3,busy:false,party:true,text:'分步推进做完了'}:null;
+      if(p!=='home')return null;
+      return DUTY.task?{n:3,busy:true,text:'分步推进：还剩 3 步'}:DUTY.host?{n:3,busy:true,text:'夜班在跑，后面还排着 2 件'}:null;
+    },
+    touched:closeAll,
+    open:k=>{if(k==='wait')$('#waitBtn').click();else jumpToStep(k==='report'?'4':'3',{live:true});}
+  }));
+  window.__duty={DUTY,WAIT,mascot,ta,fill:(t,p)=>{NOPICK=true;try{fill(t,p);}finally{NOPICK=false;}},submit,update,jumpToStep,selectWorkflow,renderWait,step,RUN,page:pageOf};
+}
 }
 </script>
 </body>

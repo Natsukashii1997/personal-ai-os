@@ -5,7 +5,7 @@
 //   spans 谁从几点做到几点 · steps 步骤和开始时间 · miss 没走到的步骤 · gaps 跳过的步骤 · note 某一家的异常
 //   每条文字都是一句话，原文在 full / raw 里
 //   pending 等你定 · handled 已替你处理 · aside 放一边 · check 独立核对（右边是 null 表示没查到）· src 核对依据 · cmd 复核命令
-import { $, AG, I, ago, api, dur, en, esc, ex, glue, hm, ic, ip, ipAfter, minsOf, motion, toast } from './ui.js';
+import { $, AG, I, ago, api, dur, en, esc, ex, glue, hm, ic, mascot, minsOf, motion, toast } from './ui.js';
 import { autoTo, glide } from './process.js';
 import { projectOf } from './home.js';
 
@@ -78,7 +78,7 @@ export function report(D, M = {}) {
   const matched = D.check.length - bad - blank.length;
   return glue(`<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
     <header class="rp-top"><span>工程报告 · ${esc(D.wf)} · ${D.host ? '夜间托管' : '在场协作'}</span>
-      <button type="button" data-feishu data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back data-k="bp">回看过程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
+      <button type="button" data-feishu data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back data-k="bp">回看流程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
     <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(minsOf(whole(D.t0), whole(D.t1)))}</span>${left.length && D.ok ? `<button type="button" class="rp-jump num" data-jump data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>` : ''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
     <p class="rp-lead"${D.full === D.lead ? '' : more(D.full)}>${esc(D.lead)}${bad ? `<span class="b">独立核对有 ${bad} 项对不上。</span>` : ''}</p>
@@ -124,11 +124,10 @@ function place(was) {
   sel.style.height = h;
   if (o?.[1] && (o[0] !== y || o[1] !== h) && !motion.off) { sel.animate([{ transform: o[0], height: o[1] }, { transform: y, height: h }], { duration: 260, easing: 'cubic-bezier(.22,1,.36,1)' }); on.classList.add('fade'); }
 }
-const happy = () => { ip('setState', 'happy'); ipAfter('idle', 3200); };
 // 第一次打开：数字从 0 数上来，煤球怪高兴一下
 function greet() {
   RS.seen = true;
-  customElements.whenDefined('pixel-meiqiu').then(() => { if (RS.work.report.ok) happy(); else { ip('setState', 'curious'); ipAfter('idle', 3200); } });
+  mascot.event(RS.work.report.ok || RS.work.outcome === 'review' ? 'done' : 'fail');
   if (motion.off) return;
   const t0 = performance.now(), n = [...document.querySelectorAll('#s4 [data-n]')].map(e => [e, Number(e.dataset.n.replace('+', '')), (e.dataset.n.split('.')[1] ?? '').length]);
   const f = t => {
@@ -155,7 +154,7 @@ function answerPending(id, choice) {
   if (RS.busy) return;
   RS.busy = id;
   render();
-  act({ kind: 'answer', id, choice }, () => { happy(); ($('#s4 [data-k="yes"]') || $('#s4 [data-k="ps"]'))?.focus({ preventScroll: true }); });
+  act({ kind: 'answer', id, choice }, () => { mascot.event('decided'); ($('#s4 [data-k="yes"]') || $('#s4 [data-k="ps"]'))?.focus({ preventScroll: true }); });
 }
 
 export function initReport(nav) {

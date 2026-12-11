@@ -182,7 +182,7 @@ function view(L, st) {
     </div>
     <div class="exec-ctrl">
       ${st.k === 'run' ? `<button type="button" class="ctrl-btn" data-toggle-play>${ic(RUN.paused ? I.play : I.pause)}${RUN.paused ? '继续' : '暂停'}</button>` : ''}
-      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播动态执行</button>
+      <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播</button>
       <div class="spd-seg" role="group" aria-label="回放速度">${[1, 3].map(n => `<button type="button" data-spd="${n}" aria-pressed="${RUN.speed === n}">${n}×</button>`).join('')}</div>
     </div>
   </div>`;
@@ -604,7 +604,7 @@ export function initProcess({ finished, answered, gotoReport }) {
       const s = Number(x.dataset.stage);
       RUN.focusStage = RUN.focusStage === s ? null : s;
       renderRun(false);
-    } else if (hit('[data-clear-stage]')) { RUN.focusStage = null; renderRun(false); } else if (hit('[data-replay]')) { replay(); toast('已开始动态重播全过程'); } else if ((x = hit('.orig')) && !x.href.startsWith('https://github.com/') && !RUN.w.online) { e.preventDefault(); toast('T3 Code 没在运行，打开以后再看'); }
+    } else if (hit('[data-clear-stage]')) { RUN.focusStage = null; renderRun(false); } else if (hit('[data-replay]')) { replay(); toast('从头重播'); } else if ((x = hit('.orig')) && !x.href.startsWith('https://github.com/') && !RUN.w.online) { e.preventDefault(); toast('T3 Code 没在运行，打开以后再看'); }
     else if (hit('[data-toggle-play]')) {
       RUN.paused = !RUN.paused;
       renderChrome();
