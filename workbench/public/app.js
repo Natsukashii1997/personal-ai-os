@@ -6,7 +6,7 @@ import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from
 import { initReport, showReport } from './report.js';
 import { UNSURE } from './workflows.js';
 import { queueView } from './queue.js';
-import { dutyLitter, dutyStatus, freshOf } from './duty.js';
+import { dutyLitter, dutyStatus, firstSeen, freshOf } from './duty.js';
 
 // view：正在看哪一件。id 为空是还没发出去的新活；queue-<编号> 是排在今晚队列里的
 const view = { step: 1, id: null, work: null };
@@ -314,19 +314,19 @@ await refresh();
 
 /* ───── 煤球怪值班 ───── */
 
-// 看过哪些报告记在浏览器里；头一次打开时，已经收工的都当看过，不翻旧账
-let seen = keep.get('seen', null) ?? S?.works.filter(w => w.endedAt).map(w => w.id) ?? [];
-function readReport(id) { if (seen.includes(id)) return; seen = [...seen, id].slice(-300); keep.set('seen', seen); }
-keep.set('seen', seen);
+// 看过哪些报告记在浏览器里。第一次读状态可能失败，读到了才定、才记
+let seen = null;
+function seenList() { if (!seen && (seen = firstSeen(keep.get('seen', null), S))) keep.set('seen', seen); return seen ?? []; }
+function readReport(id) { const l = seenList(); if (!seen || l.includes(id)) return; seen = [...l, id].slice(-300); keep.set('seen', seen); }
 const PAGE = { 1: 'home', 2: 'settings', 3: 'process', 4: 'report' };
 Object.assign(mascot, window.MeiqiuDuty({
   page: () => PAGE[view.step],
-  status: () => dutyStatus(S, seen),
+  status: () => dutyStatus(S, seenList()),
   litter: () => dutyLitter({ page: PAGE[view.step], S, work: view.work }),
   draft: () => view.step === 1 && document.activeElement === $('#ta') && $('#ta').value.trim() !== '',
   open: k => {
     if (k === 'wait') { openPop('#waitPop', $('#waitBtn'), 'right'); return; }
-    const w = k === 'report' ? freshOf(S.works, seen) : S.works.find(x => x.outcome === 'run') ?? S.works.find(x => x.outcome === 'wait');
+    const w = k === 'report' ? freshOf(S.works, seenList()) : S.works.find(x => x.outcome === 'run') ?? S.works.find(x => x.outcome === 'wait');
     if (w) openWork(w.id, k === 'report' ? 4 : 3);
   },
 }));

@@ -1,7 +1,7 @@
 // 煤球怪值班：牌子、电脑、报告、额度、彩蛋各看哪份真实状态；待机的样子和定稿那只逐像素一致；点它不抢焦点、不挡按钮
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dutyLitter, dutyStatus, freshOf } from '../workbench/public/duty.js';
+import { dutyLitter, dutyStatus, firstSeen, freshOf } from '../workbench/public/duty.js';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
 
@@ -12,7 +12,7 @@ const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 
 test('值班状态：在跑和等你确认的都算进行中，等你定的数和右上角同一份', () => {
   const s = dutyStatus(state({ works: [work({}), work({ id: 'b', outcome: 'wait' }), work({ id: 'c', outcome: 'done', endedAt: ago(30) })], waits: [1, 2, 3], hosting: { nightActive: { until: 'x' } } }), [], NOW);
-  assert.deepEqual(s, { run: 2, wait: 3, host: true, low: '', online: true, fresh: '' });
+  assert.deepEqual(s, { ready: true, run: 2, wait: 3, host: true, low: '', online: true, fresh: '' });
 });
 
 test('额度快没了只看 Claude 和 Codex：别家空着不让它一直瘫着；读不到不算没了', () => {
@@ -28,6 +28,15 @@ test('没看过的报告：一天以内、没签收、没打开过、不是自�
   assert.equal(dutyStatus(state({ works }), [], NOW).fresh, 'ok');
   assert.equal(dutyStatus(state({ works }), ['good'], NOW).fresh, 'fail');
   assert.equal(freshOf(works, ['good', 'bad'], NOW), null);
+});
+
+test('第一次读状态失败：不说成没事，也不把看过的报告定成空的；读到以后，已经收工的都当看过', () => {
+  assert.equal(dutyStatus(null, []).ready, false);
+  const S = state({ works: [work({ id: 'old', outcome: 'done', endedAt: ago(2) }), work({ id: 'live' })] });
+  assert.equal(firstSeen(null, null), null);
+  assert.deepEqual(firstSeen(null, S), ['old']);
+  assert.equal(dutyStatus(S, firstSeen(null, S), NOW).fresh, '', '旧报告不当新的举起来');
+  assert.deepEqual(firstSeen([], S), [], '浏览器里记过的照记的来');
 });
 
 test('彩蛋：平时一只都没有；首页上分步推进在做、夜班在跑才出来，报告页上分步推进做完了才出来，别的页没有', () => {
@@ -141,6 +150,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   assert.deepEqual(await day({}, false), { seen: ['eared', 'egg', 'talk', 'tour'], both: 0 });
   assert.deepEqual((await day({ run: 1 }, false)).seen.filter(k => k !== 'tour'), []);
   assert.deepEqual((await day({}, true)).seen, []);
+  assert.deepEqual((await day({ ready: false }, false)).seen, [], '还没读到状态，不当没事');
 
   // 演到一半来活了、开始写字了，马上收场
   await p.run(`window.S2 = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' }; window.duty2 = window.MeiqiuDuty({ page: () => 'home', status: () => window.S2 }); void 0`);
@@ -173,6 +183,16 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.click('#ta');
     await press(await spot(0, 30));
     assert.equal(await p.run('document.activeElement.id'), 'ta', '戳它不抢焦点');
+    // 按住牌子不放、按住拖走，都不算点
+    const sign = await spot(54, 70);
+    await p.mouse('mouseMoved', sign);
+    await p.mouse('mousePressed', sign);
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(await p.has('#waitPop.show'), false, '还没松手');
+    await p.mouse('mouseMoved', { x: sign.x - 300, y: sign.y - 60 });
+    await p.mouse('mouseReleased', { x: sign.x - 300, y: sign.y - 60 });
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(await p.has('#waitPop.show'), false, '拖走了再松手');
     await press(await spot(54, 70));
     await p.until('点牌子打开待处理', () => p.has('#waitPop.show'));
     await p.run('document.body.click()');

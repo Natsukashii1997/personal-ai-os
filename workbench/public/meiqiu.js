@@ -12,7 +12,7 @@
  *
  * 用法：const duty = MeiqiuDuty({ page, status, litter, open, draft, say })
  *   page()    现在是哪一页；只有 home、report 出来，别的页不画
- *   status()  { run, wait, host, low, online, fresh }：low 是空或一句话，fresh 是空、'ok' 或 'fail'
+ *   status()  { ready, run, wait, host, low, online, fresh }：ready 为 false 是还没读到真实状态，low 是空或一句话，fresh 是空、'ok' 或 'fail'
  *   litter()  空，或 { n, busy, text }：几只、在不在搬、鼠标指上去说什么
  *   open(k)   点了牌子 wait、报告 report、电脑 run
  *   draft()   输入框正在写、里面有字
@@ -391,6 +391,7 @@
     }
 
     const line = () => {
+      if (S.ready === false) return '还没读到工作台的状态';
       if (!S.online) return 'T3 Code 没在运行，看不到新消息';
       return [S.wait && `${S.wait} 件等你定`, S.fresh && (S.fresh === 'ok' ? '有一份做成了的报告没看' : '有一份停下来的报告没看'), S.run && `${S.run} 件进行中`, S.host && '夜班在跑', S.low].filter(Boolean).join('，') || '没有在做的，也没有等你的';
     };
@@ -398,7 +399,7 @@
     const held = () => { const l = [S.wait && 'wait', S.fresh && 'report'].filter(Boolean); return l.length < 2 ? l[0] : freshT > 0 ? 'report' : l[Math.floor(mt / 5000) % 2]; };
 
     // 没事：首页上手里什么都没拿。日常小动作轮着来，一轮里不重样
-    const offDuty = () => page === 'home' && S.online && !S.run && !S.low && !S.host && !held();
+    const offDuty = () => page === 'home' && S.ready !== false && S.online && !S.run && !S.low && !S.host && !held();
     const SAY = { heart: '冒个桃心', laugh: '笑', hello: '跟你招手', wink: '抛个媚眼', hum: '哼歌', love: '桃心眼', hide: '躲起来又冒出来', stretch: '伸懒腰', egg: '变回一颗蛋', talk: '说要进化', eared: '偷偷变成大耳朵怪' };
     function daily(name) {
       if (!bag.length) bag = [...DAILY].sort(() => Math.random() - 0.5);
@@ -476,7 +477,7 @@
     const zone = at => { const right = at.x - (S.run || !S.online ? 124 : 72); return { left: Math.max(at.left + 30, right - 236), right }; };
     // 首页隔几分钟，三只小的排着队出来溜一圈，走到一处停下看看再回去。你在写字、它们已经有活时不出来
     function stroll(at, busy, dt) {
-      const ok = page === 'home' && S.online && !still() && !busy && !gone;
+      const ok = page === 'home' && S.ready !== false && S.online && !still() && !busy && !gone;
       if (!tour) {
         tourIn -= dt;
         if (!ok || tourIn > 0 || kids.length || act || env.draft?.()) return null;
@@ -574,7 +575,7 @@
 
     /* ───── 手：摸、戳、拎着拉长。只有真的落在身上才接，底下是按钮、输入框就让给它们 ───── */
 
-    const touch = { down: null, x: null, path: 0, turns: 0, dir: 0, pet: 0 }, yields = t => t.closest?.('button,a,input,textarea,[role=button],[role=radio],.pop');
+    const touch = { prop: null, down: null, x: null, path: 0, turns: 0, dir: 0, pet: 0 }, yields = t => t.closest?.('button,a,input,textarea,[role=button],[role=radio],.pop');
     const wake = () => { if (mode === 'doze') { setMode('idle'); play('startle'); say('惊醒', '你回来了'); } quiet = 0; };
     // 牌子、报告、电脑各占哪一块（从身体中线和框沿量，3 像素一档）
     function propAt(e) {
@@ -632,7 +633,7 @@
       eat = true;
       e.preventDefault();
       hint(null, '');
-      if (prop) { setTimeout(() => env.open?.(prop)); return; }
+      if (prop) { touch.prop = { prop, x: e.clientX, y: e.clientY }; return; }
       if (kid) { kid.vy = 5; kid.h = 0.1; kid.scare = 500; return; }
       touch.down = { x: e.clientX, y: e.clientY };
       root.classList.add('mq-hold');
@@ -651,8 +652,14 @@
       play('boing');
       say('弹回去', '松手');
     };
-    addEventListener('pointerup', letGo, true);
-    addEventListener('pointercancel', letGo, true);
+    // 牌子、报告、电脑：在同一样东西上按下又松开才算点，拖走了不算
+    addEventListener('pointerup', e => {
+      const p = touch.prop;
+      touch.prop = null;
+      if (p && propAt(e) === p.prop && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 7) setTimeout(() => env.open?.(p.prop));
+      letGo();
+    }, true);
+    addEventListener('pointercancel', () => { touch.prop = null; letGo(); }, true);
 
     /* ───── 页面报来的事 ───── */
 
