@@ -69,7 +69,7 @@ node verify/check.mjs --from 2026-12-01T00:00:00+08:00 --to 2026-12-02T00:00:00+
 | `t3.totalActiveMinutes` | `number \| null` | 时段内「至少有一个 run 在实际执行」的累计分钟数：只按 `workflow_steps` 实际执行步骤计时（排除 `queue`/`wait`/`ask`/`sleep`/`timer`/`signal` 排队等待区间），并发 run 重叠区间取并集不重复计。`activeTimeStatus` 为 `"未知"` 时为 `null`，绝不把运行起止整段当成执行时间 | 区间并集后求和 |
 | `t3.knownActiveMinutes` | `number` | 有步骤明细、已核实部分的执行分钟数（不含缺明细的 run） | 同上 |
 | `t3.unknownActiveRuns` | `string[]` | 缺步骤明细、执行时长无法核实的 runId | `workflow_steps` 中无该 run 的记录 |
-| `t3.runs[]` | `Array` | 每个时段内 run 明细：`{ runId, workflow, title, status, detail, result, input, startedAt, startedAtBeijing, endedAt, endedAtBeijing, durationMinutes, activeTimeKnown, activeMinutesInWindow, parentRunId, parentWait, idempotencyKey }`；`activeTimeKnown=false` 时 `activeMinutesInWindow` 为 `null` | `workflow_runs` + `workflow_steps` 表 |
+| `t3.runs[]` | `Array` | 每个时段内 run 明细：`{ runId, workflow, version, title, status, detail, result, input, startedAt, startedAtBeijing, endedAt, endedAtBeijing, durationMinutes, activeTimeKnown, activeMinutesInWindow, parentRunId, parentWait, idempotencyKey }`；`activeTimeKnown=false` 时 `activeMinutesInWindow` 为 `null` | `workflow_runs` + `workflow_steps` 表 |
 | `t3.hourly[]` | `Array` | 按北京时间整点统计：`{ hour, activeMinutes, activeTimeKnown, runCount }`。`activeMinutes` 为该小时实际执行并集分钟数（≤ 60）；该小时与缺明细的 run 重叠时 `activeMinutes=null`、`activeTimeKnown=false`；`runCount` 为该小时有已核实执行的 run 个数 | 区间裁剪到北京时间整点 |
 
 ### `mainChecks`（主干检查通过率前后对比）
@@ -78,7 +78,7 @@ node verify/check.mjs --from 2026-12-01T00:00:00+08:00 --to 2026-12-02T00:00:00+
 |---|---|---|---|
 | `mainChecks.status` | `"ok" \| "partial" \| "error"` | 查询完整性；项目清单读取失败（仓库范围缺失）时降为 `partial` | 脚本汇总 |
 | `mainChecks.projectsLoadError` | `string \| null` | 项目清单读取失败原因（此时只查了兜底仓库） | 本地文件读取 |
-| `mainChecks.summary.reposWithActions` | `number` | 存在 GitHub Actions 运行记录的仓库数 | `gh run list --branch main --limit 40` |
+| `mainChecks.summary.reposWithActions` | `number` | 存在 GitHub Actions 运行记录的仓库数 | `gh run list --branch <该项目的主分支，缺省 main> --limit 40` |
 | `mainChecks.summary.reposWithoutActions` | `number` | 无 Actions 运行记录、标记为「无检查」的仓库数 | `gh run list` 返回空数组 |
 | `mainChecks.summary.reposErrored` | `number` | 查询失败的仓库数 | `gh` 异常捕获 |
 | `mainChecks.summary.before` | `object` | 时段前（`createdAt < from`）汇总统计：`{ total, decisive, passed, failed, other, passRate }` | 同上 |
@@ -145,7 +145,7 @@ node verify/check.mjs --from 2026-12-01T00:00:00+08:00 --to 2026-12-02T00:00:00+
   - **指派班的核对窗口**：`--night` 遇到 `mode` 步骤为 `assigned` 的父运行时，窗口改取父运行实际开班到实际收工（还在跑到当前时间），GitHub 产出、分时统计、按钮点击和报告对照共用这同一个窗口（输出 `window.source="assigned-parent-run"`）；选班和报告对照一致：早报有 `runId` 就只认同日父运行里 `runId` 相同的那一班（选中测试班时保留固定窗口）；没有早报时同日只有一班就用它，多班取最近开班的一班并在 `window.runId`、`window.note`、终端摘要里写明，取活和停班也按这同一班核验（选中测试班同样如此，只是时段保留固定窗口）；测试模式（第 3 版及以前）仍是固定 23:00～07:00。早报整次核对只读一次，窗口选班和报告对照用同一份内容，核对途中同日另一班覆盖早报文件也不会串班。停班依据只有日期级共享记录、又没归属到单班时，终端摘要写明「依据是当日共享停班记录，未归属单班」。合并归属仍由子运行、孙运行和 PR 地址确认。
   - **本班报告步骤为准**：第 3、4 版本班已完成的 `report` 步骤带完整文字时，停班只看其中的告警；没有告警就判未停班，不被同日别的运行（如独立 `paios-dev`）写入的日期级停班键盖过。缺报告步骤才回退到可归属本班的停班键或步骤。
   - **夜班第 4 版起的指派模式**（第 5 版步骤名和报告里被核对的字段不变，多出的 `stepCounts`、`headline`、条目的 `pending`、夜班的 `pend-<条目>` 步骤、分步任务里的 `repo-full`、`pr-<序号>` 步骤不核对）：`mode` 步骤记 `assigned`（或存在 `apick-<轮>` 步骤）时，单线取活 `apick-<轮>`（结果 `{ item | null, why }`，事务键 `pick/<runId>/a-<轮>`），开工门 `gate-q-<编号>`，子运行 `item-q-<编号>` 是 `paios-dev`（幂等键 `dev/night-<日期>-<编号>/`）或 `paios-task`（`task/night-<日期>-<编号>/`），结算 `after-q-<编号>`，认领键与第 3 版共用。核对：报告 `mode`、`early` 与 T3 一致（`early` = 指派线结束原因为「队列做完了」且报告步骤开始时间早于父运行 `input.until`）；条目 `kind`（`dev`/`task`）与子运行工作流一致；`paios-task` 条目的状态按任务返回值 `outcome`（`done`→merged、`waiting-owner`、`parked`）归类，报告的 `steps`（每步的 `status`、`prUrl`、`merged`、`title`、`reason`）、必带的 `decisions`、`blockers` 要和任务返回值一致，缺字段或内容不同都判不一致，每个做过的步骤要有孙运行（`paios-dev`，`parent_wait = step-<序号>`，键 `dev/night-<日期>-<编号>-s<序号>/`）对上状态和 PR，`done` 步骤的 PR 还要在 GitHub 时段内已合并，T3 有而报告没写的步骤记「漏报第 N 步」。拆解阶段要常浩先定的 `waiting` 步骤没有孙运行，属正常。
-  - **停班判定**：分别核实停班证据，优先读可归属的 `store:halt`，其次父运行自身 `pick`/`gate` 停班文案、子运行停班结果/步骤（`main-halt-*`/`revert-halt`）及可归属的 `fails >= 3`；无有效停班或正常收尾依据时标为 `unknown`（`halted=null`），绝不默示为未停班。
+  - **停班判定**：分别核实停班证据，优先读本班报告步骤里的停班文案，其次可归属的 `store:halt`、父运行自身 `pick`/`gate` 停班文案、子运行停班结果/步骤（`main-halt-*`/`revert-halt`）及可归属的 `fails >= 3`；无有效停班或正常收尾依据时标为 `unknown`（`halted=null`），绝不默示为未停班。
   - 反向检查**漏报子运行**、**漏报 skipped** 以及**漏报已取/已执行步骤条目**。
 - **关联、身份与唯一性核对（`category: "run"`）**：
   - 生产格式不含条目 `item.runId` 时，按 `parent_wait = "item-" + item.id`、`idempotency_key = "dev/night-<日期>-<id>/"` 或 `item-<id>/start` 记录的子运行 ID 关联子运行；条目带显式 `runId` 时，还要逐项核对条目 `id` 与该子运行的 `parent_wait`、`idempotency_key`、`input.id` 一致，对不上或子运行缺身份字段都判不一致。校验子运行归属本晚父运行，禁止重复引用同一子运行或重复条目 `id`。

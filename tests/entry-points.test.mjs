@@ -1,4 +1,5 @@
-// AI 接入：本项目所有模型调用都经 T3 Code（workflows/ 里的 agent），代码里不直接调各家接口、不引各家 SDK。
+// 只许有一个入口的两件事：模型调用都经 T3 Code（workflows/ 里的 agent），不直接调各家接口、不引各家 SDK；
+// 工作台读 T3 的历史库只在 workbench/t3-db.mjs 一处（docs/接口约定.md 第 1 节），别处不自己开库。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,4 +18,9 @@ test('代码里不直接调各家模型接口、不引各家 SDK（都经 T3 Cod
 test('反例：直接请求接口、引 SDK 的写法认得出来', () => {
   for (const l of ["await fetch('https://api.anthropic.com/v1/messages')", 'import OpenAI from "openai";', "import Anthropic from '@anthropic-ai/sdk';", 'const u = "https://generativelanguage.googleapis.com/v1beta";']) assert.match(l, DIRECT, l);
   for (const l of ["model: 'claude-opus-5-5'", "sh('gh', ['api', 'repos/x/y'])", 'const openaiLabel = "Codex";']) assert.doesNotMatch(l, DIRECT, l);
+});
+
+test('工作台打开 T3 历史库只有 workbench/t3-db.mjs 一个入口（别处只传路径）', () => {
+  const opens = walk('workbench').filter(f => /node:sqlite|DatabaseSync/.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(opens, ['workbench/t3-db.mjs']);
 });

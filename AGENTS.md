@@ -37,5 +37,5 @@ git config core.hooksPath scripts/hooks   # 每个克隆装一次提交、推送
 
 ## AI 接入
 
-页面的定稿在 `docs/DECIDED.md` 和 `docs/design/workbench-home-b/`，真页面在 `workbench/public/`。本项目自己就是 AI 编排：执行方和默认模型是 `workflows/paios.ts` 顶部的 `MODELS`（谁定的见 docs/DECIDED.md），全部经 T3 Code 调用，不直接调各家接口（`tests/ai-access.test.mjs`）。工作台做出设置页后，按 agent-kit `docs/AI接入规范.md` 把这一节补全。
+页面的定稿在 `docs/DECIDED.md` 和 `docs/design/workbench-home-b/`，真页面在 `workbench/public/`。本项目自己就是 AI 编排：执行方和默认模型是 `workflows/paios.ts` 顶部的 `MODELS`（谁定的见 docs/DECIDED.md），全部经 T3 Code 调用，不直接调各家接口（`tests/entry-points.test.mjs`）。工作台做出设置页后，按 agent-kit `docs/AI接入规范.md` 把这一节补全。
 
