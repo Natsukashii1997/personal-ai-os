@@ -1,80 +1,28 @@
 # Personal AI OS（个人 AI 底座） 协作约定（Codex / Claude 必读）
 
-常浩的个人 AI 底座：用 T3 Code 自带工作流做多 AI 分工（ADE），加上他不在场时持续推进的夜班（Autoloop）、本地工作台和独立核对脚本。进入顺序：本文件 → [CURRENT.md](CURRENT.md)（当前状态与唯一下一步）。需求以 [docs/最终施工方案.md](docs/最终施工方案.md) 为准。所有面向用户的文字用简体中文。本文件只放怎么开始和做什么事之前读哪份；操作细节在 [docs/OPERATIONS.md](docs/OPERATIONS.md)，按需读对应一节。
+常浩的个人 AI 底座：用 T3 Code 自带工作流做多 AI 分工（ADE），加上他不在场时持续推进的夜班（Autoloop）、本地工作台和独立核对脚本。进入顺序：本文件 → [CURRENT.md](CURRENT.md)（当前状态与唯一下一步）。需求以 [docs/最终施工方案.md](docs/最终施工方案.md) 为准。所有面向用户的文字用简体中文。
+
+本文件只留机器查不了的东西。能机检的规矩都在测试和 `check-rules` 里，以它们的报错为准；2026-12-11 做过一次文字消融实验，删掉的内容和依据见 [docs/history/文字审计-2026-12-11.md](docs/history/文字审计-2026-12-11.md)。
 
 ## 做什么事之前读哪份
 
 | 要做的事 | 先读 |
 |---|---|
 | 改需求、加功能 | [docs/最终施工方案.md](docs/最终施工方案.md) |
+| 改夜班、工作台、核对脚本之间共用的数据 | [docs/接口约定.md](docs/接口约定.md) |
 | 排障、改脚本、装 launchd 或定时任务 | 先 `grep -n 关键词 docs/LESSONS.md`，再搜全局坑 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/LESSONS.md` |
-| 开需求、拆任务、实现、审查 | 下面「Agent skills」一节 |
-| 写交接、验收别人的交接 | [docs/templates/handoff.md](docs/templates/handoff.md) 骨架；[OPERATIONS](docs/OPERATIONS.md)「交接写法」「报告与验收」 |
-| 改界面、交互、文案、数据格式，或判断某处算不算已定 | [docs/DECIDED.md](docs/DECIDED.md) 已定内容登记表；网页基线截图对比用 `scripts/ui-baseline.mjs` |
-
-项目长出接口、样式、发布等文档后，在这张表里加一行。
-
-## 分工
-
-- 以用户每轮明确授权的范围为准；授权外的不做。
-- 一次只做一件授权的事；范围外发现的问题按全局指令「代码库归你」一节（`~/.claude/CLAUDE.md` 第 3 节）处理：相关的顺手修、交付时分「要求的」「顺手改的」两栏列出；会改变已有行为或碰已定内容的先问；不相关的记进交接。
-- 并行的会话各开独立 worktree，不在同一目录改代码；做不到时照全局坑 G-04，只提交自己的改动。
+| 改界面、交互、文案、数据格式，或判断某处算不算已定 | [docs/DECIDED.md](docs/DECIDED.md) 已定内容登记表 |
+| 给工作台页面加动态文字（总结、审查意见、停止原因） | 先用 `workbench/say.mjs`，它把执行方的长原文收成页面上的一句话 |
+| 开需求、拆任务（Matt Pocock 技能，点名才加载） | `docs/agents/` 下三份约定 |
 
 ## 运行
 
 ```sh
-node --test tests/*.test.mjs     # 交接格式、工作流纯函数、核对脚本、工作台（四页的真实点击要本机有 Chrome）
-node ~/Documents/ChatGPT/个人/work/agent-kit/git-hooks/check-rules.mjs .   # 通用规则检查（实现在 agent-kit，本仓库差异在 scripts/hooks.json）
-git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（转发到 agent-kit 共用实现；每个克隆、每台电脑各一次；不用 --no-verify 绕过）
-node scripts/ui-baseline.mjs shoot     # 网页项目：拍基线截图到 docs/design/baseline/
-node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，差异图写到证据目录
-scripts/workbench-service.sh install     # 工作台开机自启（launchd，cn.personal-ai-os.workbench）：在主目录执行，重复执行先卸再装
-scripts/workbench-service.sh status      # 是否装上、在跑、127.0.0.1:4317 通不通；日志 ~/Library/Application Support/personal-ai-os/logs/workbench.log
-scripts/workbench-service.sh uninstall   # 卸下开机自启
+node --test tests/*.test.mjs              # 全量测试，推送前和 CI 都跑（四页的真实点击要本机有 Chrome）
+git config core.hooksPath scripts/hooks   # 每个克隆装一次提交、推送前检查（转发到 agent-kit 共用实现；不用 --no-verify 绕过）
 ```
 
-## 结构
-
-```
-AGENTS.md            入口（本文件）
-CURRENT.md           当前状态与唯一下一步；每轮交接写在顶部
-docs/最终施工方案.md  施工依据（需求）
-docs/
-  agents/            Matt Pocock 技能读的约定：issue 看板、分流标签、领域文档
-  DECIDED.md         已定内容登记表（用户选定、验收过的界面、交互、文案、数据格式）
-  design/            网页项目用到时再建：pages.json 页面清单、baseline/ 基线截图
-  LESSONS.md         本项目的坑（排障、改脚本前先搜）
-  OPERATIONS.md      操作手册：交接写法、报告与验收
-  templates/handoff.md  交接一节的骨架
-ops/                 launchd 模板（工作台开机自启）
-scripts/
-  hooks/             提交、推送前钩子：只转发到 agent-kit 共用实现
-  workbench-service.sh  工作台开机自启的安装、卸载、状态
-  hooks.json         本仓库和共用检查默认值不同的地方（扫描目录、依赖白名单）
-  ui-baseline.mjs    网页项目的基线截图：拍基线、对比（配 ui-baseline.spec.mjs）
-tests/               node:test 测试
-workbench/           本机工作台：server.mjs 接口和写入、t3-db.mjs 只读 T3 的运行记录、works.mjs 整理成过程和报告、
-                     say.mjs 把执行方的长原文收成页面上的一句话（新加动态文字先用它）、
-                     github.mjs 查 PR、marks.mjs 签收和答复、notify.mjs 飞书私发；public/ 是页面，四页各一个脚本
-```
-
-## Agent skills
-
-开发流程用 Matt Pocock skills（`~/.agents/skills/`）：大活走 `to-spec` → `to-tickets` → `implement` / `tdd` → `code-review` → PR；小改（一张 issue、一天内做完）跳过 `to-spec`。Claude 用 `/技能名`，Codex 用 `$技能名`；这几个技能只在点名时加载，不会自动触发。
-
-### Issue tracker
-
-需求、规格与任务用本仓库 GitHub Issues。见 `docs/agents/issue-tracker.md`。
-
-### Triage labels
-
-五个默认分流标签。见 `docs/agents/triage-labels.md`。
-
-### Domain docs
-
-single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见 `docs/agents/domain.md`。
-
-改动怎么走、分支怎么起名、交接写在哪、怎么合并：见 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/工程流程.md`。
+改动怎么走、分支怎么起名、怎么合并：见 `/Users/nat/Documents/ChatGPT/个人/work/agent-kit/工程流程.md`。每轮做完在 CURRENT.md 顶部加一节交接，骨架照抄 [docs/templates/handoff.md](docs/templates/handoff.md)（缺行、超篇幅，`tests/handoff-format.test.mjs` 会红；加没加这一节机器不查，靠这句话）。验证用的备份、日志等证据放 `~/Library/Application Support/personal-ai-os/evidence/`，私人数据与完整日志不进仓库。
 
 ## T3 工作流（本项目的编排底座）
 
@@ -89,17 +37,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 - 防空转（12-08 这一批版本，来由见 docs/LESSONS.md L-07，细节见接口约定第 5.6 节）：审查判的 hardList 要对上分类表和主 PR 的 diff 才成立，成立也先让实现方把那一处挪出去；开过工的步骤不能换个名字重做；只当参考（refs）的步骤没合并不挡后面；早报按步骤计数，一个 PR 都没合并时第一行就写明。改这几处先跑 `tests/night-idle.test.mjs`（12-08 那一晚的重放）。
 - 合并：所有项目默认交合并执行器 `~/.hermes/scripts/merge_act.py auto`（agent-kit《工程流程》第 5 节；常浩 2026-12-07 定，digital-twin#489），执行器返回 3（例外、不在覆盖范围、名册不一致、策略没生效）的停下等常浩，说明照录执行器原话（名册不一致先拉齐名册，例外才要常浩回「合并」，digital-twin#498），返回 1（如名册里根本没有这个仓库）的放一边、附执行器原话；执行器撤回只认它自己账本里按策略合的 PR，外部手动合并的 PR 主干变红时自动退回会失败并写停班状态，交人处理；退回也只用执行器的 `merge_act.py revert`。工作流自己不再 `gh pr merge`（12-08 驿窗开 CI 并入执行器后，没有自己合的仓库了，#44）；检查一直为「没有」的 PR 不合并、放一边。第 4 版的原样副本仍按旧的 7 个仓库名单（`MERGE_EXECUTOR_REPOS_V4`）重放，不要改。改合并、退回这类会改变步骤名的上线：等夜班窗口自然结束、`t3 workflow list` 里没有未结束的 paios-night、paios-dev、paios-task 运行，再合并、拉齐主目录，拉齐前当场再查一次（#38 审查 PAIOS38-P1-01）。审查结果绑定受审的完整提交，合并前 head 变了就重新审查；PR 必须属于当前项目仓库、目标 main、来源 `paios/<编号>`。合并后主干检查分通过 / 失败 / 取消 / 待定 / 读取失败，失败才退回，结果不明不退回但写停班状态。
 
-## 规则
-
-- 验证用的备份、日志等证据放 ``~/Library/Application Support/personal-ai-os/evidence/``，不放 `/tmp`（全局坑 G-01）；私人数据与完整日志不进仓库。
-- 本机服务只监听 127.0.0.1；新增依赖先改 `scripts/hooks.json` 的 `allowedDeps`，并在交接里说明理由（`check-rules` 会查）。
-- 页面上的时间经统一的格式化函数按北京时间显示，不直接截取 ISO 字符串（全局坑 G-02，`check-rules` 会查）。
-- 产品界面只做电脑版：不新加窄屏断点、`grid-cols-1 md:` 这类先手机后电脑的类、汉堡菜单和底部标签栏（全局规则「产品界面只做电脑版」，`check-rules` 只查 `src`、`server`、`workbench` 里本分支新加的行，目录在 `scripts/hooks.json` 的 `scan` 里改）。常浩点名要手机版的，在那一行注释写「手机版已点名」。
-
 ## AI 接入
 
 页面的定稿在 `docs/DECIDED.md` 和 `docs/design/workbench-home-b/`，真页面在 `workbench/public/`。本项目自己就是 AI 编排：执行方和默认模型见上面「T3 工作流」一节，全部经 T3 Code 调用，不直接调各家接口。工作台做出设置页后，按 agent-kit `docs/AI接入规范.md` 把这一节补全。
 
-## 交接格式
-
-每轮完成后，在 CURRENT.md 顶部新增一节（旧节保留在下面，过长时归档到 `docs/history/`），骨架照抄 [docs/templates/handoff.md](docs/templates/handoff.md)；`tests/handoff-format.test.mjs` 会检查顶部一节有没有日期、「时间：开工」「测试：」「验证环境：」「外部前提与实测：」「本轮新坑：」五行，新坑编号在 LESSONS 里要存在。每一行怎么写、报告与验收的防伪造五条见 [OPERATIONS](docs/OPERATIONS.md)「交接写法」「报告与验收」；没做就写「未做」。
