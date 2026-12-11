@@ -9,7 +9,7 @@ const runGh = args => new Promise((resolve, reject) => {
   execFile('gh', args, { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
 });
 
-const FRAGMENT = `state title headRefName additions deletions changedFiles
+const FRAGMENT = `state title mergedAt headRefName additions deletions changedFiles
   mergeCommit { statusCheckRollup { state } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 50) { nodes { ... on CheckRun { conclusion } ... on StatusContext { state } } } } } } }`;
 const passing = s => (s === 'SUCCESS' ? 'passing' : s === 'PENDING' || s === 'EXPECTED' ? 'pending' : s ? 'failing' : null);
@@ -19,7 +19,7 @@ export function parsePr(node) {
   const roll = node.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   const all = roll?.contexts?.nodes ?? [];
   return {
-    state: node.state, title: node.title, head: node.headRefName ?? null, additions: node.additions, deletions: node.deletions, files: node.changedFiles,
+    state: node.state, title: node.title, mergedAt: node.mergedAt ?? null, head: node.headRefName ?? null, additions: node.additions, deletions: node.deletions, files: node.changedFiles,
     checks: all.length ? { pass: all.filter(c => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion ?? c.state)).length, total: all.length, state: passing(roll.state) } : null,
     main: passing(node.mergeCommit?.statusCheckRollup?.state),
   };
@@ -27,7 +27,8 @@ export function parsePr(node) {
 
 export function createGithub({ gh = runGh, now = Date.now } = {}) {
   const cache = new Map();
-  const done = p => p?.state === 'CLOSED' || (p?.state === 'MERGED' && p.main && p.main !== 'pending');
+  // 关掉的 PR 还能重新打开，不当成终态
+  const done = p => p?.state === 'MERGED' && p.main && p.main !== 'pending';
   return {
     // 一次问完一批 PR；已经合并且主干检查有结果的不再问
     async prs(urls) {

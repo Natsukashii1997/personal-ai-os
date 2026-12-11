@@ -561,6 +561,7 @@ html[data-v="b"] .composer.focus>pixel-meiqiu{transform:translateY(-5px)}
 #s3 .at{font-size:16px;font-weight:500;line-height:38px;min-height:38px;color:var(--p-ink)}
 #s3 .at code,#s3 .pill code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:15px;font-weight:inherit}
 #s3 .ad{display:flex;align-items:flex-start;gap:8px;margin-top:4px;color:var(--p-sub)}
+#s3 .ad>span{text-wrap:pretty}
 #s3 .ad .ex,#s3 .hoff .ex{flex:none;margin-top:1px}
 #s3 .ad.w{color:var(--p-warn)}
 #s3 .ad svg.i{width:16px;height:16px;margin:3px 2px 0;flex:none}
@@ -693,6 +694,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 /* 章节：和过程页的「第几步」同一种画法，名称、一条细线、右边一句结果 */
 #s4 .rp-sec{margin-top:48px}
 #s4 .rp-h{display:flex;align-items:center;gap:16px;margin-bottom:16px}
+#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}
 #s4 .rp-h h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
 #s4 .rp-h::after{content:"";order:1;flex:1;height:1px;background:var(--p-line)}
 #s4 .rp-h span{order:2;color:var(--p-sub)}
@@ -712,7 +714,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s4 button.rp-qh:hover span{color:var(--p-ink)}
 #s4 .rp-q.ok .rp-qh b{font-size:14px;font-weight:400}
 #s4 .rp-qb{padding-left:20px;color:var(--p-sub)}
-#s4 .rp-qb p{margin:8px 0 0}
+#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}
 #s4 .rp-act{display:flex;gap:8px;margin-top:16px}
 #s4 .bt{height:36px;padding:0 16px;border-radius:8px;font-weight:500;white-space:nowrap;background:#e8e8ec;transition:background .15s,opacity .15s}
 #s4 .bt:hover{background:#dedee3}
