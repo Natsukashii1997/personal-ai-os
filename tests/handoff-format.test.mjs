@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 
 // CURRENT.md 顶部一节必须按 docs/templates/handoff.md 的骨架写：标题带日期，有「开工时刻」「测试」「验证环境」「外部前提与实测」「本轮新坑」五行
 // （验证环境两行：复盘 P5，常浩 2026-11-20 批），
-// 新坑编号在 docs/LESSONS.md 里存在（AGENTS.md「交接格式」「报告与验收」）。
+// 新坑编号在 docs/LESSONS.md 里存在。
 const topSection = text => text.split(/^(?=## )/m)[1] ?? '';
 export function checkHandoff(section, lessons) {
   const problems = [];

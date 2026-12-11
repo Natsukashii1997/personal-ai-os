@@ -17,8 +17,8 @@ const cut = (from, to) => {
   return SRC.slice(a, b);
 };
 const briefOf = (name) => cut(`const ${name} = `, "`;");
-const DEV = () => cut('const dev = workflow(\n  "paios-dev",', "// ───────────────────────── paios-night ─────────────────────────");
-const TASK = () => cut('const taskWf = workflow(', "// ───────────────────────── paios-precheck-assigned");
+const DEV = () => cut('const devBody = ', "// ───────────────────────── paios-night ─────────────────────────");
+const TASK = () => cut('const taskBody = ', "// ───────────────────────── paios-precheck-assigned");
 const NIGHT = () => cut("const night = workflow(", "// ───────────────────────── paios-night-tick");
 const inOrder = (body, from, calls) => {
   let at = body.indexOf(from);

@@ -5,7 +5,7 @@
 // 页面清单 docs/design/pages.json：
 //   { "evidence": "~/Library/Application Support/<项目>/evidence",
 //     "pages": [ { "name": "home", "url": "http://127.0.0.1:3000/", "widths": [1280, 1440], "mask": [".clock"] } ] }
-//   evidence 是项目约定的证据目录（AGENTS.md「规则」），不能在 /tmp；name 当截图文件名用，不能重复；widths 不写默认 1280 和 1440；mask 可不写。
+//   evidence 是项目约定的证据目录（AGENTS.md「运行」），不能在 /tmp；name 当截图文件名用，不能重复；widths 不写默认 1280 和 1440；mask 可不写。
 //   以下几项可不写（路径相对项目根目录；niuma-home、carvomoto 接入时加，骨架 0.5.0 带回）。另：workers 固定 1，多页共用一份隔离服务时截图更稳；
 //   浏览器按「减少动态效果」打开（reducedMotion），尊重这个设置的脚本动画直接停在终态：
 //     setup：Playwright 的 globalSetup 模块，起隔离服务、登录；要登录的把 storageState 写到环境变量 UI_BASELINE_STATE 指的文件，返回收尾函数

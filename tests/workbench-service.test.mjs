@@ -11,6 +11,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts/workbench-service.sh');
 const LABEL = 'cn.personal-ai-os.workbench';
 const UID = String(process.getuid());
+// 认页面靠标题：从真页面读，页面改了标题、脚本没跟上就变红
+const TITLE = /<title>(.*?)<\/title>/.exec(fs.readFileSync(path.join(ROOT, 'workbench/public/index.html'), 'utf8'))[1];
+const PAGE = `<head><title>${TITLE}</title></head>`;
 
 // 假 launchctl：调用记进 calls.log；state/loaded 存在表示已装上；
 // bootout 后 print 还能查到 state/lag 次（模拟异步卸载）；bootstrap 先失败 state/fails 次
@@ -34,7 +37,7 @@ esac
 exit 0
 `;
 
-function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true, page = '<head><title>Personal AI OS 工作台</title></head>', listener = '4242' } = {}) {
+function setup({ loaded = false, lag = 0, fails = 0, curlExit = 0, running = true, page = PAGE, listener = '4242' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-svc-'));
   const bin = path.join(dir, 'bin');
   const state = path.join(dir, 'state');
@@ -160,20 +163,20 @@ test('端口被别的程序占着、或页面不是工作台：装机不算成�
   const otherStatus = setup({ loaded: true, page: 'Found. Redirecting' });
   assert.equal(otherStatus.run('status').status, 1);
   // 标题不对、正文里提到工作台：不算
-  const mention = setup({ loaded: true, page: '<title>服务提示</title><p>Personal AI OS 工作台 暂时不可用</p>' });
+  const mention = setup({ loaded: true, page: `<title>服务提示</title><p>${TITLE} 暂时不可用</p>` });
   assert.equal(mention.run('status').status, 1);
-  const embedded = setup({ loaded: true, page: '<head><title>服务提示</title></head><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
+  const embedded = setup({ loaded: true, page: `<head><title>服务提示</title></head><script>var s = "<title>${TITLE}</title>";</script>` });
   assert.equal(embedded.run('status').status, 1);
-  const upper = setup({ loaded: true, page: '<HEAD><TITLE>服务提示</TITLE></HEAD><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
+  const upper = setup({ loaded: true, page: `<HEAD><TITLE>服务提示</TITLE></HEAD><script>var s = "<title>${TITLE}</title>";</script>` });
   assert.equal(upper.run('status').status, 1);
-  const noTitle = setup({ loaded: true, page: '<head></head><script>var s = "<title>Personal AI OS 工作台</title>";</script>' });
+  const noTitle = setup({ loaded: true, page: `<head></head><script>var s = "<title>${TITLE}</title>";</script>` });
   assert.equal(noTitle.run('status').status, 1);
-  const upperOk = setup({ loaded: true, page: '<HEAD><TITLE>Personal AI OS 工作台</TITLE></HEAD>' });
+  const upperOk = setup({ loaded: true, page: `<HEAD><TITLE>${TITLE}</TITLE></HEAD>` });
   assert.equal(upperOk.run('status').status, 0);
 });
 
 test('首页很长、标题之后还有大量内容：照样判为工作台（整页读完再比对，不被管道提前关闭打断）', () => {
-  const big = '<head><title>Personal AI OS 工作台</title></head>\n' + 'x'.repeat(200000);
+  const big = PAGE + '\n' + 'x'.repeat(200000);
   const s = setup({ loaded: true });
   // 假 curl 分两段吐出长页面，第二段前停一下，模拟真实服务分块返回
   fs.writeFileSync(path.join(s.dir, 'page.html'), big);
