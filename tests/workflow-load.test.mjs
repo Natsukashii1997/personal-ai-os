@@ -175,7 +175,7 @@ test("每条会派活的工作流、每个登记的版本都真跑到派活：�
   assert.deepEqual(registered.filter((x) => !ran.has(x)).sort(), ["paios-night-tick@1", "paios-night@3", "paios-night@5"]);
 });
 
-// #80 审查 PAIOS80-P2-02：合并执行器没合上时按返回码分流（docs/接口约定.md 第 5.7 节），第 7、8 版都真跑一遍
+// #80 审查 PAIOS80-P2-02：合并执行器没合上时按返回码分流（返回 3 停下等常浩、返回 1 放一边，来由见 #44），第 7、8 版都真跑一遍
 test("合并执行器返回 3：停下等常浩并照录执行器原话；返回 1：放一边并附原话；两种都不再盯主干、不自己合", async () => {
   for (const version of [7, 8]) {
     for (const [code, out, re] of [

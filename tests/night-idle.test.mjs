@@ -756,7 +756,7 @@ test("合并（和 #38、#44 叠加）：第 7 版只合审查循环放行的那
 
 // ───── 确认点分两类：A 类 AI 代定直接做，B 类只挂起那一处、不挡整步（常浩 12-08 定）─────
 
-test("确认点分类表是唯一来源：实现、审查、拆解三份说明都从它生成，接口约定第 5.7 节照它写", () => {
+test("确认点分类表是唯一来源：实现、审查、拆解三份说明都从它生成，接口约定第 5.7 节只指到它、不另抄", () => {
   // 表里现在的内容（常浩 12-08 定）：A 五项、B 七项、一个由开关决定的子类
   const ids = (cls) => L.CONFIRM_POINTS.filter((p) => p.cls === cls).map((p) => p.id);
   assert.deepEqual(ids("A"), ["scope", "tech", "replan", "detail", "merge"]);
@@ -782,13 +782,17 @@ test("确认点分类表是唯一来源：实现、审查、拆解三份说明�
     assert.match(brief, /confirmRules\(HARD_LIST\)/, name);
     assert.doesNotMatch(brief, /改动边界/, name);
   }
-  // 文档和表一致：每一条都在接口约定第 5.7 节里，开关现在的取值也写对了
+  // 接口约定第 5.7 节指到这张表和开关，不另抄条目：抄了就会和表走散（以前靠逐条比对兜着）
   const doc = readFileSync(new URL("../docs/接口约定.md", import.meta.url), "utf8");
-  assert.ok(doc.includes("### 5.7 "), "接口约定里没有第 5.7 节");
-  const sec = doc.slice(doc.indexOf("### 5.7 "));
-  const hardList = SRC.match(/const HARD_LIST = "([^"]+)";/)[1];
-  for (const p of L.CONFIRM_POINTS) assert.ok(sec.includes(p.text.replace("{HARD_LIST}", hardList)), `接口约定第 5.7 节里没有这一条：${p.text}`);
-  assert.ok(sec.includes(`开关现在的取值：tune = ${L.CONFIRM_SWITCH.tune}`), "改了开关要同步改接口约定第 5.7 节里「开关现在的取值」那一句");
+  const sec = doc.slice(doc.indexOf("### 5.7 "), doc.indexOf("### 5.8 "));
+  assert.match(sec, /CONFIRM_POINTS[\s\S]*CONFIRM_SWITCH/, "接口约定第 5.7 节要指到分类表和开关");
+  // 只留汉字再比，任何一条里连着 10 个汉字出现在文档里就算抄了（换个开头、改个标点绕不过去；路径、代号这类字母不算）
+  const bare = (t) => t.replace(/[^\p{Script=Han}]/gu, "");
+  const flat = bare(sec);
+  for (const p of L.CONFIRM_POINTS) {
+    const t = bare(p.text.replace("{HARD_LIST}", ""));
+    for (let i = 0; i + 10 <= t.length; i += 1) assert.ok(!flat.includes(t.slice(i, i + 10)), `接口约定第 5.7 节又抄了一条：${p.text}`);
+  }
   // 常浩 12-08 的决定登记在已定内容登记表里
   assert.match(readFileSync(new URL("../docs/DECIDED.md", import.meta.url), "utf8"), /\| 2026-12-08 \| 无人托管确认点分类/);
 });

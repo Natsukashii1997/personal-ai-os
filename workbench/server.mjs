@@ -516,7 +516,7 @@ export function createWorkbenchApi(options = {}) {
     }));
   }
 
-  // paios/precheck/<队列编号> = { questions: [{ q, recommendation }] }（docs/接口约定.md 第 5.3 节），只由预检工作流写。
+  // paios/precheck/<队列编号> = { questions: [{ q, recommendation }] }（格式见 workflows/paios.ts 的 PrecheckRow），只由预检工作流写。
   // 「已答」单独存在 paios/precheck-answered/<队列编号>/<版本> = { answeredAt }：只认当前这一版题目名下的那一条。
   // 以前写在预检键里的 answeredAt（旧数据）照样认
   function extractPrecheck(entries) {
@@ -729,7 +729,7 @@ export function createWorkbenchApi(options = {}) {
     });
   }
 
-  // 睡前预检（可选，不是开班的前提）：启动 paios-precheck-assigned（docs/接口约定.md 第 5.5 节），结果写在 paios/precheck/<队列编号>
+  // 睡前预检（可选，不是开班的前提）：启动 paios-precheck-assigned，结果写在 paios/precheck/<队列编号>
   // 本机 T3 对没注册的工作流回 `No workflow named <名字> is registered.`（实测 `t3 workflow start` 对不存在的名字）；只认这一句且名字对得上
   function isWorkflowMissingError(err, name) {
     const text = `${err?.message || ''}\n${err?.stderr || ''}\n${err?.stdout || ''}`;
