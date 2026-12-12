@@ -192,7 +192,17 @@ async function open(t) {
     diffs.push(`${name}和定稿差 ${d.count} 个像素，范围（左、上、右、下）${d.box ?? d.size}；两张图 ${stem}-*.png 在 ${DIFF_DIR}`);
   };
   const allSame = () => assert.deepEqual(diffs, []);
-  return { w, p, design, designStep, realStep, still, shot, same, allSame };
+  const settled = async expr => {
+    let last = JSON.stringify(await p.run(expr));
+    for (let i = 0; i < 20; i += 1) {
+      await sleep(150);
+      const next = JSON.stringify(await p.run(expr));
+      if (next === last) return JSON.parse(next);
+      last = next;
+    }
+    assert.fail('连读 20 次还在变，页面没停下来');
+  };
+  return { w, p, design, designStep, realStep, still, shot, same, allSame, settled };
 }
 
 // 煤球怪（定稿和真页面加载同一份 meiqiu.js，已锁指纹）趴的位置：首页在输入框右上、报告页在报告框右上沿
@@ -266,7 +276,7 @@ function designUnmerged(t) {
 }
 
 test('模版页：六条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样；定稿只抹平登记过的「合并前」', { skip, timeout: 240_000 }, async t => {
-  const { w, p, designStep, realStep, still, shot, same, allSame } = await open(t);
+  const { w, p, designStep, realStep, still, shot, same, allSame, settled } = await open(t);
   const { wf: designWf, url } = designUnmerged(t);
   await p.go(w.url);
   const realWf = JSON.parse(await p.run(`import('/workflows.js').then(m => JSON.stringify(m.WORKFLOWS))`));
@@ -285,9 +295,8 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
       await p.click(`.wfr[data-wf="${x.id}"]`);
       await p.click(`.mode-opt[data-m="${m}"]`);
       await sleep(400);
-      say[k] = await p.run(`document.querySelector('#wfSay').textContent`);
-      geo[k] = await p.run(HIDDEN_GEO);
-      flow[k] = await p.run(FLOW_GEO);
+      // 流程图尺寸变了以后靠 ResizeObserver 异步重排，机器忙时 400 毫秒还没排完：连读到前后两次一样才算数
+      [say[k], geo[k], flow[k]] = await settled(`[document.querySelector('#wfSay').textContent, ${HIDDEN_GEO}, ${FLOW_GEO}]`);
       // 「一次做完」在场那句是改定过的（两边原文不同），两边换成同一个占位字再截，版面照比
       if (x.id === 'dev' && m === 'on') await p.run(`document.querySelector('#wfSay').textContent = '占位'`);
       out[k] = await shot();
