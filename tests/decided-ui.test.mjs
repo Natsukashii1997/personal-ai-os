@@ -177,13 +177,13 @@ async function open(t) {
     }
     assert.fail('连拍 20 次画面还在变，页面没停下来');
   };
-  // 两张图不一样就把两张都存下来，报出差多少、差在哪。每个颜色通道差 2 级以内算一样：拦掉在线字体后，
-  // 模版页画板底部两个圆角边缘稳定差 1 级（238 对 239，3 次都一样），改字、改版面、改色都远大于这个；
-  // 只差一两级的配色改动由样式规则逐条比兜住
+  // 两张图不一样就把两张都存下来，报出差多少、差在哪。每个颜色通道差 8 级以内算一样：圆角边缘的抗锯齿两边会有细微不同，
+  // 本机（macOS）画板底部圆角差 1 级，CI（Ubuntu）流程图胶囊圆角差 3～6 级（2026-12-12 CI 附件实测），
+  // 改字、改版面差的是几十上百级；只差几级的配色改动由样式规则逐条比兜住，流程图另有逐个节点和连线的几何比对
   // 不一样的先记下、两张图存进 DIFF_DIR（CI 失败时整个目录作为附件上传），全部比完再一起报
   const diffs = [];
   const same = (name, want, got) => {
-    const d = diffPng(want, got, { tolerance: 2 });
+    const d = diffPng(want, got, { tolerance: 8 });
     if (!d.count) return;
     fs.mkdirSync(DIFF_DIR, { recursive: true });
     const stem = `${name}-${process.pid}-${Date.now()}`;
@@ -276,7 +276,7 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
   assert.equal(realWf.length, 6);
 
   const shots = async () => {
-    const out = {}, say = {}, geo = {};
+    const out = {}, say = {}, geo = {}, flow = {};
     // 跟着真数据变的两处藏掉（占的位置留着，四周版面照比），另比它们的位置和字体：托管时的睡前预检问题卡、
     // 底部「到几点、排在第几件」。这两处的真数据由 tests/pages.test.mjs 照真实队列和预检问题核对
     await still('#host,#footHint{visibility:hidden!important}');
@@ -287,11 +287,12 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
       await sleep(400);
       say[k] = await p.run(`document.querySelector('#wfSay').textContent`);
       geo[k] = await p.run(HIDDEN_GEO);
+      flow[k] = await p.run(FLOW_GEO);
       // 「一次做完」在场那句是改定过的（两边原文不同），两边换成同一个占位字再截，版面照比
       if (x.id === 'dev' && m === 'on') await p.run(`document.querySelector('#wfSay').textContent = '占位'`);
       out[k] = await shot();
     }
-    return { out, say, geo };
+    return { out, say, geo, flow };
   };
   await p.go(url, `!!document.querySelector('#stepRail')`);
   await sleep(600);
@@ -307,7 +308,14 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
   allSame();
   assert.deepEqual(got.say, { ...want.say, '一次做完-在场': '碰到要你选的事才停下问你' }, '说明句除了登记过的那一句都要和定稿一样');
   assert.deepEqual(got.geo, want.geo, '藏起来的两处（预检问题卡、底部提示）位置和字体要和定稿一样');
+  for (const [k, f] of Object.entries(want.flow)) assert.ok(f.nodes.length >= 3 && f.lines.length >= 2, `定稿 ${k} 的流程图没读到节点或连线`);
+  assert.deepEqual(got.flow, want.flow, '流程图的节点、确认点、连线要和定稿一样（位置精确到 0.01 像素）');
 });
+
+// 流程图逐个比：每颗胶囊、每个确认点的文字和位置，每条连线的路径、颜色，不受抗锯齿影响
+const FLOW_GEO = `(() => { const r = v => Math.round(v * 100) / 100, box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(r); };
+  return { nodes: [...document.querySelectorAll('#wfViz .cap, #wfViz .cq')].map(e => [e.className, e.textContent.trim(), ...box(e)]),
+    lines: [...document.querySelectorAll('#wfViz path')].map(e => { const c = getComputedStyle(e); return [e.getAttribute('class'), e.getAttribute('d') ?? e.getTotalLength().toFixed(2), c.stroke, c.strokeWidth, c.fill]; }) }; })()`;
 
 // 模版页藏起来的两处，内容跟真数据走、不比，比摆放和字体：底部提示比左边、底边、宽度；
 // 预检问题卡的上下位置随问题有几行、有没有按钮变（定稿示例两行带按钮，夹具里没有问题），只比左边和宽度
