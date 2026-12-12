@@ -1,7 +1,7 @@
 {
   "说明": [
     "推送前检查和提交信息检查的实现在 agent-kit git-hooks/（写法见那里的 config.mjs），本仓库只写和默认值不同的地方；CI 用 agent-kit 的固定提交跑同一份规则检查（.github/workflows/ci.yml）。",
-    "扫描目录多一个 workbench（本机工作台的前后端）；依赖白名单只有网页基线截图用的 @playwright/test。",
+    "扫描目录多一个 workbench（本机工作台的前后端）；不装任何依赖（页面测试直接驱动本机 Chrome，见 tests/helpers/chrome.mjs），依赖白名单用默认的空表。",
     "AGENTS.md 篇幅上限从默认 20000 收到 8000 字节（2026-12-11 文字消融实验后精简到约 7000）：超了只许变小，先想能不能写成测试。"
   ],
   "checkRules": {
@@ -9,9 +9,6 @@
       "src",
       "server",
       "workbench"
-    ],
-    "allowedDeps": [
-      "@playwright/test"
     ],
     "budgets": {
       "AGENTS.md": 8000,

@@ -24,3 +24,10 @@ jobs:
           persist-credentials: false
       - run: echo .agent-kit/ >> .git/info/exclude && node .agent-kit/git-hooks/check-rules.mjs . && rm -rf .agent-kit
       - run: node --test tests/*.test.mjs
+      # 真页面和定稿比对不一样时，两张图写在系统临时目录的 paios-ui-diff 下（tests/decided-ui.test.mjs），失败时传上来看
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-diff
+          path: /tmp/paios-ui-diff/
+          if-no-files-found: ignore
