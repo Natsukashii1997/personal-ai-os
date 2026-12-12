@@ -64,9 +64,12 @@ export async function openPage(t, { width = 1440, height = 900, motion = false }
     run, has, text, until, click, mouse, errors,
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
-    go: async to => { await send('Page.navigate', { url: 'about:blank' }); await until('空白页', () => run(`location.href === 'about:blank'`)); await send('Page.navigate', { url: to }); await until('页面读完', () => run(`document.readyState === 'complete' && !!document.querySelector('#projName')?.textContent`)); },
+    // ready：页面读完的标志，默认是真工作台的项目名出来了；打开定稿页这类别的页面时换成它自己的
+    go: async (to, ready = `!!document.querySelector('#projName')?.textContent`) => { await send('Page.navigate', { url: 'about:blank' }); await until('空白页', () => run(`location.href === 'about:blank'`)); await send('Page.navigate', { url: to }); await until('页面读完', () => run(`document.readyState === 'complete' && ${ready}`)); },
     // 切走标签页再回来会马上刷新一次，不用干等定时器
     refresh: async () => { await run(`document.dispatchEvent(new Event('visibilitychange'))`); await sleep(400); },
+    // 截当前窗口里看到的样子（页面自己滚过也照实截）
+    shot: async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'),
     file: async (s, file) => { const { root } = await send('DOM.getDocument'); const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: s }); await send('DOM.setFileInputFiles', { nodeId, files: [file] }); },
   };
 }
