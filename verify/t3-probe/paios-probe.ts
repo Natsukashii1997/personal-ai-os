@@ -1,6 +1,8 @@
 // 在真实 T3 上验证假 T3 模拟不了的三件事（issue #86）：事务全成全不成、两个运行同时认领不重复、崩溃重启后已做完的步骤不重做。
 // 只读写 probe/<label>/ 开头的键，不碰 paios/ 的真实队列和开关，不开 PR、不发消息。由 verify/t3-probe/run.mjs 临时软链进
-// ~/.t3/workflows/、跑完删掉。认领那段和 workflows/paios.ts 夜班取活的事务一模一样（停班键 → 上限 → 已被认领 → 写认领、计数、记下取了哪件）。
+// ~/.t3/workflows/、跑完删掉。认领那段按 workflows/paios.ts 夜班取活事务的读、判断、写的先后另写一份（停班键 → 上限 → 已被认领 →
+// 写认领、计数、记下取了哪件；认领值写 run.id、记录写 pick/ 而不是夜班的 lane 和 memo），测的是 T3 引擎的事务和并发语义。
+// 先后由 tests/t3-probe.test.mjs 和夜班对齐，夜班改了认领顺序那条测试会红。
 const { workflow, step, store, sleep, title } = T3;
 
 const Payload = Schema.Struct({
