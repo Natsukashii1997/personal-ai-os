@@ -1,6 +1,6 @@
 // 假的 T3 运行环境：把 workflows/*.ts 去掉类型后真的执行起来，按脚本回放执行方、gh 命令和提问，用来测工作流自己的分支走向。
 // 只模拟工作流用到的那几样（step、agent.try、ask、stop、invoke、store、pullRequests.wait、Effect.gen 等），不是 T3 的实现；
-// 在这里通过只能算「替身通过」，真实 T3 里的重放、并发、超时都没覆盖。
+// 在这里通过只能算「替身通过」：真实 T3 的事务、并发认领、崩溃重放另由 verify/t3-probe/run.mjs 在真 T3 上实测，超时没覆盖。
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";

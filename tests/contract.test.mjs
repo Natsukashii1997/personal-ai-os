@@ -1,7 +1,7 @@
 // 夜班工作流、工作台、核对脚本各自独立，只通过 T3 的 store、T3 的运行记录和夜班报告交换数据。
 // 这里让三处真的代码用同一份数据走一圈：工作台排活、预检、开班 → 定时检查开出夜班 → 夜班一件件做完、写报告 → 核对脚本和工作台读同一份记录。
 // 哪一处改了键名、字段、类型、步骤名或状态的写法，另外两处没跟上，这里就红。数据格式不用另写文档，以代码里的声明为准。
-// 替身：T3、执行方、gh 都是假的（tests/helpers/fake-t3.mjs），真实 T3 的重放、并发、超时不在这里验。
+// 替身：T3、执行方、gh 都是假的（tests/helpers/fake-t3.mjs），真实 T3 的事务、并发认领、崩溃重放由 verify/t3-probe/run.mjs 在真 T3 上实测，超时不在这里验。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
