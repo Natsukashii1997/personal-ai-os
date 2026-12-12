@@ -1,6 +1,7 @@
 // 在真实 T3 上跑 issue #86 的三项实测，能重跑：node verify/t3-probe/run.mjs [abort|claim|counter|crash ...]（不写就全跑）
-// 前提：T3 Code 已打开、工作流功能开着。脚本把 paios-probe.ts 临时软链进 ~/.t3/workflows/：那里没有就建，跑完只删本次建的；
-// 已有指向这份文件的链接就照用、不删；有别的同名文件就停下，不动它。运行记录留在 T3 里（工作台只认 paios-dev、paios-task 和夜班，不显示它们）。
+// 前提：T3 Code 已打开、工作流功能开着。脚本把 paios-probe.ts 临时软链进 ~/.t3/workflows/：每次都由本次新建（T3 只在链接本身变化时
+// 重新加载，新建才保证跑的是当前这份文件）；那里已有任何同名文件或链接就停下、不动它（可能是上次没收完尾留下的）。
+// 跑完只删本次建的链接；还有运行没能确认结束就连链接一起留着（T3 恢复后重放要用）。运行记录留在 T3 里（工作台只认 paios-dev、paios-task 和夜班，不显示它们）。
 // crash 会强杀 T3 Code 再重新打开：只杀这个应用路径下的进程；启动测试运行前、真正强杀前各查一次，除了本次两个测试运行，T3 里只要还有
 // 别的没结束的运行就不杀。收尾：每个本次的运行单独取消（启动回包丢了的按标题里的标签找回），哪个标签下的运行没能确认结束，那个标签的键就不删、
 // 留着报出来；T3 连不上就一个都不删。结果写进证据目录 t3-probe-<时间>/result.json。
@@ -167,9 +168,11 @@ function linkToSrc() {
 }
 try {
   await ready(10_000);
-  // 已有指向这份文件的链接就照用（不是本次建的，跑完也不删）；没有才建，并记下是本次建的
-  // 注意：T3 只在链接本身变化时重新加载（LESSONS L-01），照用别人的链接时，探针文件若刚改过，T3 跑的可能还是旧版
-  if (!linkToSrc()) { fs.symlinkSync(SRC, LINK); createdLink = true; await sleep(6000); }
+  // 链接只用本次新建的：T3 只在链接本身变化时重新加载（LESSONS L-01），照用已有的链接，T3 跑的可能是旧版探针，结果不可信
+  if (linkToSrc()) throw new Error(`${LINK} 已经是指向探针的链接，不是本次建的（可能是上次没收完尾留下的，或别处正在用）：确认没有 paios-probe 运行在跑后删掉它再跑`);
+  fs.symlinkSync(SRC, LINK);
+  createdLink = true;
+  await sleep(6000);
   for (const name of want) await ALL[name]();
 } catch (err) {
   failed = String(err.stack ?? err);
@@ -213,8 +216,13 @@ try {
       if (left.length) throw new Error(`probe/${label}/ 下还剩 ${left.length} 个键没删掉`);
     } catch (err) { console.error(`清理 probe/${label}/ 失败：${err.message}`); cleanFailed = true; }
   }
-  // 只删本次建的链接，删前再确认它还指向这份文件
-  try { if (createdLink && linkToSrc()) fs.unlinkSync(LINK); } catch (err) { console.error(err.message); cleanFailed = true; }
+  // 只删本次建的链接，删前再确认它还指向这份文件；还有运行没能确认结束就留着（T3 恢复后重放要用），等手动确认后再删
+  let linkKept = null;
+  try {
+    if (createdLink && cleanup.unconfirmed.length) { linkKept = `有 ${cleanup.unconfirmed.length} 个运行没能确认结束，链接留着；确认它们结束后手动删 ${LINK}`; console.error(linkKept); }
+    else if (createdLink && linkToSrc()) fs.unlinkSync(LINK);
+  } catch (err) { console.error(err.message); cleanFailed = true; }
+  cleanup.linkKept = linkKept;
   fs.writeFileSync(path.join(EVIDENCE, 'result.json'), JSON.stringify({ at: new Date().toISOString(), want, results, failed, cleanup, cleanFailed, createdLink, store: keep }, null, 2));
   console.log(`结果：${results.filter(r => r.ok).length}/${results.length} 通过${failed ? '，中途出错' : ''}${cleanFailed ? '，收尾没清干净' : ''}；收尾取消 ${cleanup.cancelled.length} 个、没确认 ${cleanup.unconfirmed.length} 个、留着没删的标签 ${cleanup.skipped.length} 个；证据 ${EVIDENCE}/result.json`);
   process.exitCode = failed || cleanFailed || results.some(r => !r.ok) ? 1 : 0;
