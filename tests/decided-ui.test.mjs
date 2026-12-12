@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
 import { diffPng } from './helpers/png.mjs';
@@ -25,35 +26,39 @@ const DESIGN_SHA = {
   'index.html': '2e97cbb6c163eb1317deea063d179485742d82460e8fd830598ee29fdbeeb85f',
   'bg-field.js': '7c3a5987482c3b813bf53601cae016c1a00e88435dc658970b4ae7e970a67a0a',
   '../../../workbench/public/meiqiu.js': '2ed8911a94f22f69926a1da88b795519687d7b0d813e2caeff5d527022ac7e5c',
+  'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
+  'icons/claude.svg': 'fb283bf55ef487b91acba8ed3a9764baa755018bb58427fb28e2348ef171201c',
+  'icons/codex.png': '9465540ce08ea4c550e0e254bfb49ff7b582b738bdec0bc04495fdff8f5e9793',
+  'icons/gpt.svg': 'a3fd6b45860ad15dab5703bfafdb95d57369569b5bb5b61f746d7aff71177e2f',
 };
 
-// 样式：定稿里的规则真页面 styles.css 要逐字都有。下面是两边已知的、有理由的不同，多一条少一条都要改这里并写明理由
+// 样式：定稿里的规则真页面 styles.css 要逐字都有、先后一样。下面是两边已知的、有理由的不同，按在各自文件里的先后写，
+// 每条前面的数字是它前头有几条两边共有的规则（锁住它插在哪：同优先级后写的盖前写的）。多一条、少一条、挪了位置都要改这里并写明理由
 const ONLY_DESIGN = [
-  'html[data-v="a"] .cmp-frame{display:none}', // 定稿同一页面带着没选的 A 版，真页面只有 B 版
-  '#s4 .rp-qb p{margin:8px 0 0}', // 真页面同一条加了 text-wrap:pretty（见下面），真数据的长句不在行尾剩一个字
+  [193, 'html[data-v="a"] .cmp-frame{display:none}'], // 定稿同一页面带着没选的 A 版，真页面只有 B 版
+  [540, '#s4 .rp-qb p{margin:8px 0 0}'], // 真页面同一处这条加了 text-wrap:pretty（见下面），真数据的长句不在行尾剩一个字
 ];
 const ONLY_REAL = [
   // 真数据的文字比定稿的示例长：断行、截断（#72）
-  '#s3 .ad>span{text-wrap:pretty}',
-  '#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}',
-  '#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}',
-  '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-  // 左侧栏「结果」「设置」灰着点不了（登记表 2026-12-10 那行）
-  '.nav-item[aria-disabled]{cursor:pointer}',
-  // 定稿没画的状态：T3 停了、读取中、停下、漏了的步骤、跳过的步骤、拆解后要写理由的答复框（#66）
-  '.sys-dot.off{background:var(--stop);box-shadow:none}',
-  '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}',
-  '#s3 .ms-dot.k-stop::after{background:#e8930c}',
-  '#s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}',
-  '#s3 .ms-dot.k-gap::after{display:none}',
-  '#s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}',
-  '#s3 .ms-dot.k-skip::after{display:none}',
-  '#s3 .ms-item-r.b{color:var(--stop)}',
-  '#s3 .stl .cb{color:var(--stop)}',
-  '#s3 .cpa .cown{display:none;gap:8px;margin-top:12px}',
-  '#s3 .cpa .cown.show{display:flex}',
-  '#s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}',
-  '#s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}',
+  [398, '#s3 .ad>span{text-wrap:pretty}'],
+  [521, '#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}'],
+  [540, '#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}'],
+  // 以下都追加在样式表最后：「定稿以外只有这几条：真数据里会出现、定稿示例里没有的状态」（#66）
+  [647, '.nav-item[aria-disabled]{cursor:pointer}'], // 侧栏「结果」「设置」去掉了链接，手形照定稿留着（登记表 2026-12-10）
+  [647, '.sys-dot.off{background:var(--stop);box-shadow:none}'], // T3 停了
+  [647, '#s3 .cpa .cown{display:none;gap:8px;margin-top:12px}'], // 拆解后要写理由的答复框
+  [647, '#s3 .cpa .cown.show{display:flex}'],
+  [647, '#s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}'],
+  [647, '#s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}'],
+  [647, '#s3 .stl .cb{color:var(--stop)}'], // 漏了的步骤
+  [647, '#s3 .ms-dot.k-stop::after{background:#e8930c}'], // 停下
+  [647, '#s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}'],
+  [647, '#s3 .ms-dot.k-gap::after{display:none}'],
+  [647, '#s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}'], // 跳过的步骤
+  [647, '#s3 .ms-dot.k-skip::after{display:none}'],
+  [647, '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'],
+  [647, '#s3 .ms-item-r.b{color:var(--stop)}'],
+  [647, '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}'], // 读取中
 ];
 
 // 顶层规则逐条拆开（@media 这类连同里面的规则算一条），去掉注释；只改排版不改意思的写法规整成一样：
@@ -79,22 +84,28 @@ export function cssRules(text) {
 }
 const designCss = () => [...read(path.join(DESIGN, 'index.html')).matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n');
 
-test('定稿源码没变；背景字符和定稿是同一份脚本；定稿加载的本地脚本都锁了指纹', () => {
-  const local = [...read(path.join(DESIGN, 'index.html')).matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]).filter(u => !/^(https?:|data:)/.test(u));
-  assert.deepEqual(local.filter(u => !DESIGN_SHA[u]), [], '定稿页面加载了没锁指纹的本地脚本');
+test('定稿源码没变；定稿加载的本地脚本、图标都锁了指纹；真页面的背景字符和图标和定稿是同一份', () => {
+  const html = read(path.join(DESIGN, 'index.html'));
+  const local = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g), ...html.matchAll(/\bic:'([^']+)'/g)].map(m => m[1]).filter(u => !/^(https?:|data:)/.test(u));
+  assert.ok(local.filter(u => u.startsWith('icons/')).length === 4, '定稿引用的执行方图标没读到，写法变了要改这里');
+  assert.deepEqual(local.filter(u => !DESIGN_SHA[u]), [], '定稿页面加载了没锁指纹的本地文件');
   for (const [name, sha] of Object.entries(DESIGN_SHA)) {
     assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(DESIGN, name))).digest('hex'), sha, `定稿 ${name} 改了：要常浩选定或验收，登记 DECIDED.md，再换这里的指纹`);
   }
-  assert.ok(read(path.join(PUBLIC, 'bg-field.js')) === read(path.join(DESIGN, 'bg-field.js')), '真页面的背景字符 workbench/public/bg-field.js 要和定稿逐字一样');
+  for (const f of ['bg-field.js', ...fs.readdirSync(path.join(DESIGN, 'icons')).map(n => `icons/${n}`)]) {
+    assert.ok(fs.readFileSync(path.join(PUBLIC, f)).equals(fs.readFileSync(path.join(DESIGN, f))), `真页面的 workbench/public/${f} 要和定稿逐字节一样`);
+  }
 });
 
 test('样式：定稿的每条规则真页面原样都有、先后顺序也一样，两边的不同只有登记过理由的那几条', () => {
   const design = cssRules(designCss()), real = cssRules(read(path.join(PUBLIC, 'styles.css')));
   assert.ok(design.length > 600, `定稿里只读到 ${design.length} 条规则，读法坏了`);
-  assert.deepEqual(design.filter(r => !real.includes(r)).sort(), [...ONLY_DESIGN].sort(), '定稿有、真页面没有（或改了写法）的规则');
-  assert.deepEqual(real.filter(r => !design.includes(r)).sort(), [...ONLY_REAL].sort(), '真页面多出来（或改了写法）的规则');
+  // 各自独有的规则：哪几条、先后、前头有几条共有规则，都要和清单一样
+  const only = (list, other) => { let n = 0; const out = []; for (const r of list) if (other.includes(r)) n += 1; else out.push([n, r]); return out; };
+  assert.deepEqual(only(design, real), ONLY_DESIGN, '定稿有、真页面没有（或改了写法、挪了位置）的规则');
+  assert.deepEqual(only(real, design), ONLY_REAL, '真页面多出来（或改了写法、挪了位置）的规则');
   // 同样优先级的两条规则，后写的盖住先写的：共有的规则一条一条按顺序对，重复写一遍也算不同
-  const a = design.filter(r => !ONLY_DESIGN.includes(r)), b = real.filter(r => !ONLY_REAL.includes(r));
+  const a = design.filter(r => real.includes(r)), b = real.filter(r => design.includes(r));
   const at = a.findIndex((r, i) => r !== b[i]);
   assert.ok(at < 0 && a.length === b.length, `共有的规则第 ${at < 0 ? a.length : at + 1} 条起先后顺序不一样：定稿是「${a[at]?.slice(0, 80)}」，真页面是「${b[at]?.slice(0, 80)}」`);
 });
@@ -136,6 +147,7 @@ test('「全部停止」页面和后台都不留（登记表 2026-12-11）', () 
 /* ───── 在浏览器里比 ───── */
 
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+const DIFF_DIR = path.join(os.tmpdir(), 'paios-ui-diff');
 const TASK = '工作台按新 PRD 改版：先把工程页四段和顶栏搭起来'; // 定稿模版页引的那句任务，真页面打同一句，引文就一样
 const REAL = { 1: '#/', 2: '#/setup', 3: '#/live', 4: '#/dev-ok/report' };
 // 截图前两边都藏掉：会动的（背景字符、煤球怪和牌子都是画布，示例文字逐字打出，光标闪）；
@@ -168,15 +180,19 @@ async function open(t) {
   // 两张图不一样就把两张都存下来，报出差多少、差在哪。每个颜色通道差 2 级以内算一样：拦掉在线字体后，
   // 模版页画板底部两个圆角边缘稳定差 1 级（238 对 239，3 次都一样），改字、改版面、改色都远大于这个；
   // 只差一两级的配色改动由样式规则逐条比兜住
+  // 不一样的先记下、两张图存进 DIFF_DIR（CI 失败时整个目录作为附件上传），全部比完再一起报
+  const diffs = [];
   const same = (name, want, got) => {
     const d = diffPng(want, got, { tolerance: 2 });
     if (!d.count) return;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-ui-diff-'));
-    fs.writeFileSync(path.join(dir, `${name}-定稿.png`), want);
-    fs.writeFileSync(path.join(dir, `${name}-真页面.png`), got);
-    assert.fail(`${name}和定稿差 ${d.count} 个像素，范围（左、上、右、下）${d.box ?? d.size}；两张图在 ${dir}`);
+    fs.mkdirSync(DIFF_DIR, { recursive: true });
+    const stem = `${name}-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(path.join(DIFF_DIR, `${stem}-定稿.png`), want);
+    fs.writeFileSync(path.join(DIFF_DIR, `${stem}-真页面.png`), got);
+    diffs.push(`${name}和定稿差 ${d.count} 个像素，范围（左、上、右、下）${d.box ?? d.size}；两张图 ${stem}-*.png 在 ${DIFF_DIR}`);
   };
-  return { w, p, design, designStep, realStep, still, shot, same };
+  const allSame = () => assert.deepEqual(diffs, []);
+  return { w, p, design, designStep, realStep, still, shot, same, allSame };
 }
 
 // 煤球怪（定稿和真页面加载同一份 meiqiu.js，已锁指纹）趴的位置：首页在输入框右上、报告页在报告框右上沿
@@ -205,7 +221,7 @@ test('四个阶段：公共部件和定稿同一坐标，各阶段也不动（�
 });
 
 test('首页和定稿逐像素一样（藏掉会动的）；示例文字、煤球怪的位置单独比', { skip, timeout: 120_000 }, async t => {
-  const { w, p, design, still, shot, same } = await open(t);
+  const { w, p, design, still, shot, same, allSame } = await open(t);
   await design();
   const ghost = await p.run(GHOST), mq = await p.run(MQ);
   await still();
@@ -216,12 +232,22 @@ test('首页和定稿逐像素一样（藏掉会动的）；示例文字、煤�
   assert.deepEqual(await p.run(MQ), mq, '首页煤球怪趴的位置和定稿不一样');
   await still();
   same('首页', want, await shot());
+  allSame();
 });
 
 // 登记表 2026-12-10 定的：真实工作流没有「合并前」这个确认点（定稿里一次做完、分步推进还画着），
 // 「一次做完」在场时那句说明改成「碰到要你选的事才停下问你」（tests/pages.test.mjs 看这句）。别的都照定稿
-const MERGE_GONE = ['dev', 'task'];
-const unmerge = wf => wf.map(x => (MERGE_GONE.includes(x.id) ? { ...x, cps: x.cps.filter(c => c.t !== '合并前') } : x));
+const MERGE_GONE = {
+  dev: { after: 1, t: '合并前', ask: '看审查结果，定合不合' },
+  task: { after: 3, t: '合并前', ask: '看审查结果，定合不合' },
+};
+// 只去掉上面这两个确认点本身：每条恰好一个，别的确认点（含紧急修 Bug 的「合并前」）原样留着
+const unmerge = wf => wf.map(x => {
+  const gone = MERGE_GONE[x.id];
+  if (!gone) return x;
+  assert.equal(x.cps.filter(c => isDeepStrictEqual(c, gone)).length, 1, `定稿 ${x.id} 里要抹掉的确认点不是恰好一个`);
+  return { ...x, cps: x.cps.filter(c => !isDeepStrictEqual(c, gone)) };
+});
 
 // 定稿的脚本包在一个块里，页面外改不到它的数据：读出源码里的 WORKFLOWS，只抹掉那两处「合并前」，
 // 另存一份临时副本（加 <base> 让图标、脚本照旧从定稿目录读）。定稿原文件有指纹守着，副本和它只差这一处
@@ -240,7 +266,7 @@ function designUnmerged(t) {
 }
 
 test('模版页：六条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样；定稿只抹平登记过的「合并前」', { skip, timeout: 240_000 }, async t => {
-  const { w, p, designStep, realStep, still, shot, same } = await open(t);
+  const { w, p, designStep, realStep, still, shot, same, allSame } = await open(t);
   const { wf: designWf, url } = designUnmerged(t);
   await p.go(w.url);
   const realWf = JSON.parse(await p.run(`import('/workflows.js').then(m => JSON.stringify(m.WORKFLOWS))`));
@@ -250,19 +276,22 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
   assert.equal(realWf.length, 6);
 
   const shots = async () => {
-    const out = {};
-    // 跟着真数据变的两处藏掉（占的位置留着，四周版面照比）：托管时的睡前预检问题卡、底部「到几点、排在第几件」。
-    // 这两处的真数据由 tests/pages.test.mjs 照真实队列和预检问题核对
+    const out = {}, say = {}, geo = {};
+    // 跟着真数据变的两处藏掉（占的位置留着，四周版面照比），另比它们的位置和字体：托管时的睡前预检问题卡、
+    // 底部「到几点、排在第几件」。这两处的真数据由 tests/pages.test.mjs 照真实队列和预检问题核对
     await still('#host,#footHint{visibility:hidden!important}');
-    await p.run(`document.head.insertAdjacentHTML('beforeend', '<style id="sayOff"></style>')`);
     for (const x of realWf) for (const m of ['on', 'host']) {
+      const k = `${x.name}-${m === 'on' ? '在场' : '托管'}`;
       await p.click(`.wfr[data-wf="${x.id}"]`);
       await p.click(`.mode-opt[data-m="${m}"]`);
-      await p.run(`document.querySelector('#sayOff').textContent = ${JSON.stringify(x.id === 'dev' && m === 'on' ? '#wfSay{visibility:hidden!important}' : '')}`);
       await sleep(400);
-      out[`${x.name}-${m === 'on' ? '在场' : '托管'}`] = await shot();
+      say[k] = await p.run(`document.querySelector('#wfSay').textContent`);
+      geo[k] = await p.run(HIDDEN_GEO);
+      // 「一次做完」在场那句是改定过的（两边原文不同），两边换成同一个占位字再截，版面照比
+      if (x.id === 'dev' && m === 'on') await p.run(`document.querySelector('#wfSay').textContent = '占位'`);
+      out[k] = await shot();
     }
-    return out;
+    return { out, say, geo };
   };
   await p.go(url, `!!document.querySelector('#stepRail')`);
   await sleep(600);
@@ -273,16 +302,27 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
   await p.type(TASK);
   await realStep(2);
   const got = await shots();
-  assert.equal(Object.keys(got).length, 12);
-  for (const k of Object.keys(want)) same(`模版页 ${k}`, want[k], got[k]);
+  assert.equal(Object.keys(got.out).length, 12);
+  for (const k of Object.keys(want.out)) same(`模版页 ${k}`, want.out[k], got.out[k]);
+  allSame();
+  assert.deepEqual(got.say, { ...want.say, '一次做完-在场': '碰到要你选的事才停下问你' }, '说明句除了登记过的那一句都要和定稿一样');
+  assert.deepEqual(got.geo, want.geo, '藏起来的两处（预检问题卡、底部提示）位置和字体要和定稿一样');
 });
+
+// 模版页藏起来的两处，内容跟真数据走、不比，比摆放和字体：底部提示比左边、底边、宽度；
+// 预检问题卡的上下位置随问题有几行、有没有按钮变（定稿示例两行带按钮，夹具里没有问题），只比左边和宽度
+const HIDDEN_GEO = `['#host', '#footHint'].map(s => { const e = document.querySelector(s), b = e.getBoundingClientRect(), c = getComputedStyle(e);
+  return [s, c.display, b.left, s === '#host' ? null : b.bottom, b.width, c.fontFamily, c.fontSize, c.fontWeight, c.color]; })`;
 
 // 在页面里跑：报告页所有看得见的元素（连同 ::before、::after）用到的颜色里，有没有绿色。
 // 绿色 = HSL 色相 75～165、饱和度 ≥ 0.25、明度在 0.08～0.97 之间（太黑太白看不出颜色）
 function findGreen() {
+  // 任何写法的颜色（rgb、oklch、lab、color() 等）画到 1×1 画布上读回实际的 RGB 再判
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const rgb = col => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = '#000'; pen.fillStyle = col; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data]; };
   const green = (col) => {
-    const v = col.match(/[\d.]+/g).map(Number);
-    if (v.length > 3 && v[3] === 0) return false;
+    const v = rgb(col);
+    if (v[3] === 0) return false;
     const [R, G, B] = v.slice(0, 3).map(x => x / 255), mx = Math.max(R, G, B), mn = Math.min(R, G, B), d = mx - mn, l = (mx + mn) / 2;
     if (!d || l < 0.08 || l > 0.97 || d / (1 - Math.abs(2 * l - 1)) < 0.25) return false;
     const h = ((mx === G ? 60 * ((B - R) / d + 2) : mx === R ? 60 * (((G - B) / d) % 6) : 60 * ((R - G) / d + 4)) + 360) % 360;
@@ -290,12 +330,12 @@ function findGreen() {
   };
   const PROPS = ['color', 'backgroundColor', 'backgroundImage', 'borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor', 'outlineColor', 'boxShadow', 'textShadow', 'textDecorationColor', 'fill', 'stroke'];
   const out = [];
-  for (const e of document.querySelectorAll('#s4 *')) {
+  for (const e of [document.querySelector('#s4'), ...document.querySelectorAll('#s4 *')]) {
     if (!e.getClientRects().length) continue;
     for (const pseudo of [null, '::before', '::after']) {
       const c = getComputedStyle(e, pseudo);
       if (pseudo && ['none', 'normal'].includes(c.content)) continue;
-      for (const k of PROPS) for (const col of String(c[k]).match(/rgba?\([^)]*\)/g) ?? []) if (green(col)) out.push(`${e.tagName}.${e.getAttribute('class') ?? ''}${pseudo ?? ''} ${k} ${col}`);
+      for (const k of PROPS) for (const col of String(c[k]).match(/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*(?:\([^()]*\)[^()]*)*\)/g) ?? []) if (green(col)) out.push(`${e.tagName}.${e.getAttribute('class') ?? ''}${pseudo ?? ''} ${k} ${col}`);
     }
   }
   const rp = document.querySelector('#s4 .rp');
@@ -304,7 +344,7 @@ function findGreen() {
 
 // 在页面里跑：点之前先确认这个坐标真的落在要点的入口上（没被别的东西挡住）
 const DISABLED = `[...document.querySelectorAll('.nav-item[aria-disabled="true"]')].map(e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, hit: e.contains(document.elementFromPoint(x, y)), text: e.textContent.trim() }; })`;
-const STATE = `[location.hash, [...document.querySelectorAll('.show, [aria-expanded="true"], [open]')].map(e => e.id || e.className).sort().join('|'), document.querySelector('#stepRail .on')?.dataset.step]`;
+const STATE = `[location.href, [...document.querySelectorAll('.show, [aria-expanded="true"], [open]')].map(e => e.id || e.className).sort().join('|'), document.querySelector('#stepRail .on')?.dataset.step]`;
 
 test('登记表写死的数字，在真页面上量（三个角留白、侧栏、顶栏、输入框、报告框、不用绿色、灰着的入口）', { skip, timeout: 120_000 }, async t => {
   const { w, p } = await open(t);
