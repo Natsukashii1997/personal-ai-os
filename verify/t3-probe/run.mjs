@@ -1,9 +1,12 @@
 // 在真实 T3 上跑 issue #86 的三项实测，能重跑：node verify/t3-probe/run.mjs [abort|claim|counter|crash ...]（不写就全跑）
-// 前提：T3 Code 已打开、工作流功能开着。脚本把 paios-probe.ts 临时软链进 ~/.t3/workflows/（那里已有同名的别的文件就停下，不动它），
-// 跑完删掉自己的链接和 probe/ 下这次写的键；运行记录留在 T3 里（工作台只认 paios-dev、paios-task 和夜班，不显示它们）。
-// crash 会强杀 T3 Code 再重新打开：只杀这个应用路径下的进程，杀之前 T3 里只要有任何还没结束的运行就不杀、直接退出。
-// 收尾：取消本次启动、还没结束的运行（启动回包丢了的按标题里的标签找回），等它们真正结束再删键。结果写进证据目录 t3-probe-<时间>/result.json。
-// 故障注入（验收尾路径用）：PROBE_FAIL=after-start 让 crash 启动运行后立刻出错；PROBE_LOSE_START=1 假装启动回包丢了、不记运行号。
+// 前提：T3 Code 已打开、工作流功能开着。脚本把 paios-probe.ts 临时软链进 ~/.t3/workflows/：那里没有就建，跑完只删本次建的；
+// 已有指向这份文件的链接就照用、不删；有别的同名文件就停下，不动它。运行记录留在 T3 里（工作台只认 paios-dev、paios-task 和夜班，不显示它们）。
+// crash 会强杀 T3 Code 再重新打开：只杀这个应用路径下的进程；启动测试运行前、真正强杀前各查一次，除了本次两个测试运行，T3 里只要还有
+// 别的没结束的运行就不杀。收尾：每个本次的运行单独取消（启动回包丢了的按标题里的标签找回），哪个标签下的运行没能确认结束，那个标签的键就不删、
+// 留着报出来；T3 连不上就一个都不删。结果写进证据目录 t3-probe-<时间>/result.json。
+// 故障注入（验保护路径用）：PROBE_FAIL=after-start 让 crash 启动运行后立刻出错；PROBE_LOSE_START=1 假装启动回包丢了、不记运行号；
+// PROBE_INTERFERE=1 在强杀前另起一个不属于本次的运行（模拟别人刚开的工作流，跑完要手动取消）；PROBE_CANCEL_FAIL=1 收尾时取消一律当失败；
+// PROBE_T3_DOWN=1 收尾时当 T3 连不上。
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -126,6 +129,13 @@ async function crash() {
   if (!before.a?.some(l => l.startsWith('slow-start')) || !before.nap?.startedAt) throw new Error(`杀之前没等到 a 进慢步骤、b 开始长等待：${JSON.stringify(before)}`);
   const { stdout } = await run('ps', ['-axo', 'pid=,command='], { maxBuffer: 64 << 20 }); // 进程多时默认 1MB 不够（实测超过）
   const pids = stdout.split('\n').map(l => l.trim()).filter(l => l.slice(l.indexOf(' ') + 1).startsWith(APP)).map(l => Number(l.split(' ')[0]));
+  if (process.env.PROBE_INTERFERE) {
+    const other = await t3('start', 'paios-probe', '--input', JSON.stringify({ label: `ot${STAMP.slice(-6)}`, mode: 'crash', n: 0, max: 0, nap: 300, slow: 1, gap: 0, party: 0 }), '--key', `outsider-${STAMP}`);
+    console.error(`故障注入：另起了一个不属于本次的运行 ${other.run.runId}（标签 ot${STAMP.slice(-6)}），跑完手动取消`);
+  }
+  // 真正强杀前最后再查一次：从上次查到现在这十几秒里，别人可能开了新的工作流
+  const strangers = (await t3('list')).filter(r => !ENDED.has(r.status) && r.runId !== ra && r.runId !== rb);
+  if (strangers.length) throw new Error(`强杀前发现本次以外还有运行没结束，不杀：${strangers.map(r => `${r.workflow}:${r.runId.slice(0, 8)}`).join(' ')}`);
   const killedAt = Date.now();
   for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* 已退出 */ } }
   await sleep(3000);
@@ -147,9 +157,9 @@ async function crash() {
 const ALL = { abort, claim, claimBare, counter, crash };
 const want = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(ALL);
 fs.mkdirSync(EVIDENCE, { recursive: true });
-let failed = null, cleanFailed = false;
-// ~/.t3/workflows/paios-probe.ts 是不是本脚本的链接：不存在 false；是指向 SRC 的软链 true；别的文件或指向别处的链接就报错，不动它
-function ownLink() {
+let failed = null, cleanFailed = false, createdLink = false;
+// ~/.t3/workflows/paios-probe.ts：不存在 false；是指向 SRC 的软链 true；别的文件或指向别处的链接就报错，不动它
+function linkToSrc() {
   let st;
   try { st = fs.lstatSync(LINK); } catch { return false; }
   if (st.isSymbolicLink() && path.resolve(path.dirname(LINK), fs.readlinkSync(LINK)) === SRC) return true;
@@ -157,24 +167,42 @@ function ownLink() {
 }
 try {
   await ready(10_000);
-  if (ownLink()) fs.unlinkSync(LINK);
-  fs.symlinkSync(SRC, LINK);
-  await sleep(6000);
+  // 已有指向这份文件的链接就照用（不是本次建的，跑完也不删）；没有才建，并记下是本次建的
+  // 注意：T3 只在链接本身变化时重新加载（LESSONS L-01），照用别人的链接时，探针文件若刚改过，T3 跑的可能还是旧版
+  if (!linkToSrc()) { fs.symlinkSync(SRC, LINK); createdLink = true; await sleep(6000); }
   for (const name of want) await ALL[name]();
 } catch (err) {
   failed = String(err.stack ?? err);
   console.error(failed);
 } finally {
-  // 中途出错时已启动的运行还会接着跑、接着写键：先取消没结束的（启动回包丢了的按标题里的标签找回），等它们真正结束，再删键
-  const cleanup = [];
+  // 中途出错时已启动的运行还会接着跑、接着写键：每个单独取消（启动回包丢了的按标题里的标签找回），等它真正结束；
+  // 哪个标签下有运行没能确认结束，那个标签的键就不删（运行还可能写回来），留着报出来。T3 连不上就一个都不删
+  const cleanup = { cancelled: [], unconfirmed: [], skipped: [] };
+  let unsafe = new Set();
   try {
+    if (process.env.PROBE_T3_DOWN) throw new Error('故障注入：收尾时 T3 连不上');
     const mine = (await t3('list')).filter(r => r.workflow === 'paios-probe' && !ENDED.has(r.status) && (started.includes(r.runId) || labels.some(l => r.title?.includes(l))));
-    for (const r of mine) await run('t3', ['workflow', 'cancel', r.runId, '--reason', 'paios-probe 脚本收尾取消']);
-    if (mine.length) await done(mine.map(r => r.runId), 120_000);
-    cleanup.push(...mine.map(r => `取消 ${r.runId}`));
-  } catch (err) { console.error(`取消没结束的运行失败：${err.message}`); cleanFailed = true; }
+    for (const r of mine) {
+      try {
+        if (process.env.PROBE_CANCEL_FAIL) throw new Error('故障注入：取消失败');
+        await run('t3', ['workflow', 'cancel', r.runId, '--reason', 'paios-probe 脚本收尾取消']);
+        await done([r.runId], 120_000);
+        cleanup.cancelled.push(r.runId);
+      } catch (err) {
+        cleanup.unconfirmed.push({ run: r.runId, title: r.title, why: err.message });
+        for (const l of labels) if (r.title?.includes(l)) unsafe.add(l);
+        if (!labels.some(l => r.title?.includes(l))) unsafe = new Set(labels); // 认不出是哪个标签的，全部不删
+      }
+    }
+  } catch (err) { cleanup.unconfirmed.push({ run: '（列不出运行）', why: err.message }); unsafe = new Set(labels); }
+  if (cleanup.unconfirmed.length) { console.error(`有运行没能确认结束，相关标签的键不删：${JSON.stringify(cleanup.unconfirmed)}`); cleanFailed = true; }
   const keep = {};
   for (const label of labels) {
+    if (unsafe.has(label)) {
+      cleanup.skipped.push(label);
+      try { keep[label] = await store(label); } catch (err) { keep[label] = `读不到：${err.message}`; }
+      continue;
+    }
     try {
       const st = await store(label);
       keep[label] = st;
@@ -185,8 +213,9 @@ try {
       if (left.length) throw new Error(`probe/${label}/ 下还剩 ${left.length} 个键没删掉`);
     } catch (err) { console.error(`清理 probe/${label}/ 失败：${err.message}`); cleanFailed = true; }
   }
-  try { if (ownLink()) fs.unlinkSync(LINK); } catch (err) { console.error(err.message); cleanFailed = true; }
-  fs.writeFileSync(path.join(EVIDENCE, 'result.json'), JSON.stringify({ at: new Date().toISOString(), want, results, failed, cleanup, cleanFailed, store: keep }, null, 2));
-  console.log(`结果：${results.filter(r => r.ok).length}/${results.length} 通过${failed ? '，中途出错' : ''}${cleanFailed ? '，收尾没清干净' : ''}；收尾取消 ${cleanup.length} 个运行；证据 ${EVIDENCE}/result.json`);
+  // 只删本次建的链接，删前再确认它还指向这份文件
+  try { if (createdLink && linkToSrc()) fs.unlinkSync(LINK); } catch (err) { console.error(err.message); cleanFailed = true; }
+  fs.writeFileSync(path.join(EVIDENCE, 'result.json'), JSON.stringify({ at: new Date().toISOString(), want, results, failed, cleanup, cleanFailed, createdLink, store: keep }, null, 2));
+  console.log(`结果：${results.filter(r => r.ok).length}/${results.length} 通过${failed ? '，中途出错' : ''}${cleanFailed ? '，收尾没清干净' : ''}；收尾取消 ${cleanup.cancelled.length} 个、没确认 ${cleanup.unconfirmed.length} 个、留着没删的标签 ${cleanup.skipped.length} 个；证据 ${EVIDENCE}/result.json`);
   process.exitCode = failed || cleanFailed || results.some(r => !r.ok) ? 1 : 0;
 }
