@@ -32,13 +32,15 @@ export function readPng(buf) {
   return { width, height, px };
 }
 
-// 两张图差几个像素、差在哪一块（左、上、右、下，含边）；尺寸不同直接报
-export function diffPng(a, b) {
+// 两张图差几个像素、差在哪一块（左、上、右、下，含边）；尺寸不同直接报。
+// tolerance：每个颜色通道差这么多以内算一样（默认 0，逐位相同）
+export function diffPng(a, b, { tolerance = 0 } = {}) {
   const A = readPng(a), B = readPng(b);
   if (A.width !== B.width || A.height !== B.height) return { size: `${A.width}×${A.height} 对 ${B.width}×${B.height}`, count: Infinity };
   let count = 0, l = Infinity, t = Infinity, r = -1, d = -1;
   for (let i = 0; i < A.px.length; i += 4) {
     if (A.px.readUInt32BE(i) === B.px.readUInt32BE(i)) continue;
+    if (tolerance && Math.max(Math.abs(A.px[i] - B.px[i]), Math.abs(A.px[i + 1] - B.px[i + 1]), Math.abs(A.px[i + 2] - B.px[i + 2]), Math.abs(A.px[i + 3] - B.px[i + 3])) <= tolerance) continue;
     const x = (i / 4) % A.width, y = Math.floor(i / 4 / A.width);
     count += 1; l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x); d = Math.max(d, y);
   }

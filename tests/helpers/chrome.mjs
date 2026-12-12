@@ -8,7 +8,9 @@ import path from 'node:path';
 export const CHROME = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function openPage(t, { width = 1440, height = 900, motion = false } = {}) {
+// offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
+// 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
+export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-chrome-'));
   const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'], { stdio: 'ignore', detached: true });
   t.after(async () => {
@@ -41,6 +43,7 @@ export async function openPage(t, { width = 1440, height = 900, motion = false }
   };
   await send('Page.enable');
   await send('Runtime.enable');
+  if (offline.length) { await send('Network.enable'); await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) }); }
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
   const q = JSON.stringify;
