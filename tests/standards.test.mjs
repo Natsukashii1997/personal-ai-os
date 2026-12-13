@@ -143,3 +143,18 @@ test('用夜班任务重新起草只剥离旧版本要求，保留睡前答复',
   assert.equal(originalTask({ id, task }), '补导出' + answers);
   assert.equal(originalTask({ id: 'legacy', task }), task);
 });
+
+for (const lost of ['唯一记录', '整个目录', '最后一条']) test(`丢失${lost}时不返回旧状态或内置版，也不能直接另存覆盖`, async t => {
+  const w = await fakeWorkbench(t);
+  const dataDir = join(w.dir, 'data'), dir = join(dataDir, 'workbench/standards');
+  const api = () => createWorkbenchApi({ dataDir }).standards;
+  assert.equal((await api().read()).dev.selected, 0);
+  const c = await api().save(fields);
+  if (lost === '最后一条') await api().save({ ...fields, revision: c.revision, name: '第二版' });
+  const target = lost === '整个目录' ? dir : join(dir, lost === '唯一记录' ? '1.json' : '2.json');
+  renameSync(target, target + '.tmp');
+  await assert.rejects(api().read(), { code: 'STANDARD_DAMAGED' });
+  await assert.rejects(api().save(fields), { code: 'STANDARD_DAMAGED' });
+  renameSync(target + '.tmp', target);
+  assert.equal((await api().read()).dev.versions.length, lost === '最后一条' ? 3 : 2);
+});

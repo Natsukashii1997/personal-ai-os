@@ -363,11 +363,18 @@ for (const workflow of ["dev", "task"]) test(`标准工作流 ${workflow}：试�
   }
   if (workflow === "task") {
     const child = m.t3.records.find(r => r.parent === record.id), original = child.input;
-    for (const patch of [{ implementer: "claude" }, { autoloop: true }, { merge: false }, { task: original.task.replace("核对字段顺序", "其他要求") }]) {
+    for (const patch of [{ implementer: "claude" }, { autoloop: true }, { merge: false }, { task: original.task.replace("核对字段顺序", "其他要求") },
+      { fixes: original.fixes + 1 }, { fixes: undefined }, { task: original.task + "\n多做未确认的一件事" },
+      { task: original.task.replace("目标：接口", "目标：重做接口") }, { task: original.task.replace("验收：接口能用", "验收：不用测") }]) {
       child.input = { ...original, ...patch };
       await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
     }
     child.input = original;
+    const second = m.t3.records.find(r => r.parent === record.id && r !== child);
+    const previous = second.input.task;
+    second.input.task = previous.replace("## 已完成的步骤", "## 没有前置工作");
+    await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
+    second.input.task = previous;
   }
   const verified = await s.verify(checks);
   assert.equal(verified[workflow].selected, 0);
