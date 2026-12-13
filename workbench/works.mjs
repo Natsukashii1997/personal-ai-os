@@ -208,7 +208,16 @@ export function taskSteps(run, steps, children) {
 
 // applyProgress 的 notes 和进度员原话共用父任务 decisions。前者是只读的流程记录，不能生成撤回动作。
 const isFlowNote = x => /^拆解不合格（.*），让拆解员重拆了一次$|^进度员(?:在.*时判定整件已做完，没有采纳|想调整剩余步骤，被拒：|调整时去掉了第 )/.test(x);
-const isRetelling = x => /：常浩答「|^常浩的答复（问：|(?:常浩|用户|本人|你)(?:本人|已经|已|明确|亲自|刚才|之前|最终|的)*(?:说|要求|希望|选择|确认|答复|决定|同意|指定|回复|选了|定了|意见)/.test(x);
+// 进度员的 decisions 默认保留撤回入口。只排除完整的本人答复和单纯转述，
+// 引用用户的意见后另作决定，仍按进度员自己的决定处理。
+function isRetelling(text) {
+  if (/：常浩答「[\s\S]*」[。！]?$/.test(text)) return true;
+  const statement = /^(?:常浩|用户|本人|你)(?:本人|已经|已|明确|亲自|刚才|之前|最终|的)*(?:说|要求|希望|选择|确认|答复|决定|同意|指定|回复|选了|定了|意见)/;
+  if (!statement.test(text)) return false;
+  const outside = text.replace(/「[^」]*」|“[^”]*”|"[^"]*"/g, '');
+  const decision = /(?:[，,。；;！？!?\n]\s*(?:但|所以|因此|故|最终)?\s*|(?:我(?:们)?|进度员|AI)[^，,。；;！？!?\n]{0,24})(?:决定|选择|改用|采用|改为)/;
+  return !decision.test(outside);
+}
 
 function adjustmentRows(tree, at) {
   // 只读工作流当时实际写下的结论。扣掉进度员自己提供的同名文字，不能把提议当成已经执行的调整。
