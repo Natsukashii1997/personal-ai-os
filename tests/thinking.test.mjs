@@ -683,3 +683,70 @@ test('旧表单的取舍不能落到新分条上，重开时旧的误读和仅�
   same.publish();
   assert.equal((await same.inspect()).last.recommendation, '旧建议');
 });
+
+function completionFixture(item, dir) {
+  const text = body('成熟退出', '通过', ['意见｜支持保留估计' + '参'.repeat(700) + '｜建议｜无']);
+  const h = relay(item, text), at = h.steps[2].at;
+  const partial = text.slice(0, 120);
+  const file = data => join(dir, 'replies', h.id + '-01-' + postpaneKey(data).slice(0, 8) + '.md');
+  const note = `这封回信先收到的只是前半截（120 字，ChatGPT 页面中途断过线），已换成完整的（${text.length} 字），仍算一轮`;
+  h.steps.splice(3, 0, { kind: 'work', text: note, auto: true, at });
+  writeFileSync(file(partial), partial);
+  writeFileSync(file(text), text);
+  const open = { ...h, status: 'open', phase: 'returned', steps: h.steps.slice(0, -1) };
+  const closed = structuredClone(h);
+  closed.steps[2].text = text.slice(0, 600) + '…';
+  return { open, closed, file, text, partial };
+}
+
+test('断线补全的归档冲突在裁剪前后都要拦截，已打开的表单保存前重新核所有片段', async t => {
+  const { item, dir, api, inspect, write } = await setup(t);
+  const { open, closed, file, partial, text } = completionFixture(item, dir);
+  write(open);
+  const valid = await inspect(), form = decisions(valid);
+  for (const conflict of [partial.replace('支持', '反对'), partial.slice(0, -1), text.replace('建议', '改动')]) {
+    for (const after of [open, closed]) {
+      write(after);
+      renameSync(file(partial), file(conflict));
+      writeFileSync(file(conflict), conflict);
+      assert.equal((await inspect()).source.points, undefined);
+      await assert.rejects(api().record(form), { code: 'THINKING_CHANGED' });
+      renameSync(file(conflict), file(partial));
+      await assert.rejects(api().record(form), { code: 'THINKING_CHANGED' });
+      writeFileSync(file(partial), partial);
+      assert.equal((await inspect()).source.fingerprint, valid.source.fingerprint);
+    }
+  }
+  write(open);
+  assert.equal((await api().record(form)).lastIndex, 0);
+  write(closed);
+  assert.equal((await inspect()).lastIndex, 0);
+  writeFileSync(file(partial), partial.replace('支持', '反对'));
+  write(open);
+  assert.equal((await inspect()).lastIndex, -1);
+});
+
+test('补格式请求后原信才补齐，沿用原回复下标，不虚构第二封回复', async t => {
+  const { item, dir, inspect, write, api } = await setup(t);
+  const { open, closed } = completionFixture(item, dir);
+  const at = open.steps[2].at;
+  const fmt = { kind: 'format', at, text: `【驿窗送审 ${open.id}~format123】\n请补末两行`, askedId: randomUUID(), auto: true };
+  for (const h of [open, closed]) h.steps.splice(3, 0, fmt);
+  write(open);
+  const r = await inspect();
+  assert.equal(r.source.rounds, 1);
+  assert.equal(r.source.replies[0].correction, null);
+  assert.equal(r.source.points.length, 1);
+  assert.equal((await api().record(decisions(r))).lastIndex, 0);
+  write(closed);
+  assert.equal((await inspect()).lastIndex, 0);
+  for (const alter of [h => h.steps[3].text = h.steps[3].text.replace(h.id, 'h1a11111111102'),
+    h => h.steps[3].askedId = h.steps[1].askedId, h => h.steps[4].auto = false, h => h.steps.splice(4, 1),
+    h => h.steps[5].prompt = h.id + '-b4', h => h.mending = { request: '仍在等' },
+    h => h.steps.splice(5, 0, { ...h.steps[2], key: randomUUID() })]) {
+    const changed = structuredClone(closed);
+    alter(changed);
+    write(changed);
+    assert.equal((await inspect()).source.points, undefined, alter.toString());
+  }
+});
