@@ -21,8 +21,25 @@ export function draftId(extra) {
   return draft.id;
 }
 
+// 草稿要派去的项目还在名册里、能写，才能派单；派不了时各处说同一句
+export const PROJECT_LOST = '原来的项目无法派单，请先核对项目名册';
+export const projectReady = () => !!projectOf(draft.project)?.writeAllowed;
+const hasDraft = () => !!(draft.text.trim() || draft.idea);
+
+// 名册刷新后原来的项目不见了或不能写：有草稿就不替他改投别的项目，按钮上照旧写原来那个，派单时拦住，等他在弹层里重选；
+// 没有草稿（头一次进来、刚发完）才换成第一个能写的。
+// 草稿绑的是哪个项目就存哪个：拿旧工程当底稿时它的项目已经派不了，也要存下来，不然刷新后会读回之前选的别的项目
 export function setProject(path) {
-  const p = projectOf(path) ?? usable()[0];
+  const own = projectOf(path);
+  if (path && !own?.writeAllowed && hasDraft()) {
+    draft.project = path;
+    keep.set('project', path);
+    $('#projIcon').innerHTML = folder(own?.id ?? path.split('/').pop(), 16);
+    $('#projName').textContent = en(own?.name ?? path.split('/').pop());
+    all('#projList .opt').forEach(o => o.setAttribute('aria-selected', 'false'));
+    return;
+  }
+  const p = own?.writeAllowed ? own : usable()[0];
   if (!p) return;
   draft.project = p.path;
   keep.set('project', p.path);
@@ -118,13 +135,15 @@ export function fill(text, project, { focus = true, task = null } = {}) {
   stopGhost();
   ta.value = text;
   typed = text.length;
-  if (project) setProject(project);
   draft.idea = task && task !== text ? { text: text.trim(), task } : null;
   keep.set('idea', draft.idea);
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
+  // 草稿先落下再定项目：拿旧工程当底稿时，它的项目已经派不了，也照旧留着、开始时拦住
+  if (project) setProject(project);
 }
-export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); };
+// 草稿清掉以后原项目还是派不了的，和刷新页面一样换成第一个能写的
+export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); if (!projectReady()) setProject(draft.project); };
 export const focusDraft = () => ta.focus();
 
 export function nudge() {

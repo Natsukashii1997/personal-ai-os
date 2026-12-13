@@ -1,6 +1,6 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
 import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, mascot, motion, put, sleep, toast, when } from './ui.js';
-import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
+import { PROJECT_LOST, clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
 import { originalTask } from './standard-plan.js';
 import { reloadStandards, enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
@@ -260,7 +260,7 @@ initSetup({
 });
 initProcess({ finished: toReport, answered: refresh, gotoReport: toReport });
 initReport({ process: toProcess, refresh, setup: () => {
-  if (!view.work || !projectOf(view.work.project)?.writeAllowed) { toast('原来的项目无法派单，请先核对项目名册'); return; }
+  if (!view.work || !projectOf(view.work.project)?.writeAllowed) { toast(PROJECT_LOST); return; }
   setMode(false);
   pickStep(2);
 } });
