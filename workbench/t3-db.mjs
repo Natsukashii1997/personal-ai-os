@@ -86,14 +86,17 @@ function reader(db) {
   };
 
   // 侧栏只列顶层工程，子任务留在工程内。
-  const topRuns = () => db.prepare(
+  const topRuns = (active = false) => db.prepare(
       `SELECT ${RUN_COLS.split(', ').map(c => `r.${c}`).join(', ')} FROM workflow_runs r LEFT JOIN workflow_runs p ON p.run_id = r.parent_run_id
-        WHERE r.workflow IN (${marks(WORK_WORKFLOWS)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ORDER BY r.started_at DESC`)
+        WHERE r.workflow IN (${marks(WORK_WORKFLOWS)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ${active ? 'AND r.ended_at IS NULL' : ''} ORDER BY r.started_at DESC`)
       .all(...WORK_WORKFLOWS).map(toRun);
   return {
     // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
     dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(WORK_WORKFLOWS)})`).all(...WORK_WORKFLOWS).map(toRun),
     works: () => trees(topRuns()),
+    // 手动打开日夜接力时只取尚未结束的工程，按键读本件的最新交接。
+    activeWorks: () => trees(topRuns(true)),
+    handoffState: id => parse(db.prepare('SELECT value_json FROM workflow_store WHERE key = ?').get('paios/handoff/' + id)?.value_json),
     work: runId => {
       const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);
       return row && WORK_WORKFLOWS.includes(row.workflow) ? trees([toRun(row)])[0] : null;

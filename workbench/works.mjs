@@ -3,8 +3,10 @@
 // 时间一律是完整的 ISO 时间戳，跨天也算得对；显示成北京时间由页面统一处理。
 import crypto from 'node:crypto';
 import { checkedMainCommit, deliveryIssues, mainCheck, mainState, stepNo, prUrlOf, pullSources } from './execution.mjs';
+import { handoffEvidence } from './handoff-evidence.mjs';
 import { applyPlanQuestions, applyProgress, nextStep, parsePrUrl, stepResult, validateSteps } from '../scripts/paios-lib.mjs';
 import { labelOf, originalTask } from './public/standard-plan.js';
+import { formatBeijingDateTime } from './public/time.js';
 import { WORKFLOW_BY_ID } from './public/workflows.js';
 import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSay, testsOf, titleSay } from './say.mjs';
 
@@ -260,11 +262,12 @@ function adjustmentRows(tree, at) {
   return rows;
 }
 
-function taskEvents({ run, steps, children }, plan) {
+function taskEvents({ run, steps, children }, plan, handoff) {
   const ev = [], spans = [], decisions = [], subs = {};
   // 拆出一份计划不等于采用它。只认首次派出子任务前最后采用的那一份。
   const firstCall = steps.find(s => /^step-\d+$/.test(s.name));
-  const adopted = run.version >= 3 && run.input?.autoloop !== false && firstCall
+  const auto = handoff ? handoff.confirm?.host === true : run.input?.autoloop !== false;
+  const adopted = run.version >= 3 && auto && firstCall
     ? steps.findLast(s => s.kind === 'agent' && /^plan/.test(s.name) && s.status === 'completed' && s.endedAt <= firstCall.startedAt) : null;
   const stage = n => plan.findIndex(s => s.n === n) + 1;
   const put = e => ev.push({ ...e, run: run.runId });
@@ -296,7 +299,11 @@ function taskEvents({ run, steps, children }, plan) {
       }
       put({ ...base, t, d, k: 'ms', ti: '拆解完成', r: splitSay(titles), full: titles.join('\n') });
       // 托管时拆解后的确认点自动通过，照样记一笔代定
-      if (s === adopted && titles.length && rv.ok && !applyPlanQuestions(rv.steps, asked).whole) { const x = `按这个拆法往下做，${titles.length} 步`; decisions.push({ t, s: 0, what: x }); put({ ...base, t, k: 'dg', dg: x, ti: x, r: '', full: x }); }
+      if (s === adopted && titles.length && rv.ok && !applyPlanQuestions(rv.steps, asked).whole) {
+        const x = `按这个拆法往下做，${titles.length} 步`, when = handoff?.confirm.at ?? t;
+        decisions.push({ t: when, s: 0, what: x });
+        put({ ...base, t: when, k: 'dg', dg: x, ti: x, r: '', full: x });
+      }
     } else {
       put({ ...base, t, d, k: 'ev', ti: '看了一眼整体进度', r: v.adjust ? '剩下的步骤想换个做法' : v.finished ? '该做的都做完了' : '照原计划接着做', full: v.summary });
       // 父任务的 decisions 还混有本人答复与过程记录。只接进度员的决定，剔除其照抄的工作流标记。
@@ -377,19 +384,22 @@ function stepAt(kind, plan, steps) {
 }
 
 // 侧栏一行要的
-export function summarizeWork(tree, { waiting = new Set(), plan = null } = {}) {
+export function summarizeWork(tree, { waiting = new Set(), plan = null, handoff = handoffEvidence(tree) } = {}) {
   const { run, night } = tree;
   const outcome = outcomeOf(run, tree.steps);
   const asks = [run.runId, ...tree.children.map(c => c.run.runId)].some(id => waiting.has(id));
   const kind = KIND[run.workflow];
   plan ??= kind === 'task' ? taskSteps(run, tree.steps, tree.children) : [];
-  const issues = outcome === 'done' ? deliveryIssues(tree, plan) : [];
+  const issues = outcome === 'done' ? deliveryIssues(tree, plan, handoff)
+    : outcome === 'review' && handoff?.issue ? [handoff.issue] : [];
+  const mode = handoff?.last ? (handoff.last.host ? 'host' : 'on') : modeOf(run, night);
   const label = labelOf(run.input?.id), name = WORKFLOW_BY_ID[kind].name;
   const task = label ? originalTask(run.input) : run.input?.task;
   return {
     id: run.runId, title: taskTitle(task ?? run.title), project: run.input?.project ?? null,
     ...(label && { standardId: run.input.id }),
-    workflow: kind, wfName: label ? `${name} · ${label}` : name, mode: modeOf(run, night), nightDate: nightDateOf(night),
+    workflow: kind, wfName: label ? `${name} · ${label}` : name, mode, nightDate: nightDateOf(night),
+    ...(handoff && { modeLabel: handoff.modeLabel }),
     outcome: issues.length ? 'unverified' : outcome === 'run' && asks ? 'wait' : outcome,
     ...(issues.length ? { issues } : {}),
     at: outcome === 'run' ? stepAt(kind, plan, tree.steps) : null,
@@ -398,15 +408,30 @@ export function summarizeWork(tree, { waiting = new Set(), plan = null } = {}) {
   };
 }
 
+// 只有实际交接进入过程和报告。沿用只读的流程调整，不能产生代定、确认或撤回入口。
+function handoffEvents(handoff, plan) {
+  return (handoff?.changes ?? []).map(x => {
+    const s = x.no ? plan.findIndex(item => item.n === x.no) + 1 : 0;
+    const ti = x.expired ? '托管到期，回到在场' : x.host ? '交给托管' : '接回在场';
+    const where = { open: '启动时', questions: '拆解后', confirm: '确认拆法前' }[x.point]
+      ?? (x.point.startsWith('step-') ? '派出前' : '派出实现方前');
+    const r = (s ? `第 ${s + 1} 步` : '') + where;
+    const full = `${r}，${ti}。生效时间 ${formatBeijingDateTime(x.at)}${x.until ? '，托管截止 ' + formatBeijingDateTime(x.until) : ''}`;
+    return { t: x.at, s, a: 'sys', k: 'ms', ti, r, full, run: x.run, handoff: true };
+  });
+}
+
 // 过程页和报告页要的全部。prs：PR 链接（小写）→ github.mjs 查到的；questions：T3 现在等着答的；held：这次运行存下来的挂起项
 export function buildWork(tree, { prs = {}, questions = [], held = [], verify = null } = {}) {
   const { run } = tree;
   const plan = run.workflow === 'paios-task' ? taskSteps(run, tree.steps, tree.children) : null;
-  const sum = summarizeWork(tree, { waiting: new Set(questions.map(q => q.runId)), plan });
-  const task = plan ? taskEvents(tree, plan) : null;
+  const handoff = handoffEvidence(tree);
+  const sum = summarizeWork(tree, { waiting: new Set(questions.map(q => q.runId)), plan, handoff });
+  const task = plan ? taskEvents(tree, plan, handoff) : null;
   const dev = task ? null : devEvents(tree, n => DEV_NODES.indexOf(n));
   const ended = !isRunning(run);
-  const ev = [{ t: run.startedAt, s: 0, a: 'sys', k: 'start', ti: '工程开始', r: '', run: run.runId }, ...(task ?? dev).ev];
+  const ev = [{ t: run.startedAt, s: 0, a: 'sys', k: 'start', ti: '工程开始', r: '', run: run.runId }, ...handoffEvents(handoff, plan), ...(task ?? dev).ev];
+  if (handoff?.changes.length) ev.sort((a, b) => ms(a.t) - ms(b.t));
 
   // 等着答的问题：标题、推荐以 T3 的提问为准
   for (const q of questions) {
@@ -690,14 +715,16 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   const quota = { ...(you ? { you: `确认 ${you} 次` } : {}) };
   for (const a of ['claude', 'codex', 'antigravity']) if (work.events.some(e => e.k === 'err' && e.a === a && e.r === '额度用完')) quota[a] = '额度用完';
   const mergedAt = work.events.findLast(e => e.ti === '已合并')?.t ?? null;
+  const changes = work.events.filter(e => e.handoff).map(e => ({ q: e.r + '，' + e.ti, full: e.full }));
   return {
+    ...(work.modeLabel && { modeLabel: work.modeLabel }),
     wf: work.wfName, host: work.mode === 'host', t0: run.startedAt, t1: run.endedAt, st: moved ? (later(last) ? '后来合并了' : '已合并') : { unverified: '待核对', done: '已做完', parked: '没做成', owner: '等你定', time: '到点收工', stop: '被打断', fail: '没做成', review: '审完了', unknown: '没确认' }[o === 'owner' && !planOnly && task?.plan.length && !asking && !holds.some(x => x.kind !== 'tuned') ? 'parked' : o],
     c: ok ? 'ok' : moved || ['time', 'review'].includes(o) ? 'neu' : 'warn', ok, h, lead, full, fig: fig.slice(0, 3), gain, out,
     live: subs.some(s => s.merged) ? '已合并' : dev?.stray ? STRAY : landedNow ? (pulls.filter(inMain).every(later) ? (landedNow < pulls.length ? `后来合并了 ${landedNow} 个` : '后来合并了') : '已合并') : o === 'unknown' ? '合没合并没有记录' : dark ? '没查到合没合并' : '还没合并', liveAt: mergedAt, n: done,
     steps: (task ? [{ n: '拆解', from: run.startedAt }, ...work.steps.slice(1).map((s, i) => ({ n: noParen(s.n).length <= 6 ? noParen(s.n) : `第 ${i + 2} 步`, from: s.from }))] : work.steps).filter(s => s.from).map(s => [s.n, s.from]),
     miss: task && !task.plan.length ? ['拆解'] : task ? task.plan.filter(s => s.status !== 'done').map(s => noParen(s.title)) : ok || disputed ? dev.miss : o === 'review' ? DEV_NODES.slice(2) : [...new Set([stuckAt, ...dev.miss])].filter(n => !(dev.stray && n === '合并')), gaps: work.gaps,
     walked: disputed ? '执行记录待核对' : moved ? `当时停在${stuckAt}` : ok && done < total ? `${done} 步走完，${unseen}没有记录` : '',
-    spans, note, quota, pending: [...owners, ...pending], handled, aside, adjustments: task ? adjustmentRows(tree, at) : [],
+    spans, note, quota, pending: [...owners, ...pending], handled, aside, adjustments: task ? [...adjustmentRows(tree, at), ...changes] : changes,
     check: checkRows({ run, night, pulls, subs, verify, later, unknown: o === 'unknown' }), src: 'GitHub 和 T3 的记录', cmd: prs.length ? `gh pr diff ${pulls.at(-1).num} -R ${parsePrUrl(pulls.at(-1).url).full}` : '',
   };
 }
