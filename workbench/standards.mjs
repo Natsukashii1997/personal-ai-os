@@ -1,13 +1,10 @@
 // 只在查看设置、使用模版或核对试跑时访问。每次变更独占一个序号，跨进程也不能覆盖已有记录。
-import { createHash, randomUUID } from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import { hash, journal } from './journal.mjs';
 import { ENGINE, FOOTER, labelOf } from './public/standard-plan.js';
 import { applyPlanQuestions, composeStepTask, fixBudget, nextStep, validateSteps } from '../scripts/paios-lib.mjs';
 import { buildWork, taskSteps } from './works.mjs';
 import { IMPLEMENTERS } from './public/workflows.js';
 
-const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const builtIn = () => ({ number: 0, key: 'builtin', name: '内置版', implementer: 'claude', acceptance: '', note: '沿用工作台原有设置', trials: [] });
 const series = () => ({ selected: 0, versions: [builtIn()] });
 const proof = p => hash([p.id, p.project, p.task, p.implementer, p.merge, p.autoloop]);
@@ -55,39 +52,9 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     c.revision = checksum;
     c.count++;
   }
-  // 目录外留最后一条的硬链接。不复制正文，单条、尾部甚至整个日志目录丢失都能发现。
-  const head = dir + '.head';
-  async function read() {
-    const c = { revision: 'initial', count: 0, dev: series(), task: series() };
-    let files;
-    try { files = await fs.readdir(dir); }
-    catch (err) { if (err.code === 'ENOENT') files = []; else invalid(); }
-    const n = files.filter(f => !f.endsWith('.tmp') && f !== '.DS_Store').length;
-    try {
-      for (let i = 1; i <= n; i++) apply(c, JSON.parse(await fs.readFile(path.join(dir, `${i}.json`), 'utf8')));
-      const last = JSON.parse(await fs.readFile(head, 'utf8'));
-      if (!n || last.checksum !== c.revision) invalid();
-    } catch (err) {
-      if (n || err.code !== 'ENOENT') invalid();
-    }
-    return c;
-  }
-  async function append(c, data) {
-    const event = { ...data, at: now().toISOString() };
-    const record = { event, checksum: hash([c.revision, event]) };
-    apply(c, record);
-    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    const temp = path.join(dir, randomUUID() + '.tmp');
-    try {
-      await fs.writeFile(temp, JSON.stringify(record), { flag: 'wx', mode: 0o600, flush: true });
-      await fs.link(temp, path.join(dir, `${c.count}.json`));
-      await fs.rename(temp, head);
-    } catch (err) {
-      if (err.code === 'EEXIST') stale();
-      fail('未能保存工作流版本，请检查本机存储后重新打开', 'STANDARD_WRITE', 500);
-    } finally { await fs.unlink(temp).catch(() => {}); }
-    return c;
-  }
+  const { read, append } = journal({ dir, now, apply, invalid, stale,
+    initial: () => ({ dev: series(), task: series() }),
+    writeError: () => fail('未能保存工作流版本，请检查本机存储后重新打开', 'STANDARD_WRITE', 500) });
   async function lookup(body, checkRevision = true) {
     const workflow = body?.workflow;
     if (!Object.hasOwn(ENGINE, workflow) || typeof workflow !== 'string') fail('请选择一次做完或分步推进');

@@ -2,6 +2,7 @@
 import { AG, api, esc, ex, fmt, I, ic } from './ui.js';
 import { IMPLEMENTERS, WORKFLOW_BY_ID } from './workflows.js';
 import { ENGINE, plan } from './standard-plan.js';
+import { thinkingPanel } from './thinking.js';
 import { generateTaskId } from './time.js';
 
 const number = v => v.number ? `第 ${v.number} 版` : '内置版';
@@ -73,6 +74,8 @@ export async function openSettings({ projects, project, works, changed, show }) 
   document.body.append(dlg);
   const root = dlg.querySelector('.std-wrap');
   let c, kind = 'dev', index, screen = 'details', busy = false, draft, checked;
+  const thinking = thinkingPanel(root);
+  let saved, review;
   const current = () => c[kind].versions[c[kind].selected];
   const version = () => c[kind].versions[index];
   const trialRun = v => v.verified?.runId ?? (v.trials.length && works.find(w => w.standardId === v.trials.at(-1).id)?.id);
@@ -81,7 +84,7 @@ export async function openSettings({ projects, project, works, changed, show }) 
     const v = version();
     const detail = screen === 'edit' ? edit(v) : screen === 'test' ? test(v, projects, project, draft)
       : screen === 'preview' ? preview(kind, v, checked) : details(kind, v, current(), trialRun(v));
-    root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}</div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
+    root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}<button data-do="thinking" aria-pressed="false">思维评审</button></div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
       <div class="std-body"><aside><div class="std-history"><h4>版本记录</h4>${button('new', '＋ 新版')}</div>
       <div class="std-list">${c[kind].versions.slice().reverse().map(x => `<button data-ver="${x.number}" aria-pressed="${x.number === index}"><span>${number(x)}<small>${badge(x, c[kind].selected)}</small></span><b>${esc(x.number ? x.name : '默认工作流')}</b></button>`).join('')}</div></aside>
       <section>${detail}<div class="std-message" role="status">${esc(message)}</div></section></div>`;
@@ -95,6 +98,24 @@ export async function openSettings({ projects, project, works, changed, show }) 
   const navigate = target => { draft = checked = null; index = target; render(); };
   async function act(b) {
     const { kind: tab, ver, agent, do: action } = b.dataset;
+    if (action === 'close') { dlg.close(); return; }
+    if (action === 'thinking') {
+      if (saved) return;
+      const catalog = review ? null : await api('/api/thinking');
+      saved = root.querySelector('.std-body');
+      root.querySelectorAll('.std-tabs button').forEach(el => el.setAttribute('aria-pressed', el === b));
+      if (review) saved.replaceWith(review);
+      else thinking.open(catalog);
+      return;
+    }
+    if (saved) {
+      if (!tab) return thinking.act(b);
+      review = root.querySelector('.std-body');
+      review.replaceWith(saved);
+      saved = null;
+      root.querySelectorAll('.std-tabs button').forEach(el => el.setAttribute('aria-pressed', el === b));
+      if (tab === kind) return;
+    }
     if (tab) { kind = tab; navigate(c[kind].selected); return; }
     if (ver !== undefined) { navigate(Number(ver)); return; }
     if (agent) {
@@ -103,7 +124,6 @@ export async function openSettings({ projects, project, works, changed, show }) 
     }
     const v = version(), data = { workflow: kind, standard: v.key, revision: c.revision };
     switch (action) {
-      case 'close': dlg.close(); break;
       case 'back': navigate(index); break;
       case 'new': render('edit'); break;
       case 'test': render('test'); break;
