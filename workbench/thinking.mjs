@@ -41,6 +41,7 @@ export function createThinking({ dir, homeDir, now, HttpError }) {
     return { local, ...await history(homeDir) };
   }
 
+  const preparing = new Map();
   async function prepare(body) {
     const { id, actor, session } = body ?? {};
     if (!uuid(id) || !uuid(session) || !['codex', 'claude'].includes(actor)) fail('请选择推进方并填写原会话编号');
@@ -49,14 +50,33 @@ export function createThinking({ dir, homeDir, now, HttpError }) {
     const form = { ...input, ...packet(input), version: 1 };
     // 驿窗只保留 600 字送审摘要。必须能全字比对，不能接受相同开头的另一份材料。
     if ([...form.brief].length > 600) fail('请缩短材料，以便逐字核对送审内容');
-    const c = await read(), existing = c.cases.get(id);
-    if (existing) {
-      if (Object.keys(form).some(k => form[k] !== existing[k])) stale();
-    } else {
-      if ([...c.cases.values()].some(x => x.title === form.title)) stale();
-      await append(c, { type: 'prepare', ...form });
+    // 两个窗口同时确认时，先等同号写完，再从已发布的日志核对全部输入。
+    const prior = preparing.get(id);
+    const same = entry => entry && Object.keys(form).every(k => form[k] === entry[k]);
+    if (prior) {
+      if (!same(prior.form)) stale();
+      await prior.done;
+      if (!same((await read()).cases.get(id))) stale();
+      return { id };
     }
-    return { id };
+    const done = saveForm(form, same);
+    preparing.set(id, { form, done });
+    try { await done; return { id }; }
+    finally { preparing.delete(id); }
+  }
+
+  async function saveForm(form, same) {
+    const c = await read(), existing = c.cases.get(form.id);
+    if (existing) {
+      if (!same(existing)) stale();
+      return;
+    }
+    if ([...c.cases.values()].some(x => x.title === form.title)) stale();
+    try { await append(c, { type: 'prepare', ...form }); }
+    catch (err) {
+      // 另一服务先追加成功时，也只复用已经能读回的同号同内容记录。
+      if (err.code !== 'THINKING_CHANGED' || !same((await read()).cases.get(form.id))) throw err;
+    }
   }
 
   async function inspect({ id } = {}) {

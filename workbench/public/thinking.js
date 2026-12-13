@@ -45,7 +45,11 @@ function decision(point, i, choice) {
 }
 
 function local({ item: d, source: r, last }) {
-  const old = d.notes.filter(n => n !== d.notes.at(-1) || !last);
+  // 接口经 JSON 传输，last 与 notes 中对应项不是同一对象。按最近匹配的证据定位。
+  const selected = last ? d.notes.findLastIndex(n => n.fingerprint === last.fingerprint) : -1;
+  const old = d.notes.filter((_, i) => i !== selected);
+  // 每项最多 500 字，另计编号和选项。接近整份请求上限时提前提醒，提交前再核实际字节数。
+  const nearLimit = (r.points?.length ?? 0) * (500 * 3 + 200) + 1024 >= 64 * 1024;
   const undecided = last?.decisions.filter(x => x.action === '交常浩决定' || x.action === '补证据' || x.pending !== '无') ?? [];
   const brief = last ? block('当前建议', last.recommendation)
     + block('本机取舍', last.decisions.map((x, i) => `${i + 1}. ${x.action} · ${x.route}`).join('\n'))
@@ -56,6 +60,7 @@ function local({ item: d, source: r, last }) {
     ${fold('交接原文', d.brief)}
     ${(r.replies ?? []).map((x, i) => fold(`第 ${i + 1} 轮回信 · ${x.exit}`, x.text + (x.correction ? '\n补充格式\n' + x.correction : ''))).join('')}
     ${old.map(n => fold(`此前记录 · ${fmt(n.at)} · 不作本轮结论`, n.exit + ' · ' + n.recommendation + '\n' + n.decisions.map(x => [x.argument, x.suggestion, x.pending, x.action, x.reason, x.route].join('\n')).join('\n\n'))).join('')}
+    ${nearLimit ? '<p class="std-small">所有取舍连同记录编号合计最多 64 KB，请简写依据和去向。超出时不会提交，已填内容保留在本页。</p>' : ''}
     ${(r.points ?? []).map((x, i) => decision(x, i, last?.decisions[i])).join('')}
     ${r.points?.length ? field('recommendation', '综合以上意见，你现在的建议是什么', 300, last?.recommendation) : ''}`;
 }
@@ -119,7 +124,10 @@ export function thinkingPanel(root) {
         const choices = source.points.map(({ key }, i) => ({ key,
           action: root.querySelector(`[data-point="${i}"] [aria-pressed=true]`)?.dataset.choice,
           reason: value('reason' + i), route: value('route' + i) }));
-        const data = await post('record', { id: item.id, revision, fingerprint: source.fingerprint, choices, recommendation: value('recommendation') });
+        const record = { id: item.id, revision, fingerprint: source.fingerprint, choices, recommendation: value('recommendation') };
+        const bytes = new TextEncoder().encode(JSON.stringify(record)).length;
+        if (bytes > 64 * 1024) throw new Error(`全部取舍合计超出 64 KB 限制 ${bytes - 64 * 1024} 字节。请精简依据或去向，已填内容仍在本页。`);
+        const data = await post('record', record);
         render(data, data.last ? '本机取舍已保存，重开可以继续核对。' : '记录已保存，来源发生变化，请重新核对。');
         break;
       }

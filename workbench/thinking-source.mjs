@@ -29,19 +29,31 @@ async function answer(dir, id, n, text) {
   const files = (await fs.readdir(archive)).filter(f => f.startsWith(prefix) && /^[0-9a-f]{8}\.md$/.test(f.slice(prefix.length)));
   check(files.length === 1);
   const full = (await readFile(path.join(archive, files[0]), 512 * 1024)).trim();
-  check(full.startsWith(text.slice(0, -1)) && files[0] === prefix + postpaneKey(full).slice(0, 8) + '.md');
+  check(full.length > text.length - 1 && full.startsWith(text.slice(0, -1)) && files[0] === prefix + postpaneKey(full).slice(0, 8) + '.md');
   return full;
 }
 
 // 与驿窗相同，只认最后两条非空行，不能从正文的「通过」或 ended 推断评审出口。
 const exits = new Map([['成熟退出', '通过'], ['转其他路径', '通过'], ['继续深化', '需修改'], ['证据不足暂停', '需修改'], ['决策升级', '交常浩裁决']]);
+const nonempty = text => text.split('\n').map(x => x.trim()).filter(Boolean);
+const value = (line, name) => line?.replaceAll('**', '').replaceAll('__', '').trim()
+  .replace(/[；;。.]+$/, '').match(new RegExp('^' + name + '[：:] *(.+)$'))?.[1].trim();
 function parse(text, verdict) {
-  const lines = text.split('\n').map(x => x.replaceAll('**', '').replaceAll('__', '').trim()).filter(Boolean);
-  const value = (line, name) => line?.replace(/[；;。.]+$/, '').match(new RegExp('^' + name + '[：:] *(.+)$'))?.[1].trim();
+  const lines = nonempty(text);
   const conclusion = value(lines.pop(), '结论'), exit = value(lines.pop(), '评审出口');
   check(exits.has(exit) && exits.get(exit) === conclusion);
   check(({ 通过: 'pass', 需修改: 'revise' }[conclusion] ?? null) === (verdict ?? null));
   return { exit, lines };
+}
+
+// 补格式只修末两行。补信另有正文或原出口被改写时保留两封原文，整轮只读。
+function correctedLines(original, parsed) {
+  if (parsed.lines.length) return [];
+  const lines = nonempty(original);
+  const exit = value(lines.at(-2), '评审出口'), conclusion = value(lines.at(-1), '结论');
+  if (!exit && !conclusion) return lines;
+  if (exit !== parsed.exit || ![...exits.values()].includes(conclusion)) return [];
+  return lines.slice(0, -2);
 }
 
 function pointsOf(lines, fingerprint, round) {
@@ -51,86 +63,127 @@ function pointsOf(lines, fingerprint, round) {
   return rows.map(([, argument, suggestion, pending], i) => ({ key: hash([fingerprint, i]), round, argument, suggestion, pending }));
 }
 
-function checkBack(back, title, exit, answer) {
-  // 只保留前 600 个字符时，连同标题及出口一起比对。驿窗拦下的「评审意见」不可当成放行。
-  const prefix = `ChatGPT 对「${title}」的思维评审回信（第 `;
-  check(typeof back.text === 'string' && back.text.startsWith(prefix));
-  const rest = back.text.slice(prefix.length);
-  const round = rest.match(/^[1-9]\d*/)?.[0];
-  check(round);
-  const expected = prefix + round + ` 轮，评审出口：${exit}，结论：${exits.get(exit)}）：\n\n${answer}`;
-  const cut = [...expected].slice(0, 600).join('');
-  check(cut === expected ? back.text === expected || back.text.startsWith(expected + '\n') : back.text === cut + '…');
+const excerpt = text => text.endsWith('…') && [...text].length === 601;
+const digest = v => typeof v === 'string' && /^[a-f0-9]{16}$/.test(v);
+
+// PostPane 的 rounds 是送出和转回次数。标题使用授权周期内的实质回信数，补格式不计。
+// 只保留最近的重置边界。更早的题头可能曾重置到 1，但不能凭空跨轮。
+function checkBack(back, h, exit, answer, period) {
+  const prefix = `ChatGPT 对「${h.title}」的思维评审回信（第 `;
+  check(typeof back.text === 'string' && back.text.startsWith(prefix) && digest(back.key));
+  const number = Number(back.text.slice(prefix.length).match(/^[1-9]\d*/)?.[0]);
+  check(number === period.next || (period.beforeReset && number === 1));
+  const expected = prefix + number + ` 轮，评审出口：${exit}，结论：${exits.get(exit)}）：\n\n${answer}`;
+  if (excerpt(back.text)) {
+    // 长转回只存 600 字。附言随驿窗版本变化，不能把摘录的散列当成全文校验值。
+    const cut = back.text.slice(0, -1);
+    check(expected.startsWith(cut) || cut.startsWith(expected + '\n'));
+  } else {
+    check(back.key === postpaneKey(back.text));
+    check(back.text === expected || back.text.startsWith(expected + '\n'));
+  }
+  return number;
 }
 
-function checkFollowup(ask, id, title) {
-  // 同一会话的下一次送审会沿用旧标题。还须检查该次实际送出的首行，防止串题。
-  const tagged = ask.text.match(/^【驿窗送审 (h[a-f\d]+)~send\d+】\n/);
-  if (tagged) check(tagged[1] === id);
-  const text = ask.text.slice(tagged?.[0].length ?? 0);
-  check(text.split('\n')[0] === title && text.slice(title.length).trim());
-  if (!(ask.text.endsWith('…') && [...ask.text].length === 601)) check(ask.key === postpaneKey(text));
+function checkAsk(ask, h, first, brief) {
+  check(typeof ask.text === 'string' && ask.text.trim() && digest(ask.key));
+  if (first && brief !== undefined) {
+    check(ask.text === brief && ask.key === postpaneKey(brief));
+    return;
+  }
+  // 历史首问有的记录在标题后同一行写背景，续轮则要求首行完整复用标题。
+  const tag = ask.text.match(/^【驿窗送审 (h[a-f\d]+)~send\d+】\n/);
+  if (tag) check(tag[1] === h.id);
+  const text = ask.text.slice(tag?.[0].length ?? 0);
+  check(first ? text.startsWith(h.title) : text.split('\n')[0] === h.title && text.slice(h.title.length).trim());
+  if (!excerpt(ask.text)) check(ask.key === postpaneKey(text));
 }
 
-async function verify(home, h, item, historical) {
+// 断线补全时，驿窗替换 reply 并追加一条自动 work。转回编号仍指向原 reply 的下标。
+function checkCompletion(work, reply) {
+  const sizes = work.text?.match(/^这封回信先收到的只是前半截（(\d+) 字，ChatGPT 页面中途断过线），已换成完整的（(\d+) 字），仍算一轮$/)
+    ?? work.text?.match(/^This answer first came as its first half only \((\d+) characters, its ChatGPT page cut off midway\); it is whole now \((\d+)\), still one review$/);
+  const length = Math.min([...reply].length, 65537);
+  check(work.auto === true && sizes && Number(sizes[1]) < length && Number(sizes[2]) === length);
+}
+
+function checkOwnership(all, h) {
+  const ids = new Set();
+  for (const other of all) {
+    if (other === h || other?.chatgptConversation !== h.chatgptConversation) continue;
+    for (const s of other.steps) {
+      if (s.askedId) ids.add(s.askedId);
+      if (s.kind === 'reply') ids.add(s.key);
+    }
+  }
+  return key => { check(uuid(key) && !ids.has(key)); ids.add(key); };
+}
+
+async function verify(home, h, item, historical, all) {
   const { id, title, claudeSession: session, chatgptConversation: conversation, createdAt, steps } = h;
   const actor = h.doer === undefined ? 'claude' : h.doer;
   check(relayId(id) && title === item.title && /^思维评审[｜|]/.test(title) && uuid(session) && ['claude', 'codex'].includes(actor));
   check(Number.isSafeInteger(createdAt) && createdAt > 0 && Number.isSafeInteger(h.updatedAt) && Array.isArray(steps));
+  const now = Date.now();
+  check(createdAt <= h.updatedAt && h.updatedAt <= now);
   if (!historical) check(actor === item.actor && session === item.session && createdAt >= Date.parse(item.at));
   if (h.status === 'failed' && h.phase === 'failed' && steps.at(-1)?.cause === 'notOpened')
-    return { handoff: id, message: '驿窗打开失败，未确认送达。请先查驿窗原卡片，保留未发草稿，不要另开接力。' };
+    return { handoff: id, message: '驿窗打开失败，未确认送达。请让原会话核对发送记录，保留未发草稿，不要重复发送。' };
   const closed = h.status === 'closed' && h.phase === 'ended';
   check(closed || (h.status === 'open' && ['delivered', 'working', 'replied', 'returned'].includes(h.phase)), '接力未确认送达，请查原会话，不要补发');
-  check(uuid(conversation) && !h.error && !h.pending && !h.mending && !h.pr);
+  check(uuid(conversation) && (h.named == null || h.named === conversation) && !h.error && !h.pending && !h.mending && !h.pr);
   // 正在回答的信号可能先到，宿主稍后才记下 ask。只为末条未回信的提问使用本机读取时刻作上界。
   const answering = !closed && h.phase === 'working' && steps.at(-1)?.kind === 'ask';
   let at = createdAt;
   for (const s of steps) {
-    const until = answering && s === steps.at(-1) ? Math.max(h.updatedAt, Date.now()) : h.updatedAt;
+    const until = answering && s === steps.at(-1) ? now : h.updatedAt;
     check(Number.isSafeInteger(s.at) && s.at >= at && s.at <= until);
     at = s.at;
   }
-  const seen = new Set(), rounds = [];
+  const { roundsFrom = 0, carried = 0, extra = 0 } = h;
+  check([roundsFrom, carried, extra].every(n => Number.isSafeInteger(n) && n >= 0) && roundsFrom <= steps.length);
+  const rounds = [], unique = checkOwnership(all, h);
+  let cycle = extra && !roundsFrom ? 0 : carried;
   let i = 0, n = 0, paused = false;
   const take = kind => { const s = steps[i++]; check(s?.kind === kind); return s; };
-  const unique = key => { check(uuid(key) && !seen.has(key)); seen.add(key); };
   const reply = async () => {
-    const s = take('reply');
+    while (steps[i]?.kind === 'stop') { take('stop'); take('resume'); }
+    const index = i, s = take('reply');
     unique(s.key);
-    return { key: s.key, verdict: s.verdict, text: await answer(folder(home), id, ++n, s.text) };
+    const text = await answer(folder(home), id, ++n, s.text);
+    if (steps[i]?.kind === 'work') checkCompletion(take('work'), text);
+    return { index, key: s.key, verdict: s.verdict, text };
   };
   while (i < steps.length && steps[i].kind !== 'end') {
-    if (!i || steps[i].kind === 'work') take('work');
+    if (extra && i === roundsFrom && /^(专项续审：|Extra review: )/.test(steps[i].text)) take('work');
+    if (!i || steps[i]?.kind === 'work') take('work');
     // 原卡片重试：之前没有发出的打开失败不计轮，不跳过送达不明或已发后的错误。
     if (!rounds.length) while (steps[i]?.kind === 'fail' && steps[i].cause === 'notOpened') i++;
     const ask = take('ask');
-    check(typeof ask.text === 'string' && ask.text.trim() && /^[a-f0-9]{16}$/.test(ask.key));
     unique(ask.askedId);
-    if (!rounds.length) {
-      if (historical) check(ask.text.startsWith(title));
-      else check(ask.text === item.brief && ask.key === postpaneKey(item.brief));
-    } else {
-      check(!paused && ['继续深化', '证据不足暂停'].includes(rounds.at(-1).exit));
-      checkFollowup(ask, id, title);
-    }
-    if (!closed && i === steps.length && ['delivered', 'working'].includes(h.phase))
+    if (rounds.length) check(!paused && ['继续深化', '证据不足暂停'].includes(rounds.at(-1).exit));
+    checkAsk(ask, h, !rounds.length, historical ? undefined : item.brief);
+    if (!closed && i === steps.length && ['delivered', 'working'].includes(h.phase)) {
+      check(h.rounds === rounds.length * 2);
       return { handoff: id, message: '送审已确认，等待回信', sent: true };
+    }
     const first = await reply();
     let last = first, formatId;
     if (steps[i]?.kind === 'format') {
       const format = take('format');
+      check(format.text?.match(/^【驿窗送审 (h[a-f\d]+)~format\d+】\n.+/)?.[1] === id);
       unique(format.askedId);
       formatId = format.askedId;
       last = await reply();
     }
     const parsed = parse(last.text, last.verdict);
-    const index = i - 1;
     const back = take('back');
-    check(back.prompt === `${id}-b${index}` && ['waiting', 'taken', 'started'].includes(back.delivery));
+    check(back.prompt === `${id}-b${last.index}` && ['waiting', 'taken', 'started'].includes(back.delivery));
     const corrected = first !== last;
     const content = corrected ? first.text + '\n\n（驿窗请 ChatGPT 补写的末尾几行）\n' + last.text : first.text;
-    checkBack(back, title, parsed.exit, content);
+    const previous = rounds.at(-1)?.replyIndex ?? -1;
+    if (roundsFrom && previous < roundsFrom && roundsFrom <= first.index) cycle = 0;
+    cycle = checkBack(back, h, parsed.exit, content, { next: cycle + 1, beforeReset: first.index < roundsFrom });
     if (steps[i]?.kind === 'wake') { check(actor === 'claude' && back.delivery === 'started'); i++; }
     if (steps[i]?.kind === 'stop') {
       i++;
@@ -140,7 +193,8 @@ async function verify(home, h, item, historical) {
     // 转回状态和关闭时间会变。每一轮只用原始问答生成稳定身份，补末尾的格式不另计轮。
     const key = hash([id, title, actor, session, conversation, createdAt, ask.askedId, ask.key, ask.text, first.key, formatId, last.key, content]);
     rounds.push({ ask: ask.text, key, text: first.text, correction: corrected ? last.text : null,
-      exit: parsed.exit, delivery: back.delivery, lines: corrected ? first.text.split('\n').map(x => x.trim()).filter(Boolean) : parsed.lines });
+      exit: parsed.exit, delivery: back.delivery, replyIndex: first.index,
+      lines: corrected ? correctedLines(first.text, parsed) : parsed.lines });
   }
   if (closed) take('end');
   check(i === steps.length && rounds.length && h.rounds === rounds.length * 2 - 1 && (closed || h.phase === 'returned'));
@@ -160,10 +214,12 @@ async function verify(home, h, item, historical) {
 // 此处只回读已存在的记录，绝不据此发起重试。
 function draftBlocked(h, item, next) {
   if (h.status !== 'failed' || h.phase !== 'failed' || h.rounds !== 0 || h.attempt !== 0 ||
-      h.chatgptConversation != null || h.pending || h.mending || h.pr || h.brief !== item.brief ||
+      h.chatgptConversation != null || h.pending || h.mending || h.pr || (h.brief !== undefined && h.brief !== item.brief) ||
       h.error !== 'ChatGPT 输入框里有你没发出的字，驿窗没有动它，这段话没有发送。请先把那段字发出或删掉，再重试。') return false;
   const [work, fail] = h.steps;
-  return h.steps.length === 2 && work.kind === 'work' && fail.kind === 'fail' && fail.cause === 'notOpened' &&
+  const name = item.actor === 'codex' ? 'Codex' : 'Claude';
+  const notices = ['', `；已发到 ${name} 会话`, `；已排进 ${name} 会话的待发送队列`];
+  return h.steps.length === 2 && notices.some(end => fail.text === h.error + end) && work.kind === 'work' && fail.kind === 'fail' && fail.cause === 'notOpened' &&
     !work.askedId && !fail.askedId && h.claudeSession === item.session && (h.doer === undefined ? 'claude' : h.doer) === item.actor &&
     [h.createdAt, work.at, fail.at, h.updatedAt].every(Number.isSafeInteger) &&
     h.createdAt >= Date.parse(item.at) && h.createdAt === work.at && work.at <= fail.at &&
@@ -181,10 +237,14 @@ export async function inspectRelay(home, item, handoff) {
     for (const m of matches) check(relayId(m.id) && all.filter(h => h?.id === m.id).length === 1);
     const [candidate, earlier] = matches.sort((a, b) => b.createdAt - a.createdAt);
     if (earlier) check(draftBlocked(earlier, item, candidate));
-    const source = await verify(home, candidate, item, historical);
+    const source = await verify(home, candidate, item, historical, all);
     if (!historical && item.notes.length) check(item.notes[0].handoff === source.handoff);
     if (earlier) {
       check(source.sent || source.fingerprint);
+      // 驿窗 book.rs 的 trim 只保留最近三份原文。旧卡被裁剪后仅接受
+      // 本机已核过的同一张新卡、同一份完整问答。首次匹配、换信或旧卡明确冲突均拒绝。
+      if (earlier.brief === undefined)
+        check(source.fingerprint && item.notes.some(n => n.handoff === source.handoff && n.fingerprint === source.fingerprint));
       source.unsent = [earlier.id];
     }
     return source;
@@ -202,7 +262,8 @@ export async function history(home, id) {
     const match = entries.filter(e => e.run_id === id);
     check(match.length === 1);
     const e = match[0];
-    const eligible = Array.isArray(e.handoffs) && e.handoffs.length === 1 && relayId(e.handoffs[0]);
+    const eligible = Array.isArray(e.handoffs) && e.handoffs.length === 1 && relayId(e.handoffs[0])
+      && !entries.some(other => other !== e && Array.isArray(other.handoffs) && other.handoffs.includes(e.handoffs[0]));
     const source = eligible ? await inspectRelay(home, e, e.handoffs[0]) : { message: problem };
     return { historical: true, id, question: e.title, note: plain(e.note, 200), exit: e.exit, source };
   } catch {
