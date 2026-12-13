@@ -36,3 +36,12 @@ export const NEED_REASON = { 换个做法: '写一句你想怎么做', 再拆一
 export const RESPLIT = '常浩在工作台点了「再拆一次」，没有写具体哪里不对：重新读一遍任务说明，换一种拆法';
 // 答复发出去了、但回读时问题还在：不说已经送到
 export const UNSURE = '答复发出去了，T3 还没确认收到，过一会儿再看一眼';
+
+// 推荐可能是一个选项的显示名、值，也可能是一段说明。后一种只认明确的「按推荐」动作。
+export function recommendedChoice(choices, rec) {
+  if (!Array.isArray(choices) || typeof rec !== 'string' || !rec.trim()) return null;
+  const matches = choices.filter(c => c.label === rec || c.value === rec);
+  const options = matches.length ? matches : choices.filter(c => c.value === '按推荐');
+  if (options.length !== 1 || NEED_REASON[options[0].value]) return null;
+  return options[0].value;
+}

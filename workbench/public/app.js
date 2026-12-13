@@ -99,7 +99,7 @@ function fromHash() {
 
 /* ───── 侧栏 ───── */
 
-const END = { done: '已合并', review: '已通过', unknown: '没确认', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被打断', fail: '没做成' };
+const END = { unverified: '待核对', done: '已合并', review: '已通过', unknown: '没确认', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被打断', fail: '没做成' };
 const openProj = new Set(keep.get('folders', []));
 const steps = w => (w.at ? w.at.join('/') : '进行中');
 const tipOf = w => [w.wfName, w.mode === 'host' ? '托管' : '在场', fmt(w.startedAt)].join(' · ');
@@ -128,29 +128,30 @@ function renderSide() {
 /* ───── 待处理 ───── */
 
 const FROM = { ask: '流程确认点', precheck: '睡前预检', report: '报告' };
+const canRecommend = w => Boolean(w?.workId && !w.planOnly && (w.kind === 'precheck' ? w.rec?.trim() : w.recommendedChoice));
 function renderWait() {
   const L = S?.waits ?? [], c = $('#waitCount');
-  $('#waitAllRec').hidden = L.length < 2;
+  $('#waitAllRec').hidden = L.length < 2 || !L.every(canRecommend);
   put($('#waitList'), L.length ? L.map((w, i) => {
     const here = w.workId && w.workId === view.id, m = (Date.now() - Date.parse(w.at)) / 60_000;
-    return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(here ? FROM[w.kind] : w.from)} · 推荐：${esc(cutRec(recOf(w)))} · ${m < 1 ? '刚刚' : `等了 ${ago(w.at)}`}</div><div class="act"><button class="b2" data-w="${i}">按推荐</button><button class="b2" data-wgo="${i}">${here ? '去看看' : '看上下文'}</button></div></div>`;
+    return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(here ? FROM[w.kind] : w.from)} · ${esc(w.planOnly ? '回到模版确认拆法' : !w.workId ? '请到 T3 查看' : w.rec ? '推荐：' + cutRec(w.rec) : '请查看上下文')} · ${m < 1 ? '刚刚' : `等了 ${ago(w.at)}`}</div><div class="act"><button class="b2" data-w="${i}"${canRecommend(w) ? '' : ' disabled'}>按推荐</button><button class="b2" data-wgo="${i}">${here ? '去看看' : '看上下文'}</button></div></div>`;
   }).join('') : '<div class="wait"><p>没有要你定的事</p><div class="sub">有新事项时会发飞书通知</div></div>');
   if (c.textContent !== String(L.length) && L.length) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   c.textContent = L.length;
   c.style.display = L.length ? '' : 'none';
 }
-// 工作流的提问，第一个选项就是推荐
 const cutRec = s => (s.length > 18 ? `${s.slice(0, 17)}…` : s);
-const recOf = w => w.rec || w.choices?.[0]?.label || '按最合理的做';
 // 预检的答复写进排着的那件任务，夜里照着做
-const answerPre = (w, how) => { const win = hostWindow(); return api('/api/hosting/open', { from: win.from, until: win.until, answers: { [w.queueId]: [{ q: w.q, ...how }] }, precheck: { versions: S.versions } }); };
+const answerPre = (w, how, versions = S.versions) => { const win = hostWindow(); return api('/api/hosting/open', { from: win.from, until: win.until, answers: { [w.queueId]: [{ q: w.q, ...how }] }, precheck: { versions } }); };
 async function byRec(list) {
+  if (!list.length || !list.every(canRecommend)) { toast('有问题需要你查看上下文，请逐条确认'); return; }
+  const versions = S.versions;
   let got = true;
   for (const w of list) {
     try {
-      if (w.kind === 'ask') got = (await api('/api/questions/answer', { runId: w.runId, wait: w.wait, choice: w.choices[0]?.value ?? '按推荐' })).verified && got;
-      else if (w.kind === 'precheck') await answerPre(w, { choice: 'recommend' });
-      else await api(`/api/works/${w.workId}`, { kind: 'answer', id: w.pendId, choice: 'yes' });
+      if (w.kind === 'ask') got = (await api('/api/questions/answer', { workId: w.workId, runId: w.runId, wait: w.wait, choice: w.recommendedChoice, recommended: w.rec })).verified && got;
+      else if (w.kind === 'precheck') await answerPre(w, { choice: 'recommend' }, versions);
+      else await api(`/api/works/${w.workId}`, { kind: 'answer', id: w.pendId, choice: w.recommendedChoice, recommended: w.rec });
     } catch (err) { toast(err.message, 5000); await refresh(); return; }
   }
   if (!got) toast(UNSURE, 5000); else toast(list.length > 1 ? '已全部按推荐处理' : '已按推荐回复');
@@ -257,7 +258,11 @@ initSetup({
   },
 });
 initProcess({ finished: toReport, answered: refresh, gotoReport: toReport });
-initReport({ process: toProcess, refresh });
+initReport({ process: toProcess, refresh, setup: () => {
+  if (!view.work || !projectOf(view.work.project)?.writeAllowed) { toast('原来的项目无法派单，请先核对项目名册'); return; }
+  setMode(false);
+  pickStep(2);
+} });
 
 $('#stepRail').addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b) pickStep(Number(b.dataset.step)); });
 $('#backToStep1').addEventListener('click', () => toHome().then(focusDraft));

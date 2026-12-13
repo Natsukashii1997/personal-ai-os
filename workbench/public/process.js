@@ -1,6 +1,6 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
-import { NEED_REASON, RESPLIT, UNSURE } from './workflows.js';
+import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
 import { $, AG, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
@@ -34,7 +34,7 @@ function stateOf(L) {
   return { k: 'run', s, last, a, t };
 }
 const unseen = () => (RUN.w.workflow === 'dev' ? RUN.w.steps.filter(s => s.state === 'pend').map(s => s.n).join('、') : '');
-const END_TITLE = { done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被打断了', fail: '没做成' };
+const END_TITLE = { unverified: '执行记录待核对', done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被打断了', fail: '没做成' };
 const titleOf = st => (st.k === 'wait' ? (st.last.ti === '拆解后确认' ? '等你确认拆法' : '等你确认') : st.k === 'end' ? (RUN.w.outcome === 'done' && unseen() ? `已经合并，${unseen()}没有记录` : END_TITLE[RUN.w.outcome]) : `${AG[st.a].n} ${st.t}`);
 
 // 耗时：右缘那一列
@@ -74,10 +74,12 @@ function startClock() {
   }, 1000);
 }
 
-// 等你确认的那张卡和右栏里共用的按钮：第一个是推荐。已经答过、工作流还没接着走的这一小会儿，按钮点不了
-const choicesOf = e => (e.choices?.length ? e.choices : (e.ti === '拆解后确认' ? ['按这个拆', '再拆一次'] : ['按推荐', '换个做法']).map(x => ({ label: x, value: x })));
-const answered = e => e.choices === undefined && RUN.w.online;
-const choiceButtons = (e, cls) => choicesOf(e).map((c, i) => `<button type="button" class="${i ? cls[1] : cls[0]}" data-cp="${esc(c.value)}"${RUN.busy || answered(e) ? ' disabled' : ''}>${esc(c.label)}</button>`).join('');
+// 提问只展示 T3 真实给出的选项。按推荐必须能对上推荐文字或明确的「按推荐」动作。
+const answered = e => !RUN.w.online || !e.choices?.length;
+function choiceButtons(e, cls) {
+  const choice = recommendedChoice(e.choices, e.rec);
+  return (e.choices ?? []).map(c => `<button type="button" class="${c.value === choice ? cls[0] : cls[1]}" data-cp="${esc(c.value)}"${RUN.busy || answered(e) || (c.value === '按推荐' && c.value !== choice) ? ' disabled' : ''}>${esc(c.label)}</button>`).join('');
+}
 
 function buildInspector(L, st) {
   const w = RUN.w, full = atEnd(), N = w.steps.length, ended = st.k === 'end';
@@ -170,7 +172,7 @@ function view(L, st) {
   const bad = st.k === 'end' && !['done', 'review'].includes(w.outcome);
   const pillCls = st.k === 'wait' || bad ? 'wait' : st.k === 'end' ? 'done' : 'run';
   const pillIco = st.k === 'wait' ? '<i class="dm pend" style="width:7px;height:7px"></i>' : bad ? ic(I.warn) : st.k === 'end' ? ic(I.check) : '<span class="eq"><i></i><i></i><i></i></span>';
-  const pillTxt = st.k === 'wait' ? '等你确认' : bad ? ({ unknown: '没确认', owner: '等你定', time: '到点收工', stop: '被打断' }[w.outcome] ?? '没做成') : st.k === 'end' ? '已完成' : RUN.paused ? '已暂停' : '执行中';
+  const pillTxt = st.k === 'wait' ? '等你确认' : bad ? ({ unverified: '待核对', unknown: '没确认', owner: '等你定', time: '到点收工', stop: '被打断' }[w.outcome] ?? '没做成') : st.k === 'end' ? '已完成' : RUN.paused ? '已暂停' : '执行中';
   const header = `<div class="exec-head">
     <div class="exec-hl">
       <div class="exec-title-row"><span class="exec-pill ${pillCls}">${pillIco}${pillTxt}</span><h2 class="exec-h">${esc(titleOf(st))}</h2></div>
@@ -555,7 +557,7 @@ export function showWork(work) {
   const was = old.events.slice(0, RUN.n), i = was.findIndex((e, k) => mark(e) !== mark(work.events[k] ?? {}));
   if (i === RUN.n - 1 && was[i].k === 'cp') { RUN.own = false; renderRun('ans'); } else if (i >= 0) { RUN.n = work.events.length; renderRun(false); return; }
   const last = old.events.at(-1), next = work.events.at(-1);
-  if (RUN.n < work.events.length) loop(); else if (last?.k === 'cp' && ((last.choices === undefined) !== (next.choices === undefined) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
+  if (RUN.n < work.events.length) loop(); else if (last?.k === 'cp' && (last.rec !== next.rec || last.q !== next.q || JSON.stringify(last.choices) !== JSON.stringify(next.choices) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
 }
 // 进到这一页：在跑的停在最新处，收工的从头看
 export function enterProcess() {
@@ -574,10 +576,10 @@ export function leaveProcess() {
 
 async function answer(choice, reason = '', done = '') {
   const e = E().findLast(x => x.k === 'cp' && x.st === 'wait');
-  if (!e || RUN.busy) return;
+  if (!e || RUN.busy || answered(e)) return;
   RUN.busy = true;
   renderRun(false);
-  try { const { verified } = await api('/api/questions/answer', { runId: e.run, wait: e.wait, choice, ...(reason ? { reason } : {}) }); if (!verified) toast(UNSURE, 5000); else if (done) toast(done); } catch (err) { toast(err.message, 4000); }
+  try { const { verified } = await api('/api/questions/answer', { workId: RUN.w.id, runId: e.run, wait: e.wait, choice, ...(choice === recommendedChoice(e.choices, e.rec) ? { recommended: e.rec } : {}), ...(reason ? { reason } : {}) }); if (!verified) toast(UNSURE, 5000); else if (done) toast(done); } catch (err) { toast(err.message, 4000); }
   // 等页面刷新到再放开按钮：答复送到了、T3 已经不再等这一条，这中间不能让他再点一次
   await onAnswered();
   RUN.busy = false;

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
 import { createMarks } from './marks.mjs';
 import { createFeishu, createWatch } from './notify.mjs';
-import { IMPLEMENTERS as IMPLEMENTER_LIST, NEED_REASON } from './public/workflows.js';
+import { IMPLEMENTERS as IMPLEMENTER_LIST, NEED_REASON, recommendedChoice } from './public/workflows.js';
 import {
   defaultAutoloopUntil,
   defaultHostFrom,
@@ -21,7 +21,7 @@ import {
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
 import { nextSay, noParen, plain } from './say.mjs';
-import { activityLine, brief, buildWork, isRunning, reportText, shortId, summarizeWork } from './works.mjs';
+import { activityLine, brief, buildWork, isRunning, nowOf, outcomeOf, reportText, shortId, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -148,10 +148,16 @@ export function isRunActive(run) {
   return !TERMINAL_RUN_STATUSES.has(status);
 }
 
-// 运行列表里哪一条是用这个编号启动的：有键看键，没有看标题（标题以任务编号开头）
-function isRunOf(r, { workflow, key, id }) {
-  return Boolean(r) && r.workflow === workflow && (r.idempotencyKey === key || (Boolean(id) && typeof r.title === 'string' && (r.title === id || r.title.startsWith(`${id} `))));
+// 工作台白天直接传编号；夜班认领后把日期和 q- 放在它前面。标题可能截断，不能用来确认内容相同。
+function runTaskId(run) {
+  const key = run.idempotencyKey ?? run.key;
+  return run.input?.id ?? key?.match(/^(?:dev|task)\/([^/]+)\/$/)?.[1] ?? (!key ? run.title?.split(' ')[0] : null);
 }
+const queueIdOf = id => id?.match(/^night-\d{4}-\d{2}-\d{2}-q-(.+)$/)?.[1];
+const idConflict = () => new HttpError(409, 'ID_CONFLICT', '这条编号已经用于另一件任务或另一种模式，请到侧栏查看原任务');
+const taskActive = () => new HttpError(409, 'TASK_ACTIVE', '同一项目的这件任务已经在排队或推进，请到侧栏查看原任务');
+const sameTask = (a, b) => a?.project === b.project && (a.task === b.task || a.task?.startsWith(b.task + '\n\n常浩睡前答复：'));
+const identity = p => crypto.createHash('sha256').update(JSON.stringify([p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.resume?.id, p.resume?.url, p.resume?.touched])).digest('hex');
 
 // 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
 export function parseNightUntilFromTitle(title) {
@@ -588,7 +594,7 @@ export function createWorkbenchApi(options = {}) {
     }
 
     const workflow = body?.workflow === undefined || body?.workflow === '' ? 'dev' : String(body.workflow);
-    if (!WORKFLOW_BY_KIND[workflow]) {
+    if (!Object.hasOwn(WORKFLOW_BY_KIND, workflow)) {
       throw new HttpError(400, 'INVALID_WORKFLOW', '这条工作流还没建好，现在能开始的是「一次做完」和「分步推进」');
     }
 
@@ -617,30 +623,56 @@ export function createWorkbenchApi(options = {}) {
     } catch { return null; }
   }
 
-  // 白天「现在做」：常浩在场，autoloop:false，遇到要定的事工作流用提问停下，在「等你」里答
-  // extra 是服务端自己加的（接着哪个 PR 做、要不要合并），不从请求里读
+  // 只在派单时查，定时刷新不做这次读取。命令行可能只列编号，没带输入。短暂保留本服务
+  // 收到的启动回执摘要，数据库中已有的实际输入优先；二者都没有时，不按标题认领。
+  const receipts = new Map();
+  const dispatchRuns = db => db.topRuns ? db.topRuns() : db.works().map(t => t.run);
+  function findDispatch(runs, id, payload, workflowName) {
+    let previous = null;
+    for (const r of runs) {
+      if (r.workflow !== 'paios-dev' && r.workflow !== 'paios-task') continue;
+      const rid = runTaskId(r);
+      if (queueIdOf(rid) === id) throw idConflict();
+      if (rid !== id) {
+        if (isRunActive(r) && sameTask(r.input, payload)) throw taskActive();
+        continue;
+      }
+      const digest = r.input ? identity(r.input) : receipts.get(r.runId);
+      if (!workflowName || r.workflow !== workflowName || !r.runId || !digest || digest !== identity(payload)) throw idConflict();
+      if (previous && previous.runId !== r.runId) throw idConflict();
+      previous = r;
+    }
+    return previous;
+  }
+
+  // 现在做和入队共用同一把锁。先查排队，再查已开工，避免夜班取走任务时漏掉两边。
+  // extra 是服务端自己加的（接着哪个 PR 做、要不要合并），不从请求里读。
   async function dispatchNow(body, extra = {}) {
-    const { task, project, implementer, workflow, id, clientSuppliedId } = await validateTaskInput(body);
+    const { task, project, implementer, workflow, id } = await validateTaskInput(body);
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
-
-    if (clientSuppliedId) {
-      const existingRuns = await fetchAllRuns();
-      const dup = existingRuns.find(r => isRunOf(r, { workflow: workflowName, key, id }));
-      if (dup) {
-        return { id, key, payload, run: dup, deduplicated: true };
+    return withQueueLock(async () => {
+      const listed = await fetchAllRuns();
+      const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
+      for (const item of extractQueueItems(queue)) {
+        if (item.id === id || item.key === `paios/queue/${id}`) throw idConflict();
+        if (sameTask(item, payload)) throw taskActive();
       }
-    }
-
-    const run = await startRun(workflowName, payload, key);
-    if (!run) {
-      // 回包里没有运行编号：不知道有没有真的启动，不报成功；页面保留原任务和重试编号，重试时会按编号回读去重
-      throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话再点一次开始`);
-    }
-    return { id, key, payload, run, deduplicated: false, workflow };
+      const known = new Map(listed.map(r => [r.runId, r]));
+      for (const r of runs) known.set(r.runId, r);
+      const dup = findDispatch(known.values(), id, payload, workflowName);
+      if (dup) return { id, key, payload, run: dup, deduplicated: true, workflow };
+      const run = await startRun(workflowName, payload, key);
+      if (!run) {
+        throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话再点一次开始`);
+      }
+      receipts.set(run.runId, identity(payload));
+      if (receipts.size > 128) receipts.delete(receipts.keys().next().value);
+      return { id, key, payload, run, deduplicated: false, workflow };
+    });
   }
 
   async function enqueueTask(body) {
@@ -651,7 +683,8 @@ export function createWorkbenchApi(options = {}) {
       // 写入前回读，重试同一编号时避免重复写入
       const entries = await listStore('paios/queue/');
       const hit = entries.find(e => e && e.key === key);
-      if (hit && hit.value && typeof hit.value === 'object') {
+      if (hit && (!hit.value || hit.value.id !== id)) throw idConflict();
+      if (hit) {
         const ex = hit.value;
         const same = ex.project === project && ex.task === task
           && (ex.implementer || 'claude') === implementer
@@ -662,8 +695,10 @@ export function createWorkbenchApi(options = {}) {
         throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
       }
 
+      findDispatch(readDb(dispatchRuns), id, { task, project });
       // 排在队尾。升级前留下的队列项没有 order（排序时它们排在有 order 的后面）：先按当前顺序给它们依次补上，再让新任务排在最后
       const current = extractQueueItems(entries);
+      if (current.some(item => sameTask(item, { task, project }))) throw taskActive();
       let order = Math.max(0, ...current.map(x => x.order).filter(x => x !== null));
       for (const it of current) {
         if (it.order !== null) continue;
@@ -858,8 +893,10 @@ export function createWorkbenchApi(options = {}) {
         for (const q of pc.questions) {
           const a = given.find(x => x.q === q.q);
           let answer = '';
-          if (a?.choice === 'recommend') answer = `按推荐：${q.recommendation || '（预检没写推荐，按最合理的做）'}`;
-          else if (a) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
+          if (a?.choice === 'recommend') {
+            if (!q.recommendation.trim()) throw new HttpError(409, 'NO_RECOMMENDATION', '这条预检没有推荐，请自行填写或留待确认');
+            answer = `按推荐：${q.recommendation}`;
+          } else if (a) answer = a.text.trim().slice(0, MAX_ANSWER_LENGTH);
           if (answer) rows.push({ q: q.q, answer });
         }
         // 同一任务重新预检后，历次答过的决定都要留着；同一个问题以最新的答复为准
@@ -925,11 +962,18 @@ export function createWorkbenchApi(options = {}) {
 
     const q = (await fetchQuestions()).find(x => x.runId === runId && x.wait === wait);
     if (!q) throw new HttpError(404, 'QUESTION_GONE', '这个问题已经不在了（可能已答复或超时），请刷新');
-    if (q.choices.length && !q.choices.some(c => c.value === choice)) {
+    if (q.choices.filter(c => c.value === choice).length !== 1) {
       throw new HttpError(400, 'INVALID_CHOICE', '答复不在这个问题的可选项里');
     }
     if (NEED_REASON[choice] && !reason) {
       throw new HttpError(400, 'REASON_REQUIRED', `选「${choice}」要${NEED_REASON[choice]}`);
+    }
+    const own = readDb(db => db.works().find(tree => runIds(tree).includes(runId)));
+    if (!own || (body.workId && body.workId !== own.run.runId)) {
+      throw new HttpError(409, 'QUESTION_NOT_OWNED', '没找到这条提问所属的工作台任务，请到 T3 查看');
+    }
+    if ((choice === '按推荐' || body.recommended !== undefined) && (body.recommended !== q.data?.recommendation || recommendedChoice(q.choices, body.recommended) !== choice)) {
+      throw new HttpError(409, 'RECOMMENDATION_CHANGED', '推荐或选项已变化，请刷新后再确认');
     }
     const value = reason ? { choice, reason } : { choice };
     // 同一个问题重发用同一个 id，T3 当成同一次答复，不会答两遍
@@ -1074,14 +1118,29 @@ export function createWorkbenchApi(options = {}) {
 
   // 报告里还没回的：签收过的、太久以前的不算。牵着 PR 的，合了的不用再问，关掉的报告里留着、右上角不催；
   // 还不知道 PR 关没关时先不列，免得列出来过几秒又消失，右上角的数字先多后少
+  // 快捷答复只认能唯一对应按钮的原建议，不把「不改」或含糊的说明转换成同意。
+  function reportChoice(p) {
+    if (p.act !== 'change' || p.planOnly) return null;
+    const rec = p.raw.cost.replace(/^推荐：/, '').trim();
+    if (['改', '换', '同意改'].includes(rec)) return 'yes';
+    if (['不改', '先不改', '不换', '先不换', '保持原样', '维持原样'].includes(rec)) return 'no';
+    return null;
+  }
+
   async function openItems(tree, entries, own) {
     if (own.sign || isRunning(tree.run) || Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS)) return [];
-    const held = heldOf(entries, tree), first = buildWork(tree, { held });
+    const held = heldOf(entries, tree);
+    // 顶栏只收挂起项和停下等人的任务；没有候选的历史记录不必每次刷新都重画整份报告。
+    const result = tree.run.result;
+    if (!held.length && !result?.pending?.length && outcomeOf(tree.run, tree.steps) !== 'owner'
+        && !result?.blockers?.length && !(Array.isArray(result?.steps) && result.steps.some(s => s?.status === 'waiting'))) return [];
+    const first = buildWork(tree, { held });
     if (!first.report.pending.length) return [];
-    const { known, prs } = await peekPulls(first.art.prs.map(p => p.url)), work = buildWork(tree, { held, prs });
+    const { known, prs } = await peekPulls(first.art.prs.map(p => p.url));
+    const work = Object.keys(prs).length ? buildWork(tree, { held, prs }) : first;
     const shut = p => prs[String(p.pr).toLowerCase()]?.state === 'CLOSED';
     return work.report.pending.filter(p => !own.answers?.[p.id] && !p.gone && (!p.pr || (known && !shut(p))))
-      .map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), rec: p.act === 'change' ? '改' : '接着做', at: tree.run.endedAt }));
+      .map(p => ({ kind: 'report', workId: work.id, pendId: p.id, act: p.act, q: p.q, from: plain(work.title, 16), planOnly: Boolean(p.planOnly), recommendedChoice: reportChoice(p), rec: p.planOnly ? '回到模版' : p.raw.cost.replace(/^推荐：/, ''), at: tree.run.endedAt }));
   }
 
   async function getState() {
@@ -1100,7 +1159,7 @@ export function createWorkbenchApi(options = {}) {
     const waits = [
       ...t3.questions.map(q => {
         const own = trees.find(t => runIds(t).includes(q.runId));
-        return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, from: own ? plain(summarizeWork(own).title, 16) : 'T3', at: q.askedAt };
+        return { kind: 'ask', workId: own?.run.runId ?? null, runId: q.runId, wait: q.wait, q: q.title, rec: q.rec, choices: q.choices, recommendedChoice: own ? recommendedChoice(q.choices, q.rec) : null, from: own ? plain(summarizeWork(own).title, 16) : 'T3', at: q.askedAt };
       }),
       ...queue.flatMap(it => (precheck[it.id] && !precheck[it.id].answeredAt ? precheck[it.id].questions : [])
         // 只答了其中一条的，答过的那条不再问
@@ -1129,13 +1188,14 @@ export function createWorkbenchApi(options = {}) {
     const { tree, held, log } = readDb(db => {
       const tree = db.work(id);
       if (!tree) return {};
-      const threadId = isRunning(tree.run) ? buildWork(tree).now.threadId : null;
+      const threadId = isRunning(tree.run) ? nowOf(tree).threadId : null;
       return { tree, held: heldOf(db.store(`paios/pending/${tree.run.input?.id ?? ''}`), tree), log: threadId ? db.activity(threadId).map(activityLine) : [] };
     });
     if (!tree) throw new HttpError(404, 'RUN_NOT_FOUND', '没有这件工程的记录');
     const first = buildWork(tree, { questions, held });
     const [prs, verify, saved] = await Promise.all([github.prs(first.art.prs.map(p => p.url)), verifyOf(first.nightDate), marks.read()]);
-    return { ...buildWork(tree, { questions, held, prs, verify }), log, marks: saved.works[id] ?? {} };
+    const work = verify || Object.keys(prs).length ? buildWork(tree, { questions, held, prs, verify }) : first;
+    return { ...work, log, marks: saved.works[id] ?? {} };
   }
   // T3 自带的网页，线程地址是 /<环境编号>/<线程编号>；浏览器第一次打开要在 T3 里配对一次
   const t3Url = async () => { const env = (await fs.readFile(path.join(homeDir, '.t3/userdata/environment-id'), 'utf8').catch(() => '')).trim(); return /^[\w-]+$/.test(env) ? `http://127.0.0.1:3773/${env}` : null; };
@@ -1202,6 +1262,10 @@ export function createWorkbenchApi(options = {}) {
       const item = work.report.pending.find(p => p.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
       let run = null;
+      if (body.recommended !== undefined && (body.choice !== reportChoice(item) || body.recommended !== item.raw.cost.replace(/^推荐：/, ''))) {
+        throw new HttpError(409, 'RECOMMENDATION_CHANGED', '报告建议已变化，请刷新后再确认');
+      }
+      if (body.choice === 'yes' && item.planOnly) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
       if (body.choice === 'yes') {
         ({ run } = item.act === 'change'
           ? await send('fix', item.id, `${brief(item.raw.q, 60)}\n\n常浩在「${work.title}」的报告里确认要改这一处。\n建议怎么改：${item.raw.q}\n${item.raw.why ? `为什么：${item.raw.why}\n` : ''}${item.raw.cost}\n只改这一处。`, item.pr, item.lost)
@@ -1219,6 +1283,7 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
+      if (body.status === 'reject' && work.report.pending.some(p => p.planOnly)) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
       if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString() }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
