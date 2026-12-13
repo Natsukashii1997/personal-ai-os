@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
+import { createStandards } from './standards.mjs';
+import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
 import { createFeishu, createWatch } from './notify.mjs';
 import { IMPLEMENTERS as IMPLEMENTER_LIST, NEED_REASON, recommendedChoice } from './public/workflows.js';
@@ -156,7 +158,10 @@ function runTaskId(run) {
 const queueIdOf = id => id?.match(/^night-\d{4}-\d{2}-\d{2}-q-(.+)$/)?.[1];
 const idConflict = () => new HttpError(409, 'ID_CONFLICT', '这条编号已经用于另一件任务或另一种模式，请到侧栏查看原任务');
 const taskActive = () => new HttpError(409, 'TASK_ACTIVE', '同一项目的这件任务已经在排队或推进，请到侧栏查看原任务');
-const sameTask = (a, b) => a?.project === b.project && (a.task === b.task || a.task?.startsWith(b.task + '\n\n常浩睡前答复：'));
+const sameTask = (a, b) => {
+  const x = originalTask(a), y = originalTask(b);
+  return a?.project === b.project && (a.task === b.task || x === y || x?.startsWith(y + '\n\n常浩睡前答复：'));
+};
 const identity = p => crypto.createHash('sha256').update(JSON.stringify([p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.resume?.id, p.resume?.url, p.resume?.touched])).digest('hex');
 
 // 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
@@ -353,6 +358,7 @@ export function createWorkbenchApi(options = {}) {
   const github = options.github ?? createGithub();
   const pullWaitMs = options.pullWaitMs ?? 2500;
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
+  const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, buildWork, github });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
@@ -647,39 +653,43 @@ export function createWorkbenchApi(options = {}) {
 
   // 现在做和入队共用同一把锁。先查排队，再查已开工，避免夜班取走任务时漏掉两边。
   // extra 是服务端自己加的（接着哪个 PR 做、要不要合并），不从请求里读。
-  async function dispatchNow(body, extra = {}) {
-    const { task, project, implementer, workflow, id } = await validateTaskInput(body);
+  async function dispatchNow(body, extra = {}, trial = false) {
+    return withQueueLock(async () => {
+      const input = await standards.prepare(body, trial);
+      return dispatchLocked(input, extra);
+    });
+  }
+  async function dispatchLocked({ task, project, implementer, workflow, id, reserve }, extra) {
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
-    return withQueueLock(async () => {
-      const listed = await fetchAllRuns();
-      const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
-      for (const item of extractQueueItems(queue)) {
-        if (item.id === id || item.key === `paios/queue/${id}`) throw idConflict();
-        if (sameTask(item, payload)) throw taskActive();
-      }
-      const known = new Map(listed.map(r => [r.runId, r]));
-      for (const r of runs) known.set(r.runId, r);
-      const dup = findDispatch(known.values(), id, payload, workflowName);
-      if (dup) return { id, key, payload, run: dup, deduplicated: true, workflow };
-      const run = await startRun(workflowName, payload, key);
-      if (!run) {
-        throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话再点一次开始`);
-      }
-      receipts.set(run.runId, identity(payload));
-      if (receipts.size > 128) receipts.delete(receipts.keys().next().value);
-      return { id, key, payload, run, deduplicated: false, workflow };
-    });
+    const listed = await fetchAllRuns();
+    const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
+    for (const item of extractQueueItems(queue)) {
+      if (item.id === id || item.key === `paios/queue/${id}`) throw idConflict();
+      if (sameTask(item, payload)) throw taskActive();
+    }
+    const known = new Map(listed.map(r => [r.runId, r]));
+    for (const r of runs) known.set(r.runId, r);
+    const dup = findDispatch(known.values(), id, payload, workflowName);
+    if (dup) return { id, key, payload, run: dup, deduplicated: true, workflow };
+    await reserve?.();
+    const run = await startRun(workflowName, payload, key);
+    if (!run) {
+      throw new HttpError(502, 'DISPATCH_NO_RUN', `启动后没有拿到运行编号，不能确认任务已启动（编号 ${id}）：请到 T3 看一眼，没有的话再点一次开始`);
+    }
+    receipts.set(run.runId, identity(payload));
+    if (receipts.size > 128) receipts.delete(receipts.keys().next().value);
+    return { id, key, payload, run, deduplicated: false, workflow };
+
   }
 
   async function enqueueTask(body) {
-    const { task, project, implementer, workflow, id } = await validateTaskInput(body);
-    const key = `paios/queue/${id}`;
-
     return withQueueLock(async () => {
+      const { task, project, implementer, workflow, id } = await standards.prepare(body);
+      const key = `paios/queue/${id}`;
       // 写入前回读，重试同一编号时避免重复写入
       const entries = await listStore('paios/queue/');
       const hit = entries.find(e => e && e.key === key);
@@ -695,10 +705,10 @@ export function createWorkbenchApi(options = {}) {
         throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
       }
 
-      findDispatch(readDb(dispatchRuns), id, { task, project });
+      findDispatch(readDb(dispatchRuns), id, { id, task, project });
       // 排在队尾。升级前留下的队列项没有 order（排序时它们排在有 order 的后面）：先按当前顺序给它们依次补上，再让新任务排在最后
       const current = extractQueueItems(entries);
-      if (current.some(item => sameTask(item, { task, project }))) throw taskActive();
+      if (current.some(item => sameTask(item, { id, task, project }))) throw taskActive();
       let order = Math.max(0, ...current.map(x => x.order).filter(x => x !== null));
       for (const it of current) {
         if (it.order !== null) continue;
@@ -1362,6 +1372,13 @@ export function createWorkbenchApi(options = {}) {
 
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
+    standards: {
+      read: standards.read, preview: standards.preview,
+      save: body => withQueueLock(() => standards.save(body)),
+      select: body => withQueueLock(() => standards.select(body)),
+      trial: body => dispatchNow(body, {}, true),
+      verify: standards.verify,
+    },
     dispatchNow, enqueueTask, hostTask, moveQueueItem, deleteQueueItem,
     startPrecheck, getPrecheck, startAssigned, closeHosting, answerQuestion,
   };
@@ -1378,6 +1395,8 @@ export function createWorkbenchServer(options = {}) {
     let id;
     if (is('GET', '/api/health')) return {};
     if (is('GET', '/api/state')) return api.getState();
+    if (is('GET', '/api/standards')) return api.standards.read();
+    if (req.method === 'POST' && (id = arg(pathname, /^\/api\/standards\/(save|select|preview|trial|verify)$/))) return api.standards[id](await json());
     if (is('GET', '/api/ideas')) return api.getIdeas();
     if ((id = arg(pathname, /^\/api\/works\/([^/]+)$/))) {
       if (req.method === 'GET') return api.getWork(id);

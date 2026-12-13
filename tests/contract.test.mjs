@@ -82,7 +82,7 @@ async function machine({ source, side } = {}) {
     const pr = openPr(brief.match(/paios\/[A-Za-z0-9-]+/)[0]);
     briefs[pr.headRefName] = brief;
     await hooks.working?.(pr.headRefName);
-    if (brief.includes("本步：第 2 步") || brief.includes("这件要人定")) return done({ prUrl: pr.url, summary: "停下", blocked: "要定新的视觉方向", pending: [VISUAL] });
+    if ((!hooks.finish && brief.includes("本步：第 2 步")) || brief.includes("这件要人定")) return done({ prUrl: pr.url, summary: "停下", blocked: "要定新的视觉方向", pending: [VISUAL] });
     return done({ prUrl: pr.url, summary: "做完了", blocked: "", pending: [HOLD], report: REPORT });
   };
   const store = new Map(), briefs = {}, jobs = [], asking = [], hooks = {};
@@ -326,4 +326,71 @@ test("要写理由的选项，工作台都会要；停下的原因只有「放�
   const heads = [...src.matchAll(/stop\((`(?:\$\{impl\.value\.prUrl \? [`"](等常浩)[^}]*?[`"](放一边)|([^$：`]{0,12}))|"([^："]{0,12}))/g)].flatMap((m) => [m[2], m[3], m[4], m[5]].filter(Boolean));
   assert.ok(heads.length >= 80, `只认出 ${heads.length} 处`);
   assert.deepEqual([...new Set(heads)].filter((h) => !/^(预检没做成|审查失败)/.test(h)).sort(), ["放一边", "等常浩"].sort());
+});
+
+// 同一版本经过工作台、真实工作流代码、临时 SQLite 和报告，再由夜班读回。只有外部执行器是替身。
+for (const workflow of ["dev", "task"]) test(`标准工作流 ${workflow}：试跑核准、启用、在场派单、排队后回退、夜班按原版执行`, async (t) => {
+  const m = await machine();
+  t.after(m.clean);
+  m.hooks.finish = true;
+  const { wb } = m, s = wb.standards;
+  const saved = await s.save({ workflow, revision: "initial", name: "接口核对", note: "改用 Codex", implementer: "codex", acceptance: "核对字段顺序" });
+  const standard = saved[workflow].versions[1].key;
+  const request = { project: PAIOS, task: "补一个字段顺序例子", id: "small-test", workflow, standard };
+  const choice = async (key = standard) => ({ workflow, standard: key, revision: (await s.read()).revision });
+  await assert.rejects(s.select(await choice()), { code: "TRIAL_REQUIRED" });
+  await assert.rejects(wb.enqueueTask(request), { code: "STANDARD_CHANGED" });
+  const { preview, task } = await s.preview(request);
+  assert.equal(task, "补一个字段顺序例子\n\n【本版验收要求】\n核对字段顺序");
+  await assert.rejects(s.trial({ ...request, task: "另一件事", confirm: preview }), { code: "PREVIEW_REQUIRED" });
+  assert.equal(m.t3.records.length + m.store.size, 0);
+  const handle = async () => {
+    if (workflow === "task") {
+      const q = await m.question();
+      await wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    }
+    await m.idle();
+  };
+  const trial = await s.trial({ ...request, confirm: preview });
+  await handle();
+  const checks = { ...await choice(), id: trial.id };
+  const record = m.t3.records.find(r => r.id === trial.run.runId);
+  const { input, version, key } = record;
+  for (const change of [{ version: version - 1 }, { key: "other" }, { input: { ...input, task: "别的活" } }, { input: { ...input, implementer: "claude" } }]) {
+    Object.assign(record, change);
+    await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
+    Object.assign(record, { input, version, key });
+  }
+  const verified = await s.verify(checks);
+  assert.equal(verified[workflow].selected, 0);
+  assert.equal(verified[workflow].versions[1].verified.runId, trial.run.runId);
+  const active = await s.select(await choice());
+  assert.equal(active[workflow].selected, 1);
+  assert.equal(active[workflow === "dev" ? "task" : "dev"].selected, 0);
+  await assert.rejects(wb.dispatchNow({ ...request, standard: "builtin" }), { code: "STANDARD_CHANGED" });
+  const normal = { ...request, implementer: "claude", id: "day-version", task: "白天做" };
+  const day = await wb.dispatchNow(normal);
+  await handle();
+  assert.equal((await wb.dispatchNow(normal)).deduplicated, true);
+  assert.equal(day.payload.implementer, "codex");
+  assert.match(day.payload.task, /核对字段顺序/);
+  const report = (await wb.getWork(day.run.runId)).work;
+  assert.equal(report.originalTask, normal.task);
+  assert.match(report.report.wf, /第 1 版/);
+  const { item } = await wb.enqueueTask({ ...request, id: "night-version", task: "晚上做" });
+  await s.select(await choice("builtin"));
+  await assert.rejects(wb.dispatchNow({ ...request, standard: "builtin", id: "other-task", task: "晚上做" }), { code: "TASK_ACTIVE" });
+  await assert.rejects(wb.enqueueTask({ ...request, task: "另一个" }), { code: "STANDARD_CHANGED" });
+  await wb.startAssigned({ until: UNTIL });
+  await m.t3.run("paios-night-tick", {});
+  const start = m.t3.started.shift();
+  await m.t3.run(start.workflow, start.payload, start.version, start.key);
+  const night = (await wb.getState()).works.find(w => w.queueId === item.id);
+  assert.equal(night.outcome, "done");
+  const work = (await wb.getWork(night.id)).work;
+  assert.deepEqual([work.task, work.implementer, work.mode, work.report.wf], ["晚上做\n\n【本版验收要求】\n核对字段顺序", "codex", "host", report.report.wf]);
+  const fresh = await wb.dispatchNow({ ...normal, id: "new-builtin", standard: "builtin", task: "回退后验证" });
+  assert.deepEqual([fresh.payload.implementer, fresh.payload.task], ["claude", "回退后验证"]);
+  await handle();
+  assert.equal((await s.select(await choice()))[workflow].selected, 1);
 });
