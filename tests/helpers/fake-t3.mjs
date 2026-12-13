@@ -154,7 +154,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
       if (r.outcome !== "done") s.failed = String(r.reason);
       return r.outcome === "done" ? { ...r, value: parse(cfg.returns, r.value, `执行方 ${name} 交回的结果`) } : r;
     }) },
-    ask: (name, cfg) => note(name, "ask", async () => { log.push(`ask ${name}`); const a = script.ask ? await script.ask(name, cfg) : null; return a ? some(a) : none; }),
+    ask: (name, cfg) => note(name, "ask", async () => { log.push(`ask ${name}`); const a = script.ask ? await script.ask(name, cfg, current.getStore()?.id) : null; return a ? some(a) : none; }),
     invoke: (name, wf, payload, opts) => note(name, "wait", async () => {
       log.push(`invoke ${name}`);
       const run = (w, p) => runWf(w, p, { key: opts?.key, wait: name });

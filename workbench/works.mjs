@@ -6,7 +6,7 @@ import { checkedMainCommit, deliveryIssues, mainCheck, mainState, stepNo, prUrlO
 import { handoffEvidence } from './handoff-evidence.mjs';
 import { applyPlanQuestions, applyProgress, nextStep, parsePrUrl, stepResult, validateSteps } from '../scripts/paios-lib.mjs';
 import { labelOf, originalTask } from './public/standard-plan.js';
-import { formatBeijingDateTime } from './public/time.js';
+import { formatBeijingDateTime, getBeijingParts } from './public/time.js';
 import { WORKFLOW_BY_ID } from './public/workflows.js';
 import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSay, testsOf, titleSay } from './say.mjs';
 
@@ -265,7 +265,7 @@ function adjustmentRows(tree, at) {
 function taskEvents({ run, steps, children }, plan, handoff) {
   const ev = [], spans = [], decisions = [], subs = {};
   // 拆出一份计划不等于采用它。只认首次派出子任务前最后采用的那一份。
-  const firstCall = steps.find(s => /^step-\d+$/.test(s.name));
+  const firstCall = handoff ? handoff.firstDispatch : steps.find(s => /^step-\d+$/.test(s.name));
   const auto = handoff ? handoff.confirm?.host === true : run.input?.autoloop !== false;
   const adopted = run.version >= 3 && auto && firstCall
     ? steps.findLast(s => s.kind === 'agent' && /^plan/.test(s.name) && s.status === 'completed' && s.endedAt <= firstCall.startedAt) : null;
@@ -410,13 +410,19 @@ export function summarizeWork(tree, { waiting = new Set(), plan = null, handoff 
 
 // 只有实际交接进入过程和报告。沿用只读的流程调整，不能产生代定、确认或撤回入口。
 function handoffEvents(handoff, plan) {
+  const deadlineAt = t => {
+    const { second } = getBeijingParts(t);
+    return formatBeijingDateTime(t) + (second === '00' ? '' : ':' + second);
+  };
   return (handoff?.changes ?? []).map(x => {
     const s = x.no ? plan.findIndex(item => item.n === x.no) + 1 : 0;
-    const ti = x.expired ? '托管到期，回到在场' : x.host ? '交给托管' : '接回在场';
+    const ti = x.previousUntil ? '调整托管截止时间' : x.expired ? '托管到期，回到在场' : x.host ? '交给托管' : '接回在场';
     const where = { open: '启动时', questions: '拆解后', confirm: '确认拆法前' }[x.point]
       ?? (x.point.startsWith('step-') ? '派出前' : '派出实现方前');
     const r = (s ? `第 ${s + 1} 步` : '') + where;
-    const full = `${r}，${ti}。生效时间 ${formatBeijingDateTime(x.at)}${x.until ? '，托管截止 ' + formatBeijingDateTime(x.until) : ''}`;
+    const deadline = x.previousUntil ? `，托管截止从 ${deadlineAt(x.previousUntil)} 改到 ${deadlineAt(x.until)}`
+      : x.until ? '，托管截止 ' + deadlineAt(x.until) : '';
+    const full = `${r}，${ti}。生效时间 ${formatBeijingDateTime(x.at)}${deadline}`;
     return { t: x.at, s, a: 'sys', k: 'ms', ti, r, full, run: x.run, handoff: true };
   });
 }

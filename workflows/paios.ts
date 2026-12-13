@@ -9,6 +9,9 @@
 //   夜里要常浩确认的事按 @paios-lib 的确认点分类表（CONFIRM_POINTS）分两类：A 类 AI 代定直接做，B 类只挂起那一处（不执行、不开 PR）、不挡整步（接口约定第 5.7 节）。
 // 纯函数（额度解析、检查归类、PR 归属核对、分步推进的步骤和依赖、预检边界、早报）在 @paios-lib 段，scripts/paios-lib.mjs 有同样一份供测试，改一边必须改另一边。
 import { execFile, spawn } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -1476,17 +1479,17 @@ const devFields = {
 };
 const DevPayloadV7 = Schema.Struct(devFields);
 
-// 日夜接力只改变之后的决策。请求和实际派发共用一个事务键，applied 保留最后一次生效的原样凭据。
+// 日夜接力只改变之后的决策。请求和实际派发共用一个事务键，selection 只冻结取值。生效还需实际派发凭据。
 // 事务提交后步骤写日志前重试，同一 point 只取原凭据，不能把后来提交的请求提前用掉。
 const modeFields = {
   root: Schema.String, taskId: Schema.String, turn: Schema.Number, revision: Schema.Number,
   request: Schema.String, until: Schema.String, target: Schema.Boolean,
 };
-const Applied = Schema.Struct({ ...modeFields, host: Schema.Boolean, point: Schema.String, limit: Schema.String, at: Schema.String });
-const Handoff = Schema.Struct({ ...modeFields, applied: Applied });
+const Selection = Schema.Struct({ ...modeFields, host: Schema.Boolean, point: Schema.String, limit: Schema.String, at: Schema.String });
+const Handoff = Schema.Struct({ ...modeFields, selection: Selection, approval: Schema.optional(Schema.String) });
 const modeEntry = (root: string) => store.entry(`paios/handoff/${root}`, Handoff);
 const validMode = (s: any, root: string, taskId: string) => {
-  const a = s.applied;
+  const a = s.selection;
   return s.root === root && a.root === root && s.taskId === taskId && a.taskId === taskId &&
     Number.isSafeInteger(s.turn) && s.turn > 0 && a.turn === s.turn && a.host === a.target &&
     Number.isSafeInteger(s.revision) && Number.isSafeInteger(a.revision) && s.revision >= a.revision && a.revision >= 0 &&
@@ -1496,47 +1499,162 @@ const validMode = (s: any, root: string, taskId: string) => {
     (s.target ? Number.isFinite(Date.parse(s.until)) && (!a.limit || Date.parse(s.until) <= Date.parse(a.limit)) : s.until === "");
 };
 
-const modePoint = (root: string, taskId: string, point: string, initial?: { host: boolean; limit: string }) =>
+const modePoint = (root: string, taskId: string, point: string, initial?: { host: boolean; limit: string }, child?: string) =>
   Effect.gen(function* () {
     const entry = modeEntry(root);
-    const result = yield* step(`relay-${point}`, { returns: Schema.NullOr(Applied) }, store.transaction(Effect.gen(function* () {
+    const result = yield* step(`relay-${point}`, { returns: Schema.NullOr(Selection) }, store.transaction(Effect.gen(function* () {
       const prior = yield* entry.get;
       const at = new Date().toISOString();
+      let approval = "";
       let turn = 1, revision = 0, request = "", limit = initial?.limit ?? "", until = limit, host = initial?.host ?? false;
       if (Option.isSome(prior)) {
         const s = prior.value;
         if (!validMode(s, root, taskId)) return null;
-        if (s.applied.point === point) return s.applied;
+        if (!modeDb(db => {
+          const t = activeRoot(db, s);
+          if (!t || !authorizedMode(db, s, t.project)) return false;
+          if (!child) return true;
+          const kid = db.prepare(`SELECT parent_wait,input_json,idempotency_key FROM workflow_runs
+            WHERE run_id=? AND parent_run_id=? AND workflow='paios-dev' AND version=8`).get(child, root);
+          const no = String(kid?.parent_wait).match(/^step-([1-9]\d*)$/)?.[1];
+          if (!kid || !no) return false;
+          const k = JSON.parse(String(kid.input_json));
+          return k.handoffRoot === root && k.project === t.project && k.id === `${taskId}-s${no}` && kid.idempotency_key === `dev/${k.id}/`;
+        })) return null;
+        approval = s.approval ?? "";
+        if (s.selection.point === point) return s.selection;
         if (initial) return null;
         turn = s.turn + 1;
         ({ revision, request, until, target: host } = s);
-        limit = s.applied.limit;
+        limit = s.selection.limit;
       } else if (!initial || (host ? !Number.isFinite(Date.parse(limit)) : limit !== "")) return null;
       if (host && Date.parse(at) >= Date.parse(until)) { host = false; until = ""; }
       const next = { root, taskId, turn, revision, request, until, target: host };
-      const applied = { ...next, point, at, limit, host };
-      yield* entry.set({ ...next, applied });
-      return applied;
+      const selection = { ...next, point, at, limit, host };
+      yield* entry.set({ ...next, selection, approval });
+      return selection;
     })));
     if (!result) return yield* stop("放一边：日夜接力记录不全，暂停核对");
     return result.host;
   });
 
-// 按需执行的一次写入。只有原运行能写生效凭据。迟到、重复、到期及跨班次的请求均不能覆盖新状态。
+// 工作台和命令行只发起本人验证。用 T3 的不可由 store.set 写出的原运行和验证步骤核实归属。
+// 连接只读且随用随关，既不向工作台索取口令，也不在持有写事务时等待本人。
+const modeDb = <T,>(read: (db: DatabaseSync) => T): T | null => {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(`${process.env.T3CODE_HOME || HOME + "/.t3"}/userdata/statev2.sqlite`, { readOnly: true });
+    return read(db);
+  } catch { return null; }
+  finally { db?.close(); }
+};
+const handoffId = (p: any) => createHash("sha256").update(JSON.stringify([p.root, p.turn, p.revision, p.target, p.until])).digest("hex");
+const handoffKey = (p: any) => `handoff/${p.root}/${p.request}/${p.expires}`;
+const writableProject = (path: string) => {
+  const self = `${WORK}/personal-ai-os`;
+  let entries: any[];
+  try {
+    entries = JSON.parse(readFileSync(`${WORK}/digital-twin/projects.json`, "utf8")).projects;
+    if (!Array.isArray(entries)) return false;
+  } catch (err) { return (err as any)?.code === "ENOENT" && path === self; }
+  const rows = entries.filter(x => typeof x?.path === "string" && resolve(x.path.replace(/^~(?=\/|$)/, HOME)) === path);
+  return rows.length ? rows.every(x => x.write_allowed !== false) : path === self && !entries.some(x => x?.id === "personal-ai-os");
+};
+const activeRoot = (db: DatabaseSync, s: any) => {
+  const r = db.prepare(`SELECT workflow, version, idempotency_key, input_json, parent_run_id, parent_wait
+    FROM workflow_runs WHERE run_id=? AND status IN ('running','waiting') AND ended_at IS NULL`).get(s.root);
+  if (!r) return;
+  const t = JSON.parse(String(r.input_json)), dev = r.workflow === "paios-dev";
+  if (dev ? r.version !== 8 || t.merge !== true : r.workflow !== "paios-task" || r.version !== 3) return;
+  const night = !!r.parent_run_id, limit = (dev ? t.handoffUntil : t.until) ?? "";
+  if (r.idempotency_key !== `${dev ? "dev" : "task"}/${s.taskId}/` || t.id !== s.taskId || /^(?:night-\d{4}-\d\d-\d\d-q-)?try-[1-9]\d*-[a-f0-9]{32}$/.test(t.id) ||
+      t.handoff !== true || t.handoffRoot != null || t.resume != null || t.autoloop !== night ||
+      limit !== s.selection.limit || typeof t.project !== "string") return;
+  if (night) {
+    const parent = db.prepare(`SELECT input_json FROM workflow_runs WHERE run_id=? AND workflow='paios-night'
+      AND status IN ('running','waiting') AND ended_at IS NULL`).get(r.parent_run_id);
+    const n = parent && JSON.parse(String(parent.input_json)), prefix = `night-${t.night}-`;
+    if (!n || n.date !== t.night || n.until !== limit || !Number.isFinite(Date.parse(limit)) ||
+        !t.id.startsWith(prefix + "q-") || r.parent_wait !== "item-" + t.id.slice(prefix.length)) return;
+  } else if (t.night != null || limit) return;
+  return t;
+};
+
+// 只认原请求所属命令的本人验证。不能用已撤销的旧请求、复制的摘要或别件的验证结果代替。
+const authorizedMode = (db: DatabaseSync, s: any, project: string) => {
+  const latest = db.prepare(`SELECT r.run_id FROM workflow_runs r JOIN workflow_steps c ON c.run_id=r.run_id
+    WHERE r.workflow='paios-handoff' AND r.idempotency_key GLOB ? AND c.name='change-mode'
+      AND c.status='completed' AND c.result_json='true' ORDER BY c.rowid DESC LIMIT 1`).get(`handoff/${s.root}/*`);
+  if (s.revision === 0) return !latest && !s.approval && (!s.target || !!s.selection.limit && s.until === s.selection.limit);
+  const r = db.prepare(`SELECT r.idempotency_key, r.input_json, r.status, a.result_json, a.ended_at, c.status AS change_status
+    FROM workflow_runs r JOIN workflow_steps a ON a.run_id=r.run_id
+    LEFT JOIN workflow_steps c ON c.run_id=r.run_id AND c.name='change-mode'
+    WHERE r.run_id=? AND r.workflow='paios-handoff' AND r.version=1
+      AND a.name='owner' AND a.kind='step' AND a.status='completed'`).get(s.approval);
+  if (!r || JSON.parse(String(r.result_json)) !== project ||
+      !(r.status === "running" && r.change_status === "running" ||
+        (r.status === "completed" || r.status === "running") && latest?.run_id === s.approval)) return false;
+  const p = JSON.parse(String(r.input_json));
+  if (r.idempotency_key !== handoffKey(p) || p.root !== s.root || p.taskId !== s.taskId || (s.selection.revision === s.revision ? p.turn >= s.turn : p.turn !== s.turn) ||
+      p.revision + 1 !== s.revision || p.request !== s.request || p.request !== handoffId(p) ||
+      !(Date.parse(String(r.ended_at)) < p.expires)) return false;
+  const expired = p.target && Date.parse(p.until) <= Date.parse(s.selection.at) && s.revision === s.selection.revision;
+  return expired ? !s.target && !s.until : p.target === s.target && p.until === s.until;
+};
+
+// 固定程序，提示文字单独作为参数。每次创建独立上下文，不复用解锁。取消、超时、缺组件一律不批准。
+const ownerCheck = (reason: string) => Effect.gen(function* () {
+  const result = yield* sh("/usr/bin/swift", ["-e", `
+import Foundation
+import LocalAuthentication
+let context = LAContext()
+context.touchIDAuthenticationAllowableReuseDuration = 0
+guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { exit(1) }
+context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: CommandLine.arguments.last!) { ok, _ in
+    if ok { print("approved") }
+    exit(ok ? 0 : 1)
+}
+RunLoop.main.run(until: Date(timeIntervalSinceNow: 60))
+context.invalidate()
+exit(1)
+`, reason], 75_000);
+  return result.code === 0 && result.out.trim() === "approved";
+});
+// 本人验证结束
+
+const eligible = (s: any, p: any, runId: string) => modeDb(db => {
+  const now = Date.now(), end = Date.parse(p.until);
+  if (!validMode(s, p.root, p.taskId) || p.turn !== s.turn || p.revision !== s.revision || p.target === s.target ||
+      !Number.isSafeInteger(p.expires) || !(now < p.expires && p.expires <= now + 300_000) || p.request !== handoffId(p) ||
+      (p.target ? !(end > now && end <= now + 86_400_000 && (!s.selection.limit || end <= Date.parse(s.selection.limit))) : p.until !== "")) return;
+  const t = activeRoot(db, s);
+  if (!t || !authorizedMode(db, s, t.project) || (p.target && !writableProject(t.project))) return;
+  const cmd = db.prepare("SELECT idempotency_key FROM workflow_runs WHERE run_id=? AND workflow='paios-handoff'").get(runId);
+  if (cmd?.idempotency_key !== handoffKey(p) || /[\p{Cc}\p{Cf}]/u.test(t.project + p.taskId)) return;
+  return t.project as string;
+});
+
 workflow("paios-handoff", {
   version: 1, payload: Schema.Struct({ ...modeFields, expires: Schema.Number }), returns: Schema.Boolean,
-}, Effect.fn(function* (p: any) {
+}, Effect.fn(function* (p: any, run: any) {
   const entry = modeEntry(p.root);
-  return yield* step("change-mode", { returns: Schema.Boolean }, store.transaction(Effect.gen(function* () {
+  const project = yield* step("owner", { returns: Schema.String }, Effect.gen(function* () {
     const prior = yield* entry.get;
-    if (Option.isNone(prior) || !validMode(prior.value, p.root, p.taskId)) return false;
+    const path = Option.isSome(prior) && eligible(prior.value, p, run.id);
+    if (!path) return "";
+    const action = p.target ? `交给托管至 ${new Date(Date.parse(p.until) + 8 * 3600_000).toISOString().replace("T", " ").replace(/(\.000)?Z$/, "")}（北京时间）` : "接回在场";
+    return (yield* ownerCheck(`日夜接力 · ${action} · ${path} · ${p.taskId} · 进度 ${p.turn}/${p.revision}`)) ? path : "";
+  }));
+  // 等待验证时进度、班次、项目和请求都可能改变。只在事务里重读仍一致时登记。
+  return yield* step("change-mode", { returns: Schema.Boolean }, store.transaction(Effect.gen(function* () {
+    if (!project) return false;
+    const prior = yield* entry.get;
+    if (Option.isNone(prior)) return false;
     const s = prior.value;
-    if (p.request && p.request === s.request) return p.revision + 1 === s.revision && p.target === s.target && p.until === s.until;
-    const now = Date.now(), end = Date.parse(p.until);
-    if (p.turn !== s.turn || p.revision !== s.revision || !/^[a-f0-9]{64}$/.test(p.request) ||
-        !(now < p.expires && p.expires <= now + 300_000) || p.target === s.target) return false;
-    if (p.target ? !(end > now && end <= now + 86_400_000 && (!s.applied.limit || end <= Date.parse(s.applied.limit))) : p.until !== "") return false;
-    yield* entry.set({ ...s, request: p.request, revision: s.revision + 1, target: p.target, until: p.until });
+    if (s.approval === run.id && s.request === p.request) return validMode(s, p.root, p.taskId) &&
+      s.revision === p.revision + 1 && s.target === p.target && s.until === p.until;
+    if (eligible(s, p, run.id) !== project) return false;
+    yield* entry.set({ ...s, request: p.request, revision: s.revision + 1, target: p.target, until: p.until, approval: run.id });
     return true;
   })));
 }));
@@ -1586,7 +1704,7 @@ const devBody = (v: 7 | 8) =>
     if (relay && !p.handoffRoot) yield* modePoint(root, taskId, "open", { host: auto, limit: p.handoffUntil ?? "" });
     let implAuto = auto;
     const before = (name: string) => Effect.gen(function* () {
-      implAuto = yield* modePoint(root, taskId, p.handoffRoot ? `${p.id}-${name}` : name);
+      implAuto = yield* modePoint(root, taskId, p.handoffRoot ? `${p.id}-${name}` : name, undefined, p.handoffRoot ? run.id : undefined);
     });
     let task = p.task;
     let im: any;
@@ -2723,12 +2841,12 @@ const taskBody = (v: 2 | 3) =>
         continue;
       }
       const s = nx.next;
-      if (relay) auto = yield* modePoint(_run.id, p.id, `step-${s.n}`);
       const g = yield* step(`tgate-${k}`, { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String }) }, Effect.gen(function* () {
         const why = yield* lastGate(haltDate, p.night !== undefined, p.until);
         return { go: !why, why };
       }));
       if (!g.go) { ended = `第 ${s.n} 步开始前停下：${g.why}`; break; }
+      if (relay) auto = yield* modePoint(_run.id, p.id, `step-${s.n}`);
       const res = yield* invoke(`step-${s.n}`, v === 3 ? dev : devV7, {
         project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, night: p.night, autoloop: auto, fixes: fixBudget(steps, s.n), softUntil: p.until,
         ...(relay && { handoffRoot: _run.id }),

@@ -164,7 +164,10 @@ const sameTask = (a, b) => {
   const x = originalTask(a), y = originalTask(b);
   return a?.project === b.project && (a.task === b.task || x === y || x?.startsWith(y + '\n\n常浩睡前答复：'));
 };
-const identity = p => crypto.createHash('sha256').update(JSON.stringify([p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.resume?.id, p.resume?.url, p.resume?.touched])).digest('hex');
+const identity = p => crypto.createHash('sha256').update(JSON.stringify([
+  p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.handoff ?? false,
+  p.resume?.id, p.resume?.url, p.resume?.touched,
+])).digest('hex');
 
 // 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
 export function parseNightUntilFromTitle(title) {
@@ -700,7 +703,8 @@ export function createWorkbenchApi(options = {}) {
         const ex = hit.value;
         const same = ex.project === project && ex.task === task
           && (ex.implementer || 'claude') === implementer
-          && (ex.workflow || 'dev') === workflow;
+          && (ex.workflow || 'dev') === workflow
+          && (ex.handoff ?? false) === (handoff ?? false);
         if (same) {
           return { key, item: ex, deduplicated: true };
         }

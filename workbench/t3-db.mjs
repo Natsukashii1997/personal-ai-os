@@ -96,6 +96,14 @@ function reader(db) {
     works: () => trees(topRuns()),
     // 手动打开日夜接力时只取尚未结束的工程，按键读本件的最新交接。
     activeWorks: () => trees(topRuns(true)),
+    handoffRequests: id => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs
+      WHERE workflow='paios-handoff' AND version=1 AND idempotency_key GLOB ?
+      AND ended_at IS NULL`).all(`handoff/${id}/*`).map(toRun),
+    handoffApproval: id => {
+      const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow='paios-handoff' AND version=1 AND run_id=?`).get(id);
+      return row && { ...toRun(row), steps: stepsOf([id]) };
+    },
+    handoffCommand: key => db.prepare("SELECT ended_at AS endedAt FROM workflow_runs WHERE workflow='paios-handoff' AND idempotency_key=?").get(key),
     handoffState: id => parse(db.prepare('SELECT value_json FROM workflow_store WHERE key = ?').get('paios/handoff/' + id)?.value_json),
     work: runId => {
       const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);

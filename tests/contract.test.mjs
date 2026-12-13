@@ -95,7 +95,7 @@ async function machine({ source, side } = {}) {
   };
   const store = new Map(), briefs = {}, jobs = [], asking = [], hooks = {};
   // 工作流停下提问：挂在那里，等工作台的答复送到才往下走
-  const ask = (name, cfg) => new Promise((resolve) => asking.push({ runId: t3.records.findLast((r) => r.status === "running").id, name, request: JSON.parse(JSON.stringify(cfg)), askedAt: new Date(now()).toISOString(), resolve }));
+  const ask = (name, cfg, runId) => new Promise((resolve) => asking.push({ runId, name, request: JSON.parse(JSON.stringify(cfg)), askedAt: new Date(now()).toISOString(), resolve }));
   // 工作流只能只读这台假机器自己的运行库，验证步骤也留在这里。
   class Snapshot {
     constructor(_, opts) {
