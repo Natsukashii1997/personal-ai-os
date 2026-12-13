@@ -140,7 +140,8 @@ export function fill(text, project, { focus = true, task = null } = {}) {
   // 草稿先落下再定项目：拿旧工程当底稿时，它的项目已经派不了，也照旧留着、开始时拦住
   if (project) setProject(project);
 }
-export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); };
+// 草稿清掉以后原项目还是派不了的，和刷新页面一样换成第一个能写的
+export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); if (!projectReady()) setProject(draft.project); };
 export const focusDraft = () => ta.focus();
 
 export function nudge() {

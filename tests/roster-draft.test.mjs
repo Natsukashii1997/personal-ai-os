@@ -16,6 +16,8 @@ const ISSUE = { repo: 'o/alpha', number: 123, title: '修好导出按钮', url: 
 const LOST = '原来的项目无法派单，请先核对项目名册';
 const roster = (w, list) => fs.writeFileSync(path.join(w.dir, 'projects.json'), JSON.stringify({ projects: list }));
 const stored = (p, k) => p.run(`JSON.parse(localStorage.getItem('paios.${k}'))`);
+// 换了名册以后等页面真的读到新名册（A 从弹层里没了）再往下点
+const reload = async (w, p, list) => { roster(w, list); await p.refresh(); await p.until('读到新名册', async () => !await p.has('#projList [data-path="/repo/alpha"]')); };
 const writes = w => w.log.filter(([k, key]) => k === 'start' || (k === 'set' && /^paios\/(queue|autoloop)/.test(key)));
 
 async function open(t, list) {
@@ -56,8 +58,7 @@ for (const [name, after] of [['被移出名册', [B]], ['改成禁写', [{ ...A,
     const idea = await stored(p, 'idea');
     assert.match(idea.task, /#123/);
 
-    roster(w, after);
-    await p.refresh();
+    await reload(w, p, after);
     await mode(p, 'on');
     await blocked(w, p, '在场');
     await mode(p, 'host');
@@ -115,7 +116,7 @@ for (const [name, after] of [['被移出名册', [B]], ['改成禁写', [{ ...A,
   });
 }
 
-test('名册刷新后原项目被移出：自己写的普通草稿同样不改投，在场托管都拦住', { skip }, async t => {
+test('名册刷新后原项目被移出：自己写的普通草稿同样不改投，在场托管都拦住；点新建丢掉草稿后换成第一个能写的', { skip }, async t => {
   const { w, p } = await open(t, [B, A]);
   await p.click('#projBtn');
   await p.click(`#projList [data-path="${A.path}"]`);
@@ -123,13 +124,16 @@ test('名册刷新后原项目被移出：自己写的普通草稿同样不改�
   await p.type('普通草稿：整理 Alpha 的导出');
   await p.click('#send');
   await p.until('设置页', () => p.has('#s2.show'));
-  roster(w, [B]);
-  await p.refresh();
+  await reload(w, p, [B]);
   await blocked(w, p, '在场');
   await mode(p, 'host');
   await blocked(w, p, '托管');
   assert.equal(await stored(p, 'project'), A.path);
   assert.equal(await stored(p, 'draft'), '普通草稿：整理 Alpha 的导出');
+  // 他自己点「新建」丢掉草稿：和刷新页面一样换成第一个能写的
+  await p.click('#navNew');
+  await p.until('新建以后换成第一个能写的', async () => (await p.text('#projName')) === 'Beta');
+  assert.equal(await stored(p, 'project'), B.path);
   assert.deepEqual(p.errors, []);
 });
 
@@ -139,8 +143,7 @@ test('没有草稿：头一次进来默认第一个能写的项目；存着的�
   assert.equal(await stored(p, 'project'), B.path);
   await p.click('#projBtn');
   await p.click('#projList [data-path="/repo/gamma"]');
-  roster(w, [B]);
-  await p.refresh();
+  await reload(w, p, [B]);
   await p.until('换成第一个能写的', async () => (await p.text('#projName')) === 'Beta');
   assert.equal(await stored(p, 'project'), B.path);
   assert.deepEqual(p.errors, []);
