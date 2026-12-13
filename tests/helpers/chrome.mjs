@@ -1,20 +1,56 @@
 // 用本机的 Chrome 打开真页面来测：无头运行，经调试端口发真实的鼠标和键盘事件，不装任何依赖。
 // 找不到 Chrome 就返回 null，测试跳过；CI 上必须有（见 pages.test.mjs），免得悄悄不跑。
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const CHROME = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
+// 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
+// 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
+const headlessShell = () => {
+  const root = [path.join(os.homedir(), 'Library/Caches/ms-playwright'), path.join(os.homedir(), '.cache/ms-playwright')].find(d => fs.existsSync(d));
+  if (!root) return null;
+  const builds = fs.readdirSync(root).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  for (const b of builds) for (const sub of fs.readdirSync(path.join(root, b))) {
+    const bin = path.join(root, b, sub, 'chrome-headless-shell');
+    if (fs.existsSync(bin)) return bin;
+  }
+  return null;
+};
+export const CHROME = [process.env.CHROME_BIN, headlessShell(), '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const PREFIX = 'paios-chrome-';
+
+// 收拾以前被打断的测试留下的：父进程已经没了的测试 Chrome 整组关掉；没有进程在用、10 分钟没动的配置目录删掉。
+// 只认命令行里带本文件配置目录前缀的进程，别的会话正在跑的测试父进程还活着，不会被碰。
+const sweep = () => {
+  let rows;
+  try { rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,args='], { encoding: 'utf8' }).split('\n'); } catch { return; }
+  const inUse = new Set();
+  for (const row of rows) {
+    const m = row.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/), dir = m?.[4].match(new RegExp(`--user-data-dir=(\\S*${PREFIX}\\w+)`))?.[1];
+    if (!dir) continue;
+    if (Number(m[2]) !== 1) { inUse.add(dir); continue; }
+    try { process.kill(-Number(m[3]), 'SIGKILL'); } catch { try { process.kill(Number(m[1]), 'SIGKILL'); } catch { /* 已经退了 */ } }
+  }
+  for (const name of fs.readdirSync(os.tmpdir()).filter(n => n.startsWith(PREFIX))) {
+    const dir = path.join(os.tmpdir(), name);
+    try { if (!inUse.has(dir) && Date.now() - fs.statSync(dir).mtimeMs > 600_000) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 别人刚删或还在写，下次再收 */ }
+  }
+};
+if (CHROME) sweep();
+
+// 看门：Chrome 不直接由测试进程起，而是由一个小 shell 带着起。测试进程一没（Ctrl-C、超时被杀、强杀，t.after 来不及跑），
+// 它一秒内把整组 Chrome 关掉；Chrome 自己退了也一样收尾。
+const GUARD = 'p=$PPID; "$@" & c=$!; while kill -0 "$p" 2>/dev/null && kill -0 "$c" 2>/dev/null; do sleep 1; done; kill -9 0';
 
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
 export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [] } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-chrome-'));
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'], { stdio: 'ignore', detached: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));
+  const proc = spawn('/bin/sh', ['-c', GUARD, 'paios-chrome-guard', CHROME, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'], { stdio: 'ignore', detached: true });
   t.after(async () => {
-    // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同整组一起关，再等目录删得掉
+    // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同看门的 shell 整组一起关，再等目录删得掉
     const gone = proc.exitCode !== null || proc.signalCode !== null ? null : new Promise(r => proc.once('exit', r));
     try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* 已经自己退了 */ }
     await gone;
