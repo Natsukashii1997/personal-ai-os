@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ENGINE, FOOTER, labelOf } from './public/standard-plan.js';
+import { applyPlanQuestions, composeStepTask, fixBudget, nextStep, validateSteps } from '../scripts/paios-lib.mjs';
+import { buildWork, taskSteps } from './works.mjs';
 import { IMPLEMENTERS } from './public/workflows.js';
 
 const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -11,7 +13,7 @@ const series = () => ({ selected: 0, versions: [builtIn()] });
 const proof = p => hash([p.id, p.project, p.task, p.implementer, p.merge, p.autoloop]);
 const matchesEngine = (kind, v) => !v.number || (v.engine === ENGINE[kind] && v.dev === ENGINE.dev);
 
-export function createStandards({ dir, now, HttpError, readDb, validateTaskInput, buildWork, github }) {
+export function createStandards({ dir, now, HttpError, readDb, validateTaskInput, github }) {
   const fail = (message, code = 'STANDARD_INVALID', status = 400) => { throw new HttpError(status, code, message); };
   const stale = () => fail('版本已变化，请重新打开设置或模版核对', 'STANDARD_CHANGED', 409);
   const invalid = () => fail('工作流版本记录不完整，请检查本机版本文件', 'STANDARD_DAMAGED', 500);
@@ -53,15 +55,21 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     c.revision = checksum;
     c.count++;
   }
+  // 目录外留最后一条的硬链接。不复制正文，单条、尾部甚至整个日志目录丢失都能发现。
+  const head = dir + '.head';
   async function read() {
     const c = { revision: 'initial', count: 0, dev: series(), task: series() };
     let files;
     try { files = await fs.readdir(dir); }
-    catch (err) { if (err.code === 'ENOENT') return c; invalid(); }
+    catch (err) { if (err.code === 'ENOENT') files = []; else invalid(); }
     const n = files.filter(f => !f.endsWith('.tmp') && f !== '.DS_Store').length;
     try {
       for (let i = 1; i <= n; i++) apply(c, JSON.parse(await fs.readFile(path.join(dir, `${i}.json`), 'utf8')));
-    } catch { invalid(); }
+      const last = JSON.parse(await fs.readFile(head, 'utf8'));
+      if (!n || last.checksum !== c.revision) invalid();
+    } catch (err) {
+      if (n || err.code !== 'ENOENT') invalid();
+    }
     return c;
   }
   async function append(c, data) {
@@ -73,6 +81,7 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     try {
       await fs.writeFile(temp, JSON.stringify(record), { flag: 'wx', mode: 0o600, flush: true });
       await fs.link(temp, path.join(dir, `${c.count}.json`));
+      await fs.rename(temp, head);
     } catch (err) {
       if (err.code === 'EEXIST') stale();
       fail('未能保存工作流版本，请检查本机存储后重新打开', 'STANDARD_WRITE', 500);
@@ -131,14 +140,47 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     const { task, project, workflow, implementer, preview } = await prepare(body, true);
     return { task, project, workflow, implementer, preview };
   }
-  // 看的是发给各步的原始输入。实际执行允许换家，分步计划也可能在总任务后追加本人的答复。
-  function childMatches(child, parent, v) {
-    const p = child.input;
-    const n = child.parentWait?.match(/^step-(\d+)$/)?.[1];
-    return child.workflow === 'paios-dev' && child.version === v.dev && n && p?.merge === true &&
-      p.autoloop === false && p.implementer === parent.implementer && p.resume == null && p.night == null &&
-      p.until == null && p.softUntil == null && typeof p.task === 'string' &&
-      p.task.startsWith(`## 总任务（分步推进，你只做其中的第 ${n} 步）\n${parent.task}\n\n`);
+  // 还原工作流在总任务后追加的本人答复与重拆说明。这里不能拿子任务自身的文字当证据。
+  function trialText(tree) {
+    let total = tree.run.input.task, questions = [], titles = [];
+    for (const s of tree.steps) {
+      if (/^step-\d+\/start$/.test(s.name)) break;
+      if (s.status !== 'completed') continue;
+      const v = s.result;
+      if (s.kind === 'agent' && /^plan/.test(s.name)) {
+        const plan = validateSteps(v?.steps);
+        questions = v?.questions ?? [];
+        titles = plan.ok ? applyPlanQuestions(plan.steps, questions).steps.map(x => x.n + '. ' + x.title) : [];
+      } else if (s.kind === 'ask' && /^ask-plan-\d+$/.test(s.name)) {
+        const q = questions[Number(s.name.slice(9))], why = String(v?.reason ?? '').trim();
+        if (!q || (v?.choice !== '按推荐' && !why)) return null;
+        total += `\n\n常浩的答复（问：${q.q}）：` + (v.choice === '按推荐'
+          ? `按推荐：${q.recommendation}${why ? '；补充：' + why : ''}` : `换个做法：${why}`);
+      } else if (s.kind === 'ask' && /^ask-plan-ok-/.test(s.name) && v?.choice === '再拆一次') {
+        const why = String(v.reason ?? '').trim();
+        if (!why || !titles.length) return null;
+        total += `\n\n常浩看过上一次的拆法，要求重拆：${why}\n上一次拆成：${titles.join('；')}`;
+      }
+    }
+    return total;
+  }
+
+  // 用派出当时的依赖和剩余步骤计算预算，不能倒用最终结果。执行时仍允许按原规则换家。
+  function checkChildren(tree, v) {
+    const mismatch = () => fail('分步试跑的子任务正文、返修预算或执行设置不符', 'TRIAL_MISMATCH', 409);
+    const text = trialText(tree);
+    if (!text) mismatch();
+    let checked = 0;
+    const plan = taskSteps(tree.run, tree.steps, tree.children, (steps, n, kid) => {
+      const { next, steps: current } = nextStep(steps);
+      const child = kid?.run, p = child?.input;
+      if (next?.n !== n || child?.workflow !== 'paios-dev' || child.version !== v.dev ||
+          p?.merge !== true || p.autoloop !== false || p.implementer !== tree.run.input.implementer ||
+          p.resume != null || p.night != null || p.until != null || p.softUntil != null ||
+          p.fixes !== fixBudget(current, n) || p.task !== composeStepTask(text, current, next, '')) mismatch();
+      checked++;
+    });
+    if (!checked || checked !== tree.children.length || plan.length !== checked || plan.some(s => s.status !== 'done')) mismatch();
   }
   async function verify(body) {
     const { catalog, workflow, v } = await lookup(body);
@@ -153,9 +195,10 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     if (r.parentRunId || r.workflow !== `paios-${workflow}` || r.version !== v.engine ||
         r.key !== `${workflow}/${trial.id}/` || proof(r.input) !== trial.digest ||
         ['resume', 'fixes', 'night', 'until', 'softUntil'].some(k => r.input[k] != null) ||
-        tree.children.some(t => workflow !== 'task' || !childMatches(t.run, r.input, v))) fail('试跑的项目、任务、版本或执行方不一致', 'TRIAL_MISMATCH', 409);
+        (workflow !== 'task' && tree.children.length)) fail('试跑的项目、任务、版本或执行方不一致', 'TRIAL_MISMATCH', 409);
     const first = buildWork(tree);
     if (!first.report?.ok) fail(first.issues?.[0] || '试跑尚未完成或没通过，请查看工程报告', 'TRIAL_INCOMPLETE', 409);
+    if (workflow === 'task') checkChildren(tree, v);
     const urls = first.art.prs.map(p => p.url);
     const prs = await github.prs(urls);
     if (!urls.length || urls.some(url => prs[url.toLowerCase()]?.state !== 'MERGED')) fail('尚未核实所有试跑改动都已合并，请稍后再核对', 'TRIAL_INCOMPLETE', 409);

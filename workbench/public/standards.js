@@ -13,7 +13,7 @@ const section = (label, text) => `<div class="std-block"><h4>${label}</h4><p>${e
 const back = button('back', '返回');
 
 function steps(kind, agent) {
-  return `<ol>${plan(kind, agent).map((s, i) => `<li><span>${i + 1}</span><b>${s.t}</b>${ex(s.a, 18)}<span>${AG[s.a].n}</span><span>${s.output}</span></li>`).join('')}</ol>`;
+  return `<p class="std-small">分工示意 · 实际执行和独立审查人选以过程页为准</p><ol>${plan(kind, agent).map((s, i) => `<li><span>${i + 1}</span><b>${s.t}</b>${ex(s.a, 18)}<span>${AG[s.a].n}</span><span>${s.output}</span></li>`).join('')}</ol>`;
 }
 
 function details(kind, v, current, runId) {
@@ -30,7 +30,7 @@ function details(kind, v, current, runId) {
     <h3>${esc(title(v))}</h3><p>${esc(v.note)}</p>
     ${chosen ? '' : section(`与当前${number(current)}相比`, changes.join('，') || '执行方和验收要求相同')}
     ${v.acceptance ? section('每次派单附加的验收要求', v.acceptance) : ''}
-    <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '逐步执行 · 拆解后，每步都要审查和检查'}</h4>
+    <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '拆解后，每步重复实现、审查、合并和主干检查'}</h4>
     ${steps(kind, v.implementer)}
     <p class="std-small">通过本机 T3 执行，不可用时按原规则换家。托管时不等你，超出授权的事项留给你。</p>
     ${info ? `<div class="std-record">${info}${runId ? button('report', v.verified ? '看试跑报告' : '查看试跑') : ''}</div>` : ''}

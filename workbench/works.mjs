@@ -183,11 +183,12 @@ function askEvents(s, { node, q, rec }, put, spans) {
 // ───── 分步推进 ─────
 
 // 各步当前状态：做完的运行以返回值为准；在跑的照工作流同一套规则（scripts/paios-lib.mjs）从头推一遍
-export function taskSteps(run, steps, children) {
-  if (run.result?.steps) return list(run.result.steps);
+export function taskSteps(run, steps, children, beforeStep = null) {
+  if (!beforeStep && run.result?.steps) return list(run.result.steps);
   const plan = steps.findLast(s => /^plan/.test(s.name) && s.kind === 'agent' && s.status === 'completed' && s.result?.steps);
   if (!plan) return [];
   const v = validateSteps(plan.result.steps, { startN: 1, existing: 0 });
+  if (beforeStep && !v.ok) return [];
   const raw = (v.ok ? v.steps : list(plan.result.steps).map((s, i) => ({ dependsOn: [], refs: [], ...s, n: i + 1 })))
     .map(s => ({ ...s, status: 'pending', prUrl: '', merged: '', reason: '' }));
   let cur = applyPlanQuestions(raw, list(plan.result.questions)).steps ?? raw;
@@ -196,6 +197,7 @@ export function taskSteps(run, steps, children) {
     const n = Number(s.name.match(/^step-(\d+)$/)?.[1] ?? 0);
     if (n && s.endedAt && s.result) {
       const kid = children.find(c => stepNo(c.run) === n);
+      beforeStep?.(cur, n, kid);
       cur = nextStep(stepResult(cur, n, s.result, kid?.refs.at(-1)?.url ?? '', [])).steps;
       last = n;
     } else if (/^prog-\d+-\d+$/.test(s.name) && s.status === 'completed' && s.result) {

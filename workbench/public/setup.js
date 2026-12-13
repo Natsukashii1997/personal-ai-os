@@ -148,7 +148,7 @@ function renderDetail() {
   $('#wfSay').textContent = w.id === 'dev' && !h ? '碰到要你选的事才停下问你' : !n ? '全程自动，不用等你' : h ? '夜里不等你，代你定的写进早报' : `${end ? '最后' : '中途'}等你确认 ${n} 次`;
   // 选中的那条被搜索筛掉时，左边看不到名字，在这里补上
   const eta = state?.etas[w.id];
-  $('#wfMeta').textContent = `${$('#wfGallery').classList.contains('none') ? `${w.name} · ` : ''}${w.flow.length} 步 · ${eta ? `约 ${eta} 分钟` : w.eta} · ${versions?.[w.id]?.number ? `第 ${versions[w.id].number} 版 · 首选 ${AG[versions[w.id].implementer].n}` : w.slug}`;
+  $('#wfMeta').textContent = `${$('#wfGallery').classList.contains('none') ? `${w.name} · ` : ''}${w.flow.length} 步 · ${eta ? `约 ${eta} 分钟` : w.eta} · ${versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[versions[w.id].implementer].n}` : w.slug}`;
   $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${h ? '代你定' : '等你确认'}`).join('')).join('，然后')}`);
   if (FLOW.id !== w.id) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
