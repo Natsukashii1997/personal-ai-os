@@ -16,7 +16,7 @@ export const taskText = () => (draft.idea?.text === draft.text.trim() ? draft.id
 
 // 同一份任务重试用同一个编号，服务端按编号去重：超时重点一次不会派出两件
 export function draftId(extra) {
-  const sig = JSON.stringify([draft.text, draft.project, extra]);
+  const sig = JSON.stringify([taskText(), draft.project, extra]);
   if (draft.sig !== sig) { draft.sig = sig; draft.id = generateTaskId(); }
   return draft.id;
 }
@@ -124,7 +124,7 @@ export function fill(text, project, { focus = true, task = null } = {}) {
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
 }
-export const clearDraft = () => { ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); };
+export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); update(); };
 export const focusDraft = () => ta.focus();
 
 export function nudge() {

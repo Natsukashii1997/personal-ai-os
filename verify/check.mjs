@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const BEIJING_TZ = 'Asia/Shanghai';
@@ -2637,6 +2638,104 @@ function toNightSummary(evidence, parentRun = null) {
   };
 }
 
+// 第 5 版指派班。只以本班运行记录重建摘要，不用报告里的 items、counts 或飞书文本作依据。
+function checkAssignedReport({ report, parent, evidence, parentSteps, findChildForItem, skippedIds, early, checks }) {
+  const check = (target, ok, detail) => checks.push({ category: 'night', target, status: ok ? '一致' : '不一致', detail });
+  // 取活步骤可能同时写入（或重放），顺序按轮次，不按时间戳或条目编号排。
+  const picks = evidence.pickSteps.filter(p => p.lane === 'a' && p.valid && p.kind === 'item');
+  const byRound = new Map(picks.map(p => [p.round, p.itemId]));
+  let conflict = byRound.size !== picks.length;
+  for (const p of evidence.storePickBySlot.values()) {
+    if (p.lane !== 'a') continue;
+    if (byRound.has(p.round) && byRound.get(p.round) !== p.itemId) conflict = true;
+    byRound.set(p.round, p.itemId);
+  }
+  const ids = Array.from(byRound).sort(([a], [b]) => a - b).map(([, id]) => id);
+  const known = !conflict && ids.length === evidence.takenIds.size && new Set(ids).size === ids.length &&
+    ids.every((id, i) => evidence.takenIds.has(id) && byRound.get(i) === id);
+  const ordered = known && isDeepStrictEqual(ids, report.items.map(i => i?.id));
+  check('night.items.order', ordered, ordered ? '任务顺序与本班取活记录一致' : '报告任务顺序与本班取活轮次不符，或取活记录不完整');
+
+  const c = { total: 0, done: 0, waiting: 0, parked: 0, skipped: 0, pending: 0 };
+  let complete = known, allMerged = true;
+  const count = status => {
+    if (typeof status !== 'string' || status === 'total' || !Object.hasOwn(c, status)) { complete = false; return; }
+    c[status]++;
+    c.total++;
+  };
+  const saved = new Map(parentSteps.filter(s => s.status === 'completed' && typeof s.name === 'string' && s.name.startsWith('pend-'))
+    .map(s => [s.name.slice(5), s.result]));
+  const items = new Map(report.items.map(it => [it?.id, it]));
+  for (const id of ids) {
+    const item = items.get(id);
+    const child = findChildForItem({ id });
+    const entry = evidence.itemSteps.get(id);
+    const status = skippedIds.has(id) ? 'skipped' : classifyT3ChildRun(child, entry);
+    const task = resolveTaskResult(child, entry);
+    const result = child?.result ?? entry?.result?.value;
+    const stepValue = entry?.result?.value;
+    if (status !== 'merged') allMerged = false;
+    // 未开工的整件、没拆出步骤的任务、一次做完，各只计一步。被替换的旧步骤不计。
+    const live = task?.steps.filter(s => s?.status !== 'replaced') ?? [];
+    if (live.length) {
+      for (const step of live) count(step?.status);
+    } else {
+      count(({ merged: 'done', 'waiting-owner': 'waiting', parked: 'parked', skipped: 'pending' })[status]);
+    }
+    if (task && stepValue && child?.result && !isDeepStrictEqual(stepValue.steps, child.result.steps)) {
+      complete = false;
+      check(id + ' steps', false, '父步骤与子运行记录的步骤明细不一致');
+    }
+    if ((!task && item?.steps !== undefined) || (child && item?.kind !== (child.workflow === 'paios-task' ? 'task' : 'dev'))) {
+      check(id + ' steps', false, '任务类型或步骤明细缺少对应的 T3 记录');
+    }
+
+    // 停下时没有正常返回值，要用当班 pend 步骤的快照，不能拿后来可能改过的 store 反推。
+    const ended = getCompletedItemStepOutcome(entry) ?? child?.status;
+    let expected;
+    if (status === 'skipped') expected = [];
+    else if (ended === 'completed' && result && typeof result === 'object') {
+      // 第 5 版指派班的分步结果始终交回数组。单步开发没挂起项时仍可省略。
+      const pendingOf = value => task ? value.pending : value.pending ?? [];
+      expected = pendingOf(result);
+      if (stepValue && !isDeepStrictEqual(expected, pendingOf(stepValue))) expected = null;
+    } else if (TERMINAL_NON_COMPLETED_OUTCOMES.has(ended)) expected = saved.get(id);
+    const actual = status === 'skipped' && item?.pending === undefined ? [] : item?.pending;
+    const ok = Array.isArray(expected) && isDeepStrictEqual(expected, actual);
+    check(id + ' pending', ok, ok ? '待确认及已调整事项与本班记录一致' : '待确认或已调整事项与本班记录不同，或缺少当班证据');
+  }
+
+  const numbersOk = complete && isDeepStrictEqual(report.stepCounts, c);
+  check('stepCounts', numbersOk, complete
+    ? (numbersOk ? '步骤计数与 T3 一致' : '步骤计数缺失或有误，T3 核得 ' + JSON.stringify(c))
+    : '任务或步骤证据不完整，无法核实步骤计数');
+  const titleOk = complete && early !== null && assignedHeadlineMatches(report.headline, c, allMerged, early, parent, evidence.reportStep);
+  check('headline', titleOk, titleOk ? '报告首句与 T3 的收工情况和步骤计数一致' : '报告首句缺失，或收工结论、剩余时间、步骤数字无法与 T3 对上');
+}
+
+function assignedHeadlineMatches(text, c, allMerged, early, parent, reportStep) {
+  if (!c.total) return text === '';
+  const suffix = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ''}。`;
+  if (typeof text !== 'string' || !text.endsWith(suffix)) return false;
+  const lead = text.slice(0, -suffix.length);
+  const warning = '⚠ 这一晚没有产出：没有一步走完到确认合并（合没合以 PR 和主干为准）。';
+  if (!early) return lead === (c.done ? '' : warning);
+  if (c.done && allMerged) return lead === '提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。';
+
+  // 生成时刻落在 report 步骤的起止之间，允许跨过分钟取整边界。
+  const until = parseIsoMs(parent.input?.until);
+  const start = parseIsoMs(reportStep?.startedAt ?? reportStep?.endedAt ?? parent.endedAt);
+  const end = parseIsoMs(reportStep?.endedAt) ?? start;
+  if (until === null || start === null || end < start) return false;
+  const match = lead.match(/离收工还有(?: (\d+) 小时)? (\d+) 分/);
+  const minutes = match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : 0;
+  if (minutes < Math.max(0, Math.round((until - end) / 60000)) || minutes > Math.round((until - start) / 60000)) return false;
+  const left = minutes ? `离收工还有${minutes >= 60 ? ` ${Math.floor(minutes / 60)} 小时` : ''} ${minutes % 60} 分` : '';
+  return lead === (c.done
+    ? `提前收工${left ? `（${left}）` : ''}：队列里没有能接着做的了，不是都做完了。`
+    : `${warning}${left ? left + '就' : '提前'}收工了，是因为队列里没有能接着做的，不是做完了。`);
+}
+
 // reportText：调用方读好的早报原文（没有早报传 null）；不传时按 reportPath 读文件。
 // windowRunId：没有早报、同日多班时，resolveNightRun 选中的那一班（不论版本），停班和取活按同一班核验。
 export async function compareWithReport({
@@ -2944,10 +3043,15 @@ export async function compareWithReport({
       push('不一致', 'steps', `T3 任务运行 ${taskRun.runId} 返回了 ${tr.steps.length} 步，但报告条目缺少 steps`);
       return;
     }
-    const t3ByN = new Map(tr.steps.map(x => [x.n, x]));
+    const t3ByN = new Map(tr.steps.map(x => [x?.n, x]));
     const reportByN = new Map(reportSteps.map(x => [x?.n, x]));
     const diffs = [];
+    if (t3ByN.size !== tr.steps.length || reportByN.size !== reportSteps.length ||
+        tr.steps.some((s, i) => !Number.isInteger(s?.n) || s.n < 1 || s.n !== reportSteps[i]?.n)) {
+      diffs.push('步骤编号重复、缺失或顺序与 T3 不一致');
+    }
     for (const [n, t] of t3ByN) {
+      if (!t) continue;
       const r = reportByN.get(n);
       if (!r) diffs.push(`T3 有第 ${n} 步（${t.status}）但报告没写`);
       else if (r.status !== t.status) diffs.push(`第 ${n} 步报告 ${r.status}，T3 ${t.status}`);
@@ -2972,8 +3076,26 @@ export async function compareWithReport({
     const gcByN = new Map();
     for (const gc of grandchildren) {
       const m = typeof gc.parentWait === 'string' ? gc.parentWait.match(/^step-(\d+)$/) : null;
-      if (m) gcByN.set(Number(m[1]), gc);
+      if (m && gcByN.has(Number(m[1]))) push('不一致', 'steps', '同一个任务步骤对应多个子运行');
+      else if (m) gcByN.set(Number(m[1]), gc);
       else push('不一致', `孙运行 ${gc.runId}`, `T3 任务运行 ${taskRun.runId} 的子运行 ${gc.runId} 不是 step-<序号> 步骤，无法对上报告的 steps`);
+    }
+    // 第 5 版：任务汇总和父步骤可能一起漏项。用各步骤自身的交回结果或当时暂存的挂起项复核。
+    if (nightEvidence.isAssigned && nightParentRun.version >= 5) {
+      const taskRecords = stepsByRun.get(taskRun.runId) ?? [];
+      const combined = [];
+      let complete = true;
+      for (const { n } of tr.steps) {
+        const gc = gcByN.get(n);
+        if (!gc) continue;
+        const pending = gc.status === 'completed' ? gc.result?.pending ?? []
+          : taskRecords.find(s => s.name === 'pr-' + n && s.status === 'completed')?.result?.pending;
+        if (!Array.isArray(pending)) { complete = false; break; }
+        combined.push(...pending.map(p => ({ ...p, step: n })));
+      }
+      if (!complete || !isDeepStrictEqual(combined, tr.pending)) {
+        push('不一致', 'pending', '逐步重建的待确认或调整事项与任务汇总不同，或缺少当班暂存记录');
+      }
     }
     for (const r of reportSteps) {
       const n = r?.n;
@@ -3328,6 +3450,8 @@ export async function compareWithReport({
           status: '一致',
           detail: `报告与 T3 都是指派模式（mode 步骤=${nightEvidence.modeStepValue ?? '无，凭 apick 步骤判定'}）`,
         });
+      }
+      if (t3Assigned) {
         // early = 指派线结束原因是「队列做完了」且报告生成时还没到截止时间
         const endReasons = nightEvidence.laneEndReasons.filter(le => le.lane === 'a');
         const endWhy = endReasons.length ? endReasons[endReasons.length - 1].why : null;
@@ -3342,6 +3466,13 @@ export async function compareWithReport({
           earlyBasis = `指派线结束原因是「${endWhy}」，不是「队列做完了」`;
         } else if (untilMs === null || reportAtMs === null) {
           earlyBasis = '指派线结束原因是「队列做完了」，但缺少截止时间或报告生成时间，无法判断是否提前';
+        } else if (reportAtMs < untilMs && parseIsoMs(nightEvidence.reportStep?.endedAt) >= untilMs) {
+          // 取停班状态以后才读时钟，报告步骤本身可能跨过截止点。仅以当班回执的固定行核对。
+          const line = nightEvidence.reportStep.text?.split('\n').find(x => x.includes('按步骤算：'));
+          if (line && /^(提前做完|提前收工|⚠ 这一晚没有产出|按步骤算：)/.test(line)) {
+            expectedEarly = /提前做完|提前收工|离收工还有/.test(line);
+          }
+          earlyBasis = '报告生成跨过截止点，核对当班留存的收工说明';
         } else {
           expectedEarly = reportAtMs < untilMs;
           earlyBasis = `指派线结束原因是「队列做完了」，报告生成于 ${formatBeijingDateTime(reportAtMs)}，截止 ${formatBeijingDateTime(untilMs)}`;
@@ -3356,6 +3487,13 @@ export async function compareWithReport({
             ? `报告 early=${reportEarly}，与 T3 一致（${earlyBasis}）`
             : `报告 early=${String(reportEarly ?? '缺失')}，T3 判定 early=${expectedEarly === null ? '未知' : expectedEarly}（${earlyBasis}）`,
         });
+        if (nightParentRun.version >= 5) {
+          checkAssignedReport({
+            report, parent: nightParentRun, evidence: nightEvidence,
+            parentSteps: stepsByRun.get(nightParentRun.runId) ?? [], findChildForItem,
+            skippedIds: t3SkippedIds, early: expectedEarly, checks,
+          });
+        }
       }
     }
   }

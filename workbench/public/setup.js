@@ -165,10 +165,12 @@ let showing = '';
 function renderAsk() {
   const a = asked(), box = $('#host');
   box.classList.toggle('show', setup.mode === 'host' && !!a);
-  if (!a || showing === `${a.queueId}/${a.q}`) return;
-  showing = `${a.queueId}/${a.q}`;
+  const key = a && JSON.stringify([a.queueId, a.q, a.rec]);
+  if (!a || showing === key) return;
+  showing = key;
   $('#hostQ').textContent = a.q;
-  $('#hostSub').textContent = `推荐${a.rec || '按最合理的做'}。可以不答，早上再问你`;
+  $('#ansRec').disabled = !a.rec?.trim();
+  $('#hostSub').textContent = (a.rec?.trim() ? '推荐' + a.rec : '没有推荐') + '。可以不答，早上再问你';
   $('#customAnsInput').value = '';
   $('#customAnsBox').classList.remove('show');
   ['#ansRec', '#ansCustomBtn'].forEach(x => $(x).setAttribute('aria-pressed', 'false'));
@@ -204,7 +206,7 @@ async function start() {
   renderFoot();
   const host = setup.mode === 'host', win = host ? hostWindow() : null;
   try {
-    const body = { task: taskText(), project: draft.project, workflow: cur().id, id: draftId([cur().id, setup.mode]) };
+    const body = { task: taskText(), project: draft.project, workflow: cur().id, id: draftId(cur().id) };
     if (host) {
       const r = await api('/api/host', { ...body, from: win?.from ?? null, until: win?.until ?? null });
       await onStarted({ queueId: r.id, problem: r.armed ? '' : r.message });
@@ -246,10 +248,11 @@ export function initSetup({ started, answer }) {
   $('.mode-seg').addEventListener('keydown', e => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); setMode(setup.mode !== 'host'); $('.mode-opt[aria-checked=true]').focus(); });
   $('#ansRec').addEventListener('click', () => {
     const a = asked();
+    if (!a?.rec?.trim()) return;
     $('#ansRec').setAttribute('aria-pressed', 'true');
     $('#ansCustomBtn').setAttribute('aria-pressed', 'false');
     $('#customAnsBox').classList.remove('show');
-    onAnswer(a, { choice: 'recommend' }, `已按推荐：${a.rec || '按最合理的做'}`);
+    onAnswer(a, { choice: 'recommend' }, `已按推荐：${a.rec}`);
   });
   $('#ansCustomBtn').addEventListener('click', () => { $('#ansCustomBtn').setAttribute('aria-pressed', 'true'); $('#ansRec').setAttribute('aria-pressed', 'false'); $('#customAnsBox').classList.add('show'); $('#customAnsInput').focus(); });
   $('#customAnsSave').addEventListener('click', () => { const text = $('#customAnsInput').value.trim(); if (!text) { $('#customAnsInput').focus(); return; } onAnswer(asked(), { choice: 'custom', text }, '预检决定已保存'); });

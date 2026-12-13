@@ -22,14 +22,14 @@ function parse(text) {
 const toRun = r => ({
   runId: r.run_id, workflow: r.workflow, version: r.version, key: r.idempotency_key, title: r.title, status: r.status,
   detail: r.detail, result: parse(r.result_json), input: parse(r.input_json),
-  startedAt: r.started_at, updatedAt: r.updated_at, endedAt: r.ended_at, parentRunId: r.parent_run_id,
+  startedAt: r.started_at, updatedAt: r.updated_at, endedAt: r.ended_at, parentRunId: r.parent_run_id, parentWait: r.parent_wait,
 });
 const toStep = s => ({
   runId: s.run_id, name: s.name, kind: s.kind, status: s.status, detail: s.detail, threadId: s.thread_id,
   startedAt: s.started_at, endedAt: s.ended_at, result: parse(s.result_json), who: PROVIDER[s.provider] ?? null,
 });
 
-const RUN_COLS = 'run_id, workflow, version, idempotency_key, title, status, detail, result_json, input_json, started_at, updated_at, ended_at, parent_run_id';
+const RUN_COLS = 'run_id, workflow, version, idempotency_key, title, status, detail, result_json, input_json, started_at, updated_at, ended_at, parent_run_id, parent_wait';
 
 // 打开一次、读一批、关掉：fn 拿到读接口，返回值原样带回
 export function readT3(dbPath, fn) {
@@ -55,7 +55,16 @@ function reader(db) {
   const refsOf = ids => (ids.length ? db.prepare(
     `SELECT run_id, title, url, state, noted_at FROM workflow_run_references WHERE kind = 'pullRequest' AND run_id IN (${marks(ids)}) ORDER BY noted_at`)
     .all(...ids).map(r => ({ runId: r.run_id, title: r.title, url: r.url, at: r.noted_at })) : []);
-  const group = (rows, ids) => Object.fromEntries(ids.map(id => [id, rows.filter(r => r.runId === id)]));
+  // 侧栏一次拿全部运行，逐条分组，避免每个任务再从头扫一遍所有步骤。
+  const group = (rows, key) => {
+    const groups = new Map();
+    for (const row of rows) {
+      const id = row[key];
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(row);
+    }
+    return groups;
+  };
 
   // 一次运行连同它派出的子运行、派出它的夜班；steps、refs 按运行编号分好
   const trees = tops => {
@@ -64,22 +73,27 @@ function reader(db) {
     const parents = [...new Set(tops.map(r => r.parentRunId).filter(Boolean))];
     const nights = parents.length ? db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id IN (${marks(parents)})`).all(...parents).map(toRun) : [];
     const all = [...ids, ...children.map(c => c.runId)];
-    const steps = group(stepsOf(all), all);
-    const refs = group(refsOf(all), all);
-    const node = run => ({ run, steps: steps[run.runId], refs: refs[run.runId] });
+    const steps = group(stepsOf(all), 'runId');
+    const refs = group(refsOf(all), 'runId');
+    const kids = group(children, 'parentRunId');
+    const byNight = new Map(nights.map(n => [n.runId, n]));
+    const node = run => ({ run, steps: steps.get(run.runId) ?? [], refs: refs.get(run.runId) ?? [] });
     return tops.map(run => ({
       ...node(run),
-      children: children.filter(c => c.parentRunId === run.runId).map(node),
-      night: nights.find(n => n.runId === run.parentRunId) ?? null,
+      children: (kids.get(run.runId) ?? []).map(node),
+      night: byNight.get(run.parentRunId) ?? null,
     }));
   };
 
-  return {
-    // 工程：手动派的，和夜班派出来的；分步推进自己派的每一步不算单独的工程
-    works: () => trees(db.prepare(
+  // 侧栏只列顶层工程，子任务留在工程内。
+  const topRuns = () => db.prepare(
       `SELECT ${RUN_COLS.split(', ').map(c => `r.${c}`).join(', ')} FROM workflow_runs r LEFT JOIN workflow_runs p ON p.run_id = r.parent_run_id
         WHERE r.workflow IN (${marks(WORK_WORKFLOWS)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ORDER BY r.started_at DESC`)
-      .all(...WORK_WORKFLOWS).map(toRun)),
+      .all(...WORK_WORKFLOWS).map(toRun);
+  return {
+    // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
+    dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(WORK_WORKFLOWS)})`).all(...WORK_WORKFLOWS).map(toRun),
+    works: () => trees(topRuns()),
     work: runId => {
       const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);
       return row && WORK_WORKFLOWS.includes(row.workflow) ? trees([toRun(row)])[0] : null;
