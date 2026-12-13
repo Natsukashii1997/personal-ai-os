@@ -211,12 +211,33 @@ const isFlowNote = x => /^拆解不合格（.*），让拆解员重拆了一次$
 // 进度员的 decisions 默认保留撤回入口。只排除完整的本人答复和单纯转述，
 // 引用用户的意见后另作决定，仍按进度员自己的决定处理。
 function isRetelling(text) {
-  if (/：常浩答「[\s\S]*」[。！]?$/.test(text)) return true;
+  if (!text) return true;
   const statement = /^(?:常浩|用户|本人|你)(?:本人|已经|已|明确|亲自|刚才|之前|最终|的)*(?:说|要求|希望|选择|确认|答复|决定|同意|指定|回复|选了|定了|意见)/;
   if (!statement.test(text)) return false;
   const outside = text.replace(/「[^」]*」|“[^”]*”|"[^"]*"/g, '');
   const decision = /(?:[，,。；;！？!?\n]\s*(?:但|所以|因此|故|最终)?\s*|(?:我(?:们)?|进度员|AI)[^，,。；;！？!?\n]{0,24})(?:决定|选择|改用|采用|改为)/;
   return !decision.test(outside);
+}
+
+// 同一条进度员记录可以夹带一条或多条答复。先分离答复，再判断剩余内容。
+// 有原提问时按原文切分。没有时只去掉标记所附的问题，保留前面的独立决定。
+function withoutAnswers(text, events) {
+  if (!text.includes('：常浩答「')) return text;
+  const questions = events.filter(e => e.k === 'cp' && e.st === 'done' && e.q)
+    .map(e => e.q).sort((a, b) => b.length - a.length);
+  const parts = text.split(/：常浩答「[^」]*」/);
+  for (let i = 0; i < parts.length - 1; i++) {
+    const prior = parts[i];
+    const question = questions.find(q => prior.endsWith(q));
+    if (question) { parts[i] = prior.slice(0, -question.length); continue; }
+    const tail = prior.split(/[。；;！!\n]/).at(-1);
+    const clauses = tail.split(/[，,]/);
+    const last = clauses.at(-1);
+    if (!/[？?]$/.test(last.trim()) && /(?:我|进度员|AI).*(?:决定|选择|改用|采用)|^(?:决定|改用|采用)/.test(last)) continue;
+    const remove = clauses.length > 1 && /决定|选择|改用|采用/.test(tail) ? last : tail;
+    parts[i] = prior.slice(0, prior.length - remove.length);
+  }
+  return parts.join('').replace(/^[，,。；;！!\s]+|[，,；;\s]+$/g, '');
 }
 
 function adjustmentRows(tree, at) {
@@ -261,7 +282,8 @@ function taskEvents({ run, steps, children }, plan) {
     const t = s.endedAt, d = ms(s.endedAt) - ms(s.startedAt), v = s.result ?? {};
     if (s.status !== 'completed') { put({ ...base, t, d, k: 'err', to: null, ti: `${WHO_NAME[a]} 没做完`, r: failText(s.detail), nx: '' }); continue; }
     if (isPlan) {
-      asked = list(v.questions);
+      // 补查合并信息后会再读同一棵运行记录，不能从原题列表里移除已答的问题。
+      asked = list(v.questions).slice();
       titles = list(v.steps).map(x => x.title);
       // 重拆的不合格，工作流没有采用它：照实写，不当成新的拆法
       const rv = validateSteps(list(v.steps), { startN: 1, existing: 0 });
@@ -278,13 +300,13 @@ function taskEvents({ run, steps, children }, plan) {
       if (!/^prog-\d+-\d+$/.test(s.name)) continue;
       for (const x of list(v.decisions)) {
         if (typeof x !== 'string' || !x.trim() || isFlowNote(x.trim())) continue;
-        if (isRetelling(x.trim())) {
-          put({ ...base, t, k: 'ev', ti: '进度员转述', r: plain(x, 40), full: x });
-          continue;
-        }
-        decisions.push({ t, s: lastStage, what: x });
-        const say = decisionSay(x, 22);
-        put({ ...base, t, k: 'dg', dg: say, ti: say, r: '不合适的话，到报告里点「撤回」', full: x });
+        const what = withoutAnswers(x, ev);
+        const retold = isRetelling(what.trim());
+        if (what !== x || retold) put({ ...base, t, k: 'ev', ti: '进度员转述', r: plain(x, 40), full: x });
+        if (retold || isFlowNote(what.trim())) continue;
+        decisions.push({ t, s: lastStage, what });
+        const say = decisionSay(what, 22);
+        put({ ...base, t, k: 'dg', dg: say, ti: say, r: '不合适的话，到报告里点「撤回」', full: what });
       }
     }
   }

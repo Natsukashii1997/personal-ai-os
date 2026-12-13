@@ -777,7 +777,7 @@ test('分步推进的子任务正在跑，同号或换号都不能从工作台�
 test('进度员引用本人意见再自行决定，仍展示代定，撤回时只发目标原文', async t => {
   const runs = nightRuns();
   const job = runs.find(r => r.id === 'job');
-  const quotes = ['常浩已经决定沿用旧版', '用户希望沿用旧版', '本人要求先保留旧版', '用户说“我决定先用旧版”', '用哪版？：常浩答「按推荐：旧版」'];
+  const quotes = ['常浩已经决定沿用旧版', '用户希望沿用旧版', '本人要求先保留旧版', '用户说“我决定先用旧版”', '用哪版？：常浩答「按推荐：旧版」', '我决定吗？：常浩答「是」'];
   const decisions = [
     '我考虑到用户希望沿用旧版，决定改用新版以兼容当前接口。',
     '用户希望沿用旧版，但我决定用新版。',
@@ -805,22 +805,29 @@ test('进度员引用本人意见再自行决定，仍展示代定，撤回时�
 test('一条进度记录同时含自主决定和本人答复，只撤回自主决定，不把答复带回去', async t => {
   const decision = '我考虑到用户希望沿用旧版，决定改用新版以兼容当前接口。';
   const answer = '用哪版？：常浩答「按推荐：旧版」';
-  for (const input of [decision + answer, answer + '。' + decision, answer + decision + answer]) {
+  const question = '两版都试过了。我决定用哪版？';
+  for (const input of [decision + answer, answer + '。' + decision, answer + decision + answer, decision + question + '：常浩答「按推荐：旧版」']) {
     const runs = nightRuns();
     const job = runs.find(r => r.id === 'job');
+    const asked = input.includes(question);
+    if (asked) {
+      job.steps[0][4] = { ...job.steps[0][4], questions: [{ q: question, recommendation: '旧版' }] };
+      job.steps.splice(1, 0, ['ask-plan-0', 'ask', at('0:05'), at('0:05'), { choice: '按推荐' }]);
+    }
     job.result.decisions = job.steps.find(([name]) => name === 'prog-0-0')[4].decisions = [input];
     const { api, started } = makeApi(t, { runs });
     const { work } = await api.getWork('job');
     const items = work.report.handled.filter(h => h.q.startsWith('代你定了'));
+    if (asked) assert.deepEqual(work.events.filter(e => e.k === 'cp').map(e => e.q), [question]);
     assert.deepEqual(items.map(h => h.undo), [decision], input);
     assert.ok(items[0].id);
-    assert.equal(work.report.quota.you, undefined);
+    assert.equal(work.report.quota.you, asked ? '确认 1 次' : undefined);
     assert.ok(work.events.some(e => e.k === 'ev' && e.full === input));
     assert.deepEqual(work.events.filter(e => e.k === 'dg').map(e => e.full), [decision]);
     const result = await api.act('job', { kind: 'undo', id: items[0].id });
     assert.ok(result.work.marks.undo[items[0].id]);
     assert.equal(started.length, 1);
     assert.ok(started[0].input.task.includes(decision));
-    assert.ok(!started[0].input.task.includes(answer));
+    assert.ok(!started[0].input.task.includes('常浩答'));
   }
 });
