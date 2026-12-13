@@ -190,3 +190,17 @@ test('跨截止时刻才写完报告，使用当次 T3 保存的收工文字辨�
   r.result = null;
   assert.equal((await compare(f)).status, '不一致');
 });
+
+test('指派班分步结果需要明确空数组，父子任一漏存都不能当作零件待定', async () => {
+  for (const missing of ['none', 'parent', 'child', 'both']) {
+    const f = fixture();
+    const parent = f.steps.find(s => s.name === 'item-q-b').result.value;
+    const child = f.runs[1].result;
+    f.report.items[0].pending = parent.pending = child.pending = [];
+    delete f.runs[2].result.pending; // 单步开发没有待定项时允许省略
+    if (['parent', 'both'].includes(missing)) delete parent.pending;
+    if (['child', 'both'].includes(missing)) delete child.pending;
+    const result = await compare(f);
+    assert.equal(result.checks.some(c => c.status === '不一致' && /pending/.test(c.target)), missing !== 'none', missing);
+  }
+});

@@ -759,3 +759,17 @@ test('额度余量：取最紧的窗口；过了重置时间的、超过一天�
   assert.equal(of('codex', [w(10)], '2026-12-09T11:00:00Z'), null);
   assert.equal(quotaLeft(null, 'codex', now), null);
 });
+
+test('分步推进的子任务正在跑，同号或换号都不能从工作台重派或入队', async t => {
+  const project = '/repo/demo';
+  const input = { project, id: 'taskA-s1', task: '改第一步', implementer: 'claude', merge: true, autoloop: false };
+  const { api, live, started } = makeApi(t, { runs: [
+    { id: 'p', workflow: 'paios-task', version: 3, key: 'task/taskA/', input: { project, id: 'taskA', task: '改两步' }, from: at('0:00'), status: 'running' },
+    { id: 'c', workflow: 'paios-dev', version: 8, key: 'dev/taskA-s1/', input, parent: 'p', wait: 'step-1', from: at('0:01'), status: 'running' },
+  ] });
+  for (const send of [api.enqueueTask, api.dispatchNow]) {
+    await assert.rejects(send(input), { code: 'ID_CONFLICT' });
+    await assert.rejects(send({ ...input, id: 'another' }), { code: 'TASK_ACTIVE' });
+  }
+  assert.deepEqual([live.size, started.length], [0, 0]);
+});

@@ -21,10 +21,15 @@ test('最后一次返修后独立通过，合入同一版，主干通过，才�
   const tree = sample();
   assert.equal(buildWork(tree).report.ok, true);
   step(tree, 'main-check-0').result.state = 'failing';
-  tree.steps.push({ ...step(tree, 'main-check-0'), name: 'revert-confirm', result: { ok: true, ancestor: true, state: 'passing' } });
+  tree.steps.push({ ...step(tree, 'main-check-0'), name: 'revert-confirm', result: { ok: true, ancestor: true, head: 'c'.repeat(40), state: 'passing' } });
   const recovered = buildWork(tree);
   assert.equal(recovered.report.ok, true);
   assert.equal(recovered.report.check[1][1], '通过');
+  for (const bad of [{ head: '' }, { ancestor: false }, { ok: false }, { state: 'unknown' }]) {
+    const copy = structuredClone(tree);
+    Object.assign(step(copy, 'revert-confirm').result, bad);
+    assert.equal(buildWork(copy).report.ok, false);
+  }
 });
 
 for (const [title, change, reason] of [
@@ -42,6 +47,16 @@ for (const [title, change, reason] of [
   ['缺回读', t => omit(t, /^merged-verify/), /版本.*记录/],
   ['主干结果不明', t => { step(t, 'main-check-0').result.state = 'unknown'; }, /主干.*不明/],
   ['主干不通过', t => { step(t, 'main-check-0').result.state = 'failing'; }, /主干.*通过/],
+  ['主干查了另一版', t => { step(t, 'main-sha-0').result = 'd'.repeat(40); }, /主干.*提交/],
+  ['缺合并提交', t => { delete step(t, 'merged-verify-final').result.mergeSha; }, /主干.*提交/],
+  ['缺主干版本', t => omit(t, /^main-sha/), /主干.*提交/],
+  ['检查未开始', t => omit(t, /^checks/), /合并前检查/],
+  ['检查失败', t => { step(t, 'checks-1-0').result.checks = 'failing'; }, /合并前检查/],
+  ['没有检查', t => { step(t, 'checks-1-0').result.checks = 'none'; }, /合并前检查/],
+  ['检查轮次不对', t => { step(t, 'checks-1-0').name = 'checks-0-0'; }, /合并前检查/],
+  ['检查比合并还晚', t => { step(t, 'checks-1-0').endedAt = at('0:34'); }, /合并前检查/],
+  ['检查的改动不符', t => { step(t, 'checks-1-0').result.url = 'https://github.com/other/demo/pull/7'; }, /地址/],
+  ['改动地址冲突', t => { t.refs.push({ url: 'https://github.com/someone/demo/pull/70' }); }, /地址/],
   ['缺主干', t => omit(t, /^main-check/), /主干.*记录/],
 ]) test('已合并但不能确认做完 · ' + title, () => {
   const t = sample();
@@ -72,16 +87,30 @@ test('历史版本只保留能证实的结果，没有当时的字段不判错',
 test('从计划到整件报告必须逐步核实每个子任务，不能只信父任务的 done', () => {
   const sub = sample();
   sub.run.input.id = 'job-s1';
+  Object.assign(sub.run, { version: 8, parentRunId: 'parent', parentWait: 'step-1', key: 'dev/job-s1/' });
   const s = { n: 1, title: '改页面', status: 'done', prUrl: sub.run.result.prUrl, merged: '已合并' };
   const t = {
-    run: { ...sub.run, workflow: 'paios-task', version: 3, input: { id: 'job', autoloop: false }, result: { outcome: 'done', steps: [s] } },
+    run: { runId: 'parent', workflow: 'paios-task', status: 'completed', startedAt: at('-1:50'), endedAt: at('0:40'), version: 3, input: { id: 'job', project: '/repo/demo', autoloop: false }, result: { outcome: 'done', steps: [s] } },
     steps: [
       { name: 'plan-0', kind: 'agent', status: 'completed', result: { steps: [{ title: s.title, goal: s.title, acceptance: '能打开', dependsOn: [] }] }, startedAt: at('-1:50'), endedAt: at('-1:55') },
       { name: 'ask-plan-ok-0', kind: 'ask', status: 'completed', result: { choice: '按这个拆' }, startedAt: at('-1:55'), endedAt: at('0:00') },
-      { name: 'step-1', kind: 'wait', status: 'completed', result: { outcome: 'completed', value: sub.run.result }, startedAt: at('0:00'), endedAt: at('0:40') },
+      { name: 'step-1/start', kind: 'step', status: 'completed', result: sub.run.runId, startedAt: at('0:00'), endedAt: at('0:00') },
+      { name: 'step-1', kind: 'wait', status: 'completed', result: { outcome: 'completed', value: sub.run.result }, startedAt: new Date(Date.parse(at('0:00')) + 12).toISOString(), endedAt: at('0:40') },
     ], children: [sub], refs: [],
   };
   assert.equal(buildWork(t).report.ok, true);
+  for (const change of [
+    r => { r.input.id = 'other-s1'; }, r => { r.key = 'dev/other-s1/'; },
+    r => { r.input.project = '/repo/other'; }, r => { r.parentWait = 'step-2'; },
+    r => { r.parentRunId = 'other'; }, r => { r.runId = 'wrong-run'; },
+    r => { r.endedAt = at('0:41'); },
+    (_, x) => { step(x, 'step-1/start').startedAt = step(x, 'step-1/start').endedAt = at('0:01'); step(x, 'step-1').startedAt = at('0:02'); },
+    (_, x) => omit(x, /start$/),
+  ]) {
+    const copy = structuredClone(t);
+    change(copy.children[0].run, copy);
+    assert.equal(buildWork(copy).report.ok, false, String(change));
+  }
   const noAnswer = structuredClone(t);
   noAnswer.steps[1].result = null;
   assert.equal(buildWork(noAnswer).report.ok, false);
@@ -119,4 +148,52 @@ test('分步推进第 3 版在场超时只留一次待处理，托管卡住不�
       assert.equal(d.spans.some(s => s.a === 'you'), false);
     }
   }
+});
+
+test('没有可追溯的改动地址只保留合并事实，只有引用时可以核实', () => {
+  const t = sample();
+  for (const item of [t.run, ...t.steps]) if (item.result?.prUrl) item.result.prUrl = '';
+  assert.equal(buildWork(t).report.ok, false);
+  assert.match(buildWork(t).report.lead, /地址/);
+  t.refs.push({ url: 'https://github.com/someone/demo/pull/7' });
+  assert.equal(buildWork(t).report.ok, true);
+});
+
+test('外部提前合并不强求执行器检查，缺失执行器但合并前仍开放则不能确认', () => {
+  const t = sample();
+  omit(t, /^(merge-executor|checks-)/);
+  assert.equal(buildWork(t).report.ok, false);
+  step(t, 'pre-merge-1').result.info.state = 'MERGED';
+  assert.equal(buildWork(t).report.ok, true);
+});
+
+test('只展示本件工程的早报漏项，同前缀的其他条目不能混入', () => {
+  const t = sample();
+  t.night = { key: 'night/2026-12-12/' };
+  t.run.input.id = 'night-2026-12-12-q-a';
+  const checks = ['漏报已取条目 (q-a)', '漏报子运行 (dev-ok)', '漏报已取条目 (q-a1)', '漏报子运行 (dev-ok1)']
+    .map((target, i) => ({ target, detail: '问题' + i, status: '不一致' }));
+  const d = buildWork(t, { verify: { reportComparison: { checks } } }).report;
+  assert.deepEqual(d.check.filter(row => row[0] === '早报漏报').map(row => row[2]), ['问题0', '问题1']);
+});
+
+test('进度员复述本人答复或重拆过程也不能标为代定和允许撤回', async () => {
+  let now = Date.parse(at('0:00'));
+  const steps = ['第一项改动', '第二项改动'].map(title => ({ title, goal: title, acceptance: '可独立验收', dependsOn: [] }));
+  const answer = '用旧版吗？：常浩答「按推荐：是」';
+  const f = loadWorkflows('./workflows/paios.ts', {
+    now: () => now += 50,
+    agent: name => ({ outcome: 'done', value: name.startsWith('plan')
+      ? { steps, questions: name === 'plan-0' ? [{ q: '用旧版吗？', recommendation: '是', blocksAll: true }] : [] }
+      : { finished: false, decisions: [answer, '拆解不合格（空），让拆解员重拆了一次', '选蓝色'], adjust: true, summary: '继续', steps: [] } }),
+    ask: name => ({ choice: name.startsWith('ask-plan-ok') ? '按这个拆' : '按推荐' }),
+    sh: () => ({ code: 0, out: 'https://github.com/test/project.git\n' }),
+    invoke: () => ({ outcome: 'completed', value: { merged: '已合并', prUrl: '', pending: [] } }),
+  });
+  await f.run('paios-task', { id: 'demo', task: '两项改动', project: '/dummy', autoloop: false }, 3);
+  const r = f.records[0];
+  assert.equal(r.result.decisions.filter(x => x === answer).length, 2);
+  const w = buildWork({ run: { ...r, runId: r.id, startedAt: r.from, endedAt: r.to }, steps: r.steps.map(s => ({ ...s, status: 'completed', startedAt: s.from, endedAt: s.to })), children: [], refs: [] });
+  assert.equal(w.report.quota.you, '确认 2 次');
+  assert.deepEqual(w.report.handled.filter(h => h.undo).map(h => h.undo), ['选蓝色']);
 });
