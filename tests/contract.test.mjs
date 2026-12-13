@@ -715,7 +715,18 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.type("评审草稿");
     await click("handoff");
     await see("交给托管");
-    await click("switch");
+    const owner = pauseOnce();
+    m.hooks.owner = async () => { await owner.pause(); return { code: 0, out: "approved\n" }; };
+    try {
+      await click("switch");
+      await see("等待本人验证");
+      await click("refresh");
+      await see("等待本人验证");
+      assert.equal(await p.has('#standards [data-do="switch"]'), false);
+      assert.equal(m.hooks.prompts.length, 1);
+    } finally { owner.release(); }
+    await p.until("本人验证通过", () => m.wb.handoff.list()[0]?.pending);
+    await click("refresh");
     await see("待交接");
     await click("thinking");
     assert.equal(await p.value('#standards [name="question"]'), "评审草稿");
@@ -888,10 +899,48 @@ test("日夜接力：只有正确摘要和待交接字段，没有本人验证�
     const [row] = m.wb.handoff.list(), { input } = commandFor(row);
     const key = "paios/handoff/" + row.root;
     m.store.set(key, { ...m.store.get(key), revision: 1, target: true, request: input.request, until: input.until });
+    assert.deepEqual(m.wb.handoff.list(), [], "没有批准回执，工作台不能显示已记录");
     plan.release();
     await m.idle();
     assert.equal(m.t3.records[0].status, "stopped");
     assert.equal(m.prs.size, 0);
     assert.deepEqual(m.wb.handoff.list(), []);
   } finally { plan.release(); m.clean(); }
+});
+
+test("日夜接力：普通自定义编号 try-demo 仍能开工，只有完整的试跑编号需要隔离", async () => {
+  const m = await machine();
+  try {
+    const { run } = await m.wb.dispatchNow({ ...relayJob, id: "try-demo", workflow: "dev" });
+    await m.idle();
+    assert.equal((await m.wb.getWork(run.runId)).work.report?.ok, true);
+    assert.equal(m.hooks.prompts, undefined);
+  } finally { m.clean(); }
+});
+
+test("日夜接力：本人验证期间刷新重试不重复弹窗，保留原模式和秒数，进度已变不能迟到写入", async () => {
+  const m = await machine(), plan = pauseOnce(), owner = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.owner = async () => { await owner.pause(); return { code: 0, out: "approved\n" }; };
+    await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const api = m.wb.handoff;
+    const order = () => ({ ...relayOrder(api.list()[0], true), until: "2026-12-09T06:50:32+08:00" });
+    const first = await api.change(order());
+    assert.equal(first.verifying, true);
+    assert.equal(first.host, false);
+    assert.equal(first.pending, false);
+    const next = await api.change(order());
+    assert.equal(next.verifying, true);
+    assert.equal(m.hooks.prompts.length, 1);
+    assert.match(m.hooks.prompts[0], /06:50:32/);
+    plan.release();
+    const q = await m.question();
+    owner.release();
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
+    assert.equal(m.t3.records.find(r => r.workflow === "paios-handoff").result, false);
+    assert.equal(m.t3.records.find(r => r.workflow === "paios-dev").input.autoloop, false);
+  } finally { owner.release(); plan.release(); m.clean(); }
 });
