@@ -22,6 +22,7 @@ function form() {
 
 function receipt(r) {
   return `<div class="std-caption">${r.handoff ? esc(r.handoff) : '待核对'}${r.exit ? ` · ${agent(r.actor)} → ChatGPT · ${r.rounds} 轮 · ${r.closed ? '接力已结束' : r.paused ? '接力暂停' : '接力中'}` : ''}</div>
+    ${r.unsent?.length ? `<p class="std-small">此前因草稿未发出 · ${esc(r.unsent.join('、'))} · 不计轮</p>` : ''}
     ${r.message ? `<p class="std-warn">${esc(r.message)}</p>` : ''}
     ${r.exit ? block('评审出口', r.exit + (r.returned ? ' · 原会话已开始处理' : '')) : ''}`;
 }

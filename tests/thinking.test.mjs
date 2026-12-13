@@ -304,3 +304,46 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`Chrome ${width}�
   assert.deepEqual(w.feishu, []);
   assert.deepEqual(p.errors, []);
 });
+
+test('原会话明确重发：仅排除草稿保护已证实未发送的一次尝试，其他同题冲突都停下', async t => {
+  const { item, inspect, write, api } = await setup(t);
+  const h = relay(item), at = Date.parse(item.at);
+  const old = { id: 'h1a11111111100', status: 'failed', phase: 'failed', rounds: 0, attempt: 0,
+    title: item.title, doer: item.actor, claudeSession: item.session, brief: item.brief, chatgptConversation: null,
+    createdAt: at, updatedAt: at + 2, steps: [{ kind: 'work', at }, { kind: 'fail', cause: 'notOpened', at: at + 1 }],
+    error: 'ChatGPT 输入框里有你没发出的字，驿窗没有动它，这段话没有发送。请先把那段字发出或删掉，再重试。' };
+  write(h, old);
+  const ok = await inspect();
+  assert.equal(ok.source.handoff, h.id);
+  assert.deepEqual(ok.source.unsent, [old.id]);
+  assert.equal(ok.source.rounds, 1);
+  assert.equal(ok.source.points.length, 2);
+  for (const patch of [{ id: h.id }, { claudeSession: randomUUID() }, { doer: 'claude' }, { brief: item.brief + '改' },
+    { error: '打开超时，无法确认是否已发送' }, { chatgptConversation: randomUUID() }, { attempt: 1 }, { rounds: 1 },
+    { pending: {} }, { updatedAt: h.createdAt + 1 }, { steps: [...old.steps, h.steps[1]] }]) {
+    write({ ...old, ...patch }, h);
+    assert.equal((await inspect()).source.points, undefined, JSON.stringify(patch));
+    await assert.rejects(api().record(decisions(ok)), { code: 'THINKING_CHANGED' });
+  }
+  write(h, { ...old, id: 'h1a11111111102' }, old);
+  assert.equal((await inspect()).source.points, undefined);
+  write(old, h);
+  assert.equal((await api().record(decisions(ok))).last.handoff, h.id);
+});
+
+test('正在回答的阶段时间可早于宿主写入提问的时刻，不据此判完成或接受尚未发生的派发', async t => {
+  const { item, write, inspect } = await setup(t);
+  const h = relay(item);
+  h.status = 'open'; h.phase = 'working'; h.rounds = 0;
+  h.steps = h.steps.slice(0, 2);
+  h.updatedAt = h.phaseAt = h.createdAt;
+  h.steps[1].at = h.createdAt + 9;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  write(h);
+  const r = (await inspect()).source;
+  assert.equal(r.sent, true);
+  assert.equal(r.exit, undefined);
+  h.steps[1].at = Date.now() + 100000;
+  write(h);
+  assert.equal((await inspect()).source.sent, undefined);
+});

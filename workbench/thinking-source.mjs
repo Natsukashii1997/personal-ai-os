@@ -83,9 +83,12 @@ async function verify(home, h, item, historical) {
   const closed = h.status === 'closed' && h.phase === 'ended';
   check(closed || (h.status === 'open' && ['delivered', 'working', 'replied', 'returned'].includes(h.phase)), '接力未确认送达，请查原会话，不要补发');
   check(uuid(conversation) && !h.error && !h.pending && !h.mending && !h.pr);
+  // 正在回答的信号可能先到，宿主稍后才记下 ask。只为末条未回信的提问使用本机读取时刻作上界。
+  const answering = !closed && h.phase === 'working' && steps.at(-1)?.kind === 'ask';
   let at = createdAt;
   for (const s of steps) {
-    check(Number.isSafeInteger(s.at) && s.at >= at && s.at <= h.updatedAt);
+    const until = answering && s === steps.at(-1) ? Math.max(h.updatedAt, Date.now()) : h.updatedAt;
+    check(Number.isSafeInteger(s.at) && s.at >= at && s.at <= until);
     at = s.at;
   }
   const seen = new Set(), rounds = [];
@@ -153,6 +156,20 @@ async function verify(home, h, item, historical) {
   return { ...base, fingerprint, points, replies: rounds.map(r => ({ text: r.text, correction: r.correction, exit: r.exit })) };
 }
 
+// 驿窗的 notOpened 还可能是超时。仅在旧卡明确因草稿未发出、新卡仍为同一份原文时区分两次尝试。
+// 此处只回读已存在的记录，绝不据此发起重试。
+function draftBlocked(h, item, next) {
+  if (h.status !== 'failed' || h.phase !== 'failed' || h.rounds !== 0 || h.attempt !== 0 ||
+      h.chatgptConversation != null || h.pending || h.mending || h.pr || h.brief !== item.brief ||
+      h.error !== 'ChatGPT 输入框里有你没发出的字，驿窗没有动它，这段话没有发送。请先把那段字发出或删掉，再重试。') return false;
+  const [work, fail] = h.steps;
+  return h.steps.length === 2 && work.kind === 'work' && fail.kind === 'fail' && fail.cause === 'notOpened' &&
+    !work.askedId && !fail.askedId && h.claudeSession === item.session && (h.doer === undefined ? 'claude' : h.doer) === item.actor &&
+    [h.createdAt, work.at, fail.at, h.updatedAt].every(Number.isSafeInteger) &&
+    h.createdAt >= Date.parse(item.at) && h.createdAt === work.at && work.at <= fail.at &&
+    fail.at <= h.updatedAt && h.updatedAt < next.createdAt;
+}
+
 export async function inspectRelay(home, item, handoff) {
   const historical = handoff !== undefined;
   try {
@@ -160,9 +177,16 @@ export async function inspectRelay(home, item, handoff) {
     check(Array.isArray(all));
     const matches = all.filter(h => historical ? h?.id === handoff : h?.title === item.title);
     if (!matches.length) return { message: '未找到对应接力，先查原会话，不要重复发送', missing: true };
-    check(matches.length === 1 && all.filter(h => h?.id === matches[0].id).length === 1);
-    const source = await verify(home, matches[0], item, historical);
+    check(matches.length === 1 || (!historical && matches.length === 2));
+    for (const m of matches) check(relayId(m.id) && all.filter(h => h?.id === m.id).length === 1);
+    const [candidate, earlier] = matches.sort((a, b) => b.createdAt - a.createdAt);
+    if (earlier) check(draftBlocked(earlier, item, candidate));
+    const source = await verify(home, candidate, item, historical);
     if (!historical && item.notes.length) check(item.notes[0].handoff === source.handoff);
+    if (earlier) {
+      check(source.sent || source.fingerprint);
+      source.unsent = [earlier.id];
+    }
     return source;
   } catch (err) {
     return { message: err.message === '接力未确认送达，请查原会话，不要补发' ? err.message : problem };
