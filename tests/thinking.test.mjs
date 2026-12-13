@@ -569,3 +569,117 @@ test('10 轮各 5 条写满时，提示总容量并保留草稿，不提交半�
   assert.equal(await p.value('[name=route49]'), '字'.repeat(200));
   assert.equal((await api().inspect(item)).item.notes.length, 0);
 });
+
+test('三轮到顶后专项续审本身恢复自动往返，有无工作摘要都不要求多一条 resume', async t => {
+  const { item, inspect, write, api } = await setup(t);
+  const h = relay(item, body('继续深化', '需修改', [lines[0]]));
+  h.steps[2].verdict = 'revise';
+  h.steps.pop();
+  const next = (r, end = false) => {
+    const text = end ? body() : body('继续深化', '需修改', [lines[0]]);
+    const at = h.updatedAt, sent = item.title + '\n补充依据', back = backText(item.title, text, r);
+    h.steps.push({ kind: 'ask', text: sent, key: postpaneKey(sent), askedId: randomUUID(), at },
+      { kind: 'reply', key: randomUUID(), text, verdict: end ? 'pass' : 'revise', at },
+      { kind: 'back', text: back, prompt: h.id + '-b' + (h.steps.length + 1), key: postpaneKey(back), delivery: 'started', at });
+  };
+  next(2); next(3);
+  h.steps.push({ kind: 'stop', at: h.updatedAt, auto: true });
+  Object.assign(h, { roundsFrom: 11, extra: 1, rounds: 7, limit: 3 });
+  h.steps.push({ kind: 'work', text: '专项续审：常浩授权继续', at: h.updatedAt });
+  next(1, true);
+  h.steps.push({ kind: 'end', at: h.updatedAt });
+  assert.equal(h.steps[14].prompt, h.id + '-b13');
+  for (const patch of [{ extra: 0 }, { roundsFrom: 10 }, { roundsFrom: 12 }]) {
+    write({ ...h, ...patch });
+    assert.equal((await inspect()).source.points, undefined);
+  }
+  write(h);
+  const result = await inspect();
+  assert.equal(result.source.rounds, 4);
+  assert.equal((await api().record(decisions(result))).last.decisions.length, 5);
+  h.steps.splice(12, 0, { kind: 'work', text: '补充分析', at: h.updatedAt });
+  h.steps[15].prompt = h.id + '-b14';
+  write(h);
+  assert.equal((await inspect()).last.decisions.length, 5);
+  h.steps[11].text = '普通摘要';
+  write(h);
+  assert.equal((await inspect()).source.points, undefined);
+});
+
+test('断线补全后保留半截和全文两份归档，按前缀、码点数、校验值核对同一封回信', async t => {
+  const { item, dir, write, inspect, api } = await setup(t);
+  const text = body('成熟退出', '通过', ['意见｜' + '🧭'.repeat(701) + '｜建议｜无']);
+  const cut = n => [...text].slice(0, n).join('');
+  const h = relay(item, text);
+  const note = `这封回信先收到的只是前半截（120 字，ChatGPT 页面中途断过线），已换成完整的（${[...text].length} 字），仍算一轮`;
+  h.steps.splice(3, 0, { kind: 'work', text: note, auto: true, at: h.steps[2].at });
+  const file = data => join(dir, 'replies', h.id + '-01-' + postpaneKey(data).slice(0, 8) + '.md');
+  write(h);
+  const initial = await inspect();
+  assert.equal(initial.source.points.length, 1);
+  writeFileSync(file(text), text);
+  writeFileSync(file(cut(120)), cut(120));
+  h.steps[2].text = cut(600) + '…';
+  write(h);
+  assert.equal((await inspect()).source.fingerprint, initial.source.fingerprint);
+  assert.equal((await api().record(decisions(initial))).last.decisions[0].argument, '🧭'.repeat(701));
+  for (const other of [cut(119), '错' + cut(119), text.replace('建议', '提议')]) {
+    renameSync(file(cut(120)), file(other));
+    writeFileSync(file(other), other);
+    assert.equal((await inspect()).source.fingerprint, undefined);
+    renameSync(file(other), file(cut(120)));
+    assert.equal((await inspect()).source.fingerprint, undefined);
+    writeFileSync(file(cut(120)), cut(120));
+  }
+  h.steps.splice(3, 1);
+  write(h);
+  assert.equal((await inspect()).source.fingerprint, undefined);
+});
+
+// 固定第 1 轮版本的分条方式和日志格式。旧客户端的意见编号只绑定轮次原文及位置。
+async function earlierNote(t, text, correction) {
+  const f = await setup(t);
+  const h = correction ? corrected(f.item, text, correction) : relay(f.item, text);
+  f.write(h);
+  const view = await f.inspect();
+  const { hash } = await import('../workbench/journal.mjs');
+  const [ask, first, format, last] = h.steps.slice(1);
+  const content = correction ? text + '\n\n（驿窗请 ChatGPT 补写的末尾几行）\n' + correction : text;
+  const round = hash([h.id, h.title, h.doer, h.claudeSession, h.chatgptConversation, h.createdAt, ask.askedId, ask.key,
+    ask.text, first.key, correction ? format.askedId : undefined, correction ? last.key : first.key, content]);
+  const key = hash([round, 0]);
+  const choice = { key, action: '不采纳', reason: '按旧意见判断', route: '原会话' };
+  const old = { id: f.item.id, revision: view.revision, fingerprint: hash([round]), choices: [choice], recommendation: '旧建议' };
+  const [_, argument, suggestion, pending] = text.split('\n')[0].replaceAll('**', '').replaceAll('__', '').split('｜');
+  const event = { type: 'record', id: f.item.id, at: f.item.at, fingerprint: old.fingerprint, handoff: h.id, rounds: 1,
+    exit: '成熟退出', recommendation: old.recommendation, decisions: [{ ...choice, round: 1, argument, suggestion, pending }] };
+  const publish = () => {
+    const data = JSON.stringify({ event, checksum: hash([old.revision, event]) });
+    writeFileSync(join(f.store, '2.json'), data);
+    // 旧 head 是首条记录的硬链接，先换路径再写测试夹具。
+    renameSync(f.store + '.head', f.store + '.prev');
+    writeFileSync(f.store + '.head', data);
+  };
+  return { ...f, old, publish };
+}
+
+test('旧表单的取舍不能落到新分条上，重开时旧的误读和仅可读的补信只供对照', async t => {
+  const changed = await earlierNote(t, body('成熟退出', '通过', ['意见｜2**3=8｜用 __init__ 复核｜无']));
+  await assert.rejects(changed.api().record(changed.old));
+  changed.publish();
+  const r = await changed.inspect();
+  assert.equal(r.item.notes[0].decisions[0].argument, '23=8');
+  assert.equal(r.source.points[0].argument, '2**3=8');
+  assert.equal(r.last, undefined);
+  const saved = await changed.api().record(decisions(r));
+  assert.equal(saved.last.decisions[0].argument, '2**3=8');
+  assert.equal(saved.item.notes.length, 2);
+  const partial = await earlierNote(t, lines[0], body('成熟退出', '通过', [lines[1]]));
+  partial.publish();
+  const readonly = await partial.inspect();
+  assert.equal(readonly.last, undefined);
+  assert.equal(readonly.item.notes.length, 1);
+  const same = await earlierNote(t, body('成熟退出', '通过', [lines[0]]));
+  same.publish();
+  assert.equal((await same.inspect()).last.recommendation, '旧建议');
+});
