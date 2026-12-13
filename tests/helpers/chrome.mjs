@@ -8,11 +8,11 @@ import path from 'node:path';
 // 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
 // 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
 // 缓存位置照 Playwright 的规则：设了 PLAYWRIGHT_BROWSERS_PATH 就只看它（0 表示装在项目依赖里，本仓库没有依赖，不看）；
-// 否则 macOS 看 ~/Library/Caches，Linux 看 XDG_CACHE_HOME（默认 ~/.cache）。
+// 否则按系统只看一处：macOS 看 ~/Library/Caches，其他看 XDG_CACHE_HOME（默认 ~/.cache），免得在 Linux 上挑中别的系统的缓存。
 const playwrightRoots = () => {
   const custom = process.env.PLAYWRIGHT_BROWSERS_PATH;
   if (custom) return custom === '0' ? [] : [custom];
-  return [path.join(os.homedir(), 'Library/Caches/ms-playwright'), path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'ms-playwright')];
+  return [process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Caches/ms-playwright') : path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'ms-playwright')];
 };
 const headlessShell = () => {
   for (const root of playwrightRoots().filter(d => fs.existsSync(d))) {
