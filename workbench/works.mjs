@@ -206,6 +206,27 @@ export function taskSteps(run, steps, children) {
   return cur.filter(s => s.status !== 'replaced');
 }
 
+// applyProgress 的 notes 和进度员原话共用父任务 decisions。前者是只读的流程记录，不能生成撤回动作。
+const isFlowNote = x => /^拆解不合格（.*），让拆解员重拆了一次$|^进度员(?:在.*时判定整件已做完，没有采纳|想调整剩余步骤，被拒：|调整时去掉了第 )/.test(x);
+const isRetelling = x => /：常浩答「|^常浩的答复（问：|(?:常浩|用户|本人|你)(?:本人|已经|已|明确|亲自|刚才|之前|最终|的)*(?:说|要求|希望|选择|确认|答复|决定|同意|指定|回复|选了|定了|意见)/.test(x);
+
+function adjustmentRows(tree, at) {
+  // 只读工作流当时实际写下的结论。扣掉进度员自己提供的同名文字，不能把提议当成已经执行的调整。
+  const echoes = new Map();
+  for (const s of tree.steps) {
+    if (s.kind !== 'agent' || s.status !== 'completed' || !/^prog-\d+-\d+$/.test(s.name)) continue;
+    for (const x of list(s.result?.decisions)) if (typeof x === 'string' && isFlowNote(x)) echoes.set(x, (echoes.get(x) ?? 0) + 1);
+  }
+  const rows = [];
+  for (const full of list(tree.run.result?.decisions)) {
+    if (typeof full !== 'string' || !isFlowNote(full)) continue;
+    if (echoes.get(full)) { echoes.set(full, echoes.get(full) - 1); continue; }
+    const text = full.replace(/第 (\d+) 步/g, (m, n) => at(+n) ? `第 ${at(+n)} 步` : m);
+    rows.push({ q: plain(text, 96), full });
+  }
+  return rows;
+}
+
 function taskEvents({ run, steps, children }, plan) {
   const ev = [], spans = [], decisions = [], subs = {};
   // 拆出一份计划不等于采用它。只认首次派出子任务前最后采用的那一份。
@@ -247,7 +268,11 @@ function taskEvents({ run, steps, children }, plan) {
       // 父任务的 decisions 还混有本人答复与过程记录。只接进度员的决定，剔除其照抄的工作流标记。
       if (!/^prog-\d+-\d+$/.test(s.name)) continue;
       for (const x of list(v.decisions)) {
-        if (typeof x !== 'string' || !x.trim() || /：常浩答「|^常浩的答复（问：|^拆解不合格（.*），让拆解员重拆了一次$|^进度员(?:在.*时判定整件已做完，没有采纳|想调整剩余步骤，被拒：|调整时去掉了第 )/.test(x.trim())) continue;
+        if (typeof x !== 'string' || !x.trim() || isFlowNote(x.trim())) continue;
+        if (isRetelling(x.trim())) {
+          put({ ...base, t, k: 'ev', ti: '进度员转述', r: plain(x, 40), full: x });
+          continue;
+        }
         decisions.push({ t, s: lastStage, what: x });
         const say = decisionSay(x, 22);
         put({ ...base, t, k: 'dg', dg: say, ti: say, r: '不合适的话，到报告里点「撤回」', full: x });
@@ -634,7 +659,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
     steps: (task ? [{ n: '拆解', from: run.startedAt }, ...work.steps.slice(1).map((s, i) => ({ n: noParen(s.n).length <= 6 ? noParen(s.n) : `第 ${i + 2} 步`, from: s.from }))] : work.steps).filter(s => s.from).map(s => [s.n, s.from]),
     miss: task && !task.plan.length ? ['拆解'] : task ? task.plan.filter(s => s.status !== 'done').map(s => noParen(s.title)) : ok || disputed ? dev.miss : o === 'review' ? DEV_NODES.slice(2) : [...new Set([stuckAt, ...dev.miss])].filter(n => !(dev.stray && n === '合并')), gaps: work.gaps,
     walked: disputed ? '执行记录待核对' : moved ? `当时停在${stuckAt}` : ok && done < total ? `${done} 步走完，${unseen}没有记录` : '',
-    spans, note, quota, pending: [...owners, ...pending], handled, aside,
+    spans, note, quota, pending: [...owners, ...pending], handled, aside, adjustments: task ? adjustmentRows(tree, at) : [],
     check: checkRows({ run, night, pulls, subs, verify, later, unknown: o === 'unknown' }), src: 'GitHub 和 T3 的记录', cmd: prs.length ? `gh pr diff ${pulls.at(-1).num} -R ${parsePrUrl(pulls.at(-1).url).full}` : '',
   };
 }

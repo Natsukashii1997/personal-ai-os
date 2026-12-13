@@ -198,6 +198,7 @@ test('进度员复述本人答复或重拆过程也不能标为代定和允许�
   const w = buildWork({ run: { ...r, runId: r.id, startedAt: r.from, endedAt: r.to }, steps: r.steps.map(s => ({ ...s, status: 'completed', startedAt: s.from, endedAt: s.to })), children: [], refs: [] });
   assert.equal(w.report.quota.you, '确认 2 次');
   assert.deepEqual(w.report.handled.filter(h => h.undo).map(h => h.undo), ['选蓝色']);
+  assert.deepEqual(w.report.adjustments.map(x => x.full), ['进度员想调整剩余步骤，被拒：没有拆出任何步骤']);
 });
 
 for (const drop of [false, true]) test('分步报告分清本人答复、代定、转述和' + (drop ? '被去掉的步骤' : '调整被拒的原因'), async () => {

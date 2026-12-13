@@ -87,6 +87,8 @@ export function report(D, M = {}) {
 ${D.ok ? made + asks : asks + made}
     <section class="rp-sec"><div class="rp-h"><h2>${D.ok ? '怎么做完的' : '走到了哪一步'}</h2><span class="num${D.miss.length || D.gaps.length ? ' w' : ''}">${esc(walked)}</span></div>
       ${chart(D, sum)}
+      ${D.adjustments?.length ? '<p class="rp-lb">流程调整</p>' : ''}
+      ${(D.adjustments ?? []).map(x => `<div class="rp-row" data-adjustment><div${more(x.full)}>${esc(x.q)}</div></div>`).join('')}
       ${D.handled.length ? '<p class="rp-lb">已替你处理，不用再看</p>' : ''}
       ${D.handled.map(h => { const u = h.id && M.undo?.[h.id], sub = u ? '已撤回，开了一件小活去改回来' : h.r; return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div${more(h.full)}>${esc(h.q)}${sub ? `<p>${esc(sub)}</p>` : ''}</div>${h.id ? `<button type="button" class="bt" data-undo="${h.id}" data-k="rb-${h.id}"${u || RS.busy === h.id ? ' disabled' : ''}>${u ? '已撤回' : '撤回'}</button>` : ''}</div>`; }).join('')}</section>
 
