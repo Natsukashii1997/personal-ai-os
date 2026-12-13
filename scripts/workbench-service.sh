@@ -68,11 +68,13 @@ listener_is_ours() {
   [ -n "${pid}" ] && "${LSOF}" -nP -iTCP:"${PORT}" -sTCP:LISTEN -t 2>/dev/null | grep -qx "${pid}"
 }
 
-# bootout 是异步的：等它真卸完再往下（全局坑 G-18）
+# bootout 是异步的：等它真卸完再往下（全局坑 G-18）。
+# 等满之后再查最后一次：服务可能正好在最后一次等待里卸完，仍查得到才算超时；查询出错照样由 query 报错
 unload() {
   loaded || return 0
   "${LAUNCHCTL}" bootout "${SERVICE}" >/dev/null 2>&1 || true
   for _ in $(seq 1 "${TRIES}"); do loaded || return 0; sleep "${STEP}"; done
+  loaded || return 0
   die "卸载 ${LABEL} 超时，launchctl print 仍查得到"
 }
 

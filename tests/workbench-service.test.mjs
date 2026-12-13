@@ -16,7 +16,8 @@ const TITLE = /<title>(.*?)<\/title>/.exec(fs.readFileSync(path.join(ROOT, 'work
 const PAGE = `<head><title>${TITLE}</title></head>`;
 
 // 假 launchctl：调用记进 calls.log；state/loaded 存在表示已装上；
-// bootout 后 print 还能查到 state/lag 次（模拟异步卸载）；bootstrap 先失败 state/fails 次
+// bootout 后 print 还能查到 state/lag 次（模拟异步卸载）；bootstrap 先失败 state/fails 次；
+// state/errat 存在时，前 errat 次 print 正常，之后的 print 都报查询出错（退出码 112）
 const FAKE_LAUNCHCTL = `#!/bin/bash
 D="$(dirname "$0")/../state"
 echo "$*" >> "$D/calls.log"
@@ -24,6 +25,7 @@ num() { [ -f "$D/$1" ] && cat "$D/$1" || echo 0; }
 case "$1" in
   print)
     [ -f "$D/printerr" ] && exit 1
+    if [ -f "$D/errat" ]; then n=$(num errat); [ "$n" -le 0 ] && exit 112; echo $((n-1)) > "$D/errat"; fi
     if [ -f "$D/printerr2" ] && [ -f "$D/printed" ]; then exit 112; fi
     touch "$D/printed"
     [ -f "$D/loaded" ] || exit 113
@@ -127,6 +129,62 @@ test('重复 install：先 bootout，等 print 查不到了才 bootstrap（异�
   assert.ok(out >= 0 && boot > out);
   // bootout 之后、bootstrap 之前至少查了 3 次（两次还在、一次查不到）
   assert.ok(c.slice(out + 1, boot).filter(x => x.startsWith('print ')).length >= 3);
+});
+
+// 等待上限 3 次（WORKBENCH_WAIT_TRIES=3）：bootout 后 print 还查得到 lag 次。
+// lag=2 在等待中途卸完；lag=3 在最后一次等待里卸完，要再查一次才知道；lag=4 是真没卸完
+test('卸载等待：最后一次等待里卸完也算成功，重新安装和卸载都照常完成', () => {
+  for (const lag of [2, 3]) {
+    const re = setup({ loaded: true, lag });
+    const r = re.run('install');
+    assert.equal(r.status, 0, `lag=${lag} 重新安装：${r.stderr}`);
+    const c = re.calls();
+    const out = c.indexOf(`bootout gui/${UID}/${LABEL}`);
+    const boot = c.findIndex(x => x.startsWith('bootstrap '));
+    assert.ok(out >= 0 && boot > out, `lag=${lag}：bootout 之后才 bootstrap`);
+    // 查到 lag 次还在、再一次查不到，才去 bootstrap
+    assert.equal(c.slice(out + 1, boot).filter(x => x.startsWith('print ')).length, lag + 1);
+
+    const un = setup({ loaded: true, lag });
+    fs.mkdirSync(path.dirname(un.plist), { recursive: true });
+    fs.writeFileSync(un.plist, '<plist/>');
+    const u = un.run('uninstall');
+    assert.equal(u.status, 0, `lag=${lag} 卸载：${u.stderr}`);
+    assert.match(u.stdout, /已卸下/);
+    assert.ok(!fs.existsSync(un.plist));
+  }
+});
+
+test('卸载等待：真没卸完仍报超时，重新安装不提前 bootstrap、卸载不删 plist', () => {
+  const re = setup({ loaded: true, lag: 4 });
+  const r = re.run('install');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /卸载 cn\.personal-ai-os\.workbench 超时/);
+  assert.ok(!re.calls().some(x => x.startsWith('bootstrap')));
+
+  const un = setup({ loaded: true, lag: 4 });
+  fs.mkdirSync(path.dirname(un.plist), { recursive: true });
+  fs.writeFileSync(un.plist, '<plist/>');
+  const u = un.run('uninstall');
+  assert.notEqual(u.status, 0);
+  assert.match(u.stderr, /超时/);
+  assert.ok(fs.existsSync(un.plist));
+});
+
+test('卸载等待：最后补的那次查询出错，照样报查询出错，不当成卸完', () => {
+  // 卸载前查 1 次 + bootout 后 3 次都还在，第 5 次（等满后补查）出错
+  for (const cmd of ['install', 'uninstall']) {
+    const s = setup({ loaded: true, lag: 3 });
+    fs.mkdirSync(path.dirname(s.plist), { recursive: true });
+    fs.writeFileSync(s.plist, '<plist/>');
+    fs.writeFileSync(path.join(s.state, 'errat'), '4');
+    const r = s.run(cmd);
+    assert.notEqual(r.status, 0, cmd);
+    assert.match(r.stderr, /查询出错（退出码 112）/, cmd);
+    assert.equal(s.calls().filter(x => x.startsWith('print ')).length, 5, cmd);
+    assert.ok(!s.calls().some(x => x.startsWith('bootstrap')), cmd);
+    assert.ok(fs.existsSync(s.plist), cmd);
+  }
 });
 
 test('bootstrap 失败会重试，三次都失败非零退出并写明怎么手动装', () => {
