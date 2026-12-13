@@ -2,7 +2,7 @@
 import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
 import { plan } from './standard-plan.js';
-import { draft, draftId, taskText } from './home.js';
+import { PROJECT_LOST, draft, draftId, projectReady, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on' };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
@@ -225,6 +225,8 @@ export function syncSetup(next) { state = next; renderAsk(); renderDetail(); ren
 
 async function start() {
   if (busy || !versions) return;
+  // 原来的项目被移出名册或改成禁写：一个请求都不发（派单、排队、预检、托管开关），等他重选项目
+  if (!projectReady()) { toast(PROJECT_LOST, 6000); return; }
   busy = true;
   renderFoot();
   const host = setup.mode === 'host', win = host ? hostWindow() : null;
