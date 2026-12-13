@@ -3,6 +3,8 @@
 // 哪一处改了键名、字段、类型、步骤名或状态的写法，另外两处没跟上，这里就红。数据格式不用另写文档，以代码里的声明为准。
 // 替身：T3、执行方、gh 都是假的（tests/helpers/fake-t3.mjs），真实 T3 的事务、并发认领、崩溃重放由 verify/t3-probe/run.mjs 在真 T3 上实测，超时不在这里验。
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,6 +59,10 @@ async function machine({ source, side } = {}) {
   const byNum = (n) => [...prs.values()].find((p) => p.number === Number(n));
   const sh = (cmd, args) => {
     const a = args.join(" "), ok = (out) => ({ code: 0, out });
+    if (cmd === "swift") {
+      (hooks.prompts ??= []).push(args.at(-1));
+      return hooks.owner ? hooks.owner() : ok("approved\n");
+    }
     if (cmd === "git" && a.includes("remote get-url")) return ok(`https://github.com/${REPO}.git\n`);
     if (cmd === "gh" && args[0] === "pr" && args[1] === "view") {
       const pr = byNum(args[2].match(/(\d+)$/)[1]);
@@ -90,7 +96,17 @@ async function machine({ source, side } = {}) {
   const store = new Map(), briefs = {}, jobs = [], asking = [], hooks = {};
   // 工作流停下提问：挂在那里，等工作台的答复送到才往下走
   const ask = (name, cfg) => new Promise((resolve) => asking.push({ runId: t3.records.findLast((r) => r.status === "running").id, name, request: JSON.parse(JSON.stringify(cfg)), askedAt: new Date(now()).toISOString(), resolve }));
-  const t3 = loadWorkflows(file, { sh, agent, ask, now, prWait: async () => ({ state: "open", checks: "passing" }), writeFile: (p, text) => writeFileSync(join(dataDir, "reports", basename(p)), text) }, store);
+  // 工作流只能只读这台假机器自己的运行库，验证步骤也留在这里。
+  class Snapshot {
+    constructor(_, opts) {
+      assert.equal(opts.readOnly, true);
+      saveDb();
+      return new DatabaseSync(dbPath, opts);
+    }
+  }
+  const t3 = loadWorkflows(file, { sh, agent, ask, now, DatabaseSync: Snapshot,
+    readFile: name => name.endsWith("/projects.json") ? JSON.stringify({ projects: [{ path: PAIOS, write_allowed: hooks.writable !== false }] }) : "",
+    prWait: async () => ({ state: "open", checks: "passing" }), writeFile: (p, text) => writeFileSync(join(dataDir, "reports", basename(p)), text) }, store);
   const cli = (r) => ({ runId: r.id, workflow: r.workflow, version: r.version, title: r.title, status: r.status, detail: r.detail, idempotencyKey: r.key, startedAt: r.from, endedAt: r.to });
   // 工作台用的 t3 命令行，接在同一份 store 和同一批运行上
   const runT3 = async ([, what, ...a]) => {
@@ -771,4 +787,111 @@ test("日夜接力：第一步期间取消待交接要求，用最新版本继�
     assert.equal(w.events.some(e => e.handoff), false);
     assert.deepEqual(m.t3.records.filter(r => r.workflow === "paios-dev").map(r => r.input.autoloop), [false, false]);
   } finally { build.release(); m.clean(); }
+});
+
+test("日夜接力：拆解确认时申请托管，停班拦截后不取值、不派子任务、也不报交接生效", async () => {
+  const m = await machine();
+  try {
+    const { run } = await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    const q = await m.question();
+    const [row] = m.wb.handoff.list();
+    await m.wb.handoff.change(relayOrder(row, true));
+    m.store.set(`paios/night/${DATE}/halt`, "已停班");
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
+    const { steps } = m.t3.records[0];
+    assert.equal(steps.find(s => s.name === "tgate-0").result.go, false);
+    assert.equal(steps.some(s => s.name === "relay-step-1" || s.name === "step-1/start"), false);
+    assert.equal(m.t3.records.some(r => r.workflow === "paios-dev"), false);
+    assert.equal((await m.wb.getWork(run.runId)).work.events.some(e => e.handoff), false);
+  } finally { m.clean(); }
+});
+
+function commandFor(row, target = true) {
+  const { root, turn, revision, observed, id: taskId } = row;
+  const until = target ? UNTIL : "";
+  const request = createHash("sha256").update(JSON.stringify([root, turn, revision, target, until])).digest("hex");
+  const expires = observed + 300_000;
+  const input = { root, turn, revision, taskId, request, target, until, expires };
+  return { input, key: `handoff/${root}/${request}/${expires}` };
+}
+
+test("日夜接力：本机 HTTP 请求不能代替本人验证，取消后刷新可重试", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.owner = () => ({ code: 1, out: "approved" });
+    await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    await new Promise(r => m.server.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${m.server.address().port}`;
+    const [row] = m.wb.handoff.list();
+    const res = await fetch(origin + "/api/handoff", {
+      method: "POST", headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ ...relayOrder(row, true), approved: true }),
+    });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error.code, "HANDOFF_OWNER");
+    assert.equal(m.wb.handoff.list()[0].revision, 0);
+    assert.match(m.hooks.prompts[0], /托管.*07:00/);
+    assert.match(m.hooks.prompts[0], /personal-ai-os/);
+    assert.match(m.hooks.prompts[0], /relay-test/);
+    m.hooks.owner = undefined;
+    const retry = await m.wb.handoff.change(relayOrder(m.wb.handoff.list()[0], true));
+    assert.equal(retry.pending, true);
+    assert.equal(new Set(m.t3.records.filter(r => r.workflow === "paios-handoff").map(r => r.key)).size, 2);
+    plan.release();
+    await m.idle();
+  } finally { m.server.closeAllConnections(); m.server.close(); plan.release(); m.clean(); }
+});
+
+test("日夜接力：直接启动命令也要本人验证，名册只读、过期、取消和不明确的回执都不写入", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const call = async () => {
+      const { input, key } = commandFor(m.wb.handoff.list()[0]);
+      const ret = await m.t3.run("paios-handoff", { ...input, approved: true }, 1, key);
+      assert.equal(ret.value, false);
+      assert.equal(m.wb.handoff.list()[0].revision, 0);
+    };
+    m.hooks.writable = false;
+    await call();
+    assert.equal(m.hooks.prompts, undefined);
+    m.hooks.writable = true;
+    for (const owner of [
+      () => ({ code: 1, out: "" }),
+      () => ({ code: 0, out: "not-approved" }),
+      () => { m.advance(300_000); return { code: 0, out: "approved\n" }; },
+      () => { m.hooks.writable = false; return { code: 0, out: "approved\n" }; },
+    ]) {
+      m.hooks.owner = owner;
+      await call();
+    }
+    assert.equal(m.hooks.prompts.length, 4);
+    plan.release();
+    const q = await m.question();
+    assert.equal(q.wait, "ask-plan-ok-0");
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
+  } finally { plan.release(); m.clean(); }
+});
+
+test("日夜接力：只有正确摘要和待交接字段，没有本人验证步骤，原运行不能切入托管", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const [row] = m.wb.handoff.list(), { input } = commandFor(row);
+    const key = "paios/handoff/" + row.root;
+    m.store.set(key, { ...m.store.get(key), revision: 1, target: true, request: input.request, until: input.until });
+    plan.release();
+    await m.idle();
+    assert.equal(m.t3.records[0].status, "stopped");
+    assert.equal(m.prs.size, 0);
+    assert.deepEqual(m.wb.handoff.list(), []);
+  } finally { plan.release(); m.clean(); }
 });

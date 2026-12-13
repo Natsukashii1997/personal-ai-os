@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildWork, summarizeWork } from '../workbench/works.mjs';
+import { handoffEvidence } from '../workbench/handoff-evidence.mjs';
+import { ENGINE } from '../workbench/public/standard-plan.js';
 import { devRun, at } from './helpers/t3-db.mjs';
 
 const until = at('1:00');
@@ -33,6 +35,7 @@ function task(host) {
       { name: 'plan-0', kind: 'agent', status: 'completed', result: { steps: [{ title: item.title, goal: item.title, acceptance: '能打开', dependsOn: [] }] }, startedAt: t0, endedAt: t1 },
       stamp('questions', 2, t1), stamp('confirm', 3, t2, host, +host),
       ...(host ? [] : [{ name: 'ask-plan-ok-0', kind: 'ask', status: 'completed', result: { choice: '按这个拆' }, startedAt: t2, endedAt: t3 }]),
+      { name: 'tgate-0', kind: 'step', status: 'completed', result: { go: true, why: '' }, startedAt: t3, endedAt: t3 },
       stamp('step-1', 4, t3, !host, v),
       { name: 'step-1/start', kind: 'step', status: 'completed', result: 'child', startedAt: sub.run.startedAt, endedAt: sub.run.startedAt },
       { name: 'step-1', kind: 'wait', status: 'completed', result: { outcome: 'completed', value: sub.run.result }, startedAt: at('0:01'), endedAt: sub.run.endedAt },
@@ -40,6 +43,122 @@ function task(host) {
   };
 }
 const step = (t, name) => t.steps.find(s => s.name === name);
+
+test('收工或放在一边时，只有取值没有派出，不能把接回请求写成生效', () => {
+  for (const ended of ['已到截止时间', '夜班已停班']) {
+    const t = task(true);
+    Object.assign(t.run.result, { outcome: 'parked', ended, steps: [{ n: 1, title: '改页面', status: 'pending' }] });
+    t.children = [];
+    t.steps = t.steps.filter(s => !s.name.startsWith('step-') && s.name !== 'tgate-0');
+    t.steps.push({ ...t.steps.at(-1), name: 'tgate-0', result: { go: false, why: ended } });
+    const w = buildWork(t);
+    assert.equal(w.outcome, ended.includes('截止') ? 'time' : 'parked');
+    assert.equal(handoffEvidence(t).last?.point, 'confirm');
+    assert.equal(w.mode, 'host');
+    assert.deepEqual(w.events.filter(e => e.handoff).map(e => e.ti), ['交给托管']);
+    assert.equal(w.report.adjustments.length, 1);
+    assert.ok(!w.report.handled.some(x => x.undo?.includes('按这个拆法')));
+  }
+});
+
+test('派发失败、错位或缺少真子运行时，保留前次生效历史，不认本次接回', () => {
+  for (const change of [
+    t => { t.steps = t.steps.filter(s => s.name !== 'step-1/start'); },
+    t => { step(t, 'step-1/start').status = 'failed'; },
+    t => { t.children = []; },
+    t => { t.children[0].run.input.autoloop = true; },
+    t => { t.children[0].run.startedAt = at('0:02'); },
+    t => { step(t, 'tgate-0').result.go = false; },
+    t => { t.steps = t.steps.filter(s => s.name !== 'tgate-0'); },
+  ]) {
+    const t = task(true);
+    Object.assign(t.run.result, { outcome: 'parked', ended: '停下' });
+    change(t);
+    const w = buildWork(t);
+    assert.equal(handoffEvidence(t).last?.point, 'confirm', String(change));
+    assert.equal(w.mode, 'host');
+    assert.deepEqual(w.events.filter(e => e.handoff).map(e => e.ti), ['交给托管']);
+    assert.equal(w.report.adjustments.length, 1);
+    assert.ok(!w.report.handled.some(x => x.undo?.includes('按这个拆法')), String(change));
+  }
+});
+
+test('两种取值顺序都需开工门放行且存在对应派发，不能从工作流结果倒推放行', () => {
+  const t = task(false);
+  const i = t.steps.findIndex(s => s.name === 'tgate-0');
+  [t.steps[i], t.steps[i + 1]] = [t.steps[i + 1], t.steps[i]];
+  assert.equal(buildWork(t).report.ok, true);
+  step(t, 'tgate-0').result.go = false;
+  assert.equal(buildWork(t).report.ok, false);
+  assert.equal(handoffEvidence(t).last?.point, 'confirm');
+  t.steps = t.steps.filter(s => s.name !== 'tgate-0');
+  assert.equal(buildWork(t).report.ok, false);
+});
+
+test('实施取值与真实派发之间不提前生效，执行方已开始时无需等结束', () => {
+  const t = dev(), impl = step(t, 'impl-0');
+  t.steps.splice(2);
+  Object.assign(t.run, { status: 'running', endedAt: null, result: null });
+  assert.equal(handoffEvidence(t).last?.point, 'open');
+  assert.equal(buildWork(t).mode, 'on');
+  assert.equal(buildWork(t).events.filter(e => e.handoff).length, 0);
+  t.steps.push({ ...impl, status: 'running', endedAt: null, result: null, who: null });
+  assert.equal(handoffEvidence(t).last?.point, 'open');
+  assert.equal(handoffEvidence(t).issue, undefined);
+  t.steps.at(-1).threadId = 'thread-1';
+  assert.equal(handoffEvidence(t).last?.point, 'impl-0');
+  assert.equal(buildWork(t).mode, 'host');
+  assert.equal(buildWork(t).events.filter(e => e.handoff).length, 1);
+  t.steps[2] = impl;
+  t.steps.push(impl);
+  assert.equal(handoffEvidence(t).last?.point, 'open');
+});
+
+test('分步里的实施取值也要等真实派发，尚未派出就停下不记录切换', () => {
+  const t = task(false), sub = t.children[0];
+  Object.assign(t.run.result, { outcome: 'parked', ended: '停下' });
+  Object.assign(sub.run, { status: 'stopped', result: null });
+  sub.steps = [stamp('job-s1-impl-0', 5, sub.run.startedAt, false, 2)];
+  const w = buildWork(t);
+  assert.equal(handoffEvidence(t).last?.point, 'step-1');
+  assert.equal(w.mode, 'host');
+  assert.equal(w.report.adjustments.length, 1);
+});
+
+test('两次派发之间先接回再交给托管，只读记录实际调整的原截止和新截止，过期另记', () => {
+  const t = task(false), sub = t.children[0], prior = step(t, 'relay-step-1').result;
+  const next = sub.steps[0].result;
+  Object.assign(next, { revision: 3, request: request(3), until: at('2:00') });
+  const w = buildWork(t);
+  assert.equal(w.report.ok, true);
+  assert.equal(w.mode, 'host');
+  assert.equal(w.report.adjustments.length, 2);
+  const deadline = w.report.adjustments[1];
+  assert.match(deadline.q, /托管截止/);
+  assert.match(deadline.full, /2026-12-08 23:00.*2026-12-09 00:00/);
+  assert.ok(!deadline.undo && !deadline.id);
+  assert.equal(w.events.filter(e => e.handoff && /截止/.test(e.ti)).length, 1);
+  assert.equal(w.report.quota.you, '确认 1 次');
+  assert.ok(!w.report.handled.some(x => x.undo));
+  next.until = '2026-12-08T23:00:30+08:00';
+  assert.match(buildWork(t).report.adjustments[1].full, /23:00.*23:00:30/);
+  next.until = '2026-12-08T23:00:00+08:00';
+  assert.equal(buildWork(t).report.adjustments.length, 1);
+  prior.until = at('0:00');
+  Object.assign(next, { revision: 1, request: request(1), host: false, target: false, until: '' });
+  assert.match(buildWork(t).report.adjustments[1].q, /到期/);
+});
+
+test('默认引擎升级到 9 和 4，仍按原格式核对第 8 版实施和第 3 版分步及子运行', () => {
+  const previous = { ...ENGINE };
+  try {
+    Object.assign(ENGINE, { dev: 9, task: 4 });
+    for (const t of [dev(), task(true), task(false)]) assert.equal(buildWork(t).report.ok, true);
+    const wrong = task(true);
+    wrong.children[0].run.version = 9;
+    assert.equal(buildWork(wrong).report.ok, false);
+  } finally { Object.assign(ENGINE, previous); }
+});
 
 test('生效的单件托管不冒充夜班，过程和报告只读，接力不会增减本人确认或撤回入口', () => {
   const t = dev(), w = buildWork(t);
