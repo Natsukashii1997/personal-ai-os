@@ -13,6 +13,7 @@ import {
   generateTaskId,
   normalizeBeijingUntil,
 } from '../workbench/public/time.js';
+import { makeT3Db } from './helpers/t3-db.mjs';
 import { createWorkbenchServer, precheckVersion, sortQueueItems } from '../workbench/server.mjs';
 
 function request(port, method, urlPath, { headers = {}, body = undefined } = {}) {
@@ -1216,12 +1217,15 @@ test('排入托管：任务已经放进队列、但运行列表读不到时报�
   });
 });
 
-test('回答提问：按 T3 的真实形状读出标题、选项、推荐；不在选项里、已经不在、没写理由的都不发；发出后回读问题消失才算收到', async () => {
+test('回答提问：按 T3 的真实形状读出标题、选项、推荐；不在选项里、已经不在、没写理由的都不发；发出后回读问题消失才算收到', async t => {
   // 本机 T3 `workflow questions --json` 的形状：标题、选项、推荐在 request 里，问题名叫 name
   const question = { runId: 'run-1', name: 'ask-impl-0', request: { title: '登录页要不要加记住我？', choices: ['按推荐', '换个做法'], kind: 'decide', data: { recommendation: '先不加' } }, kind: 'decide', askedAt: '2026-12-01T16:10:00Z', thread: null };
   const signals = [];
   let received = true;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-question-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   await withServer({
+    t3DbPath: makeT3Db(path.join(dir, 't3.sqlite'), { runs: [{ id: question.runId, workflow: 'paios-dev', status: 'running', from: question.askedAt, steps: [[question.name, 'ask', question.askedAt]] }] }),
     runT3: async args => {
       if (args[1] === 'questions') return { stdout: JSON.stringify(signals.length && received ? [] : [question]), stderr: '' };
       if (args[1] === 'signal') { signals.push(args); return { stdout: '{}', stderr: '' }; }
