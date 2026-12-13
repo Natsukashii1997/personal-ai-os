@@ -15,6 +15,18 @@ function packet(d) {
   return { title, brief };
 }
 
+// 原问答指纹稳定，分条规则却可能随版本纠正。旧取舍只在逐条内容、次序和轮次
+// 全部一致时恢复。不能按旧版意见 key 回填，也不要求内容相同的旧记录重写。
+function matchesNote(note, source) {
+  const points = source.points;
+  return points?.length > 0 && note.fingerprint === source.fingerprint && note.handoff === source.handoff
+    && note.rounds === source.rounds && note.exit === source.exit && note.decisions.length === points.length
+    && points.every((p, i) => {
+      const d = note.decisions[i];
+      return d.round === p.round && d.argument === p.argument && d.suggestion === p.suggestion && d.pending === p.pending;
+    });
+}
+
 export function createThinking({ dir, homeDir, now, HttpError }) {
   const fail = (message, code = 'THINKING_INVALID', status = 400) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('思维评审记录不完整，请先检查本机记录', 'THINKING_DAMAGED', 500);
@@ -85,9 +97,8 @@ export function createThinking({ dir, homeDir, now, HttpError }) {
     const item = c.cases.get(id);
     if (!item) fail('没有这份评审记录');
     const source = await inspectRelay(homeDir, item);
-    const notes = item.notes.filter(n => n.fingerprint === source.fingerprint);
-    const last = notes.at(-1);
-    return { item, source, revision: c.revision, last };
+    const lastIndex = item.notes.findLastIndex(note => matchesNote(note, source));
+    return { item, source, revision: c.revision, lastIndex, last: item.notes[lastIndex] };
   }
 
   async function record(body) {

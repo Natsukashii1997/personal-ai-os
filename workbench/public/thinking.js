@@ -44,10 +44,8 @@ function decision(point, i, choice) {
     ${field('route' + i, '下一步交给谁、做什么', 200, choice?.route)}`;
 }
 
-function local({ item: d, source: r, last }) {
-  // 接口经 JSON 传输，last 与 notes 中对应项不是同一对象。按最近匹配的证据定位。
-  const selected = last ? d.notes.findLastIndex(n => n.fingerprint === last.fingerprint) : -1;
-  const old = d.notes.filter((_, i) => i !== selected);
+function local({ item: d, source: r, last, lastIndex }) {
+  const old = d.notes.filter((_, i) => i !== lastIndex);
   // 每项最多 500 字，另计编号和选项。接近整份请求上限时提前提醒，提交前再核实际字节数。
   const nearLimit = (r.points?.length ?? 0) * (500 * 3 + 200) + 1024 >= 64 * 1024;
   const undecided = last?.decisions.filter(x => x.action === '交常浩决定' || x.action === '补证据' || x.pending !== '无') ?? [];

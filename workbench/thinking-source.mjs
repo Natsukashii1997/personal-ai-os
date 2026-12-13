@@ -20,16 +20,27 @@ async function readFile(file, max) {
   } finally { await fd.close(); }
 }
 
-async function answer(dir, id, n, text) {
+async function answer(dir, id, n, text, completions) {
   check(typeof text === 'string' && text.trim());
   if (!text.endsWith('…') || ![601, 65537].includes([...text].length)) return text;
   const archive = path.join(dir, 'replies');
   check((await fs.lstat(archive)).isDirectory());
   const prefix = `${id}-${String(n).padStart(2, '0')}-`;
   const files = (await fs.readdir(archive)).filter(f => f.startsWith(prefix) && /^[0-9a-f]{8}\.md$/.test(f.slice(prefix.length)));
-  check(files.length === 1);
-  const full = (await readFile(path.join(archive, files[0]), 512 * 1024)).trim();
-  check(full.length > text.length - 1 && full.startsWith(text.slice(0, -1)) && files[0] === prefix + postpaneKey(full).slice(0, 8) + '.md');
+  // 同一封回信断线再补全时，驿窗允许原片段与全文并存。每个片段都须对应
+  // 已证实的补全步骤、匹配自身校验值，并且是唯一全文的严格前缀。
+  check(files.length && files.length <= completions.length + 1);
+  const parts = [];
+  for (const file of files) {
+    const part = (await readFile(path.join(archive, file), 512 * 1024)).trim();
+    check(part && file === prefix + postpaneKey(part).slice(0, 8) + '.md');
+    parts.push(part);
+  }
+  parts.sort((a, b) => a.length - b.length);
+  const full = parts.pop(), start = text.slice(0, -1);
+  check(full.length > start.length && full.startsWith(start));
+  const sizes = new Set(completions.map(c => c.before));
+  for (const part of parts) check(full.startsWith(part) && sizes.delete([...part].length));
   return full;
 }
 
@@ -60,7 +71,7 @@ function pointsOf(lines, fingerprint, round) {
   const rows = lines.map(line => line.split('｜').map(x => x.trim()));
   // 不从标题、要点摘要或部分合格行猜测完整意见。格式不全时仍可看回信原文。
   if (!rows.length || rows.length > 5 || rows.some(row => row.length !== 4 || row[0] !== '意见' || row.some(x => !x))) return [];
-  return rows.map(([, argument, suggestion, pending], i) => ({ key: hash([fingerprint, i]), round, argument, suggestion, pending }));
+  return rows.map(([, argument, suggestion, pending], i) => ({ key: hash([fingerprint, round, i, argument, suggestion, pending]), round, argument, suggestion, pending }));
 }
 
 const excerpt = text => text.endsWith('…') && [...text].length === 601;
@@ -100,11 +111,13 @@ function checkAsk(ask, h, first, brief) {
 }
 
 // 断线补全时，驿窗替换 reply 并追加一条自动 work。转回编号仍指向原 reply 的下标。
-function checkCompletion(work, reply) {
+function completion(work, previous) {
   const sizes = work.text?.match(/^这封回信先收到的只是前半截（(\d+) 字，ChatGPT 页面中途断过线），已换成完整的（(\d+) 字），仍算一轮$/)
     ?? work.text?.match(/^This answer first came as its first half only \((\d+) characters, its ChatGPT page cut off midway\); it is whole now \((\d+)\), still one review$/);
-  const length = Math.min([...reply].length, 65537);
-  check(work.auto === true && sizes && Number(sizes[1]) < length && Number(sizes[2]) === length);
+  check(work.auto === true && sizes);
+  const before = Number(sizes[1]), after = Number(sizes[2]);
+  check(before > 0 && before < after && after <= 65537 && (!previous || before === previous.after));
+  return { before, after };
 }
 
 function checkOwnership(all, h) {
@@ -144,19 +157,31 @@ async function verify(home, h, item, historical, all) {
   check([roundsFrom, carried, extra].every(n => Number.isSafeInteger(n) && n >= 0) && roundsFrom <= steps.length);
   const rounds = [], unique = checkOwnership(all, h);
   let cycle = extra && !roundsFrom ? 0 : carried;
-  let i = 0, n = 0, paused = false;
+  let i = 0, n = 0, grants = 0, paused = false;
   const take = kind => { const s = steps[i++]; check(s?.kind === kind); return s; };
   const reply = async () => {
     while (steps[i]?.kind === 'stop') { take('stop'); take('resume'); }
     const index = i, s = take('reply');
     unique(s.key);
-    const text = await answer(folder(home), id, ++n, s.text);
-    if (steps[i]?.kind === 'work') checkCompletion(take('work'), text);
+    const completions = [];
+    while (steps[i]?.kind === 'work') completions.push(completion(take('work'), completions.at(-1)));
+    const text = await answer(folder(home), id, ++n, s.text, completions);
+    if (completions.length) check(completions.at(-1).after === Math.min([...text].length, 65537));
     return { index, key: s.key, verdict: s.verdict, text };
   };
   while (i < steps.length && steps[i].kind !== 'end') {
-    if (extra && i === roundsFrom && /^(专项续审：|Extra review: )/.test(steps[i].text)) take('work');
-    if (!i || steps[i]?.kind === 'work') take('work');
+    if (!i) take('work');
+    // allow_extra 自身就恢复了往返，下一步可能是工作摘要，也可能直接提问。
+    // 仅保留最近的 roundsFrom。早先的专项授权必须在此边界之前已完成转回。
+    const grant = steps[i];
+    if (grant?.kind === 'work' && /^(专项续审：|Extra review: )\s*\S/.test(grant.text) && grants < extra) {
+      check(!grant.auto && (i === roundsFrom || (i < roundsFrom && steps.slice(i, roundsFrom).some(s => s.kind === 'back'))));
+      take('work');
+      grants++;
+      cycle = 0;
+      paused = false;
+    }
+    if (rounds.length && steps[i]?.kind === 'work') take('work');
     // 原卡片重试：之前没有发出的打开失败不计轮，不跳过送达不明或已发后的错误。
     if (!rounds.length) while (steps[i]?.kind === 'fail' && steps[i].cause === 'notOpened') i++;
     const ask = take('ask');
@@ -164,7 +189,7 @@ async function verify(home, h, item, historical, all) {
     if (rounds.length) check(!paused && ['继续深化', '证据不足暂停'].includes(rounds.at(-1).exit));
     checkAsk(ask, h, !rounds.length, historical ? undefined : item.brief);
     if (!closed && i === steps.length && ['delivered', 'working'].includes(h.phase)) {
-      check(h.rounds === rounds.length * 2);
+      check(grants === extra && h.rounds === rounds.length * 2);
       return { handoff: id, message: '送审已确认，等待回信', sent: true };
     }
     const first = await reply();
@@ -197,7 +222,7 @@ async function verify(home, h, item, historical, all) {
       lines: corrected ? correctedLines(first.text, parsed) : parsed.lines });
   }
   if (closed) take('end');
-  check(i === steps.length && rounds.length && h.rounds === rounds.length * 2 - 1 && (closed || h.phase === 'returned'));
+  check(grants === extra && i === steps.length && rounds.length && h.rounds === rounds.length * 2 - 1 && (closed || h.phase === 'returned'));
   if (historical) check(item.rounds === rounds.length && item.exit === rounds.at(-1).exit);
   const { exit } = rounds.at(-1);
   const returned = rounds.every(r => r.delivery === 'started');
