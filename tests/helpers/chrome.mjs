@@ -1,20 +1,69 @@
 // 用本机的 Chrome 打开真页面来测：无头运行，经调试端口发真实的鼠标和键盘事件，不装任何依赖。
 // 找不到 Chrome 就返回 null，测试跳过；CI 上必须有（见 pages.test.mjs），免得悄悄不跑。
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const CHROME = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
+// 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
+// 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
+// 缓存位置照 Playwright 的规则：设了 PLAYWRIGHT_BROWSERS_PATH 就只看它（0 表示装在项目依赖里，本仓库没有依赖，不看）；
+// 否则按系统只看一处：macOS 看 ~/Library/Caches，其他看 XDG_CACHE_HOME（默认 ~/.cache），免得在 Linux 上挑中别的系统的缓存。
+const playwrightRoots = () => {
+  const custom = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  if (custom) return custom === '0' ? [] : [custom];
+  return [process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Caches/ms-playwright') : path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'ms-playwright')];
+};
+const headlessShell = () => {
+  for (const root of playwrightRoots().filter(d => fs.existsSync(d))) {
+    const builds = fs.readdirSync(root).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+    for (const b of builds) for (const sub of fs.readdirSync(path.join(root, b))) {
+      const bin = path.join(root, b, sub, 'chrome-headless-shell');
+      if (fs.existsSync(bin)) return bin;
+    }
+  }
+  return null;
+};
+export const CHROME = [process.env.CHROME_BIN, headlessShell(), '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+export const PREFIX = 'paios-chrome-';
+// chrome-headless-shell 本身就是无头的另一套实现，不认 --headless=new；只有完整 Chrome 才加这个参数
+const HEADLESS = CHROME?.endsWith('chrome-headless-shell') ? [] : ['--headless=new'];
+
+// 本文件建的配置目录里放一个标记文件，收拾时只认带它的，不碰同名前缀的别人的目录。
+export const MARK = '.paios-test-chrome';
+
+// 收拾以前被打断的测试留下的配置目录（进程由下面的看门 shell 关，这里不杀任何进程）：
+// 只删 带标记文件、是真目录不是链接、没有任何进程命令行在用、10 分钟没动的；看不了进程列表就一个都不删。
+export const sweep = () => {
+  let args;
+  try { args = execFileSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch { return; }
+  for (const name of fs.readdirSync(os.tmpdir()).filter(n => n.startsWith(PREFIX))) {
+    const dir = path.join(os.tmpdir(), name);
+    try {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || !fs.existsSync(path.join(dir, MARK)) || args.includes(`--user-data-dir=${dir}`) || Date.now() - st.mtimeMs < 600_000) continue;
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch { /* 别人刚删或还在写，下次再收 */ }
+  }
+};
+if (CHROME) sweep();
+
+// 看门：Chrome 不直接由测试进程起，而是由一个小 shell 带着起。测试进程一没（Ctrl-C、超时被杀、强杀，t.after 来不及跑），
+// 它一秒内把整组关掉；Chrome 自己退了也一样收尾。
+// 测试进程的编号由参数传进来，每次都核对「我现在的父进程还是它」：测试进程在 shell 起来前就死了时，
+// shell 读到的父进程已经换成系统进程，这时一个都不起直接退出；编号被别的进程复用也认不错。
+export const GUARD = 'p=$1; shift; own() { [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" = "$p" ]; }; own || exit 0; "$@" & c=$!; while own && kill -0 "$c" 2>/dev/null; do sleep 1; done; kill -9 0';
+export const guarded = (cmd, args) => spawn('/bin/sh', ['-c', GUARD, 'paios-chrome-guard', String(process.pid), cmd, ...args], { stdio: 'ignore', detached: true });
 
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
 export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [] } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-chrome-'));
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'], { stdio: 'ignore', detached: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));
+  fs.writeFileSync(path.join(dir, MARK), '');
+  const proc = guarded(CHROME, [...HEADLESS, '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank']);
   t.after(async () => {
-    // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同整组一起关，再等目录删得掉
+    // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同看门的 shell 整组一起关，再等目录删得掉
     const gone = proc.exitCode !== null || proc.signalCode !== null ? null : new Promise(r => proc.once('exit', r));
     try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* 已经自己退了 */ }
     await gone;
