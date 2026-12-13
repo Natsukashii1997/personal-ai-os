@@ -42,7 +42,7 @@ test('报告：数字从记录里算，拿不到的不写；没有「原来 / �
   assert.deepEqual(bare.gain, []);
   assert.deepEqual(bare.out, ['导出时按钮上显示进度'], '和导语不说同一句话');
   assert.ok(!bare.fig.some(f => f[2] === '代码改动'), '没查到 GitHub 的改动行数就不显示这个数');
-  assert.deepEqual(bare.fig.map(f => f[2]), ['问题拦在上线前', '上手的执行方', '走完的步骤']);
+  assert.deepEqual(bare.fig.map(f => f[2]), ['问题拦在合并前', '上手的执行方', '走完的步骤']);
   assert.equal(bare.handled.at(-1).q, 'Codex 退回的 2 条，已经修完');
   assert.deepEqual(bare.check.map(c => c.slice(0, 3)), [['PR', '#7 已合并', null], ['主干检查', '通过', null]], '没查到 GitHub 时右边是空的，不当成一致');
 
@@ -258,7 +258,7 @@ test('跑完不等于合并：按要求只审不合的，写审查通过、没�
   assert.equal(w.outcome, 'review');
   assert.equal(w.report.ok, false);
   assert.equal(w.report.h.join(''), '审查通过了，PR #7 按要求没有合并');
-  assert.equal(w.report.live, '还没上线');
+  assert.equal(w.report.live, '还没合并');
   assert.deepEqual(w.steps.map(s => s.state), ['done', 'done', 'skip', 'skip']);
   assert.deepEqual([w.report.n, w.report.miss], [2, ['合并', '主干检查']]);
   assert.doesNotMatch(claims(w), /已合并|已经合/);
@@ -313,18 +313,21 @@ test('没合并就没有成果：只审不合、没交回结果的，不列执�
 
 test('合并的依据：旧版本没有回读，看运行交回的「已合并」；停在合并以后的看合并命令的成功；命令被拒的不算', t => {
   const full = devRun(), old = full.steps.filter(([n]) => !/^merged-verify/.test(n));
-  assert.equal(buildWork(load(t, { runs: [devRun({ steps: old })] }).work('dev-ok')).outcome, 'done');
+  const legacy = buildWork(load(t, { runs: [devRun({ steps: old })] }).work('dev-ok'));
+  assert.equal(legacy.art.prs[0].merged, true, '旧版记录仍能证明已合并');
+  assert.equal(legacy.outcome, 'unverified', '缺少合入版本回读，不能确认受审版本已交付');
+  assert.match(legacy.report.lead, /版本记录不全/);
   const red = { status: 'stopped', result: null, detail: '放一边：合并后主干检查变红' };
   const after = buildWork(load(t, { runs: [devRun({ ...red, steps: old })] }).work('dev-ok'));
-  assert.deepEqual([after.outcome, after.report.live], ['parked', '已上线']);
+  assert.deepEqual([after.outcome, after.report.live], ['parked', '已合并']);
   const refused = old.map(x => (x[0] === 'merge-executor' ? [...x.slice(0, 4), { code: 3, out: '属于例外' }] : x)).filter(([n]) => !/^main/.test(n));
-  assert.equal(buildWork(load(t, { runs: [devRun({ ...red, steps: refused })] }).work('dev-ok'), { prs: { [PR(7).toLowerCase()]: { state: 'OPEN', main: null } } }).report.live, '还没上线');
+  assert.equal(buildWork(load(t, { runs: [devRun({ ...red, steps: refused })] }).work('dev-ok'), { prs: { [PR(7).toLowerCase()]: { state: 'OPEN', main: null } } }).report.live, '还没合并');
 });
 
 test('分步推进：子运行的记录丢了，用父运行记下的 PR 和合没合并；没做完时不拿一步的标题当整件的', t => {
   const runs = nightRuns(), kept = runs.filter(r => r.id !== 'job-1');
   const w = buildWork(load(t, { runs: kept }).work('job'), { prs: { [PR(1).toLowerCase()]: { state: 'MERGED', main: null } } });
-  assert.equal(w.report.live, '已上线');
+  assert.equal(w.report.live, '已合并');
   assert.deepEqual(w.report.check, [['PR', '#1 已合并', '#1 已合并']]);
   assert.deepEqual(w.art.prs.map(p => p.num), ['1']);
 
@@ -646,7 +649,7 @@ test('父计划写明已合并、子运行没记到合并、GitHub 又查不到�
   Object.assign(sub, { result: null, status: 'stopped', detail: '放一边：T3 重启，记录没写完', steps: sub.steps.filter(([n]) => !/^(merge|main)/.test(n)) });
   const w = buildWork(load(t, { runs }).work('job'));
   assert.deepEqual(w.art.prs.map(p => [p.num, p.state, p.merged]), [['1', null, true]]);
-  assert.equal(w.report.live, '已上线');
+  assert.equal(w.report.live, '已合并');
   assert.doesNotMatch(w.report.lead, /没查到|main 没有变/);
   assert.deepEqual(w.report.handled.filter(h => h.q.startsWith('直接改了')).map(h => h.q), ['直接改了：甲页圆角 28 改 24']);
   // 合进去的不是审过的版本，父计划写什么都不算正常合并

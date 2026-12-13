@@ -1182,7 +1182,7 @@ test('夜班在跑：能接着往后排、不动已经定好的时段；开关�
   const night = { runId: 'n-1', workflow: 'paios-night', title: '夜班 2026-12-01（到 2026-12-02 07:00）', status: 'running', endedAt: null };
   await withServer({ store, nights: [night], runT3: makeStoreT3({ store, runs: [night] }) }, async ({ port }) => {
     const headers = { origin: `http://127.0.0.1:${port}` };
-    const post = (id, until) => request(port, 'POST', '/api/host', { headers, body: { id, project: PAIOS, task: '夜里加的', until } });
+    const post = (id, until) => request(port, 'POST', '/api/host', { headers, body: { id, project: PAIOS, task: '夜里加的' + id, until } });
     const hosting = (await request(port, 'GET', '/api/state')).json.hosting;
     assert.deepEqual([hosting.willStart, hosting.until, hosting.nightActive.runId], [true, '2026-12-02T07:00:00+08:00', 'n-1']);
 
@@ -1249,7 +1249,7 @@ test('回答提问：按 T3 的真实形状读出标题、选项、推荐；不�
 
     // 发出去了但问题还在：如实说没确认；重发用同一个编号，T3 不会当成两次答复
     received = false;
-    const again = await answer({ choice: '按推荐' });
+    const again = await answer({ choice: '按推荐', recommended: '先不加' });
     assert.equal(again.json.verified, false);
     assert.equal(signals[1][7], signals[0][7]);
   });

@@ -81,6 +81,10 @@ for (const [name, mutate] of [
   ['冒称提前做完', r => { r.headline = '提前做完。' + r.headline.slice(r.headline.indexOf('按步骤')); }],
   ['剩余时间错', r => { r.headline = r.headline.replace('2 小时', '3 小时'); }],
   ['标题和数字一起编', r => { r.stepCounts.done++; r.headline = r.headline.replace('合并 1', '合并 2'); }],
+  ['孙运行没交回挂起项', (r, f) => { delete f.runs[2].result.pending; }],
+  ['父子一起编造第 999 步挂起项', (r, f) => {
+    for (const obj of [r.items[0], f.runs[1].result, f.steps[3].result.value]) obj.pending.push({ ...hold, step: 999 });
+  }],
   ['缺标题', r => delete r.headline],
   ['换了任务顺序', r => r.items.reverse()],
   ['重复没开工的步骤', r => r.items[0].steps.push(r.items[0].steps.at(-1))],
@@ -171,5 +175,18 @@ test('任务返回值与父步骤的待确认项同时丢失时，仍能从完�
   f.report.items[0].pending = [];
   f.runs[1].result.pending = [];
   f.steps.find(s => s.name === 'item-q-b').result.value.pending = [];
+  assert.equal((await compare(f)).status, '不一致');
+});
+
+test('跨截止时刻才写完报告，使用当次 T3 保存的收工文字辨认是否提前', async () => {
+  const f = fixture();
+  const r = f.steps.at(-1);
+  r.started_at = new Date(Date.parse(until) - 1).toISOString();
+  r.ended_at = new Date(Date.parse(until) + 1).toISOString();
+  f.report.early = false;
+  f.report.headline = summary.slice(summary.indexOf('按步骤算'));
+  r.result = '夜班报告\n' + f.report.headline;
+  assert.equal((await compare(f)).status, '一致');
+  r.result = null;
   assert.equal((await compare(f)).status, '不一致');
 });

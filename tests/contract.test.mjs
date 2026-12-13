@@ -176,7 +176,7 @@ async function oneNight(m) {
   assert.match(m.briefs[`paios/night-${DATE}-q-item-ok`], /常浩睡前答复：\n问：导出放哪\n答：按推荐：放右上角/);
   assert.deepEqual([...m.store.keys()].filter((k) => k.startsWith("paios/queue/") || k === "paios/night/current"), []);
 
-  // 核对脚本：独立从 T3 记录算出来的，和夜班报告逐项一致（报告多写的 stepCounts、headline、pending 不影响）
+  // 核对脚本：独立从 T3 记录算出来的，和夜班报告逐项一致（第 5 版包含 stepCounts、headline、pending）
   const v = await m.verify();
   assert.equal(v.window.source, "assigned-parent-run");
   assert.deepEqual(v.reportComparison.checks.filter((c) => c.status !== "一致"), []);
@@ -192,6 +192,9 @@ async function oneNight(m) {
   assert.deepEqual([IDS.ok, IDS.steps, IDS.fail, IDS.ask].map((id) => [works[id]?.workflow, works[id]?.mode, works[id]?.nightDate, works[id]?.outcome]), [["dev", "host", DATE, "done"], ["task", "host", DATE, "owner"], ["dev", "host", DATE, "parked"], ["dev", "host", DATE, "owner"]]);
   const ok = (await wb.getWork(works[IDS.ok].id)).work.report;
   assert.deepEqual(ok.pending.map((p) => p.q), [HOLD.what]);
+  const change = st.waits.find(w => w.workId === works[IDS.ok].id && w.kind === "report");
+  assert.deepEqual([change.rec, change.recommendedChoice], ["先不改", "no"]);
+  await assert.rejects(wb.act(change.workId, { kind: "answer", id: change.pendId, choice: "yes", recommended: change.rec }), { code: "RECOMMENDATION_CHANGED" });
   assert.ok(JSON.stringify(ok).includes(REPORT.gain[0].after), "报告里的「现在」没显示出来");
   // 流程页：工作台按步骤名认出每一步是谁、在做什么（docs/LESSONS.md L-04：工作流改了步骤名，工作台不报错、只显示错）
   const story = async (id) => (await wb.getWork(works[id].id)).work.events.filter((e) => e.node).map((e) => `${e.node}｜${e.a}｜${e.ti}`);

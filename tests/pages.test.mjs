@@ -208,7 +208,7 @@ test('页面：少走一步、和 GitHub 对不上都标红；任务说明里的
   assert.match(await p.text('.rp'), /少走了审查/);
   assert.match(await red('.rp .b'), /独立核对有 1 项对不上/);
   await p.click('[data-back]');
-  await p.until('过程', () => p.has('.exec-pill.done'));
+  await p.until('过程待核对', async () => (await p.text('.exec-pill.wait')).includes('待核对'));
   assert.match(await red('#s3 .cb'), /没走审查/);
 
   await p.click('#waitBtn');

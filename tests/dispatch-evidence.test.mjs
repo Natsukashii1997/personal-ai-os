@@ -52,6 +52,7 @@ test('排了托管的活不能再按原编号或换编号立即开工，重试�
   await m.api.enqueueTask(input);
   await assert.rejects(m.api.dispatchNow(input), { code: 'ID_CONFLICT' });
   await assert.rejects(m.api.dispatchNow({ ...input, id: 'another' }), { code: 'TASK_ACTIVE' });
+  await assert.rejects(m.api.enqueueTask({ ...input, id: 'another' }), { code: 'TASK_ACTIVE' });
   assert.equal((await m.api.enqueueTask(input)).deduplicated, true);
   assert.deepEqual([m.calls, m.queue.size], [0, 1]);
 });
@@ -113,4 +114,22 @@ test('按推荐发回之前重读归属、选项和推荐，不能用旧页面�
   await assert.rejects(m.api.answerQuestion({ ...q, choice: '甲', recommended: '乙' }), { code: 'RECOMMENDATION_CHANGED' });
   assert.equal((await m.api.answerQuestion({ ...q, choice: '乙', recommended: '乙' })).verified, true);
   assert.deepEqual(m.signals, [{ choice: '乙' }]);
+});
+
+test('过期页面没带原建议，不执行快捷答题，空预检建议不会写入队列', async () => {
+  const m = machine();
+  await m.api.dispatchNow(input);
+  const q = ask(m, ['按推荐', '换个做法'], '有变化');
+  await assert.rejects(m.api.answerQuestion({ ...q, choice: '按推荐' }), { code: 'RECOMMENDATION_CHANGED' });
+  assert.equal(m.signals.length, 0);
+  const id = 'another-id';
+  await m.api.enqueueTask({ ...input, id, task: '检查另一件事' });
+  m.queue.set('paios/precheck/' + id, { questions: [{ q: '做什么', recommendation: '' }] });
+  const { versions } = await m.api.getState();
+  await assert.rejects(m.api.startAssigned({
+    until: new Date(Date.now() + 3600000).toISOString(), precheck: { versions },
+    answers: { [id]: [{ q: '做什么', choice: 'recommend' }] },
+  }), { code: 'NO_RECOMMENDATION' });
+  assert.equal(m.queue.get('paios/queue/' + id).answers, '');
+  assert.equal(m.queue.has('paios/autoloop'), false);
 });

@@ -104,7 +104,7 @@ test('收工以后别处又合了这个 PR：说清后来合并了，不报对�
   assert.deepEqual(on(-60_000).check[0], ['PR', '#7 没合并', '#7 已合并']);
   // 一页只有一个结论：标题、数字说明、上线情况都说后来合并了，底部不再说没做成
   const r = on(3_600_000);
-  assert.deepEqual([r.st, r.h[2], r.live, r.walked, r.aside.length], ['后来合并了', '后来合并了', '后来上线了', '当时停在审查', 0]);
+  assert.deepEqual([r.st, r.h[2], r.live, r.walked, r.aside.length], ['后来合并了', '后来合并了', '后来合并了', '当时停在审查', 0]);
 });
 
 test('停下等你的：PR 后来合了就不再问「接着做」，关掉的、还开着的照样问；修完还没复审的照实说', t => {
@@ -125,10 +125,10 @@ test('几个 PR 各是各的样子：后来合了的算进去，关掉的、开�
   const note = r => r.fig.find(f => f[2] === '代码改动')[3].split('，').slice(1).join('，');
   const mix = on('MERGED', 'OPEN', 'CLOSED', null);
   assert.equal(note(mix), '合并 1 / 4 个 PR，1 个没查到');
-  assert.equal(mix.live, '后来上线了 1 个');
+  assert.equal(mix.live, '后来合并了 1 个');
   assert.doesNotMatch(mix.lead, /main 没有变/);
   const none = on('OPEN', 'OPEN', 'CLOSED', 'OPEN');
-  assert.deepEqual([note(none), none.live], ['合并 0 / 4 个 PR', '还没上线']);
+  assert.deepEqual([note(none), none.live], ['合并 0 / 4 个 PR', '还没合并']);
   assert.match(none.lead, /main 没有变/);
   const dark = on('OPEN', null, 'CLOSED', 'OPEN');
   assert.equal(dark.live, '没查到合没合并');
@@ -164,8 +164,8 @@ test('分步推进只有一个 PR、收工以后才合：代码改动、导语�
   const on = (state, hours) => buildAll(t, runs, 'job', { prs: { [PR(1).toLowerCase()]: { state, additions: 2, deletions: 1, files: 1, main: null, mergedAt: new Date(Date.parse(job.to) + hours * 3_600_000).toISOString() } } }).report;
   const note = r => r.fig.find(f => f[2] === '代码改动')[3];
   const late = on('MERGED', 1);
-  assert.deepEqual([note(late), late.live, late.aside[0].r], ['1 个文件，PR #1 后来合并了', '后来上线了', '第 2 步，等检查超时，PR #1 后来合并了']);
+  assert.deepEqual([note(late), late.live, late.aside[0].r], ['1 个文件，PR #1 后来合并了', '后来合并了', '第 2 步，等检查超时，PR #1 后来合并了']);
   assert.doesNotMatch(late.lead, /main 没有变/);
-  assert.deepEqual([note(on('MERGED', -1)), on('MERGED', -1).live], ['1 个文件，PR #1 已合并', '已上线']);
-  assert.deepEqual([note(on('OPEN', 1)), on('OPEN', 1).live], ['1 个文件，PR #1 没有合并', '还没上线']);
+  assert.deepEqual([note(on('MERGED', -1)), on('MERGED', -1).live], ['1 个文件，PR #1 已合并', '已合并']);
+  assert.deepEqual([note(on('OPEN', 1)), on('OPEN', 1).live], ['1 个文件，PR #1 没有合并', '还没合并']);
 });
