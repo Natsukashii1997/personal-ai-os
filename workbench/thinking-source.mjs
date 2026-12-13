@@ -22,23 +22,33 @@ async function readFile(file, max) {
 
 async function answer(dir, id, n, text, completions) {
   check(typeof text === 'string' && text.trim());
-  if (!text.endsWith('…') || ![601, 65537].includes([...text].length)) return text;
+  const clipped = text.endsWith('…') && [601, 65537].includes([...text].length);
+  if (!clipped && !completions.length) return text;
   const archive = path.join(dir, 'replies');
-  check((await fs.lstat(archive)).isDirectory());
+  try { check((await fs.lstat(archive)).isDirectory()); }
+  catch (err) {
+    if (err.code === 'ENOENT' && !clipped) return text;
+    throw err;
+  }
   const prefix = `${id}-${String(n).padStart(2, '0')}-`;
-  const files = (await fs.readdir(archive)).filter(f => f.startsWith(prefix) && /^[0-9a-f]{8}\.md$/.test(f.slice(prefix.length)));
+  const files = (await fs.readdir(archive)).filter(f => f.startsWith(prefix));
   // 同一封回信断线再补全时，驿窗允许原片段与全文并存。每个片段都须对应
   // 已证实的补全步骤、匹配自身校验值，并且是唯一全文的严格前缀。
-  check(files.length && files.length <= completions.length + 1);
+  check((!clipped || files.length) && files.length <= completions.length + 1);
   const parts = [];
   for (const file of files) {
+    check(/^[0-9a-f]{8}\.md$/.test(file.slice(prefix.length)));
     const part = (await readFile(path.join(archive, file), 512 * 1024)).trim();
     check(part && file === prefix + postpaneKey(part).slice(0, 8) + '.md');
-    parts.push(part);
+    if (clipped || part !== text) parts.push(part);
   }
-  parts.sort((a, b) => a.length - b.length);
-  const full = parts.pop(), start = text.slice(0, -1);
-  check(full.length > start.length && full.startsWith(start));
+  // 未裁剪时以步骤全文为准，不能跳过已存在的归档。裁剪后必须另有唯一全文。
+  let full = text;
+  if (clipped) {
+    full = parts.sort((a, b) => a.length - b.length).pop();
+    const start = text.slice(0, -1);
+    check(full.length > start.length && full.startsWith(start));
+  }
   const sizes = new Set(completions.map(c => c.before));
   for (const part of parts) check(full.startsWith(part) && sizes.delete([...part].length));
   return full;
@@ -159,15 +169,28 @@ async function verify(home, h, item, historical, all) {
   let cycle = extra && !roundsFrom ? 0 : carried;
   let i = 0, n = 0, grants = 0, paused = false;
   const take = kind => { const s = steps[i++]; check(s?.kind === kind); return s; };
-  const reply = async () => {
+  const formatRequest = () => {
+    const format = take('format');
+    check(format.text?.match(/^【驿窗送审 (h[a-f\d]+)~format\d+】\n.+/)?.[1] === id);
+    unique(format.askedId);
+    return format.askedId;
+  };
+  const reply = async (original = false) => {
     while (steps[i]?.kind === 'stop') { take('stop'); take('resume'); }
     const index = i, s = take('reply');
     unique(s.key);
     const completions = [];
-    while (steps[i]?.kind === 'work') completions.push(completion(take('work'), completions.at(-1)));
+    let cancelledFormat;
+    while (steps[i]?.kind === 'work' || (original && !cancelledFormat &&
+      steps[i]?.kind === 'format' && steps[i + 1]?.kind === 'work')) {
+      // Book::again 在补格式已发出后收到原信全文，原地更新 reply、清除 mending，
+      // 追加自动补全步骤。仍须核请求归属，转回指向原 reply，不消费另一封回复。
+      if (steps[i].kind === 'format') cancelledFormat = formatRequest();
+      completions.push(completion(take('work'), completions.at(-1)));
+    }
     const text = await answer(folder(home), id, ++n, s.text, completions);
     if (completions.length) check(completions.at(-1).after === Math.min([...text].length, 65537));
-    return { index, key: s.key, verdict: s.verdict, text };
+    return { index, key: s.key, verdict: s.verdict, text, cancelledFormat };
   };
   while (i < steps.length && steps[i].kind !== 'end') {
     if (!i) take('work');
@@ -192,13 +215,11 @@ async function verify(home, h, item, historical, all) {
       check(grants === extra && h.rounds === rounds.length * 2);
       return { handoff: id, message: '送审已确认，等待回信', sent: true };
     }
-    const first = await reply();
-    let last = first, formatId;
+    const first = await reply(true);
+    let last = first, formatId = first.cancelledFormat;
     if (steps[i]?.kind === 'format') {
-      const format = take('format');
-      check(format.text?.match(/^【驿窗送审 (h[a-f\d]+)~format\d+】\n.+/)?.[1] === id);
-      unique(format.askedId);
-      formatId = format.askedId;
+      check(!formatId);
+      formatId = formatRequest();
       last = await reply();
     }
     const parsed = parse(last.text, last.verdict);
