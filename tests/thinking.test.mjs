@@ -342,7 +342,20 @@ test('原会话明确重发：仅排除草稿保护已证实未发送的一次�
   write(h, { ...old, id: 'h1a11111111102' }, old);
   assert.equal((await inspect()).source.points, undefined);
   write(old, h);
+  const trimmed = { ...old };
+  delete trimmed.brief;
+  write(trimmed, h);
+  assert.equal((await inspect()).source.points, undefined);
+  write(old, h);
   assert.equal((await api().record(decisions(ok))).last.handoff, h.id);
+  // 驿窗只保留最近三份原文，已保存的同一份回信仍须可核对。
+  write(trimmed, h);
+  assert.deepEqual((await inspect()).source.unsent, [old.id]);
+  assert.equal((await inspect()).last.handoff, h.id);
+  write(trimmed, relay(item));
+  assert.equal((await inspect()).source.points, undefined);
+  write({ ...old, brief: old.brief + '改' }, h);
+  assert.equal((await inspect()).source.points, undefined);
 });
 
 test('正在回答的阶段时间可早于宿主写入提问的时刻，不据此判完成或接受尚未发生的派发', async t => {
@@ -523,4 +536,36 @@ test('并发同号准备完全相同的内容两边都成功，同号换内容�
   assert.deepEqual(first, second);
   assert.equal(existsSync(join(store, '2.json')), false);
   await assert.rejects(a.prepare({ ...form, facts: '不同' }), { code: 'THINKING_CHANGED' });
+});
+
+test('10 轮各 5 条写满时，提示总容量并保留草稿，不提交半份记录', { skip: !CHROME }, async t => {
+  const { w, write, item, api } = await setup(t);
+  const h = relay(item, body('继续深化', '需修改', Array(5).fill(lines[0])));
+  h.steps[2].verdict = 'revise';
+  h.steps.pop();
+  const at = h.updatedAt;
+  for (let i = 2; i <= 10; i++) {
+    const text = body('继续深化', '需修改', Array(5).fill(lines[0]));
+    const sent = item.title + '\n继续补证' + i;
+    const back = backText(item.title, text, i);
+    h.steps.push({ kind: 'ask', text: sent, key: postpaneKey(sent), askedId: randomUUID(), at },
+      { kind: 'reply', key: randomUUID(), text, verdict: 'revise', at },
+      { kind: 'back', text: back, prompt: h.id + '-b' + (h.steps.length + 1), key: postpaneKey(back), delivery: 'started', at });
+  }
+  h.steps.push({ kind: 'end', at });
+  h.rounds = 19;
+  write(h);
+  const p = await openPage(t, { width: 1280, height: 800 });
+  await p.go(w.url);
+  await p.mouse('mouseMoved', { x: 50, y: 450 });
+  await p.click('#navSettings');
+  await p.click('[data-do="thinking"]');
+  await p.click('[data-case]');
+  await p.until('全部 50 条意见', () => p.has('[name=route49]'));
+  assert.match(await p.text('.std-main'), /64 KB/);
+  await p.run(`Array.from(document.querySelectorAll('.std-main input')).forEach(e=>e.value='字'.repeat(e.maxLength))`);
+  await p.click('[data-do="record"]');
+  await p.until('给出缩短建议', async () => (await p.text('.std-message')).includes('请精简'));
+  assert.equal(await p.value('[name=route49]'), '字'.repeat(200));
+  assert.equal((await api().inspect(item)).item.notes.length, 0);
 });
