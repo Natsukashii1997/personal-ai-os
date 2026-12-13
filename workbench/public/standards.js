@@ -2,6 +2,7 @@
 import { AG, api, esc, ex, fmt, I, ic } from './ui.js';
 import { IMPLEMENTERS, WORKFLOW_BY_ID } from './workflows.js';
 import { ENGINE, plan } from './standard-plan.js';
+import { handoffPanel } from './handoff.js';
 import { thinkingPanel } from './thinking.js';
 import { generateTaskId } from './time.js';
 
@@ -75,7 +76,8 @@ export async function openSettings({ projects, project, works, changed, show }) 
   const root = dlg.querySelector('.std-wrap');
   let c, kind = 'dev', index, screen = 'details', busy = false, draft, checked;
   const thinking = thinkingPanel(root);
-  let saved, review;
+  const handoff = handoffPanel(root, id => { dlg.close(); return show(id); });
+  let saved, review, panel;
   const current = () => c[kind].versions[c[kind].selected];
   const version = () => c[kind].versions[index];
   const trialRun = v => v.verified?.runId ?? (v.trials.length && works.find(w => w.standardId === v.trials.at(-1).id)?.id);
@@ -84,7 +86,7 @@ export async function openSettings({ projects, project, works, changed, show }) 
     const v = version();
     const detail = screen === 'edit' ? edit(v) : screen === 'test' ? test(v, projects, project, draft)
       : screen === 'preview' ? preview(kind, v, checked) : details(kind, v, current(), trialRun(v));
-    root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}<button data-do="thinking" aria-pressed="false">思维评审</button></div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
+    root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}<button data-do="thinking" aria-pressed="false">思维评审</button><button data-do="handoff" aria-pressed="false">日夜接力</button></div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
       <div class="std-body"><aside><div class="std-history"><h4>版本记录</h4>${button('new', '＋ 新版')}</div>
       <div class="std-list">${c[kind].versions.slice().reverse().map(x => `<button data-ver="${x.number}" aria-pressed="${x.number === index}"><span>${number(x)}<small>${badge(x, c[kind].selected)}</small></span><b>${esc(x.number ? x.name : '默认工作流')}</b></button>`).join('')}</div></aside>
       <section>${detail}<div class="std-message" role="status">${esc(message)}</div></section></div>`;
@@ -99,20 +101,25 @@ export async function openSettings({ projects, project, works, changed, show }) 
   async function act(b) {
     const { kind: tab, ver, agent, do: action } = b.dataset;
     if (action === 'close') { dlg.close(); return; }
-    if (action === 'thinking') {
-      if (saved) return;
-      const catalog = review ? null : await api('/api/thinking');
-      saved = root.querySelector('.std-body');
+    if (action === 'thinking' || action === 'handoff') {
+      if (panel === action) return;
+      const rows = action === 'thinking' && review ? null : await api('/api/' + action);
+      const body = root.querySelector('.std-body');
+      if (!saved) saved = body;
+      if (panel === 'thinking') review = body;
       root.querySelectorAll('.std-tabs button').forEach(el => el.setAttribute('aria-pressed', el === b));
-      if (review) saved.replaceWith(review);
-      else thinking.open(catalog);
+      panel = action;
+      if (panel === 'handoff') handoff.open(rows);
+      else if (review) body.replaceWith(review);
+      else thinking.open(rows);
       return;
     }
     if (saved) {
-      if (!tab) return thinking.act(b);
-      review = root.querySelector('.std-body');
-      review.replaceWith(saved);
-      saved = null;
+      if (!tab) return (panel === 'thinking' ? thinking : handoff).act(b);
+      const body = root.querySelector('.std-body');
+      if (panel === 'thinking') review = body;
+      body.replaceWith(saved);
+      saved = panel = null;
       root.querySelectorAll('.std-tabs button').forEach(el => el.setAttribute('aria-pressed', el === b));
       if (tab === kind) return;
     }
