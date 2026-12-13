@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
+import { createThinking } from './thinking.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
@@ -1371,6 +1372,7 @@ export function createWorkbenchApi(options = {}) {
 
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
+    thinking: createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError }),
     standards: {
       read: standards.read, preview: standards.preview,
       save: body => withQueueLock(() => standards.save(body)),
@@ -1394,6 +1396,8 @@ export function createWorkbenchServer(options = {}) {
     let id;
     if (is('GET', '/api/health')) return {};
     if (is('GET', '/api/state')) return api.getState();
+    if (is('GET', '/api/thinking')) return api.thinking.list();
+    if (req.method === 'POST' && (id = arg(pathname, /^\/api\/thinking\/(prepare|inspect|record)$/))) return api.thinking[id](await json());
     if (is('GET', '/api/standards')) return api.standards.read();
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/standards\/(save|select|preview|trial|verify)$/))) return api.standards[id](await json());
     if (is('GET', '/api/ideas')) return api.getIdeas();

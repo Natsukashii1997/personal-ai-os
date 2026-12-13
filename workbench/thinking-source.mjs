@@ -1,0 +1,187 @@
+// 只核对从本机台账或准备记录定位到的一件事。不把其他会话、路径和未匹配的回信发给页面。
+import { constants } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { hash } from './journal.mjs';
+import { postpaneKey } from './postpane-key.mjs';
+import { plain } from './say.mjs';
+
+export const uuid = v => typeof v === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(v);
+const relayId = v => typeof v === 'string' && /^h[a-f\d]{13}$/.test(v);
+const problem = '接力记录不完整或互相矛盾，请回原会话核对';
+const check = (ok, message = problem) => { if (!ok) throw new Error(message); };
+const folder = home => path.join(home, 'Library/Application Support/app.postpane.mac/chatgpt');
+async function readFile(file, max) {
+  const fd = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const st = await fd.stat();
+    check(st.isFile() && st.size <= max);
+    return await fd.readFile('utf8');
+  } finally { await fd.close(); }
+}
+
+async function answer(dir, id, n, text) {
+  check(typeof text === 'string' && text.trim());
+  if (!text.endsWith('…') || ![601, 65537].includes([...text].length)) return text;
+  const archive = path.join(dir, 'replies');
+  check((await fs.lstat(archive)).isDirectory());
+  const prefix = `${id}-${String(n).padStart(2, '0')}-`;
+  const files = (await fs.readdir(archive)).filter(f => f.startsWith(prefix) && /^[0-9a-f]{8}\.md$/.test(f.slice(prefix.length)));
+  check(files.length === 1);
+  const full = (await readFile(path.join(archive, files[0]), 512 * 1024)).trim();
+  check(full.startsWith(text.slice(0, -1)) && files[0] === prefix + postpaneKey(full).slice(0, 8) + '.md');
+  return full;
+}
+
+// 与驿窗相同，只认最后两条非空行，不能从正文的「通过」或 ended 推断评审出口。
+const exits = new Map([['成熟退出', '通过'], ['转其他路径', '通过'], ['继续深化', '需修改'], ['证据不足暂停', '需修改'], ['决策升级', '交常浩裁决']]);
+function parse(text, verdict) {
+  const lines = text.split('\n').map(x => x.replaceAll('**', '').replaceAll('__', '').trim()).filter(Boolean);
+  const value = (line, name) => line?.replace(/[；;。.]+$/, '').match(new RegExp('^' + name + '[：:] *(.+)$'))?.[1].trim();
+  const conclusion = value(lines.pop(), '结论'), exit = value(lines.pop(), '评审出口');
+  check(exits.has(exit) && exits.get(exit) === conclusion);
+  check(({ 通过: 'pass', 需修改: 'revise' }[conclusion] ?? null) === (verdict ?? null));
+  return { exit, lines };
+}
+
+function pointsOf(lines, fingerprint, round) {
+  const rows = lines.map(line => line.split('｜').map(x => x.trim()));
+  // 不从标题、要点摘要或部分合格行猜测完整意见。格式不全时仍可看回信原文。
+  if (!rows.length || rows.length > 5 || rows.some(row => row.length !== 4 || row[0] !== '意见' || row.some(x => !x))) return [];
+  return rows.map(([, argument, suggestion, pending], i) => ({ key: hash([fingerprint, i]), round, argument, suggestion, pending }));
+}
+
+function checkBack(back, title, exit, answer) {
+  // 只保留前 600 个字符时，连同标题及出口一起比对。驿窗拦下的「评审意见」不可当成放行。
+  const prefix = `ChatGPT 对「${title}」的思维评审回信（第 `;
+  check(typeof back.text === 'string' && back.text.startsWith(prefix));
+  const rest = back.text.slice(prefix.length);
+  const round = rest.match(/^[1-9]\d*/)?.[0];
+  check(round);
+  const expected = prefix + round + ` 轮，评审出口：${exit}，结论：${exits.get(exit)}）：\n\n${answer}`;
+  const cut = [...expected].slice(0, 600).join('');
+  check(cut === expected ? back.text === expected || back.text.startsWith(expected + '\n') : back.text === cut + '…');
+}
+
+function checkFollowup(ask, id, title) {
+  // 同一会话的下一次送审会沿用旧标题。还须检查该次实际送出的首行，防止串题。
+  const tagged = ask.text.match(/^【驿窗送审 (h[a-f\d]+)~send\d+】\n/);
+  if (tagged) check(tagged[1] === id);
+  const text = ask.text.slice(tagged?.[0].length ?? 0);
+  check(text.split('\n')[0] === title && text.slice(title.length).trim());
+  if (!(ask.text.endsWith('…') && [...ask.text].length === 601)) check(ask.key === postpaneKey(text));
+}
+
+async function verify(home, h, item, historical) {
+  const { id, title, claudeSession: session, chatgptConversation: conversation, createdAt, steps } = h;
+  const actor = h.doer === undefined ? 'claude' : h.doer;
+  check(relayId(id) && title === item.title && /^思维评审[｜|]/.test(title) && uuid(session) && ['claude', 'codex'].includes(actor));
+  check(Number.isSafeInteger(createdAt) && createdAt > 0 && Number.isSafeInteger(h.updatedAt) && Array.isArray(steps));
+  if (!historical) check(actor === item.actor && session === item.session && createdAt >= Date.parse(item.at));
+  if (h.status === 'failed' && h.phase === 'failed' && steps.at(-1)?.cause === 'notOpened')
+    return { handoff: id, message: '驿窗打开失败，未确认送达。请先查驿窗原卡片，保留未发草稿，不要另开接力。' };
+  const closed = h.status === 'closed' && h.phase === 'ended';
+  check(closed || (h.status === 'open' && ['delivered', 'working', 'replied', 'returned'].includes(h.phase)), '接力未确认送达，请查原会话，不要补发');
+  check(uuid(conversation) && !h.error && !h.pending && !h.mending && !h.pr);
+  let at = createdAt;
+  for (const s of steps) {
+    check(Number.isSafeInteger(s.at) && s.at >= at && s.at <= h.updatedAt);
+    at = s.at;
+  }
+  const seen = new Set(), rounds = [];
+  let i = 0, n = 0, paused = false;
+  const take = kind => { const s = steps[i++]; check(s?.kind === kind); return s; };
+  const unique = key => { check(uuid(key) && !seen.has(key)); seen.add(key); };
+  const reply = async () => {
+    const s = take('reply');
+    unique(s.key);
+    return { key: s.key, verdict: s.verdict, text: await answer(folder(home), id, ++n, s.text) };
+  };
+  while (i < steps.length && steps[i].kind !== 'end') {
+    if (!i || steps[i].kind === 'work') take('work');
+    // 原卡片重试：之前没有发出的打开失败不计轮，不跳过送达不明或已发后的错误。
+    if (!rounds.length) while (steps[i]?.kind === 'fail' && steps[i].cause === 'notOpened') i++;
+    const ask = take('ask');
+    check(typeof ask.text === 'string' && ask.text.trim() && /^[a-f0-9]{16}$/.test(ask.key));
+    unique(ask.askedId);
+    if (!rounds.length) {
+      if (historical) check(ask.text.startsWith(title));
+      else check(ask.text === item.brief && ask.key === postpaneKey(item.brief));
+    } else {
+      check(!paused && ['继续深化', '证据不足暂停'].includes(rounds.at(-1).exit));
+      checkFollowup(ask, id, title);
+    }
+    if (!closed && i === steps.length && ['delivered', 'working'].includes(h.phase))
+      return { handoff: id, message: '送审已确认，等待回信', sent: true };
+    const first = await reply();
+    let last = first, formatId;
+    if (steps[i]?.kind === 'format') {
+      const format = take('format');
+      unique(format.askedId);
+      formatId = format.askedId;
+      last = await reply();
+    }
+    const parsed = parse(last.text, last.verdict);
+    const index = i - 1;
+    const back = take('back');
+    check(back.prompt === `${id}-b${index}` && ['waiting', 'taken', 'started'].includes(back.delivery));
+    const corrected = first !== last;
+    const content = corrected ? first.text + '\n\n（驿窗请 ChatGPT 补写的末尾几行）\n' + last.text : first.text;
+    checkBack(back, title, parsed.exit, content);
+    if (steps[i]?.kind === 'wake') { check(actor === 'claude' && back.delivery === 'started'); i++; }
+    if (steps[i]?.kind === 'stop') {
+      i++;
+      paused = true;
+      if (steps[i]?.kind === 'resume') { i++; paused = false; }
+    }
+    // 转回状态和关闭时间会变。每一轮只用原始问答生成稳定身份，补末尾的格式不另计轮。
+    const key = hash([id, title, actor, session, conversation, createdAt, ask.askedId, ask.key, ask.text, first.key, formatId, last.key, content]);
+    rounds.push({ ask: ask.text, key, text: first.text, correction: corrected ? last.text : null,
+      exit: parsed.exit, delivery: back.delivery, lines: corrected ? first.text.split('\n').map(x => x.trim()).filter(Boolean) : parsed.lines });
+  }
+  if (closed) take('end');
+  check(i === steps.length && rounds.length && h.rounds === rounds.length * 2 - 1 && (closed || h.phase === 'returned'));
+  if (historical) check(item.rounds === rounds.length && item.exit === rounds.at(-1).exit);
+  const { exit } = rounds.at(-1);
+  const returned = rounds.every(r => r.delivery === 'started');
+  const fingerprint = hash(rounds.map(r => r.key));
+  const groups = historical ? [] : rounds.map((r, j) => pointsOf(r.lines, r.key, j + 1));
+  const points = groups.every(g => g.length) ? groups.flat() : [];
+  const message = !returned ? '已见转回记录，原会话是否开始处理待核对' : !historical && !points.length ? '回信没有按约定分条，仅可查看原文' : '';
+  const base = { handoff: id, actor, closed, paused, returned, exit, rounds: rounds.length, message };
+  if (historical) return { ...base, excerpt: plain(rounds[0].ask, 100), summary: plain(rounds.at(-1).text, 120) };
+  return { ...base, fingerprint, points, replies: rounds.map(r => ({ text: r.text, correction: r.correction, exit: r.exit })) };
+}
+
+export async function inspectRelay(home, item, handoff) {
+  const historical = handoff !== undefined;
+  try {
+    const all = JSON.parse(await readFile(path.join(folder(home), 'handoffs.json'), 32 * 1024 * 1024));
+    check(Array.isArray(all));
+    const matches = all.filter(h => historical ? h?.id === handoff : h?.title === item.title);
+    if (!matches.length) return { message: '未找到对应接力，先查原会话，不要重复发送', missing: true };
+    check(matches.length === 1 && all.filter(h => h?.id === matches[0].id).length === 1);
+    const source = await verify(home, matches[0], item, historical);
+    if (!historical && item.notes.length) check(item.notes[0].handoff === source.handoff);
+    return source;
+  } catch (err) {
+    return { message: err.message === '接力未确认送达，请查原会话，不要补发' ? err.message : problem };
+  }
+}
+
+export async function history(home, id) {
+  try {
+    const file = path.join(home, 'Documents/ChatGPT/个人/work/agent-kit/协同/runs.jsonl');
+    const entries = (await readFile(file, 4 * 1024 * 1024)).split('\n').filter(x => x.trim()).map(x => JSON.parse(x))
+      .filter(e => e.mode === 'MA-01' && e.kind === '真实' && /^R-\d{8}-\d+$/.test(e.run_id) && typeof e.title === 'string');
+    if (!id) return { past: entries.reverse().map(e => ({ id: e.run_id, question: e.title })) };
+    const match = entries.filter(e => e.run_id === id);
+    check(match.length === 1);
+    const e = match[0];
+    const eligible = Array.isArray(e.handoffs) && e.handoffs.length === 1 && relayId(e.handoffs[0]);
+    const source = eligible ? await inspectRelay(home, e, e.handoffs[0]) : { message: problem };
+    return { historical: true, id, question: e.title, note: plain(e.note, 200), exit: e.exit, source };
+  } catch {
+    return { past: [], warning: '协同台账不可用或记录不唯一，暂时无法核对历史' };
+  }
+}
