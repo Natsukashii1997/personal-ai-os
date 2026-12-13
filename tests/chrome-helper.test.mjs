@@ -10,20 +10,44 @@ import { GUARD, MARK, PREFIX, sweep } from './helpers/chrome.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const alive = pgid => { try { process.kill(-pgid, 0); return true; } catch { return false; } };
 
-test('测试进程被强杀：看门 shell 两秒内连同它带起的进程整组关掉', async t => {
-  // 子进程模拟一个测试：经看门起一个长跑进程（代替 Chrome），报出看门的编号，然后挂着
-  const child = spawn(process.execPath, ['-e', `
-    const { spawn } = require('node:child_process');
-    const g = spawn('/bin/sh', ['-c', ${JSON.stringify(GUARD)}, 'paios-chrome-guard', 'sleep', '60'], { stdio: 'ignore', detached: true });
-    console.log(g.pid); setInterval(() => {}, 1000);
-  `], { stdio: ['ignore', 'pipe', 'inherit'] });
+const HELPER = new URL('./helpers/chrome.mjs', import.meta.url).href;
+// 子进程模拟一个测试：经看门起一个长跑进程（代替 Chrome），报出看门的编号；killAt 为 0 时报完马上强杀自己
+const fakeTest = killNow => spawn(process.execPath, ['--input-type=module', '-e', `
+  import fs from 'node:fs';
+  const { guarded } = await import(${JSON.stringify(HELPER)});
+  const g = guarded('sleep', ['60']);
+  fs.writeSync(1, g.pid + '\\n');
+  ${killNow ? "process.kill(process.pid, 'SIGKILL');" : 'setInterval(() => {}, 1000);'}
+`], { stdio: ['ignore', 'pipe', 'inherit'] });
+const guardOf = async (t, child) => {
   const pgid = Number(await new Promise(r => child.stdout.once('data', d => r(String(d).trim()))));
   t.after(() => { try { process.kill(-pgid, 'SIGKILL'); } catch { /* 已经关了 */ } });
+  return pgid;
+};
+const gone = async pgid => { for (let i = 0; i < 30 && alive(pgid); i += 1) await sleep(100); return !alive(pgid); };
+
+test('测试进程被强杀：看门 shell 两秒内连同它带起的进程整组关掉', async t => {
+  const child = fakeTest(false), pgid = await guardOf(t, child);
   await sleep(300);
   assert.ok(alive(pgid), '看门和长跑进程应该已经起来');
   child.kill('SIGKILL');
-  for (let i = 0; i < 30 && alive(pgid); i += 1) await sleep(100);
-  assert.equal(alive(pgid), false, '测试进程没了，整组还活着');
+  assert.ok(await gone(pgid), '测试进程没了，整组还活着');
+});
+
+test('看门刚起测试进程就被强杀：不留任何东西（连跑 5 次；碰不碰得到 shell 读父进程前那一刻看时机，确定的情形见下一条）', async t => {
+  for (let i = 0; i < 5; i += 1) {
+    const pgid = await guardOf(t, fakeTest(true));
+    assert.ok(await gone(pgid), `第 ${i + 1} 次：测试进程先没了，看门 shell 或它带起的进程留下了`);
+  }
+});
+
+test('看门 shell 起来时父进程已经不是那个测试进程（测试进程先死、shell 被系统接走）：不起长跑进程，直接退出', async t => {
+  // 确定地造出这个局面：传进去的「测试进程」是一个活着但不是 shell 父进程的进程，只认编号还活着的写法会一直挂着
+  const other = spawn('sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => other.kill('SIGKILL'));
+  const g = spawn('/bin/sh', ['-c', GUARD, 'paios-chrome-guard', String(other.pid), 'sleep', '60'], { stdio: 'ignore', detached: true });
+  t.after(() => { try { process.kill(-g.pid, 'SIGKILL'); } catch { /* 已经关了 */ } });
+  assert.ok(await gone(g.pid), '父进程对不上，看门 shell 或它带起的进程还活着');
 });
 
 test('清扫：只删带标记、没人用、10 分钟没动的目录；别人的同前缀目录和刚建的都不碰', t => {
