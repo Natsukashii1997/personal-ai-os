@@ -8,7 +8,40 @@ export const mainCheck = steps => steps.findLast(s => /^main-check-\d+$/.test(s.
   || (s.name === 'revert-confirm' && s.result?.ok === true && s.result.ancestor === true && s.result.state === 'passing'));
 export const mainState = s => done(s) ? (typeof s.result === 'string' ? s.result : s.result?.state) : null;
 
-function devIssues({ run, steps }) {
+// 展示和核对用同一组地址，仓库和编号都算身份，不能只比 PR 号。
+export function prUrlOf(url) {
+  const m = String(url ?? '').trim().match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d*)(?=$|[/?#])/);
+  return m && ![m[1], m[2]].some(x => x === '.' || x === '..') ? m[0] : '';
+}
+export function pullSources({ run, steps, refs = [] }) {
+  const results = steps.filter(s => phase(s, /^(impl|fix)-/) || /^checks-\d+-\d+$/.test(s.name))
+    .map(s => s.kind === 'agent' ? s.result?.prUrl : s.result?.url);
+  return [run.result?.prUrl, ...refs.map(r => r.url).reverse(), ...results.reverse(), run.input?.resume?.url]
+    .map(prUrlOf).filter(Boolean);
+}
+const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+
+function checkedBeforeMerge(steps, review, round, pre, merge) {
+  // 外部已经合入的路径没有执行器步骤，不能拿检查缺席推断执行器放行。
+  if (!merge) return pre?.result?.info?.state === 'MERGED';
+  const check = steps.findLast(s => /^checks-\d+-\d+$/.test(s.name) && s.name.split('-')[1] === round);
+  return done(check) && check.result?.state === 'open' && check.result.checks === 'passing'
+    && pre?.result?.info?.state === 'OPEN' && before(review, check) && before(check, pre) && before(pre, merge);
+}
+
+export function checkedMainCommit(steps, final, main) {
+  const read = steps.findLast(s => /^main-sha-\d+$/.test(s.name));
+  const poll = steps.findLast(s => /^main-check-\d+$/.test(s.name));
+  if (!done(read) || !sha(read.result) || read.result !== final?.result?.mergeSha
+      || !before(final, read) || !done(poll) || !before(read, poll)) return false;
+  if (main.name !== 'revert-confirm') return true;
+  // 复查允许主干已有新提交，但必须确认包含原合并提交，且该主干提交已转绿。
+  return mainState(poll) === 'failing' && before(poll, main) && sha(main.result.head)
+    && main.result.ok === true && main.result.ancestor === true && mainState(main) === 'passing';
+}
+
+function devIssues(tree) {
+  const { run, steps } = tree;
   const issues = [];
   const review = steps.findLast(s => phase(s, /^review-\d+/));
   const edits = steps.filter(s => phase(s, /^(impl|fix)-/));
@@ -26,9 +59,11 @@ function devIssues({ run, steps }) {
     const round = review.name.split('-')[1];
     const head = steps.find(s => s.name === 'head-' + round);
     const pre = steps.find(s => s.name === 'pre-merge-' + round);
+    // 第 3、4 版只有 checks，没有逐轮的 pre-merge 记录。
+    if (!(run.version < 5) && !checkedBeforeMerge(steps, review, round, pre, merge)) issues.push('合并前检查缺失、顺序不符或未通过');
     const versions = [head?.result?.sha, pre?.result?.info?.sha, final?.result?.sha];
     if (new Set(versions.filter(Boolean)).size > 1) issues.push('受审与合入的版本不一致');
-    else if (![head, pre, final].every(done) || !versions.every(x => /^[a-f0-9]{40}$/.test(x))
+    else if (![head, pre, final].every(done) || !versions.every(sha)
         || head.result?.ok !== true || pre.result?.info?.ok !== true || final.result?.ok !== true
         || final.result.state !== 'MERGED') issues.push('版本记录不全');
     else if (!before(head, review) || !before(review, pre) || !before(pre, merge ?? final)
@@ -37,11 +72,31 @@ function devIssues({ run, steps }) {
   if (!main) issues.push('缺少主干检查记录');
   else {
     if (!before(final ?? merge, main)) issues.push('合并与主干检查顺序待核对');
+    if (!(run.version < 5) && !checkedMainCommit(steps, final, main)) issues.push('主干检查与合并提交未能对上');
     const state = mainState(main);
     if (['red', 'failing'].includes(state)) issues.push('主干检查没通过');
     else if (!['green', 'passing'].includes(state) || /结果不明|夜班已停班/.test(run.result?.merged)) issues.push('主干检查结果不明');
   }
+  const urls = new Set(pullSources(tree).map(s => s.toLowerCase()));
+  if (urls.size !== 1) issues.push(urls.size ? '改动地址互相冲突' : '缺少可核对的改动地址');
   return issues;
+}
+
+// T3 的 step-N 是等待，实际派出动作是 step-N/start，返回子运行编号。
+// 历史库中子运行会早于等待登记，须核对派出、子运行、等待结束的时序。
+function childIssue(parent, child, n, previous, call) {
+  const starts = parent.steps.filter(s => s.name === call.name + '/start');
+  const [start] = starts;
+  const { run } = parent;
+  const id = run.input?.id + '-s' + n;
+  if (starts.length !== 1 || !run.input?.id || !run.input.project || !run.runId || !child.runId || !done(start)
+      || start.result !== child.runId || child.parentRunId !== run.runId || child.parentWait !== call.name
+      || child.input?.id !== id || child.key !== 'dev/' + id + '/' || child.input.project !== run.input.project) {
+    return '子任务归属待核对';
+  }
+  if (!before(previous, start) || !before(start, call) || Date.parse(start.startedAt) > Date.parse(child.startedAt)
+      || Date.parse(child.startedAt) > Date.parse(start.endedAt) || Date.parse(child.endedAt) > Date.parse(call.endedAt)) return '启动或结束顺序不符';
+  return '';
 }
 
 // 分步推进按实际派出的编号串起来。改过计划允许跳号，不能给同一步认两份结果。
@@ -66,13 +121,15 @@ export function deliveryIssues(tree, plan) {
     else if (seen.has(item.n) || kids.length > 1 || calls.length > 1) issues.push(prefix + '记录重复');
     else if (!child || !done(child.run) || child.run.workflow !== 'paios-dev' || !done(call) || call.result?.outcome !== 'completed') issues.push(prefix + '子任务完成记录不全');
     else {
-      if (!before(previous, call) || !before(previous, child.run)) issues.push(prefix + '启动顺序不符');
-      if ([item.prUrl, call.result.value?.prUrl].some(url => url && url !== child.run.result?.prUrl)) issues.push(prefix + '改动编号不一致');
+      const issue = childIssue(tree, child.run, item.n, previous, call);
+      if (issue) issues.push(prefix + issue);
+      const pr = pullSources(child)[0]?.toLowerCase();
+      if ([item.prUrl, call.result.value?.prUrl].some(url => url && prUrlOf(url).toLowerCase() !== pr)) issues.push(prefix + '改动编号不一致');
       issues.push(...devIssues(child).map(x => prefix + x));
     }
     previous = call;
     seen.add(item.n);
   }
-  if (children.some(c => !seen.has(stepNo(c.run))) || steps.some(s => /^step-\d+$/.test(s.name) && !seen.has(Number(s.name.slice(5))))) issues.push('有子任务未列入报告');
+  if (children.some(c => !seen.has(stepNo(c.run))) || steps.some(s => /^step-\d+(?:\/start)?$/.test(s.name) && !seen.has(Number(s.name.split(/[-/]/)[1])))) issues.push('有子任务未列入报告');
   return issues;
 }

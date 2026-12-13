@@ -626,7 +626,7 @@ export function createWorkbenchApi(options = {}) {
   // 只在派单时查，定时刷新不做这次读取。命令行可能只列编号，没带输入。短暂保留本服务
   // 收到的启动回执摘要，数据库中已有的实际输入优先；二者都没有时，不按标题认领。
   const receipts = new Map();
-  const dispatchRuns = db => db.topRuns ? db.topRuns() : db.works().map(t => t.run);
+  const dispatchRuns = db => db.dispatchRuns ? db.dispatchRuns() : db.works().flatMap(t => [t.run, ...(t.children ?? []).map(c => c.run)]);
   function findDispatch(runs, id, payload, workflowName) {
     let previous = null;
     for (const r of runs) {
@@ -638,7 +638,7 @@ export function createWorkbenchApi(options = {}) {
         continue;
       }
       const digest = r.input ? identity(r.input) : receipts.get(r.runId);
-      if (!workflowName || r.workflow !== workflowName || !r.runId || !digest || digest !== identity(payload)) throw idConflict();
+      if (r.parentRunId || !workflowName || r.workflow !== workflowName || !r.runId || !digest || digest !== identity(payload)) throw idConflict();
       if (previous && previous.runId !== r.runId) throw idConflict();
       previous = r;
     }

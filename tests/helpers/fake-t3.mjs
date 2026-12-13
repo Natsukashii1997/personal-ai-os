@@ -114,6 +114,14 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
   const runWf = async (wf, payload, { key, wait } = {}) => {
     const n = records.filter((r) => r.workflow === wf.name).length;
     const rec = { id: `run-${wf.name}${n ? `-${n + 1}` : ""}`, workflow: wf.name, version: wf.version, key, title: key, status: "running", detail: null, result: null, input: payload, from: at(), to: null, parent: current.getStore()?.id ?? null, wait: wait ?? null, steps: [], prs: [] };
+    // 真 T3 把派出与等待分开记，step-N/start 交回子运行编号。
+    if (rec.parent && /^step-\d+$/.test(wait)) {
+      const steps = current.getStore().steps, pending = steps.at(-1);
+      if (pending?.name === wait) {
+        steps.splice(-1, 0, { name: wait + "/start", kind: "step", from: pending.from, to: rec.from, result: rec.id });
+        pending.from = rec.from;
+      }
+    }
     records.push(rec);
     const end = (status, over) => { Object.assign(rec, { status, to: at(), ...over }); };
     try {

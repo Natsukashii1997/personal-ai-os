@@ -155,6 +155,8 @@ test('没有可追溯的改动地址只保留合并事实，只有引用时可�
   for (const item of [t.run, ...t.steps]) if (item.result?.prUrl) item.result.prUrl = '';
   assert.equal(buildWork(t).report.ok, false);
   assert.match(buildWork(t).report.lead, /地址/);
+  assert.deepEqual(buildWork(t).report.check[0], ['PR', '有合并记录，地址待核对', null]);
+  assert.doesNotMatch(JSON.stringify(buildWork(t).report.fig), /没有开 PR/);
   t.refs.push({ url: 'https://github.com/someone/demo/pull/7' });
   assert.equal(buildWork(t).report.ok, true);
 });

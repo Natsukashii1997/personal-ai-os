@@ -2695,8 +2695,10 @@ function checkAssignedReport({ report, parent, evidence, parentSteps, findChildF
     let expected;
     if (status === 'skipped') expected = [];
     else if (ended === 'completed' && result && typeof result === 'object') {
-      expected = result.pending === undefined ? [] : result.pending;
-      if (stepValue && !isDeepStrictEqual(expected, stepValue.pending ?? [])) expected = null;
+      // 第 5 版指派班的分步结果始终交回数组。单步开发没挂起项时仍可省略。
+      const pendingOf = value => task ? value.pending : value.pending ?? [];
+      expected = pendingOf(result);
+      if (stepValue && !isDeepStrictEqual(expected, pendingOf(stepValue))) expected = null;
     } else if (TERMINAL_NON_COMPLETED_OUTCOMES.has(ended)) expected = saved.get(id);
     const actual = status === 'skipped' && item?.pending === undefined ? [] : item?.pending;
     const ok = Array.isArray(expected) && isDeepStrictEqual(expected, actual);
@@ -3091,7 +3093,7 @@ export async function compareWithReport({
         if (!Array.isArray(pending)) { complete = false; break; }
         combined.push(...pending.map(p => ({ ...p, step: n })));
       }
-      if (!complete || !isDeepStrictEqual(combined, tr.pending ?? [])) {
+      if (!complete || !isDeepStrictEqual(combined, tr.pending)) {
         push('不一致', 'pending', '逐步重建的待确认或调整事项与任务汇总不同，或缺少当班暂存记录');
       }
     }

@@ -2,7 +2,7 @@
 // 和 github.mjs 查到的 PR，输出不含任何推测——拿不到的字段就没有，由页面决定不显示。
 // 时间一律是完整的 ISO 时间戳，跨天也算得对；显示成北京时间由页面统一处理。
 import crypto from 'node:crypto';
-import { deliveryIssues, mainCheck, mainState, stepNo } from './execution.mjs';
+import { checkedMainCommit, deliveryIssues, mainCheck, mainState, stepNo, prUrlOf, pullSources } from './execution.mjs';
 import { applyPlanQuestions, applyProgress, nextStep, parsePrUrl, stepResult, validateSteps } from '../scripts/paios-lib.mjs';
 import { WORKFLOW_BY_ID } from './public/workflows.js';
 import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSay, testsOf, titleSay } from './say.mjs';
@@ -14,8 +14,6 @@ const TERMINAL = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skippe
 
 const ms = t => Date.parse(t);
 export const shortId = text => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 10);
-// PR 地址是执行方自己填的字符串：只认 GitHub 的 PR 链接并重新拼一遍，别的（javascript: 之类）一律当没有，页面就不会生成链接
-const prUrlOf = url => { const m = String(url ?? '').trim().match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?!\w)/); return m ? `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}` : ''; };
 const prNum = url => parsePrUrl(url)?.num ?? '';
 const list = x => (Array.isArray(x) ? x : []);
 export const isRunning = run => !run.endedAt && !TERMINAL.has(run.status);
@@ -86,7 +84,7 @@ function devEvents({ run, steps, refs }, stageOf) {
   const ev = [];
   const spans = [];
   const agents = steps.filter(s => s.kind === 'agent' && phaseOf(s.name));
-  const url = [run.result?.prUrl, refs.at(-1)?.url, ...agents.map(s => s.result?.prUrl).reverse()].map(prUrlOf).find(Boolean) ?? '';
+  const url = pullSources({ run, steps, refs })[0] ?? '';
   const pr = prNum(url) ? `PR #${prNum(url)}` : 'PR';
   const ref = refs.find(r => r.url?.toLowerCase() === url.toLowerCase());
   // 动过这个 PR 的执行方：接着它做的时候，这几家不能当审查方。有一处说不清是谁，就整个当不知道（null），不当成没人动过
@@ -146,9 +144,10 @@ function devEvents({ run, steps, refs }, stageOf) {
     put({ node: '合并', t: at, a: 'sys', k: 'ms', ti: '已合并', r: `${pr} 合进 main`, url });
     const last = mainCheck(steps);
     if (last?.endedAt) {
-      const ok = ['passing', 'green'].includes(mainState(last)), bad = ['failing', 'red'].includes(mainState(last));
+      const linked = run.version < 5 || checkedMainCommit(steps, done, last);
+      const ok = linked && ['passing', 'green'].includes(mainState(last)), bad = ['failing', 'red'].includes(mainState(last));
       put({ node: '主干检查', t: last.endedAt, d: ms(last.endedAt) - ms(at), a: 'sys', k: ok ? 'ms' : 'err', ok: ok ? 1 : 0,
-        ti: ok ? '主干检查通过' : bad ? '主干检查变红' : '主干检查还没结果', r: bad ? plain(reasonText(run.detail), 60) : '', full: bad ? reasonText(run.detail) : undefined });
+        ti: ok ? '主干检查通过' : bad ? '主干检查变红' : linked ? '主干检查还没结果' : '主干检查待核对', r: bad ? plain(reasonText(run.detail), 60) : '', full: bad ? reasonText(run.detail) : undefined });
     }
   }
   ev.sort((a, b) => ms(a.t) - ms(b.t));
@@ -245,7 +244,14 @@ function taskEvents({ run, steps, children }, plan) {
       if (s === adopted && titles.length && rv.ok && !applyPlanQuestions(rv.steps, asked).whole) { const x = `按这个拆法往下做，${titles.length} 步`; decisions.push({ t, s: 0, what: x }); put({ ...base, t, k: 'dg', dg: x, ti: x, r: '', full: x }); }
     } else {
       put({ ...base, t, d, k: 'ev', ti: '看了一眼整体进度', r: v.adjust ? '剩下的步骤想换个做法' : v.finished ? '该做的都做完了' : '照原计划接着做', full: v.summary });
-      for (const x of list(v.decisions)) { decisions.push({ t, s: lastStage, what: x }); const say = decisionSay(x, 22); put({ ...base, t, k: 'dg', dg: say, ti: say, r: '不合适的话，到报告里点「撤回」', full: x }); }
+      // 父任务的 decisions 还混有本人答复与过程记录。只接进度员的决定，剔除其照抄的工作流标记。
+      if (!/^prog-\d+-\d+$/.test(s.name)) continue;
+      for (const x of list(v.decisions)) {
+        if (typeof x !== 'string' || !x.trim() || /：常浩答「|^常浩的答复（问：|^拆解不合格（.*），让拆解员重拆了一次$|^进度员(?:在.*时判定整件已做完，没有采纳|想调整剩余步骤，被拒：|调整时去掉了第 )/.test(x.trim())) continue;
+        decisions.push({ t, s: lastStage, what: x });
+        const say = decisionSay(x, 22);
+        put({ ...base, t, k: 'dg', dg: say, ti: say, r: '不合适的话，到报告里点「撤回」', full: x });
+      }
     }
   }
   for (const c of children) {
@@ -559,7 +565,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
 
   // 四个数字凑不齐时，用这件活里确实有的补：没开 PR 就是没有改动，再就是几家上过手
   const hands = [...new Set(spans.filter(s => s.a !== 'you').map(s => WHO_NAME[s.a]).filter(Boolean))];
-  if (fig.length < 3 && !prs.length) fig.splice(-1, 0, [0, '行', '代码改动', '没有开 PR', cells(0, 0, 1)]);
+  if (fig.length < 3 && !prs.length && !disputed) fig.splice(-1, 0, [0, '行', '代码改动', '没有开 PR', cells(0, 0, 1)]);
   if (fig.length < 3 && hands.length) fig.splice(-1, 0, [hands.length, '家', '上手的执行方', hands.join('、'), cells(hands.length)]);
 
   // 「原来 / 现在」只认执行方按固定字段交回的；没有就列做成了什么
@@ -636,6 +642,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
 // 独立核对：左边是工作流自己记的，右边是从 GitHub 现查的、或核对脚本单独算的。右边查不到、检查还在跑给 null，不算一致也不算对不上
 function checkRows({ run, night, pulls, subs, verify, later, unknown }) {
   const rows = [];
+  if (!pulls.length && subs.some(s => s.merged)) rows.push(['PR', '有合并记录，地址待核对', null]);
   for (const p of pulls) {
     const s = subs.find(x => x.url === p.url);
     const one = pulls.length === 1;
@@ -646,14 +653,15 @@ function checkRows({ run, night, pulls, subs, verify, later, unknown }) {
   if (night && verify) {
     // 夜班派出的运行编号是 night-<日期>-<队列编号>，核对脚本按队列编号记
     const id = String(run.input?.id ?? '').replace(`night-${nightDateOf(night)}-`, '');
+    const missing = new Set([...(id ? [`漏报已取条目 (${id})`, `漏报 skipped (${id})`] : []), `漏报子运行 (${run.runId})`]);
     const own = list(verify.reportComparison?.checks).filter(c => {
       const target = String(c.target ?? '');
-      return id && target.startsWith(id) && !/^[\w-]/.test(target.slice(id.length));
+      return missing.has(target) || id && target.startsWith(id) && !/^[\w-]/.test(target.slice(id.length));
     }), same = own.filter(c => c.status === '一致').length;
     // 早报一项一项比过，对得上的合成一行，对不上的逐条列出来
     if (same) rows.push(['早报', `${same} 处一致`, `${same} 处一致`]);
     for (const c of own.filter(x => x.status !== '一致')) {
-      const name = noParen(String(c.target).slice(id.length).replace(/\(run [0-9a-f]+\)/, ''));
+      const name = missing.has(c.target) ? '漏报' : noParen(String(c.target).slice(id.length).replace(/\(run [0-9a-f]+\)/, ''));
       rows.push([name && name !== 'steps' ? `早报${name}` : '早报', '和记录一致', c.detail || c.status]);
     }
   }
