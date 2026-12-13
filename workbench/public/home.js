@@ -2,7 +2,10 @@
 import { $, all, api, byPlace, en, esc, folder, keep, mascot, motion, sleep, toast } from './ui.js';
 import { generateTaskId } from './time.js';
 
-export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: keep.get('idea', null), id: null, sig: '' };
+// 待办推荐的完整说明只属于推荐它的那个项目（idea.project）。改版前存下的没记来源，分不清是哪个项目的，丢掉完整说明、只留输入框里的字
+const bound = x => (x && typeof x.project === 'string' && x.project && typeof x.task === 'string' ? x : null);
+export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: bound(keep.get('idea', null)), id: null, sig: '' };
+if (!draft.idea && keep.get('idea', null)) keep.set('idea', null);
 let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, typed = 0, onSubmit = () => {};
 
 const ta = $('#ta'), ghost = $('#ghost'), gtext = $('#gtext'), comp = $('#composer'), send = $('#send'), compBox = $('#compBox');
@@ -11,8 +14,13 @@ export const projectOf = path => projects.find(p => p.path === path);
 const hasText = () => ta.value.length > 0 || composing;
 export const stopGhost = () => { gen += 1; ghost.hidden = true; gtext.textContent = ''; };
 
-// 从待办推荐里选的，输入框里只放标题；没改过就换成执行方能照着做的完整说明再发
-export const taskText = () => (draft.idea?.text === draft.text.trim() ? draft.idea.task : draft.text.trim());
+// 从待办推荐里选的，输入框里只放标题；没改过、也还是推荐它的那个项目，才换成执行方能照着做的完整说明再发
+export const taskText = () => {
+  const i = draft.idea, text = draft.text.trim();
+  return i && i.project === draft.project && i.text === text ? i.task : text;
+};
+// 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上
+const dropIdea = () => { draft.idea = null; keep.set('idea', null); };
 
 // 同一份任务重试用同一个编号，服务端按编号去重：超时重点一次不会派出两件
 export function draftId(extra) {
@@ -135,7 +143,7 @@ export function fill(text, project, { focus = true, task = null } = {}) {
   stopGhost();
   ta.value = text;
   typed = text.length;
-  draft.idea = task && task !== text ? { text: text.trim(), task } : null;
+  draft.idea = task && task !== text && project ? { text: text.trim(), task, project } : null;
   keep.set('idea', draft.idea);
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
@@ -206,6 +214,7 @@ export function initHome({ submitted }) {
   $('#projList').addEventListener('click', e => {
     const o = e.target.closest('.opt');
     if (!o) return;
+    if (o.dataset.path !== draft.project) dropIdea();
     setProject(o.dataset.path);
     if (ideas) { sortIdeas(); renderRecs(); }
   });
