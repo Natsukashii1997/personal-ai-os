@@ -16,7 +16,7 @@ function steps(kind, agent) {
   return `<ol>${plan(kind, agent).map((s, i) => `<li><span>${i + 1}</span><b>${s.t}</b>${ex(s.a, 18)}<span>${AG[s.a].n}</span><span>${s.output}</span></li>`).join('')}</ol>`;
 }
 
-function details(kind, v, current) {
+function details(kind, v, current, runId) {
   const chosen = v.key === current.key;
   const changes = [v.implementer !== current.implementer && `首选由 ${AG[current.implementer].n} 换成 ${AG[v.implementer].n}`,
     v.acceptance !== current.acceptance && (v.acceptance ? '验收要求有变化' : '取消附加验收要求')].filter(Boolean);
@@ -33,7 +33,7 @@ function details(kind, v, current) {
     <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '逐步执行 · 拆解后，每步都要审查和检查'}</h4>
     ${steps(kind, v.implementer)}
     <p class="std-small">通过本机 T3 执行，不可用时按原规则换家。托管时不等你，超出授权的事项留给你。</p>
-    ${info ? `<div class="std-record">${info}${v.verified ? button('report', '看试跑报告') : ''}</div>` : ''}
+    ${info ? `<div class="std-record">${info}${runId ? button('report', v.verified ? '看试跑报告' : '查看试跑') : ''}</div>` : ''}
     </div><footer><span>只影响之后的新任务，已排队和已开工的不变</span>${action}</footer>`;
 }
 
@@ -64,7 +64,7 @@ function preview(kind, v, checked) {
     <footer><span>试跑结束后，回到这里核对报告</span>${button('test', '修改任务')}${button('confirm', '确认试跑', true)}</footer>`;
 }
 
-export async function openSettings({ projects, project, changed, show }) {
+export async function openSettings({ projects, project, works, changed, show }) {
   if (document.querySelector('#standards')) return;
   const dlg = document.createElement('dialog');
   dlg.id = 'standards';
@@ -75,11 +75,12 @@ export async function openSettings({ projects, project, changed, show }) {
   let c, kind = 'dev', index, screen = 'details', busy = false, draft, checked;
   const current = () => c[kind].versions[c[kind].selected];
   const version = () => c[kind].versions[index];
+  const trialRun = v => v.verified?.runId ?? (v.trials.length && works.find(w => w.standardId === v.trials.at(-1).id)?.id);
   function render(next = 'details', message = '') {
     screen = next;
     const v = version();
     const detail = screen === 'edit' ? edit(v) : screen === 'test' ? test(v, projects, project, draft)
-      : screen === 'preview' ? preview(kind, v, checked) : details(kind, v, current());
+      : screen === 'preview' ? preview(kind, v, checked) : details(kind, v, current(), trialRun(v));
     root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}</div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
       <div class="std-body"><aside><div class="std-history"><h4>版本记录</h4>${button('new', '＋ 新版')}</div>
       <div class="std-list">${c[kind].versions.slice().reverse().map(x => `<button data-ver="${x.number}" aria-pressed="${x.number === index}"><span>${number(x)}<small>${badge(x, c[kind].selected)}</small></span><b>${esc(x.number ? x.name : '默认工作流')}</b></button>`).join('')}</div></aside>
@@ -126,7 +127,7 @@ export async function openSettings({ projects, project, changed, show }) {
         c = await post('verify', { ...data, id: v.trials.at(-1).id });
         render('details', '试跑核对通过，可以选用此版。');
         break;
-      case 'report': dlg.close(); await show(v.verified.runId); break;
+      case 'report': dlg.close(); await show(trialRun(v)); break;
       case 'select':
         c = await post('select', data);
         changed();

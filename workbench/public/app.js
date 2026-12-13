@@ -271,7 +271,7 @@ $('#navSettings').addEventListener('click', async () => {
   try {
     const { openSettings } = await import('./standards.js');
     await openSettings({
-      projects: S?.projects ?? [], project: draft.project,
+      projects: S?.projects ?? [], project: draft.project, works: S?.works ?? [],
       changed: () => { if (view.step === 2) reloadStandards(); },
       show: async id => { await refresh(); await openWork(id); },
     });

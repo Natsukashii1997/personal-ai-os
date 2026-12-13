@@ -113,6 +113,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   await side();
   await p.click('[data-ver="1"]');
   assert.ok(!await p.has('[data-do="select"]'));
+  assert.match(await p.text('[data-do="report"]'), /查看试跑/);
   await click('verify'); await click('select');
   await p.until('启用', async () => (await p.text('[data-ver="1"]')).includes('正在用'));
   await click('close');

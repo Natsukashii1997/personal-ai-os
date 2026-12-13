@@ -1,10 +1,10 @@
-import { labelOf, originalTask } from './public/standard-plan.js';
 // 把一次运行（连同它派出的子运行）整理成过程页、报告页直接能画的数据。全是纯函数：输入是 t3-db.mjs 读出来的树
 // 和 github.mjs 查到的 PR，输出不含任何推测——拿不到的字段就没有，由页面决定不显示。
 // 时间一律是完整的 ISO 时间戳，跨天也算得对；显示成北京时间由页面统一处理。
 import crypto from 'node:crypto';
 import { checkedMainCommit, deliveryIssues, mainCheck, mainState, stepNo, prUrlOf, pullSources } from './execution.mjs';
 import { applyPlanQuestions, applyProgress, nextStep, parsePrUrl, stepResult, validateSteps } from '../scripts/paios-lib.mjs';
+import { labelOf, originalTask } from './public/standard-plan.js';
 import { WORKFLOW_BY_ID } from './public/workflows.js';
 import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSay, testsOf, titleSay } from './say.mjs';
 
@@ -382,9 +382,12 @@ export function summarizeWork(tree, { waiting = new Set(), plan = null } = {}) {
   const kind = KIND[run.workflow];
   plan ??= kind === 'task' ? taskSteps(run, tree.steps, tree.children) : [];
   const issues = outcome === 'done' ? deliveryIssues(tree, plan) : [];
+  const label = labelOf(run.input?.id), name = WORKFLOW_BY_ID[kind].name;
+  const task = label ? originalTask(run.input) : run.input?.task;
   return {
-    id: run.runId, title: taskTitle(originalTask(run.input) ?? run.title), project: run.input?.project ?? null,
-    workflow: kind, wfName: [WORKFLOW_BY_ID[kind].name, labelOf(run.input?.id)].filter(Boolean).join(' · '), mode: modeOf(run, night), nightDate: nightDateOf(night),
+    id: run.runId, title: taskTitle(task ?? run.title), project: run.input?.project ?? null,
+    ...(label && { standardId: run.input.id }),
+    workflow: kind, wfName: label ? `${name} · ${label}` : name, mode: modeOf(run, night), nightDate: nightDateOf(night),
     outcome: issues.length ? 'unverified' : outcome === 'run' && asks ? 'wait' : outcome,
     ...(issues.length ? { issues } : {}),
     at: outcome === 'run' ? stepAt(kind, plan, tree.steps) : null,
@@ -438,7 +441,8 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   for (const e of ev) { const p = /^开了 PR/.test(e.ti) && pulls.find(x => x.url === e.url); if (p?.additions !== undefined) e.r = `改了 ${p.files} 个文件，+${p.additions} −${p.deletions}`; }
   const spans = (task ?? dev).spans.map(s => ({ ...s, to: s.to ?? run.endedAt ?? new Date().toISOString() }));
   const work = {
-    ...sum, version: run.version, ...(labelOf(run.input?.id) && { originalTask: originalTask(run.input) }), task: run.input?.task ?? '', implementer: run.input?.implementer ?? null, merge: run.input?.merge !== false,
+    ...sum, version: run.version, ...(sum.standardId && { originalTask: originalTask(run.input) }),
+    task: run.input?.task ?? '', implementer: run.input?.implementer ?? null, merge: run.input?.merge !== false,
     gaps: task ? Object.entries(task.subs).flatMap(([n, x]) => x.gaps.map(g => `第 ${task.plan.findIndex(s => s.n === Number(n)) + 2} 步的${g}`)) : dev.gaps,
     steps: stages, events: ev, now, art: artifacts(pulls, ev),
   };
