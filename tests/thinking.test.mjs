@@ -24,7 +24,7 @@ const relay = (d, text = body()) => {
     cwd: '/不可展示的目录', status: 'closed', phase: 'ended', rounds: 1, createdAt: at, updatedAt: at + 20,
     steps: [{ kind: 'work', at }, { kind: 'ask', at: at + 1, text: d.brief, key: postpaneKey(d.brief), askedId: randomUUID() },
       { kind: 'reply', at: at + 2, key: randomUUID(), text, verdict: 'pass' },
-      { kind: 'back', at: at + 3, delivery: 'started', prompt: id + '-b2', key: postpaneKey(text),
+      { kind: 'back', at: at + 3, delivery: 'started', prompt: id + '-b2', key: postpaneKey(backText(d.title, text)),
         text: backText(d.title, text) },
       { kind: 'end', at: at + 4 }] };
 };
@@ -35,7 +35,7 @@ async function setup(t, prepared = true) {
   mkdirSync(join(dir, 'replies'), { recursive: true });
   const write = (...all) => writeFileSync(file, JSON.stringify(all));
   write();
-  const api = () => createWorkbenchApi({ homeDir: w.dir, dataDir, runT3: () => assert.fail('不得调用 T3') }).thinking;
+  const api = () => createWorkbenchApi({ homeDir: w.dir, dataDir, now: () => new Date(Date.now() - 1000), runT3: () => assert.fail('不得调用 T3') }).thinking;
   const form = fields(), inspect = () => api().inspect({ id: form.id });
   let item;
   if (prepared) {
@@ -115,7 +115,7 @@ test('实际未发出、原卡重试、送达待回信、回传未确认与明�
   h.steps[4].prompt = h.id + '-b3';
   write({ ...h, steps: h.steps.slice(0, 2), status: 'failed', phase: 'failed' });
   assert.match((await inspect()).source.message, /打开失败/);
-  write({ ...h, steps: h.steps.slice(0, 3), status: 'open', phase: 'working' });
+  write({ ...h, rounds: 0, steps: h.steps.slice(0, 3), status: 'open', phase: 'working' });
   assert.ok((await inspect()).source.sent);
   h.steps[4].delivery = 'waiting';
   write(h);
@@ -209,7 +209,7 @@ test('原会话补证后恢复同一题，保留全部意见和稳定身份，�
   h.steps.push({ kind: 'resume', auto: true, at }, { kind: 'work', at },
     { kind: 'ask', at, askedId: randomUUID(), text: tag + ask, key: postpaneKey(ask) },
     { kind: 'reply', at, key: randomUUID(), text, verdict: 'pass' },
-    { kind: 'back', at, delivery: 'started', prompt: h.id + '-b8', text: backText(h.title, text, 2) },
+    { kind: 'back', at, delivery: 'started', prompt: h.id + '-b8', key: postpaneKey(backText(h.title, text, 2)), text: backText(h.title, text, 2) },
     { kind: 'end', at });
   h.rounds = 3; h.phase = 'ended'; h.status = 'closed';
   write(h);
@@ -236,8 +236,9 @@ test('只补末两行与 Claude 唤醒均不计第二轮，不把被拦下的转
   const at = h.createdAt + 3, text = lines.join('\n'), tail = '评审出口：成熟退出\n结论：通过';
   h.steps[2].text = text;
   h.steps[3].text = backText(h.title, text + '\n\n（驿窗请 ChatGPT 补写的末尾几行）\n' + tail);
+  h.steps[3].key = postpaneKey(h.steps[3].text);
   h.steps[3].prompt = h.id + '-b4';
-  h.steps.splice(3, 0, { kind: 'format', at, askedId: randomUUID() },
+  h.steps.splice(3, 0, { kind: 'format', at, askedId: randomUUID(), text: `【驿窗送审 ${h.id}~format${at}】\n请补末两行` },
     { kind: 'reply', at, text: tail, key: randomUUID(), verdict: 'pass' });
   h.steps.splice(6, 0, { kind: 'wake', at, auto: true });
   write(h);
@@ -277,6 +278,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`Chrome ${width}�
   const { item } = await api().inspect({ id });
   assert.equal(item.question, form.question);
   const h = relay(item, body('成熟退出', '通过', [lines[0], '意见｜<img src=x>｜不当作界面｜无']));
+  await new Promise(resolve => setTimeout(resolve, 35));
   write(h);
   await click('read');
   await p.until('回信', () => p.has('[data-do="record"]'));
@@ -300,6 +302,16 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`Chrome ${width}�
   assert.ok(await p.has('[data-point="0"] [data-choice="采纳"][aria-pressed=true]'));
   assert.equal(await p.value('[name=recommendation]'), '先补基准');
   assert.ok(await p.run('Array.from(document.querySelectorAll("#standards,.std-main, .std-tabs")).every(e=>e.scrollWidth<=e.clientWidth)'));
+  // 先保存 A、B，恢复 A 的证据后只把 B 放进此前记录。
+  const b = relay(item, body('成熟退出', '通过', ['意见｜另一版｜继续核对｜无']));
+  b.createdAt = h.createdAt;
+  write(b);
+  await api().record({ ...decisions(await api().inspect({ id })), recommendation: '保留第二次建议' });
+  write(h);
+  await click('read');
+  await p.until('恢复第一版', async () => (await p.value('[name=recommendation]')) === '先补基准' &&
+    await p.has('details.std-block:last-of-type'));
+  await p.until('旧记录只显示第二版', () => p.run('Array.from(document.querySelectorAll(".std-main details")).some(x=>x.textContent.includes("保留第二次建议"))'));
   assert.deepEqual(w.log, []);
   assert.deepEqual(w.feishu, []);
   assert.deepEqual(p.errors, []);
@@ -312,13 +324,15 @@ test('原会话明确重发：仅排除草稿保护已证实未发送的一次�
     title: item.title, doer: item.actor, claudeSession: item.session, brief: item.brief, chatgptConversation: null,
     createdAt: at, updatedAt: at + 2, steps: [{ kind: 'work', at }, { kind: 'fail', cause: 'notOpened', at: at + 1 }],
     error: 'ChatGPT 输入框里有你没发出的字，驿窗没有动它，这段话没有发送。请先把那段字发出或删掉，再重试。' };
+  old.steps[1].text = old.error + '；已发到 Codex 会话';
   write(h, old);
   const ok = await inspect();
   assert.equal(ok.source.handoff, h.id);
   assert.deepEqual(ok.source.unsent, [old.id]);
   assert.equal(ok.source.rounds, 1);
   assert.equal(ok.source.points.length, 2);
-  for (const patch of [{ id: h.id }, { claudeSession: randomUUID() }, { doer: 'claude' }, { brief: item.brief + '改' },
+  for (const patch of [{ steps: [old.steps[0], { ...old.steps[1], text: '打开超时，无法确认是否发送' }] },
+    { id: h.id }, { claudeSession: randomUUID() }, { doer: 'claude' }, { brief: item.brief + '改' },
     { error: '打开超时，无法确认是否已发送' }, { chatgptConversation: randomUUID() }, { attempt: 1 }, { rounds: 1 },
     { pending: {} }, { updatedAt: h.createdAt + 1 }, { steps: [...old.steps, h.steps[1]] }]) {
     write({ ...old, ...patch }, h);
@@ -346,4 +360,167 @@ test('正在回答的阶段时间可早于宿主写入提问的时刻，不据�
   h.steps[1].at = Date.now() + 100000;
   write(h);
   assert.equal((await inspect()).source.sent, undefined);
+});
+
+function corrected(item, first, last) {
+  const h = relay(item, first);
+  const at = h.steps[3].at;
+  h.steps[3].text = backText(item.title, first + '\n\n（驿窗请 ChatGPT 补写的末尾几行）\n' + last);
+  h.steps[3].key = postpaneKey(h.steps[3].text);
+  h.steps[3].prompt = h.id + '-b4';
+  delete h.steps[2].verdict;
+  h.steps.splice(3, 0, { kind: 'format', at, askedId: randomUUID(), text: `【驿窗送审 ${h.id}~format${at}】\n请补末两行` },
+    { kind: 'reply', at, text: last, key: randomUUID(), verdict: 'pass' });
+  return h;
+}
+
+test('格式补正仅允许两行，不吞掉新增反证，也不漏掉原来结论配错的意见', async t => {
+  const { item, inspect, write, api } = await setup(t);
+  const tail = '评审出口：成熟退出\n结论：通过';
+  for (const extra of [lines[1], '撤回原判断，另有反例']) {
+    write(corrected(item, lines[0], extra + '\n' + tail));
+    const r = await inspect();
+    assert.ok(r.source.replies[0].correction.includes(extra));
+    assert.deepEqual(r.source.points, []);
+    await assert.rejects(api().record(decisions(r)), { code: 'THINKING_CHANGED' });
+  }
+  write(corrected(item, body('成熟退出', '需修改'), tail));
+  const r = await inspect();
+  assert.equal(r.source.points.length, 2);
+  assert.equal((await api().record(decisions(r))).last.decisions.length, 2);
+});
+
+test('核对明确指定的对话、补格式请求标签和跨卡消息归属', async t => {
+  const { item, write, inspect, api } = await setup(t);
+  const h = corrected(item, lines[0], '评审出口：成熟退出\n结论：通过');
+  h.named = h.chatgptConversation;
+  write(h);
+  const ok = decisions(await inspect());
+  const another = { ...relay(item), title: '思维评审｜另一题', claudeSession: randomUUID(), id: 'h1a11111111102',
+    chatgptConversation: h.chatgptConversation };
+  for (const conflict of [h.steps[1].askedId, h.steps[2].key, h.steps[3].askedId, h.steps[4].key]) {
+    another.steps[2].key = conflict;
+    write(h, another);
+    assert.equal((await inspect()).source.points, undefined);
+    await assert.rejects(api().record(ok), { code: 'THINKING_CHANGED' });
+  }
+  write({ ...h, named: randomUUID() });
+  await assert.rejects(api().record(ok), { code: 'THINKING_CHANGED' });
+  write(h, { ...another, chatgptConversation: randomUUID() });
+  assert.equal((await inspect()).source.fingerprint, ok.fingerprint);
+  h.steps[3].text = h.steps[3].text.replace(h.id, another.id);
+  write(h);
+  await assert.rejects(api().record(ok), { code: 'THINKING_CHANGED' });
+});
+
+test('转回不能自己证明轮号或已被同时改写的回信，授权周期重置后接受第 1 轮', async t => {
+  const { item, inspect, write } = await setup(t);
+  const h = relay(item);
+  h.steps[3].text = backText(item.title, body(), 99);
+  h.steps[3].key = postpaneKey(h.steps[3].text);
+  write(h);
+  assert.equal((await inspect()).source.exit, undefined);
+  const changed = relay(item);
+  for (const s of changed.steps.slice(2, 4)) s.text = s.text.replace('有偏差', '无偏差');
+  write(changed);
+  assert.equal((await inspect()).source.points, undefined);
+  const first = relay(item, body('继续深化', '需修改'));
+  first.steps[2].verdict = 'revise';
+  const at = first.steps[4].at, next = relay(item).steps.slice(1);
+  next.forEach(s => { s.at = at; });
+  next[2].prompt = first.id + '-b5';
+  first.steps.splice(4, 1, ...next);
+  first.rounds = 3;
+  write(first);
+  assert.equal((await inspect()).source.points, undefined);
+  write({ ...first, roundsFrom: 4 });
+  assert.equal((await inspect()).source.rounds, 2);
+  write({ ...first, roundsFrom: 40 });
+  assert.equal((await inspect()).source.points, undefined);
+});
+
+test('600 和 65536 个字的归档恰好只有摘录，末两行完整也不能当全文', async t => {
+  const { dir, item, inspect, write } = await setup(t);
+  for (const n of [600, 65536]) {
+    const empty = body('成熟退出', '通过', ['意见｜｜建议｜无']);
+    const text = empty.replace('｜｜', '｜' + '中'.repeat(n - empty.length) + '｜');
+    assert.equal(text.length, n);
+    const h = relay(item, text);
+    h.steps[2].text += '…';
+    writeFileSync(join(dir, 'replies', h.id + '-01-' + postpaneKey(text).slice(0, 8) + '.md'), text);
+    write(h);
+    assert.equal((await inspect()).source.fingerprint, undefined);
+    renameSync(join(dir, 'replies', h.id + '-01-' + postpaneKey(text).slice(0, 8) + '.md'), join(dir, 'previous-'+n));
+  }
+});
+
+test('历史一张卡只能归属一条真实记录，首问可核全文必须核对校验值', async t => {
+  const { w, item, api, write } = await setup(t);
+  const h = relay(item);
+  const ledger = join(w.dir, 'Documents/ChatGPT/个人/work/agent-kit/协同');
+  mkdirSync(ledger, { recursive: true });
+  const id = 'R-20261213-01', entry = { run_id: id, mode: 'MA-01', kind: '真实', title: item.title, exit: '成熟退出', rounds: 1, handoffs: [h.id] };
+  const save = (...rows) => writeFileSync(join(ledger, 'runs.jsonl'), rows.map(x => JSON.stringify(x)).join('\n'));
+  const matched = async () => (await api().inspect({ id })).source?.exit;
+  write(h);
+  save(entry, { ...entry, run_id: 'R-20261213-02' });
+  assert.equal(await matched(), undefined);
+  save(entry);
+  assert.equal(await matched(), '成熟退出');
+  h.steps[1].text += '新增结论';
+  write(h);
+  assert.equal(await matched(), undefined);
+});
+
+test('送达后暂停再恢复、驿窗自动补齐半截回信可读，未知过程仍拦截', async t => {
+  const { item, write, inspect } = await setup(t);
+  const h = relay(item);
+  const at = h.steps[1].at;
+  h.steps.splice(2, 0, { kind: 'stop', at }, { kind: 'resume', at });
+  h.steps[5].prompt = h.id + '-b4';
+  write(h);
+  assert.equal((await inspect()).source.exit, '成熟退出');
+  h.steps.splice(3, 1);
+  h.steps[4].prompt = h.id + '-b3';
+  write(h);
+  assert.equal((await inspect()).source.exit, undefined);
+  const m = relay(item), size = [...m.steps[2].text].length;
+  m.steps.splice(3, 0, { kind: 'work', auto: true, at: m.steps[2].at,
+    text: `这封回信先收到的只是前半截（12 字，ChatGPT 页面中途断过线），已换成完整的（${size} 字），仍算一轮` });
+  write(m);
+  assert.equal((await inspect()).source.rounds, 1);
+  for (const patch of [{ auto: false }, { text: '任意过程' }, { text: m.steps[3].text.replace(`${size} 字`, '888 字') }]) {
+    const altered = structuredClone(m);
+    Object.assign(altered.steps[3], patch);
+    write(altered);
+    assert.equal((await inspect()).source.exit, undefined);
+  }
+});
+
+test('原意见里的 ** 和 __ 按原文保存，只解析末尾出口与结论的标记', async t => {
+  const { item, write, inspect, api } = await setup(t);
+  write(relay(item, body('成熟退出', '通过', ['意见｜2**3=8｜用 __init__ 复验｜无'])));
+  const result = await api().record(decisions(await inspect()));
+  assert.equal(result.last.decisions[0].argument, '2**3=8');
+  assert.equal(result.last.decisions[0].suggestion, '用 __init__ 复验');
+});
+
+test('首轮等待校验实际往返次数，更新时间与提问时间同时在未来也不确认', async t => {
+  const { item, write, inspect } = await setup(t);
+  const h = relay(item);
+  h.status = 'open'; h.phase = 'working'; h.steps.length = 2;
+  write({ ...h, rounds: 37 });
+  assert.equal((await inspect()).source.sent, undefined);
+  h.updatedAt = h.steps[1].at = Date.now() + 100000;
+  write({ ...h, rounds: 0 });
+  assert.equal((await inspect()).source.sent, undefined);
+});
+
+test('并发同号准备完全相同的内容两边都成功，同号换内容仍拒绝', async t => {
+  const { api, form, store } = await setup(t, false);
+  const a = api();
+  const [first, second] = await Promise.all([a.prepare(form), a.prepare(form)]);
+  assert.deepEqual(first, second);
+  assert.equal(existsSync(join(store, '2.json')), false);
+  await assert.rejects(a.prepare({ ...form, facts: '不同' }), { code: 'THINKING_CHANGED' });
 });
