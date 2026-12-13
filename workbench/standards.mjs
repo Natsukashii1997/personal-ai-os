@@ -86,6 +86,7 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     if (!v || !matchesEngine(workflow, v) || (!trial && flow.selected !== v.number)) stale();
     if (trial && (!v.number || v.verified || !input.clientSuppliedId)) fail('请选择待试跑的版本和一件小任务');
     input.implementer = v.implementer;
+    if (!trial) input.handoff = true;
     if (!v.number) return input;
     if (input.task.includes(FOOTER)) fail('任务中已有版本要求，请只填写本次任务');
     if (v.acceptance) input.task += FOOTER + v.acceptance;
@@ -161,6 +162,7 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     const r = tree.run;
     if (r.parentRunId || r.workflow !== `paios-${workflow}` || r.version !== v.engine ||
         r.key !== `${workflow}/${trial.id}/` || proof(r.input) !== trial.digest ||
+        [tree, ...tree.children].some(t => t.run.input?.handoff != null || t.run.input?.handoffRoot != null || t.run.input?.handoffUntil != null || t.steps.some(s => s.name.startsWith('relay-'))) ||
         ['resume', 'fixes', 'night', 'until', 'softUntil'].some(k => r.input[k] != null) ||
         (workflow !== 'task' && tree.children.length)) fail('试跑的项目、任务、版本或执行方不一致', 'TRIAL_MISMATCH', 409);
     const first = buildWork(tree);
