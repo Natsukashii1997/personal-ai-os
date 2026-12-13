@@ -773,3 +773,30 @@ test('分步推进的子任务正在跑，同号或换号都不能从工作台�
   }
   assert.deepEqual([live.size, started.length], [0, 0]);
 });
+
+test('进度员引用本人意见再自行决定，仍展示代定，撤回时只发目标原文', async t => {
+  const runs = nightRuns();
+  const job = runs.find(r => r.id === 'job');
+  const quotes = ['常浩已经决定沿用旧版', '用户希望沿用旧版', '本人要求先保留旧版', '用哪版？：常浩答「按推荐：旧版」'];
+  const decisions = [
+    '我考虑到用户希望沿用旧版，决定改用新版以兼容当前接口。',
+    '用户希望沿用旧版，但我决定用新版。',
+    '本人要求沿用旧版，进度员决定保留两版。',
+    '用户希望沿用旧版，决定改用新版。',
+    '选蓝色',
+  ];
+  job.result.decisions = job.steps.find(([name]) => name === 'prog-0-0')[4].decisions = [...quotes, ...decisions];
+  const { api, started } = makeApi(t, { runs });
+  const { work } = await api.getWork('job');
+  const items = work.report.handled.filter(h => h.q.startsWith('代你定了'));
+  assert.deepEqual(items.map(h => h.undo), decisions);
+  assert.deepEqual(work.events.filter(e => e.k === 'dg').map(e => e.full), decisions);
+  assert.deepEqual(work.events.filter(e => e.ti === '进度员转述').map(e => e.full), quotes);
+  assert.equal(work.report.quota.you, undefined);
+  assert.ok(items.every(h => h.id));
+  const reverted = await api.act('job', { kind: 'undo', id: items[0].id });
+  assert.ok(reverted.work.marks.undo[items[0].id]);
+  assert.equal(started.length, 1);
+  assert.ok(started[0].input.task.includes(decisions[0]));
+  assert.ok(!started[0].input.task.includes(decisions[1]));
+});
