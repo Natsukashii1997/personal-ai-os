@@ -1,0 +1,32 @@
+// 个人版只选首选执行方、附加验收要求。授权、替补和审查独立性仍由 T3 工作流决定。
+export const ENGINE = { dev: 8, task: 3 };
+export const FOOTER = '\n\n【本版验收要求】\n';
+export function plan(kind, implementer) {
+  const reviewer = implementer === 'codex' ? 'claude' : 'codex';
+  const steps = [
+    { t: '实现', a: implementer, output: '提交改动并开 PR' },
+    { t: '审查', a: reviewer, output: '由没改过代码的一方独立审查' },
+    { t: '合并', a: 'sys', output: '核对审查、版本和检查结果，按原授权合并' },
+    { t: '主干检查', a: 'sys', output: '核对合并提交的检查结果' },
+  ];
+  if (kind === 'dev') return steps;
+  return [
+    { t: '拆解', a: implementer, output: '列出步骤和验收条件，在场时等你确认' },
+    ...steps,
+    { t: '进度核对', a: implementer, output: '每步结束复核剩余计划，再推进下一步' },
+  ];
+}
+
+// 同一编号进入夜班后多一层日期和 q-。显示用派出时的版本，绝不拿今天的默认版补历史。
+export function labelOf(id) {
+  const m = /^(?:night-\d{4}-\d\d-\d\d-q-)?(std|try)-([1-9]\d*)-[a-f0-9]{32}$/.exec(id);
+  return m ? `${m[1] === 'try' ? '试跑 ' : ''}第 ${m[2]} 版` : '';
+}
+export function originalTask(item) {
+  const task = item?.task;
+  if (!labelOf(item?.id) || typeof task !== 'string') return task;
+  const from = task.indexOf(FOOTER);
+  if (from < 0) return task;
+  const answers = task.indexOf('\n\n常浩睡前答复：', from + FOOTER.length);
+  return task.slice(0, from) + (answers < 0 ? '' : task.slice(answers));
+}

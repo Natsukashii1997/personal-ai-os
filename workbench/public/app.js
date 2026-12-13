@@ -1,7 +1,8 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
 import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, mascot, motion, put, sleep, toast, when } from './ui.js';
 import { clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
-import { enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
+import { originalTask } from './standard-plan.js';
+import { reloadStandards, enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
 import { initReport, showReport } from './report.js';
 import { UNSURE } from './workflows.js';
@@ -80,7 +81,7 @@ function pickStep(n) {
   if (n === 4) { toReport(); return; }
   if (view.id) {
     const it = view.work ?? S.queue.find(q => q.id === queueId());
-    if (it?.task) fill(it.task, it.project, { focus: false });
+    if (it?.task) fill(it.originalTask ?? originalTask(it), it.project, { focus: false });
     view.id = null;
     view.work = null;
     if (n === 2) { toSetup({ wf: it?.workflow }); return; }
@@ -266,6 +267,16 @@ initReport({ process: toProcess, refresh, setup: () => {
 
 $('#stepRail').addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b) pickStep(Number(b.dataset.step)); });
 $('#backToStep1').addEventListener('click', () => toHome().then(focusDraft));
+$('#navSettings').addEventListener('click', async () => {
+  try {
+    const { openSettings } = await import('./standards.js');
+    await openSettings({
+      projects: S?.projects ?? [], project: draft.project, works: S?.works ?? [],
+      changed: () => { if (view.step === 2) reloadStandards(); },
+      show: async id => { await refresh(); await openWork(id); },
+    });
+  } catch (err) { toast(err.message, 6000); }
+});
 $('#navNew').addEventListener('click', () => { clearDraft(); view.id = null; view.work = null; toHome(); });
 $('#sideScroll').addEventListener('click', e => {
   const fold = e.target.closest('[data-fold]'), p = e.target.closest('[data-p]'), w = e.target.closest('[data-work]');

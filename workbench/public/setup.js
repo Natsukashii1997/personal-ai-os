@@ -1,13 +1,35 @@
 // ② 设置：左边选工作流，右边画它怎么走、什么时候等你；底栏选在场还是托管，然后开始
 import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
+import { plan } from './standard-plan.js';
 import { draft, draftId, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on' };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
 const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w => w.id)));
 
-const cur = () => WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0];
+let versions = null, loadId = 0;
+const configured = w => {
+  const v = versions?.[w.id];
+  if (!v?.number) return w;
+  return { ...w, use: `第 ${v.number} 版 · ${v.name}`, flow: plan(w.id, v.implementer).map(n => [n]) };
+};
+const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
+
+// 打开模版或用户切换版本才读。未拿到当前版之前不能按旧设置派单。
+export async function reloadStandards() {
+  const ticket = ++loadId;
+  versions = null;
+  renderFoot();
+  try {
+    const c = await api('/api/standards');
+    if (ticket !== loadId) return;
+    versions = { dev: c.dev.versions[c.dev.selected], task: c.task.versions[c.task.selected] };
+    FLOW.id = '';
+    renderGallery();
+    renderFoot();
+  } catch (err) { if (ticket === loadId) toast(err.message, 6000); }
+}
 const PIN_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
 // 搜索范围和输入框里写的一致：名称、步骤、执行方，另加编号和用途
 const wfText = w => [w.name, w.slug, w.use, w.tag, ...w.flow.flat().flatMap(n => [n.t, AG[n.a].n])].join(' ').toLowerCase();
@@ -126,14 +148,14 @@ function renderDetail() {
   $('#wfSay').textContent = w.id === 'dev' && !h ? '碰到要你选的事才停下问你' : !n ? '全程自动，不用等你' : h ? '夜里不等你，代你定的写进早报' : `${end ? '最后' : '中途'}等你确认 ${n} 次`;
   // 选中的那条被搜索筛掉时，左边看不到名字，在这里补上
   const eta = state?.etas[w.id];
-  $('#wfMeta').textContent = `${$('#wfGallery').classList.contains('none') ? `${w.name} · ` : ''}${w.flow.length} 步 · ${eta ? `约 ${eta} 分钟` : w.eta} · ${w.slug}`;
+  $('#wfMeta').textContent = `${$('#wfGallery').classList.contains('none') ? `${w.name} · ` : ''}${w.flow.length} 步 · ${eta ? `约 ${eta} 分钟` : w.eta} · ${versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[versions[w.id].implementer].n}` : w.slug}`;
   $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${h ? '代你定' : '等你确认'}`).join('')).join('，然后')}`);
   if (FLOW.id !== w.id) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
 
 function renderGallery() {
   const k = q.trim().toLowerCase(), box = $('#wfGallery');
-  const list = [...WORKFLOWS.filter(w => pinned.has(w.id)), ...WORKFLOWS.filter(w => !pinned.has(w.id))].filter(w => !k || wfText(w).includes(k));
+  const list = [...WORKFLOWS.filter(w => pinned.has(w.id)), ...WORKFLOWS.filter(w => !pinned.has(w.id))].map(configured).filter(w => !k || wfText(w).includes(k));
   $('#wfCountMeta').textContent = k ? `${list.length} / ${WORKFLOWS.length}` : '';
   box.innerHTML = list.length ? list.map(renderWfRow).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
   const i = list.findIndex(w => w.id === cur().id);
@@ -156,7 +178,7 @@ function renderFoot() {
   const h = setup.mode === 'host', win = h ? hostWindow() : null;
   $('#footHint').textContent = win ? `${win.from ? when(win.from) : '现在'} 到${when(win.until)}，排在第 ${state.queue.length + 1} 件` : '';
   put($('#start'), (h ? '排入今晚托管' : '开始推进') + ic(I.next));
-  $('#start').disabled = busy;
+  $('#start').disabled = busy || !versions;
 }
 
 // 预检问出来、还没答的第一条；没有就不显示这张卡
@@ -193,6 +215,7 @@ function selectWorkflow(id, focus) {
 // 进这一页；wf 是从一件已有的工程回来时它用的那条
 export function enterSetup({ wf } = {}) {
   if (WORKFLOW_BY_ID[wf]) setup.wf = wf;
+  reloadStandards();
   $('#s2Task').textContent = draft.text.trim();
   $('#s2Task').title = draft.text.trim();
   renderGallery();
@@ -201,17 +224,21 @@ export function enterSetup({ wf } = {}) {
 export function syncSetup(next) { state = next; renderAsk(); renderDetail(); renderFoot(); }
 
 async function start() {
-  if (busy) return;
+  if (busy || !versions) return;
   busy = true;
   renderFoot();
   const host = setup.mode === 'host', win = host ? hostWindow() : null;
   try {
-    const body = { task: taskText(), project: draft.project, workflow: cur().id, id: draftId(cur().id) };
+    const workflow = cur().id, standard = versions[workflow]?.key;
+    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]) };
     if (host) {
       const r = await api('/api/host', { ...body, from: win?.from ?? null, until: win?.until ?? null });
       await onStarted({ queueId: r.id, problem: r.armed ? '' : r.message });
     } else await onStarted({ runId: (await api('/api/dispatch', body)).run.runId });
-  } catch (err) { toast(err.message, 6000); }
+  } catch (err) {
+    if (err.code === 'STANDARD_CHANGED') reloadStandards();
+    toast(err.message, 6000);
+  }
   busy = false;
   renderFoot();
 }

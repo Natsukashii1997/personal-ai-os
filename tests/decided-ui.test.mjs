@@ -389,12 +389,17 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
   await p.until('侧栏展开', async () => (await p.run(`document.querySelector('.side').getBoundingClientRect().width`)) > 200);
   await sleep(400);
   assert.deepEqual(await p.run(`[document.querySelector('.side').getBoundingClientRect().width, getComputedStyle(document.querySelector('.side')).backgroundColor !== 'rgba(0, 0, 0, 0)']`), [201.59375, true]);
-  // 2026-12-10「结果」「设置」灰着点不了：确认真点在入口上，点完地址、打开的弹层、所在步骤都不变
+  // 2026-12-10「结果」仍未开放，设置已有真页面：确认真点在入口上，点完地址、打开的弹层、所在步骤都不变
   const spots = await p.run(DISABLED);
-  assert.deepEqual(spots.map(x => [x.text, x.hit, x.link]), [['结果', true, [null, null, null]], ['设置', true, [null, null, null]]]);
+  assert.deepEqual(spots.map(x => [x.text, x.hit, x.link]), [['结果', true, [null, null, null]]]);
   const before = await p.run(STATE);
   for (const { x, y } of spots) { await p.mouse('mouseMoved', { x, y }); await p.mouse('mousePressed', { x, y }); await p.mouse('mouseReleased', { x, y }); }
   await sleep(300);
+  assert.deepEqual(await p.run(STATE), before);
+  await p.click('#navSettings');
+  await p.until('真实设置已打开', () => p.has('#standards[open] [data-kind="task"]'));
+  await p.click('#standards [data-do="close"]');
+  await p.until('关闭后返回原页', async () => !await p.has('#standards'));
   assert.deepEqual(await p.run(STATE), before);
   await p.mouse('mouseMoved', { x: 720, y: 600 });
 

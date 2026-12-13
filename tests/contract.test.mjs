@@ -10,6 +10,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadWorkflows } from "./helpers/fake-t3.mjs";
 import { makeT3Db } from "./helpers/t3-db.mjs";
+import { CHROME, openPage } from "./helpers/chrome.mjs";
 import { NEED_REASON } from "../workbench/public/workflows.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -27,8 +28,8 @@ async function modules(dir, side = []) {
     }
   }
   const load = (f) => import(pathToFileURL(join(root, f)).href);
-  const [{ createWorkbenchApi }, { parsePr }, { readT3 }, { runVerify }] = await Promise.all(["workbench/server.mjs", "workbench/github.mjs", "workbench/t3-db.mjs", "verify/check.mjs"].map(load));
-  return { createWorkbenchApi, parsePr, readT3, runVerify };
+  const [{ createWorkbenchServer }, { parsePr }, { readT3 }, { runVerify }] = await Promise.all(["workbench/server.mjs", "workbench/github.mjs", "workbench/t3-db.mjs", "verify/check.mjs"].map(load));
+  return { createWorkbenchServer, parsePr, readT3, runVerify };
 }
 const PAIOS = "/home/test/Documents/ChatGPT/个人/work/personal-ai-os";
 const REPO = "Natsukashii1997/personal-ai-os";
@@ -41,7 +42,7 @@ const REPORT = { headline: ["以后", "导出时", "看得到进度"], lead: "�
 // 一台假的机器：同一份 store、同一个时钟，GitHub 上的 PR 按来源分支记
 async function machine({ source, side } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "paios-contract-"));
-  const { createWorkbenchApi, parsePr, readT3, runVerify } = await modules(dir, side);
+  const { createWorkbenchServer, parsePr, readT3, runVerify } = await modules(dir, side);
   const dataDir = join(dir, "data");
   mkdirSync(join(dataDir, "reports"), { recursive: true });
   let file = FILE;
@@ -74,7 +75,7 @@ async function machine({ source, side } = {}) {
     // 按要交回的结果分派，不看步骤名：步骤改名是反例要测的东西
     const done = (value) => ({ outcome: "done", value }), brief = cfg.brief, has = (k) => k in (cfg.returns?.fields ?? {});
     if (has("questions") && !has("steps")) return done({ questions: [{ q: "导出放哪", recommendation: "放右上角", why: "" }] });
-    if (has("questions") && has("steps")) return done({ steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
+    if (has("questions") && has("steps")) return done(hooks.plan?.(name) ?? { steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
     if (has("finished")) await hooks.progress?.();
     if (has("finished")) return done({ finished: false, summary: "接着做", decisions: ["接口按推荐命名"], adjust: false, steps: [] });
     if (has("verdict")) return done({ verdict: "pass", issues: [], summary: "通过" });
@@ -82,7 +83,7 @@ async function machine({ source, side } = {}) {
     const pr = openPr(brief.match(/paios\/[A-Za-z0-9-]+/)[0]);
     briefs[pr.headRefName] = brief;
     await hooks.working?.(pr.headRefName);
-    if (brief.includes("本步：第 2 步") || brief.includes("这件要人定")) return done({ prUrl: pr.url, summary: "停下", blocked: "要定新的视觉方向", pending: [VISUAL] });
+    if ((!hooks.finish && brief.includes("本步：第 2 步")) || brief.includes("这件要人定")) return done({ prUrl: pr.url, summary: "停下", blocked: "要定新的视觉方向", pending: [VISUAL] });
     return done({ prUrl: pr.url, summary: "做完了", blocked: "", pending: [HOLD], report: REPORT });
   };
   const store = new Map(), briefs = {}, jobs = [], asking = [], hooks = {};
@@ -100,12 +101,13 @@ async function machine({ source, side } = {}) {
     if (what === "questions") return out(asking.map(({ resolve, ...q }) => q));
     if (what === "signal") { const i = asking.findIndex((q) => q.runId === a[a.indexOf("--run") + 1] && q.name === a[a.indexOf("--wait") + 1]); asking.splice(i, 1)[0].resolve(JSON.parse(a.at(-1))); return out({}); }
     if (what === "show") return out({ run: cli(t3.records.find((r) => r.id === a[0])), steps: t3.records.find((r) => r.id === a[0]).steps.map((s) => ({ name: s.name, status: s.failed ? "failed" : s.to ? "completed" : "running", result: s.result })) });
-    if (what === "start") { jobs.push(t3.run(a[0], JSON.parse(a[a.indexOf("--input") + 1]), undefined, a[a.indexOf("--key") + 1])); return out({ run: cli(t3.records.at(-1)) }); } // 和真的一样：启动了就返回，不等它做完
+    if (what === "start") { jobs.push(t3.run(a[0], JSON.parse(a[a.indexOf("--input") + 1]), undefined, a[a.indexOf("--key") + 1])); return out(hooks.lostAck ? {} : { run: cli(t3.records.at(-1)) }); } // 和真的一样：启动了就返回，不等它做完
     throw new Error(`没有桩：t3 workflow ${what}`);
   };
   const dbPath = join(dir, "state.sqlite");
   const saveDb = () => { rmSync(dbPath, { force: true }); makeT3Db(dbPath, { store: Object.fromEntries(store), runs: t3.records.map((r) => ({ ...r, steps: r.steps.map((s) => [s.name, s.kind, s.from, s.to, s.result, { who: s.who, ...(s.failed ? { failed: s.failed } : {}) }]) })) }); };
-  const wb = createWorkbenchApi({ homeDir: "/home/test", personalAiOsPath: PAIOS, projectsPath: join(dir, "没有名册.json"), dataDir, readDb: (fn) => { saveDb(); return readT3(dbPath, fn); }, now: () => new Date(now()), randomHex: () => "a1b2c3", runT3, github: { prs: async (urls) => Object.fromEntries(urls.map((u) => [u.toLowerCase(), parsePr(byNum(u.match(/(\d+)$/)[1]))]).filter(([, p]) => p)), issues: async () => [] }, sendFeishu: async () => {} });
+  const server = createWorkbenchServer({ homeDir: "/home/test", personalAiOsPath: PAIOS, projectsPath: join(dir, "没有名册.json"), dataDir, readDb: (fn) => { saveDb(); return readT3(dbPath, fn); }, now: () => new Date(now()), randomHex: () => "a1b2c3", runT3, github: { prs: async (urls) => Object.fromEntries(urls.map((u) => [u.toLowerCase(), parsePr(byNum(u.match(/(\d+)$/)[1]))]).filter(([, p]) => p)), issues: async () => [] }, sendFeishu: async () => {} });
+  const wb = server.api;
   const verify = async () => {
     saveDb();
     return (await runVerify({
@@ -126,7 +128,7 @@ async function machine({ source, side } = {}) {
     }
     return (await wb.getState()).waits.find((w) => w.kind === "ask");
   };
-  return { store, t3, prs, briefs, hooks, wb, verify, report, idle, question, clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { store, t3, prs, briefs, hooks, wb, server, verify, report, idle, question, clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 // 按先后顺序出现过（中间可以夹别的）
@@ -326,4 +328,188 @@ test("要写理由的选项，工作台都会要；停下的原因只有「放�
   const heads = [...src.matchAll(/stop\((`(?:\$\{impl\.value\.prUrl \? [`"](等常浩)[^}]*?[`"](放一边)|([^$：`]{0,12}))|"([^："]{0,12}))/g)].flatMap((m) => [m[2], m[3], m[4], m[5]].filter(Boolean));
   assert.ok(heads.length >= 80, `只认出 ${heads.length} 处`);
   assert.deepEqual([...new Set(heads)].filter((h) => !/^(预检没做成|审查失败)/.test(h)).sort(), ["放一边", "等常浩"].sort());
+});
+
+// 同一版本经过工作台、真实工作流代码、临时 SQLite 和报告，再由夜班读回。只有外部执行器是替身。
+for (const workflow of ["dev", "task"]) test(`标准工作流 ${workflow}：试跑核准、启用、在场派单、排队后回退、夜班按原版执行`, async (t) => {
+  const m = await machine();
+  t.after(m.clean);
+  m.hooks.finish = true;
+  const { wb } = m, s = wb.standards;
+  const saved = await s.save({ workflow, revision: "initial", name: "接口核对", note: "改用 Codex", implementer: "codex", acceptance: "核对字段顺序" });
+  const standard = saved[workflow].versions[1].key;
+  const request = { project: PAIOS, task: "补一个字段顺序例子", id: "small-test", workflow, standard };
+  const choice = async (key = standard) => ({ workflow, standard: key, revision: (await s.read()).revision });
+  await assert.rejects(s.select(await choice()), { code: "TRIAL_REQUIRED" });
+  await assert.rejects(wb.enqueueTask(request), { code: "STANDARD_CHANGED" });
+  const { preview, task } = await s.preview(request);
+  assert.equal(task, "补一个字段顺序例子\n\n【本版验收要求】\n核对字段顺序");
+  await assert.rejects(s.trial({ ...request, task: "另一件事", confirm: preview }), { code: "PREVIEW_REQUIRED" });
+  assert.equal(m.t3.records.length + m.store.size, 0);
+  const handle = async () => {
+    if (workflow === "task") {
+      const q = await m.question();
+      await wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    }
+    await m.idle();
+  };
+  const trial = await s.trial({ ...request, confirm: preview });
+  await handle();
+  const checks = { ...await choice(), id: trial.id };
+  const record = m.t3.records.find(r => r.id === trial.run.runId);
+  const { input, version, key } = record;
+  for (const change of [{ version: version - 1 }, { key: "other" }, { input: { ...input, task: "别的活" } }, { input: { ...input, implementer: "claude" } }]) {
+    Object.assign(record, change);
+    await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
+    Object.assign(record, { input, version, key });
+  }
+  if (workflow === "task") {
+    const child = m.t3.records.find(r => r.parent === record.id), original = child.input;
+    for (const patch of [{ implementer: "claude" }, { autoloop: true }, { merge: false }, { task: original.task.replace("核对字段顺序", "其他要求") },
+      { fixes: original.fixes + 1 }, { fixes: undefined }, { task: original.task + "\n多做未确认的一件事" },
+      { task: original.task.replace("目标：接口", "目标：重做接口") }, { task: original.task.replace("验收：接口能用", "验收：不用测") }]) {
+      child.input = { ...original, ...patch };
+      await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
+    }
+    child.input = original;
+    const second = m.t3.records.find(r => r.parent === record.id && r !== child);
+    const previous = second.input.task;
+    second.input.task = previous.replace("## 已完成的步骤", "## 没有前置工作");
+    await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
+    second.input.task = previous;
+  }
+  const verified = await s.verify(checks);
+  assert.equal(verified[workflow].selected, 0);
+  assert.equal(verified[workflow].versions[1].verified.runId, trial.run.runId);
+  const active = await s.select(await choice());
+  assert.equal(active[workflow].selected, 1);
+  assert.equal(active[workflow === "dev" ? "task" : "dev"].selected, 0);
+  await assert.rejects(wb.dispatchNow({ ...request, standard: "builtin" }), { code: "STANDARD_CHANGED" });
+  if (workflow === "dev") {
+    await wb.dispatchNow({ ...request, id: "failed-idea", task: "这件做不成" });
+    await m.idle();
+    const idea = (await wb.getIdeas()).park.find(x => x.task.includes("这件做不成"));
+    assert.ok(idea);
+    assert.doesNotMatch(idea.task, /核对字段顺序/);
+    const retry = await wb.dispatchNow({ ...request, id: "retry-idea", task: idea.task });
+    assert.equal(retry.payload.task.split("核对字段顺序").length, 2);
+    await m.idle();
+  }
+  const normal = { ...request, implementer: "claude", id: "day-version", task: "白天做" };
+  const day = await wb.dispatchNow(normal);
+  await handle();
+  assert.equal((await wb.dispatchNow(normal)).deduplicated, true);
+  assert.equal(day.payload.implementer, "codex");
+  assert.match(day.payload.task, /核对字段顺序/);
+  const report = (await wb.getWork(day.run.runId)).work;
+  assert.equal(report.originalTask, normal.task);
+  assert.match(report.report.wf, /第 1 版/);
+  const { item } = await wb.enqueueTask({ ...request, id: "night-version", task: "晚上做" });
+  await s.select(await choice("builtin"));
+  await assert.rejects(wb.dispatchNow({ ...request, standard: "builtin", id: "other-task", task: "晚上做" }), { code: "TASK_ACTIVE" });
+  await assert.rejects(wb.enqueueTask({ ...request, task: "另一个" }), { code: "STANDARD_CHANGED" });
+  await wb.startAssigned({ until: UNTIL });
+  await m.t3.run("paios-night-tick", {});
+  const start = m.t3.started.shift();
+  await m.t3.run(start.workflow, start.payload, start.version, start.key);
+  const night = (await wb.getState()).works.find(w => w.queueId === item.id);
+  assert.equal(night.outcome, "done");
+  const work = (await wb.getWork(night.id)).work;
+  assert.deepEqual([work.task, work.implementer, work.mode, work.report.wf], ["晚上做\n\n【本版验收要求】\n核对字段顺序", "codex", "host", report.report.wf]);
+  const fresh = await wb.dispatchNow({ ...normal, id: "new-builtin", standard: "builtin", task: "回退后验证" });
+  assert.deepEqual([fresh.payload.implementer, fresh.payload.task], ["claude", "回退后验证"]);
+  await handle();
+  assert.equal((await s.select(await choice()))[workflow].selected, 1);
+});
+
+test("试跑回执丢失：原编号重试只启动一次，答复、重拆与依赖追加预算仍能核准", async t => {
+  const m = await machine();
+  t.after(m.clean);
+  m.hooks.finish = m.hooks.lostAck = true;
+  m.hooks.plan = name => ({
+    steps: [{ title: "先做接口", goal: "先对齐结构", acceptance: "字段一致", dependsOn: [] },
+      { title: "再接页面", goal: "显示记录", acceptance: "列表可用", dependsOn: [1], needs: "接口字段" }],
+    questions: name === "plan-0" ? [{ q: "数据来源", recommendation: "本地", blocksAll: true }] : [],
+  });
+  const s = m.wb.standards;
+  const c = await s.save({ workflow: "task", revision: "initial", name: "依赖校验", note: "确认依赖", implementer: "claude" });
+  const request = { workflow: "task", standard: c.task.versions[1].key, project: PAIOS, task: "给接口加列表", id: "lost-ack" };
+  const body = { ...request, confirm: (await s.preview(request)).preview };
+  await assert.rejects(s.trial(body), { code: "DISPATCH_NO_RUN" });
+  m.hooks.lostAck = false;
+  const retry = await s.trial(body);
+  assert.equal(retry.deduplicated, true);
+  assert.equal(m.t3.records.length, 1);
+  await assert.rejects(s.trial({ ...body, task: "换内容" }), { code: "STANDARD_CHANGED" });
+  for (const [choice, reason] of [["按推荐", "离线可用"], ["再拆一次", "确认依赖"], ["按这个拆", ""]]) {
+    const q = await m.question();
+    assert.ok(q.choices.some(o => o.value === choice));
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice, reason, recommended: choice === "按推荐" ? q.rec : undefined });
+  }
+  await m.idle();
+  const records = m.t3.records.filter(r => r.parent === retry.run.runId);
+  assert.ok(records[0].input.fixes > records[1].input.fixes);
+  assert.match(records[0].input.task, /常浩的答复.*离线可用[\s\S]*要求重拆：确认依赖/);
+  const latest = await s.read();
+  assert.equal(latest.task.versions[1].trials.length, 1);
+  const checked = await s.verify({ ...request, id: retry.id, revision: latest.revision });
+  assert.equal(checked.task.versions[1].verified.runId, retry.run.runId);
+});
+
+test("分步推进浏览器：试跑确认拆法后逐步交付，核准选用、刷新并回退", { skip: !CHROME && !process.env.CI }, async t => {
+  const m = await machine();
+  m.hooks.finish = true;
+  const { server } = m;
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); m.clean(); });
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const p = await openPage(t, { width: 1280, height: 800 });
+  const click = action => p.click(`#standards [data-do="${action}"]`);
+  const open = async () => {
+    await p.mouse("mouseMoved", { x: 50, y: 450 });
+    await p.click("#navSettings");
+    await p.click('[data-kind="task"]');
+  };
+  await p.go(url);
+  await open();
+  await click("new");
+  for (const [key, value] of [["name", "分步核对"], ["acceptance", "逐步验证"], ["note", "明确字段"]]) {
+    await p.click(`#standards [name="${key}"]`);
+    await p.type(value);
+  }
+  await p.click('[data-agent="codex"]');
+  await click("save");
+  await click("test");
+  await p.click('#standards [name="task"]');
+  await p.type("做一个列表");
+  await click("preview");
+  await p.until("显示确认", () => p.has('[data-do="confirm"]'));
+  assert.match(await p.text("#standards"), /逐步验证/);
+  assert.match(await p.text("#standards"), /示意/);
+  assert.equal(m.t3.records.length, 0);
+  await click("confirm");
+  await p.until("停在真实拆解确认", () => p.has('.cpa [data-cp="按这个拆"]'));
+  assert.equal(m.t3.records.length, 1);
+  await p.click('.cpa [data-cp="按这个拆"]');
+  await p.until("两件子任务均完成", () => m.t3.records[0]?.status === "completed");
+  await m.idle();
+  assert.equal(m.t3.records.filter(r => r.parent).length, 2);
+  await open();
+  await p.click('[data-ver="1"]');
+  await click("verify");
+  await click("select");
+  await p.until("选用个人版", async () => /正在用/.test(await p.text('[data-ver="1"]')));
+  await p.go(url);
+  await p.click("#ta"); await p.type("新任务"); await p.click("#send");
+  await p.click('.wfr[data-wf="task"]');
+  await p.until("模版回读第 1 版", async () => /第 1 版.*Codex/.test(await p.text("#wfMeta")));
+  assert.match(await p.text("#wfViz"), /进度核对/);
+  assert.doesNotMatch(await p.text("#wfViz"), /汇合审查/);
+  await open();
+  await p.click('[data-ver="0"]'); await click("select");
+  await p.until("回退读回", async () => /正在用/.test(await p.text('[data-ver="0"]')));
+  await click("close");
+  await p.until("回到内置模版", async () => /paios-task/.test(await p.text("#wfMeta")));
+  assert.equal(m.t3.records.length, 3);
+  assert.deepEqual(p.errors, []);
 });

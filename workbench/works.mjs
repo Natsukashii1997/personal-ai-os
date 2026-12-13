@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { checkedMainCommit, deliveryIssues, mainCheck, mainState, stepNo, prUrlOf, pullSources } from './execution.mjs';
 import { applyPlanQuestions, applyProgress, nextStep, parsePrUrl, stepResult, validateSteps } from '../scripts/paios-lib.mjs';
+import { labelOf, originalTask } from './public/standard-plan.js';
 import { WORKFLOW_BY_ID } from './public/workflows.js';
 import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSay, testsOf, titleSay } from './say.mjs';
 
@@ -182,11 +183,12 @@ function askEvents(s, { node, q, rec }, put, spans) {
 // ───── 分步推进 ─────
 
 // 各步当前状态：做完的运行以返回值为准；在跑的照工作流同一套规则（scripts/paios-lib.mjs）从头推一遍
-export function taskSteps(run, steps, children) {
-  if (run.result?.steps) return list(run.result.steps);
+export function taskSteps(run, steps, children, beforeStep = null) {
+  if (!beforeStep && run.result?.steps) return list(run.result.steps);
   const plan = steps.findLast(s => /^plan/.test(s.name) && s.kind === 'agent' && s.status === 'completed' && s.result?.steps);
   if (!plan) return [];
   const v = validateSteps(plan.result.steps, { startN: 1, existing: 0 });
+  if (beforeStep && !v.ok) return [];
   const raw = (v.ok ? v.steps : list(plan.result.steps).map((s, i) => ({ dependsOn: [], refs: [], ...s, n: i + 1 })))
     .map(s => ({ ...s, status: 'pending', prUrl: '', merged: '', reason: '' }));
   let cur = applyPlanQuestions(raw, list(plan.result.questions)).steps ?? raw;
@@ -195,6 +197,7 @@ export function taskSteps(run, steps, children) {
     const n = Number(s.name.match(/^step-(\d+)$/)?.[1] ?? 0);
     if (n && s.endedAt && s.result) {
       const kid = children.find(c => stepNo(c.run) === n);
+      beforeStep?.(cur, n, kid);
       cur = nextStep(stepResult(cur, n, s.result, kid?.refs.at(-1)?.url ?? '', [])).steps;
       last = n;
     } else if (/^prog-\d+-\d+$/.test(s.name) && s.status === 'completed' && s.result) {
@@ -381,9 +384,12 @@ export function summarizeWork(tree, { waiting = new Set(), plan = null } = {}) {
   const kind = KIND[run.workflow];
   plan ??= kind === 'task' ? taskSteps(run, tree.steps, tree.children) : [];
   const issues = outcome === 'done' ? deliveryIssues(tree, plan) : [];
+  const label = labelOf(run.input?.id), name = WORKFLOW_BY_ID[kind].name;
+  const task = label ? originalTask(run.input) : run.input?.task;
   return {
-    id: run.runId, title: taskTitle(run.input?.task ?? run.title), project: run.input?.project ?? null,
-    workflow: kind, wfName: WORKFLOW_BY_ID[kind].name, mode: modeOf(run, night), nightDate: nightDateOf(night),
+    id: run.runId, title: taskTitle(task ?? run.title), project: run.input?.project ?? null,
+    ...(label && { standardId: run.input.id }),
+    workflow: kind, wfName: label ? `${name} · ${label}` : name, mode: modeOf(run, night), nightDate: nightDateOf(night),
     outcome: issues.length ? 'unverified' : outcome === 'run' && asks ? 'wait' : outcome,
     ...(issues.length ? { issues } : {}),
     at: outcome === 'run' ? stepAt(kind, plan, tree.steps) : null,
@@ -437,7 +443,8 @@ export function buildWork(tree, { prs = {}, questions = [], held = [], verify = 
   for (const e of ev) { const p = /^开了 PR/.test(e.ti) && pulls.find(x => x.url === e.url); if (p?.additions !== undefined) e.r = `改了 ${p.files} 个文件，+${p.additions} −${p.deletions}`; }
   const spans = (task ?? dev).spans.map(s => ({ ...s, to: s.to ?? run.endedAt ?? new Date().toISOString() }));
   const work = {
-    ...sum, version: run.version, task: run.input?.task ?? '', implementer: run.input?.implementer ?? null, merge: run.input?.merge !== false,
+    ...sum, version: run.version, ...(sum.standardId && { originalTask: originalTask(run.input) }),
+    task: run.input?.task ?? '', implementer: run.input?.implementer ?? null, merge: run.input?.merge !== false,
     gaps: task ? Object.entries(task.subs).flatMap(([n, x]) => x.gaps.map(g => `第 ${task.plan.findIndex(s => s.n === Number(n)) + 2} 步的${g}`)) : dev.gaps,
     steps: stages, events: ev, now, art: artifacts(pulls, ev),
   };
