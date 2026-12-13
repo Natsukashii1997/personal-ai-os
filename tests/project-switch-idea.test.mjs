@@ -129,4 +129,20 @@ for (const [m, M] of MODES) {
     onlyVisible(await fire(w, r, p, m), B, `旧草稿${M}`);
     assert.deepEqual(p.errors, []);
   });
+
+  // 新版草稿：完整说明记着来源是 A、标题和输入框一字不差，但当前项目是 B。只靠「标题没改」放行会把 A 的 #123 发给 B，
+  // 守的是派单时「来源项目等于当前项目」这一条比对：刷新读回后不清这份 idea，发出前要靠比对拦住
+  test(`本地存着来源为 A、标题相同的新版草稿而当前项目是 B，刷新后${M}：发给 B 的只有输入框里的字`, { skip }, async t => {
+    const { w, r, p } = await open(t);
+    const idea = { text: TITLE, task: `完成待办 #123「${TITLE}」：先用 gh issue view 读全文和评论，按里面的范围和验收标准做。PR 正文第一行写 Closes #123。`, project: A.path };
+    await p.run(`localStorage.setItem('paios.draft', ${JSON.stringify(JSON.stringify(TITLE))}); localStorage.setItem('paios.project', ${JSON.stringify(JSON.stringify(B.path))}); localStorage.setItem('paios.idea', ${JSON.stringify(JSON.stringify(idea))}); 1`);
+    await p.go(r.url);
+    assert.equal(await p.value('#ta'), TITLE, '草稿的字还在');
+    assert.equal(await p.text('#projName'), 'Beta');
+    assert.deepEqual(await stored(p, 'idea'), idea, '来源字段齐全的新版 idea 读回后原样留着，没有在载入时被清掉');
+    await toSetup(p);
+    assert.equal(await p.text('#s2Task'), TITLE);
+    onlyVisible(await fire(w, r, p, m), B, `来源为 A 的新版草稿${M}`);
+    assert.deepEqual(p.errors, []);
+  });
 }
