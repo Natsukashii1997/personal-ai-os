@@ -361,6 +361,14 @@ for (const workflow of ["dev", "task"]) test(`标准工作流 ${workflow}：试�
     await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
     Object.assign(record, { input, version, key });
   }
+  if (workflow === "task") {
+    const child = m.t3.records.find(r => r.parent === record.id), original = child.input;
+    for (const patch of [{ implementer: "claude" }, { autoloop: true }, { merge: false }, { task: original.task.replace("核对字段顺序", "其他要求") }]) {
+      child.input = { ...original, ...patch };
+      await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
+    }
+    child.input = original;
+  }
   const verified = await s.verify(checks);
   assert.equal(verified[workflow].selected, 0);
   assert.equal(verified[workflow].versions[1].verified.runId, trial.run.runId);
@@ -368,6 +376,16 @@ for (const workflow of ["dev", "task"]) test(`标准工作流 ${workflow}：试�
   assert.equal(active[workflow].selected, 1);
   assert.equal(active[workflow === "dev" ? "task" : "dev"].selected, 0);
   await assert.rejects(wb.dispatchNow({ ...request, standard: "builtin" }), { code: "STANDARD_CHANGED" });
+  if (workflow === "dev") {
+    await wb.dispatchNow({ ...request, id: "failed-idea", task: "这件做不成" });
+    await m.idle();
+    const idea = (await wb.getIdeas()).park.find(x => x.task.includes("这件做不成"));
+    assert.ok(idea);
+    assert.doesNotMatch(idea.task, /核对字段顺序/);
+    const retry = await wb.dispatchNow({ ...request, id: "retry-idea", task: idea.task });
+    assert.equal(retry.payload.task.split("核对字段顺序").length, 2);
+    await m.idle();
+  }
   const normal = { ...request, implementer: "claude", id: "day-version", task: "白天做" };
   const day = await wb.dispatchNow(normal);
   await handle();
