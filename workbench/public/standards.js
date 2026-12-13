@@ -30,9 +30,9 @@ function details(kind, v, current) {
     <h3>${esc(title(v))}</h3><p>${esc(v.note)}</p>
     ${chosen ? '' : section(`与当前${number(current)}相比`, changes.join('，') || '执行方和验收要求相同')}
     ${v.acceptance ? section('每次派单附加的验收要求', v.acceptance) : ''}
-    <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '逐步执行 · 拆解一次，之后每步都走完审查和检查'}</h4>
+    <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '逐步执行 · 拆解后，每步都要审查和检查'}</h4>
     ${steps(kind, v.implementer)}
-    <p class="std-small">执行方不可用时按原规则替补。托管时不等你，超出授权的事项留给你。</p>
+    <p class="std-small">通过本机 T3 执行，不可用时按原规则换家。托管时不等你，超出授权的事项留给你。</p>
     ${info ? `<div class="std-record">${info}${v.verified ? button('report', '看试跑报告') : ''}</div>` : ''}
     </div><footer><span>只影响之后的新任务，已排队和已开工的不变</span>${action}</footer>`;
 }

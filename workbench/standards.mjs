@@ -22,7 +22,9 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
       return value.trim();
     };
     if (!IMPLEMENTERS.includes(body.implementer)) fail('请选择首选执行方');
-    return { name: text('name', 32, '版本名称'), implementer: body.implementer, note: text('note', 200, '改动说明'), acceptance: text('acceptance', 1500, '验收要求', false) };
+    const acceptance = text('acceptance', 1500, '验收要求', false);
+    if (acceptance.includes(FOOTER) || acceptance.includes('\n\n常浩睡前答复：')) fail('验收要求不能包含派单分隔标记');
+    return { name: text('name', 32, '版本名称'), implementer: body.implementer, note: text('note', 200, '改动说明'), acceptance };
   }
 
   // 记录带上前一条校验值。序号缺失、文件损坏或读不到都不能默认降回内置版。
@@ -56,7 +58,7 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     let files;
     try { files = await fs.readdir(dir); }
     catch (err) { if (err.code === 'ENOENT') return c; invalid(); }
-    const n = files.filter(f => !f.endsWith('.tmp')).length;
+    const n = files.filter(f => !f.endsWith('.tmp') && f !== '.DS_Store').length;
     try {
       for (let i = 1; i <= n; i++) apply(c, JSON.parse(await fs.readFile(path.join(dir, `${i}.json`), 'utf8')));
     } catch { invalid(); }
@@ -129,20 +131,36 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     const { task, project, workflow, implementer, preview } = await prepare(body, true);
     return { task, project, workflow, implementer, preview };
   }
+  // 看的是发给各步的原始输入。实际执行允许换家，分步计划也可能在总任务后追加本人的答复。
+  function childMatches(child, parent, v) {
+    const p = child.input;
+    const n = child.parentWait?.match(/^step-(\d+)$/)?.[1];
+    return child.workflow === 'paios-dev' && child.version === v.dev && n && p?.merge === true &&
+      p.autoloop === false && p.implementer === parent.implementer && p.resume == null && p.night == null &&
+      p.until == null && p.softUntil == null && typeof p.task === 'string' &&
+      p.task.startsWith(`## 总任务（分步推进，你只做其中的第 ${n} 步）\n${parent.task}\n\n`);
+  }
   async function verify(body) {
     const { catalog, workflow, v } = await lookup(body);
-    const trial = v?.trials.find(t => t.id === body.id);
-    if (!trial || v.verified || !matchesEngine(workflow, v)) stale();
-    const matches = readDb(db => db.works().filter(t => t.run.input?.id === trial.id));
-    if (matches.length !== 1) fail('没有找到唯一的试跑记录，请到过程页核对', 'TRIAL_UNKNOWN', 409);
-    const tree = matches[0], r = tree.run;
+    const trial = v?.trials.at(-1);
+    if (!trial || trial.id !== body.id || v.verified || !matchesEngine(workflow, v)) stale();
+    const tree = readDb(db => {
+      const matches = db.dispatchRuns().filter(r => r.input?.id === trial.id);
+      return matches.length === 1 && db.work(matches[0].runId);
+    });
+    if (!tree) fail('没有找到唯一的试跑记录，请到过程页核对', 'TRIAL_UNKNOWN', 409);
+    const r = tree.run;
     if (r.parentRunId || r.workflow !== `paios-${workflow}` || r.version !== v.engine ||
         r.key !== `${workflow}/${trial.id}/` || proof(r.input) !== trial.digest ||
-        tree.children.some(t => t.run.version !== v.dev)) fail('试跑的项目、任务、版本或执行方不一致', 'TRIAL_MISMATCH', 409);
+        ['resume', 'fixes', 'night', 'until', 'softUntil'].some(k => r.input[k] != null) ||
+        tree.children.some(t => workflow !== 'task' || !childMatches(t.run, r.input, v))) fail('试跑的项目、任务、版本或执行方不一致', 'TRIAL_MISMATCH', 409);
     const first = buildWork(tree);
-    const prs = await github.prs(first.art.prs.map(p => p.url));
-    const work = Object.keys(prs).length ? buildWork(tree, { prs }) : first;
-    if (r.status !== 'completed' || !r.endedAt || work.outcome !== 'done' || !work.report?.ok)
+    if (!first.report?.ok) fail(first.issues?.[0] || '试跑尚未完成或没通过，请查看工程报告', 'TRIAL_INCOMPLETE', 409);
+    const urls = first.art.prs.map(p => p.url);
+    const prs = await github.prs(urls);
+    if (!urls.length || urls.some(url => prs[url.toLowerCase()]?.state !== 'MERGED')) fail('尚未核实所有试跑改动都已合并，请稍后再核对', 'TRIAL_INCOMPLETE', 409);
+    const work = buildWork(tree, { prs });
+    if (r.status !== 'completed' || !r.endedAt || !work.report?.ok)
       fail(work.issues?.[0] || '试跑尚未完成或没通过，请查看工程报告', 'TRIAL_INCOMPLETE', 409);
     return append(catalog, { type: 'verify', workflow, key: v.key, id: trial.id, runId: r.runId });
   }

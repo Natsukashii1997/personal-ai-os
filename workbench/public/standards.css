@@ -1,7 +1,7 @@
 /* 仅设置弹窗，沿用工作台的字体、间距、颜色和执行方图标。 */
 #standards {
   margin: auto; padding: 0; border: 0; border-radius: 22px;
-  width: 960px; height: min(680px, 100vh - 64px);
+  width: 960px; height: min(744px, 100vh - 64px);
   background: #fff; color: var(--ink); box-shadow: var(--sh-2);
   font: inherit; font-size: 14px; line-height: 1.55;
   &::backdrop { background: rgb(20 20 28 / 19%); backdrop-filter: blur(5px); }
@@ -35,12 +35,12 @@
   .std-list b { display: block; font-weight: 550; margin-top: 6px; overflow-wrap: anywhere; }
   small { color: var(--todo); background: var(--todo-bg); font-size: 12px; border-radius: 6px; padding: 2px 7px; }
   section { min-width: 0; }
-  .std-main { flex: 1; overflow: auto; padding: 28px 34px; }
-  .std-block, .std-main h4, label { display: block; margin-top: 20px; }
+  .std-main { flex: 1; overflow: auto; padding: 22px 34px; }
+  .std-block, .std-main h4, label { display: block; margin-top: 16px; }
   h4, label { font-size: 14px; font-weight: 550; }
   .std-block p { margin-top: 4px; }
   ol { padding: 0; margin: 10px 0; }
-  li { display: grid; grid-template-columns: 24px 74px 18px 100px 1fr; align-items: center; gap: 9px; border-bottom: 1px solid var(--line); padding: 10px 0; font-size: 13px; color: var(--ink-2); }
+  li { display: grid; grid-template-columns: 24px 74px 18px 100px 1fr; align-items: center; gap: 9px; border-bottom: 1px solid var(--line); padding: 7px 0; font-size: 13px; color: var(--ink-2); }
   li b { font-size: 14px; color: var(--ink); font-weight: 500; }
   li span:first-child { border-radius: 50%; text-align: center; background: var(--soft); width: 23px; line-height: 23px; }
   .std-agents { margin-top: 8px; }

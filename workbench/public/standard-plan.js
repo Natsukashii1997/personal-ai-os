@@ -23,5 +23,10 @@ export function labelOf(id) {
   return m ? `${m[1] === 'try' ? '试跑 ' : ''}第 ${m[2]} 版` : '';
 }
 export function originalTask(item) {
-  return labelOf(item?.id) ? item.task?.split(FOOTER)[0] : item?.task;
+  const task = item?.task;
+  if (!labelOf(item?.id) || typeof task !== 'string') return task;
+  const from = task.indexOf(FOOTER);
+  if (from < 0) return task;
+  const answers = task.indexOf('\n\n常浩睡前答复：', from + FOOTER.length);
+  return task.slice(0, from) + (answers < 0 ? '' : task.slice(answers));
 }

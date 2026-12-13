@@ -683,7 +683,6 @@ export function createWorkbenchApi(options = {}) {
     receipts.set(run.runId, identity(payload));
     if (receipts.size > 128) receipts.delete(receipts.keys().next().value);
     return { id, key, payload, run, deduplicated: false, workflow };
-
   }
 
   async function enqueueTask(body) {
@@ -1326,7 +1325,7 @@ export function createWorkbenchApi(options = {}) {
         .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => {
           const self = a.id === 'self', was = a.full ? `\n上次停下的原因：${a.full}` : '';
           // t 给人看，task 交给执行方：带上原来的任务全文，分步的带那一步的目标、验收和前面做完的
-          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) };
+          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.originalTask ?? w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) };
         }))
         .sort((a, b) => Number(b.kept) - Number(a.kept));
     } catch { errors.park = '没读到以往的报告'; }
