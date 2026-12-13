@@ -4,10 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
+import { recorder } from './helpers/recorder.mjs';
 
 const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -26,37 +26,6 @@ const stored = (p, k) => p.run(`JSON.parse(localStorage.getItem('paios.${k}'))`)
 const reload = async (w, p, list) => { roster(w, list); await p.refresh(); await p.until('读到新名册', async () => !await p.has(`#projList [data-path="${A.path}"]`)); };
 // 编的 T3 里落下的写入：派单、排队、托管开关
 const writes = w => w.log.filter(([k, key]) => k === 'start' || (k === 'set' && /^paios\/(queue|autoloop)/.test(key)));
-
-// 转发到工作台的临时 HTTP 服务：每个非 GET 请求记下路径、项目、正文和工作台回的状态、错误
-async function recorder(t, target) {
-  const up = new URL(target), posts = [];
-  const server = http.createServer((req, res) => {
-    const chunks = [];
-    req.on('data', c => chunks.push(c));
-    req.on('end', () => {
-      const body = Buffer.concat(chunks);
-      const fwd = http.request({ host: up.hostname, port: up.port, method: req.method, path: req.url, headers: req.headers }, r => {
-        const out = [];
-        r.on('data', c => out.push(c));
-        r.on('end', () => {
-          const reply = Buffer.concat(out);
-          if (req.method !== 'GET' && req.method !== 'HEAD') {
-            const json = b => { try { return JSON.parse(b.toString('utf8')); } catch { return null; } };
-            const sent = json(body), got = json(reply);
-            posts.push({ path: req.url, project: sent?.project ?? null, task: sent?.task ?? null, status: r.statusCode, error: got?.error?.message ?? null });
-          }
-          res.writeHead(r.statusCode, r.headers);
-          res.end(reply);
-        });
-      });
-      fwd.on('error', err => { res.writeHead(502); res.end(String(err)); });
-      fwd.end(body);
-    });
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); });
-  return { url: `http://127.0.0.1:${server.address().port}/`, posts };
-}
 
 async function open(t, list) {
   const w = await fakeWorkbench(t, { issues: [ISSUE], done: [{ id: OLD_WORK, project: A.path }] });
@@ -157,8 +126,8 @@ for (const [scene, after] of SCENES) {
       assert.deepEqual(p.errors, []);
     });
 
-    // 每个模式一份新的工作台：同一份保留下来的推荐草稿，明确选 B 以后发给 B，正文就是草稿的完整说明
-    test(`原项目${scene}后在弹层明确选 B，${M}：同一份保留草稿发给 B，正文完整一致`, { skip }, async t => {
+    // 每个模式一份新的工作台：保留下来的推荐草稿，明确选 B 以后发给 B；换了项目，A 的完整说明作废，正文是输入框里的字（#97）
+    test(`原项目${scene}后在弹层明确选 B，${M}：保留的草稿发给 B，只发输入框里的字、不带 A 的 #123`, { skip }, async t => {
       const { w, r, p } = await open(t, [A, B]);
       await pickTodo(p);
       const idea = await stored(p, 'idea');
@@ -171,7 +140,8 @@ for (const [scene, after] of SCENES) {
       await p.click(`#projList [data-path="${B.path}"]`);
       assert.equal(await stored(p, 'project'), B.path);
       assert.equal(await p.value('#ta'), ISSUE.title, '换项目不动草稿');
-      assert.deepEqual(await stored(p, 'idea'), idea);
+      assert.match(idea.task, /#123/);
+      assert.equal(await stored(p, 'idea'), null, '换项目后 A 的完整说明作废');
       await p.click('#send');
       await p.until('设置页', () => p.has('#s2.show'));
       await mode(p, m);
@@ -179,15 +149,15 @@ for (const [scene, after] of SCENES) {
       const api = m === 'host' ? '/api/host' : '/api/dispatch';
       await p.until(`${M}请求发出并有回答`, async () => r.posts.some(x => x.path === api));
       const sent = r.posts.filter(x => x.project !== null);
-      assert.deepEqual(sent, [{ path: api, project: B.path, task: idea.task, status: 201, error: null }], '只发了一件，项目是 B，正文是草稿的完整说明');
+      assert.deepEqual(sent, [{ path: api, project: B.path, task: ISSUE.title, status: 201, error: null }], '只发了一件，项目是 B，正文是输入框里的字');
       if (m === 'host') {
         await p.until('排进托管', () => p.has('.exec-pill.queue'));
         const queued = w.sent('set').filter(([, k]) => k.startsWith('paios/queue/')).map(x => x[2]);
-        assert.deepEqual(queued.map(q => [q.project, q.task]), [[B.path, idea.task]]);
+        assert.deepEqual(queued.map(q => [q.project, q.task]), [[B.path, ISSUE.title]]);
       } else {
         await p.until('在场派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
         const dev = w.sent('start').filter(([, wf]) => wf === 'paios-dev').map(x => x[2]);
-        assert.deepEqual(dev.map(x => [x.project, x.task]), [[B.path, idea.task]]);
+        assert.deepEqual(dev.map(x => [x.project, x.task]), [[B.path, ISSUE.title]]);
       }
       assert.deepEqual(p.errors, []);
     });
