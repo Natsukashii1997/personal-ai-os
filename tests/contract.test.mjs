@@ -75,14 +75,15 @@ async function machine({ source, side } = {}) {
     // 按要交回的结果分派，不看步骤名：步骤改名是反例要测的东西
     const done = (value) => ({ outcome: "done", value }), brief = cfg.brief, has = (k) => k in (cfg.returns?.fields ?? {});
     if (has("questions") && !has("steps")) return done({ questions: [{ q: "导出放哪", recommendation: "放右上角", why: "" }] });
-    if (has("questions") && has("steps")) return done(hooks.plan?.(name) ?? { steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
+    if (has("questions") && has("steps")) return done(await hooks.plan?.(name) ?? { steps: [{ title: "先做接口", goal: "接口", acceptance: "接口能用", dependsOn: [] }, { title: "再改界面", goal: "界面", acceptance: "界面改好，版式要人定", dependsOn: [] }], questions: [] });
     if (has("finished")) await hooks.progress?.();
     if (has("finished")) return done({ finished: false, summary: "接着做", decisions: ["接口按推荐命名"], adjust: false, steps: [] });
     if (has("verdict")) return done({ verdict: "pass", issues: [], summary: "通过" });
     if (brief.includes("做不成")) return { outcome: "failed", reason: "没做完" };
     const pr = openPr(brief.match(/paios\/[A-Za-z0-9-]+/)[0]);
     briefs[pr.headRefName] = brief;
-    await hooks.working?.(pr.headRefName);
+    const question = await hooks.working?.(pr.headRefName, brief);
+    if (question) return done({ prUrl: "", summary: "等答复", blocked: "", question, recommendation: "右上角" });
     if ((!hooks.finish && brief.includes("本步：第 2 步")) || brief.includes("这件要人定")) return done({ prUrl: pr.url, summary: "停下", blocked: "要定新的视觉方向", pending: [VISUAL] });
     return done({ prUrl: pr.url, summary: "做完了", blocked: "", pending: [HOLD], report: REPORT });
   };
@@ -128,7 +129,7 @@ async function machine({ source, side } = {}) {
     }
     return (await wb.getState()).waits.find((w) => w.kind === "ask");
   };
-  return { store, t3, prs, briefs, hooks, wb, server, verify, report, idle, question, clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { store, t3, prs, briefs, hooks, wb, server, verify, report, idle, question, advance: ms => { t += ms; }, clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 // 按先后顺序出现过（中间可以夹别的）
@@ -353,19 +354,21 @@ for (const workflow of ["dev", "task"]) test(`标准工作流 ${workflow}：试�
     }
     await m.idle();
   };
-  const trial = await s.trial({ ...request, confirm: preview });
+  const trial = await s.trial({ ...request, confirm: preview, handoff: true });
+  assert.equal(trial.payload.handoff, undefined);
+  assert.deepEqual(wb.handoff.list(), []);
   await handle();
   const checks = { ...await choice(), id: trial.id };
   const record = m.t3.records.find(r => r.id === trial.run.runId);
   const { input, version, key } = record;
-  for (const change of [{ version: version - 1 }, { key: "other" }, { input: { ...input, task: "别的活" } }, { input: { ...input, implementer: "claude" } }]) {
+  for (const change of [{ input: { ...input, handoff: true } }, { version: version - 1 }, { key: "other" }, { input: { ...input, task: "别的活" } }, { input: { ...input, implementer: "claude" } }]) {
     Object.assign(record, change);
     await assert.rejects(s.verify(checks), { code: "TRIAL_MISMATCH" });
     Object.assign(record, { input, version, key });
   }
   if (workflow === "task") {
     const child = m.t3.records.find(r => r.parent === record.id), original = child.input;
-    for (const patch of [{ implementer: "claude" }, { autoloop: true }, { merge: false }, { task: original.task.replace("核对字段顺序", "其他要求") },
+    for (const patch of [{ handoffRoot: record.id }, { implementer: "claude" }, { autoloop: true }, { merge: false }, { task: original.task.replace("核对字段顺序", "其他要求") },
       { fixes: original.fixes + 1 }, { fixes: undefined }, { task: original.task + "\n多做未确认的一件事" },
       { task: original.task.replace("目标：接口", "目标：重做接口") }, { task: original.task.replace("验收：接口能用", "验收：不用测") }]) {
       child.input = { ...original, ...patch };
@@ -512,4 +515,260 @@ test("分步推进浏览器：试跑确认拆法后逐步交付，核准选用�
   await p.until("回到内置模版", async () => /paios-task/.test(await p.text("#wfMeta")));
   assert.equal(m.t3.records.length, 3);
   assert.deepEqual(p.errors, []);
+});
+
+// 让执行方确实停在原处，再经工作台交接。没有重跑、撤销或自动答复接口。
+const relayJob = { id: "relay-test", project: PAIOS, task: "补导出记录", standard: "builtin" };
+function pauseOnce() {
+  const reached = Promise.withResolvers(), gate = Promise.withResolvers();
+  return { reached: reached.promise, release: gate.resolve, pause: async () => { reached.resolve(); await gate.promise; } };
+}
+function relayOrder(row, host) {
+  return { root: row.root, observed: row.observed, turn: row.turn, revision: row.revision, host, until: host ? UNTIL : "" };
+}
+test("日夜接力：拆解中交给托管，第一步开工后接回，第二步沿用原编号和进度", async () => {
+  const m = await machine(), plan = pauseOnce(), build = pauseOnce();
+  try {
+    m.hooks.finish = true;
+    m.hooks.plan = plan.pause;
+    m.hooks.working = build.pause;
+    const { run } = await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const api = m.wb.handoff;
+    const [start] = api.list();
+    assert.equal(start.root, run.runId);
+    const order = relayOrder(start, true);
+    await assert.rejects(api.change({ ...order, observed: order.observed - 301_000 }), { code: "HANDOFF_STALE" });
+    const [first, retry] = await Promise.all([api.change(order), api.change(order)]);
+    assert.equal(first.revision, retry.revision);
+    assert.equal(first.pending, true);
+    assert.equal(first.host, false);
+    assert.equal(m.t3.records.filter(r => r.workflow === "paios-handoff").length, 1);
+    plan.release();
+    await build.reached;
+    const [after] = api.list();
+    assert.equal(after.host, true);
+    assert.equal(after.pending, false);
+    await assert.rejects(api.change({ ...order, host: false, until: "" }), { code: "HANDOFF_STALE" });
+    const child = m.t3.records.find(r => r.workflow === "paios-dev");
+    await assert.rejects(api.change({ ...relayOrder(after, false), root: child.id }), { code: "HANDOFF_STALE" });
+    await api.change(relayOrder(after, false));
+    build.release();
+    await m.idle();
+    assert.deepEqual(api.list(), []);
+    await assert.rejects(api.change(order), { code: "HANDOFF_STALE" });
+    const kids = m.t3.records.filter(r => r.workflow === "paios-dev");
+    assert.deepEqual(kids.map(k => [k.input.id, k.input.autoloop, k.input.handoffRoot]), [["relay-test-s1", true, run.runId], ["relay-test-s2", false, run.runId]]);
+    assert.equal(m.prs.size, 2);
+    assert.equal(m.store.has("paios/autoloop"), false);
+    const w = (await m.wb.getWork(run.runId)).work;
+    assert.equal(w.report?.ok, true, JSON.stringify(w.issues));
+  } finally { plan.release(); build.release(); m.clean(); }
+});
+
+test("日夜接力：一次做完，已发给本人的问题不代答，丢回执可核对，下一轮才换模式", async () => {
+  const m = await machine(), briefs = [];
+  try {
+    m.hooks.working = (_, brief) => { briefs.push(brief); if (briefs.length === 1) return "导出放哪"; };
+    const { run } = await m.wb.dispatchNow({ ...relayJob, workflow: "dev" });
+    const q = await m.question();
+    const [row] = m.wb.handoff.list();
+    const request = relayOrder(row, true);
+    await assert.rejects(m.wb.handoff.change({ ...request, until: "2026-12-07T23:00:00+08:00" }), { code: "HANDOFF_UNTIL" });
+    m.hooks.lostAck = true;
+    await m.wb.handoff.change(request);
+    assert.equal((await m.question()).wait, q.wait);
+    assert.equal(briefs.length, 1);
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: "按推荐", recommended: q.rec });
+    await m.idle();
+    assert.equal(briefs.length, 2);
+    assert.match(briefs[0], /把问题写进 question/);
+    assert.doesNotMatch(briefs[1], /把问题写进 question/);
+    assert.match(briefs[1], /常浩的答复.*右上角/);
+    const dev = m.t3.records.filter(r => r.workflow === "paios-dev");
+    assert.equal(dev.length, 1);
+    assert.equal(dev[0].id, run.runId);
+    assert.deepEqual(dev[0].steps.filter(s => s.name.startsWith("relay-impl")).map(s => s.result.host), [false, true]);
+    assert.equal((await m.wb.getWork(run.runId)).work.report?.ok, true);
+  } finally { m.clean(); }
+});
+
+test("日夜接力：夜班接回恢复拆解确认，不能延长班次，交还也不能跳过已经提出的问题", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.finish = true;
+    await m.wb.enqueueTask({ ...relayJob, workflow: "task" });
+    await m.wb.startAssigned({ until: UNTIL });
+    const sw = structuredClone(m.store.get("paios/autoloop"));
+    await m.t3.run("paios-night-tick", {});
+    const s = m.t3.started.shift();
+    const night = m.t3.run(s.workflow, s.payload, s.version, s.key);
+    await plan.reached;
+    const [start] = m.wb.handoff.list();
+    assert.ok(start, "夜班取活、认领和派出后仍保留接力标记");
+    assert.equal(start.host, true);
+    assert.equal(start.limit, UNTIL);
+    await m.wb.handoff.change(relayOrder(start, false));
+    plan.release();
+    const q = await m.question();
+    assert.equal(q.wait, "ask-plan-ok-0");
+    const [day] = m.wb.handoff.list();
+    assert.equal(day.host, false);
+    await assert.rejects(m.wb.handoff.change({ ...relayOrder(day, true), until: "2026-12-09T07:01:00+08:00" }), { code: "HANDOFF_UNTIL" });
+    await m.wb.handoff.change(relayOrder(day, true));
+    assert.equal((await m.question()).wait, q.wait);
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    assert.equal((await night).outcome, "completed");
+    await m.idle();
+    assert.equal(m.report().items.length, 1);
+    assert.deepEqual((await m.verify()).reportComparison.checks.filter(c => c.status !== "一致"), []);
+    assert.deepEqual(m.store.get("paios/autoloop"), sw);
+    assert.equal((await m.wb.getWork(start.root)).work.report?.ok, true);
+    assert.equal(m.t3.records.filter(r => r.workflow === "paios-dev").length, 2);
+  } finally { plan.release(); m.clean(); }
+});
+
+test("日夜接力：到期回在场，旧入口和过期命令不能改回托管", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.finish = true;
+    await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const [start] = m.wb.handoff.list();
+    await m.wb.handoff.change({ ...relayOrder(start, true), until: new Date(start.observed + 3600_000).toISOString() });
+    const cmd = m.t3.records.find(r => r.workflow === "paios-handoff");
+    const key = "paios/handoff/" + start.root;
+    const original = m.store.get(key);
+    const reverse = { ...cmd.input, revision: original.revision, request: "a".repeat(64), target: false, until: "" };
+    for (const bad of [{ expires: 0 }, { turn: 0 }, { taskId: "other" }, { revision: 0 }]) {
+      assert.equal((await m.t3.run("paios-handoff", { ...reverse, ...bad })).value, false);
+      assert.deepEqual(m.store.get(key), original);
+    }
+    m.advance(3600_000);
+    plan.release();
+    const q = await m.question();
+    assert.equal(q.wait, "ask-plan-ok-0");
+    assert.equal(m.wb.handoff.list()[0].host, false);
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
+    assert.equal((await m.wb.getWork(start.root)).work.report?.ok, true);
+    assert.equal(m.t3.records.filter(r => r.workflow === "paios-handoff").flatMap(r => r.steps).some(s => s.kind === "agent"), false);
+    const legacy = await m.wb.dispatchNow({ ...relayJob, id: "legacy-dev", standard: undefined, handoff: true });
+    assert.equal(legacy.payload.handoff, undefined);
+    await m.idle();
+  } finally { plan.release(); m.clean(); }
+});
+
+for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`日夜接力浏览器 ${width}：交出接回、刷新、保留两处草稿、不重复派发`, { skip: !CHROME && !process.env.CI }, async t => {
+    const m = await machine(), plan = pauseOnce(), build = pauseOnce();
+    const { server } = m;
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(async () => {
+      plan.release(); build.release();
+      server.closeAllConnections();
+      await new Promise(r => server.close(r));
+      m.clean();
+    });
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const p = await openPage(t, { width, height });
+    const click = action => p.click(`#standards [data-do="${action}"]`);
+    const see = text => p.until(text, async () => (await p.text("#standards")).includes(text));
+    async function open() {
+      await p.mouse("mouseMoved", { x: 50, y: 450 });
+      await p.click("#navSettings");
+    }
+    m.hooks.finish = true;
+    m.hooks.plan = plan.pause;
+    m.hooks.working = build.pause;
+    await p.go(url);
+    await open();
+    await click("handoff");
+    await see("暂无可接力");
+    await click("close");
+    await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    await open();
+    await click("new");
+    await p.click('#standards [name="name"]');
+    await p.type("新版本草稿");
+    await click("thinking");
+    await p.click('#standards [name="question"]');
+    await p.type("评审草稿");
+    await click("handoff");
+    await see("交给托管");
+    await click("switch");
+    await see("待交接");
+    await click("thinking");
+    assert.equal(await p.value('#standards [name="question"]'), "评审草稿");
+    await p.click('[data-kind="dev"]');
+    assert.equal(await p.value('#standards [name="name"]'), "新版本草稿");
+    plan.release();
+    await build.reached;
+    await click("handoff");
+    await see("上次生效 · 托管");
+    await click("switch");
+    await see("待交接");
+    await click("close");
+    await p.go(url);
+    await open();
+    await click("handoff");
+    await see("待交接");
+    build.release();
+    await m.idle();
+    await click("refresh");
+    await see("暂无可接力");
+    assert.deepEqual(m.t3.records.filter(r => r.workflow === "paios-dev").map(k => k.input.autoloop), [true, false]);
+    assert.equal(m.prs.size, 2);
+    assert.deepEqual(p.errors, []);
+  });
+}
+
+test("日夜接力：不可信的待交接状态既不能从页面放行，也不能改变下一次派发", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    const { run } = await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const api = m.wb.handoff, [row] = api.list();
+    await api.change(relayOrder(row, true));
+    const key = "paios/handoff/" + run.runId, saved = m.store.get(key);
+    for (const patch of [{ taskId: "different" }, { turn: 2 }, { request: "" }, { until: "not a date" }, { target: false, until: "" }]) {
+      m.store.set(key, { ...saved, ...patch });
+      assert.deepEqual(api.list(), []);
+      await assert.rejects(api.change(relayOrder(row, false)), { code: "HANDOFF_STALE" });
+    }
+    plan.release();
+    await m.idle();
+    assert.equal(m.t3.records[0].status, "stopped");
+    assert.match(m.t3.records[0].detail, /接力记录/);
+    assert.equal(m.prs.size, 0);
+  } finally { plan.release(); m.clean(); }
+});
+
+test("日夜接力：第一步期间取消待交接要求，用最新版本继续，不重派、也不将请求算作本人回答", async () => {
+  const m = await machine(), build = pauseOnce();
+  try {
+    m.hooks.working = build.pause;
+    m.hooks.finish = true;
+    const { run } = await m.wb.dispatchNow({ ...relayJob, workflow: "task" });
+    const q = await m.question();
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await build.reached;
+    const api = m.wb.handoff, [row] = api.list();
+    const old = relayOrder(row, true);
+    const received = await api.change(old);
+    const cancelled = await api.change(relayOrder(received, false));
+    assert.equal(cancelled.revision, 2);
+    await assert.rejects(api.change(old), { code: "HANDOFF_STALE" });
+    build.release();
+    await m.idle();
+    const w = (await m.wb.getWork(run.runId)).work;
+    assert.equal(w.report.ok, true);
+    assert.equal(w.report.quota.you, "确认 1 次");
+    assert.equal(w.events.some(e => e.handoff), false);
+    assert.deepEqual(m.t3.records.filter(r => r.workflow === "paios-dev").map(r => r.input.autoloop), [false, false]);
+  } finally { build.release(); m.clean(); }
 });

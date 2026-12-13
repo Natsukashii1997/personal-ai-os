@@ -170,9 +170,9 @@ test("每条会派活的工作流、每个登记的版本都真跑到派活：�
     assert.ok(wf.threads.length >= 2, `${name}@${version} 至少派出去两次（失败换家）`);
     for (const t of wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], `${name}@${version} ${t.name}`);
   }
-  // 登记在册而没在这里跑的只有夜班和它的巡视；新登记一条工作流或一个版本，这里会红，提醒把它加进上面的清单
+  // 登记在册而没在这里跑的只有接力命令、夜班和它的巡视；新登记一条工作流或一个版本，这里会红，提醒把它加进上面的清单
   const ran = new Set(cases.map(([n, v]) => `${n}@${v}`));
-  assert.deepEqual(registered.filter((x) => !ran.has(x)).sort(), ["paios-night-tick@1", "paios-night@3", "paios-night@5"]);
+  assert.deepEqual(registered.filter((x) => !ran.has(x)).sort(), ["paios-handoff@1", "paios-night-tick@1", "paios-night@3", "paios-night@5"]);
 });
 
 // #80 审查 PAIOS80-P2-02：合并执行器没合上时按返回码分流（返回 3 停下等常浩、返回 1 放一边，来由见 #44），第 7、8 版都真跑一遍
