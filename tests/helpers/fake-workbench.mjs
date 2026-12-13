@@ -16,8 +16,8 @@ function recent(runs) {
   return runs.map(r => ({ ...r, from: move(r.from), to: move(r.to), steps: r.steps?.map(([n, k, a, b, ...rest]) => [n, k, move(a), move(b), ...rest]), prs: r.prs?.map(p => ({ ...p, at: move(p.at) })) }));
 }
 
-// issues：GitHub 上「可以交给 AI」的待办，给任务推荐用；默认没有
-export async function fakeWorkbench(t, { task = '三个页面都改一遍', issues = [] } = {}) {
+// issues：GitHub 上「可以交给 AI」的待办，给任务推荐用；done：另外几件做完的工程 [{ id, project }]，拿来当底稿用。默认都没有
+export async function fakeWorkbench(t, { task = '三个页面都改一遍', issues = [], done: others = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-pages-'));
   const inRepo = r => ({ ...r, input: { ...r.input, project: REPO } });
   const job = nightRuns().find(r => r.id === 'job');
@@ -27,7 +27,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
   const parked = recent(nightRuns().filter(r => r.id !== 'night').map(r => ({ ...r, id: r.id.replace('job', 'old'), key: r.key?.replace('job', 'old'), parent: r.id === 'job' ? null : 'old' }))).map(r => (r.id === 'old' ? inRepo(r) : r));
   const skipped = recent([inRepo(devRun({ id: 'gap' }))])[0];
   skipped.steps = skipped.steps.filter(([n]) => !/^(review|fix)/.test(n));
-  const runs = [asking, live, done, skipped, ...parked];
+  const runs = [asking, live, done, skipped, ...parked, ...others.flatMap(o => recent([{ ...devRun({ id: o.id }), input: { ...devRun().input, project: o.project } }]))];
   const db = makeT3Db(path.join(dir, 't3.sqlite'), { runs, items: [{ thread: 'th-live-impl-0', type: 'command_execution', status: 'running', payload: { input: "/bin/zsh -lc 'node --test tests/a.test.mjs'" } }] });
 
   const queued = (id, text, order) => [`paios/queue/${id}`, { id, project: REPO, task: text, implementer: 'claude', workflow: 'dev', order, addedAt: ago(60 - order) }];

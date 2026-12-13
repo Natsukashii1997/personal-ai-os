@@ -27,11 +27,13 @@ export const projectReady = () => !!projectOf(draft.project)?.writeAllowed;
 const hasDraft = () => !!(draft.text.trim() || draft.idea);
 
 // 名册刷新后原来的项目不见了或不能写：有草稿就不替他改投别的项目，按钮上照旧写原来那个，派单时拦住，等他在弹层里重选；
-// 没有草稿（头一次进来、刚发完）才换成第一个能写的
+// 没有草稿（头一次进来、刚发完）才换成第一个能写的。
+// 草稿绑的是哪个项目就存哪个：拿旧工程当底稿时它的项目已经派不了，也要存下来，不然刷新后会读回之前选的别的项目
 export function setProject(path) {
   const own = projectOf(path);
   if (path && !own?.writeAllowed && hasDraft()) {
     draft.project = path;
+    keep.set('project', path);
     $('#projIcon').innerHTML = folder(own?.id ?? path.split('/').pop(), 16);
     $('#projName').textContent = en(own?.name ?? path.split('/').pop());
     all('#projList .opt').forEach(o => o.setAttribute('aria-selected', 'false'));
