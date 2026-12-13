@@ -43,3 +43,22 @@ test('在场超时仍能从待处理找回原计划，回到模版不会自行�
   assert.equal(f.sent('signal').length, 0);
   assert.deepEqual(p.errors, []);
 });
+
+test('流程调整使用只读记录，保留未执行的步骤和调整被拒的原因', { skip }, async t => {
+  const f = await fakeWorkbench(t);
+  const db = new DatabaseSync(f.dir + '/t3.sqlite');
+  try {
+    const r = JSON.parse(db.prepare("select result_json from workflow_runs where run_id='old'").get().result_json);
+    r.decisions.push('进度员想调整剩余步骤，被拒：没有拆出任何步骤', '进度员调整时去掉了第 3 步「丙页」，这一步没有做');
+    db.prepare("update workflow_runs set result_json=? where run_id='old'").run(JSON.stringify(r));
+  } finally { db.close(); }
+  const p = await openPage(t, { width: 1440, height: 900 });
+  await p.go(f.url + '#/old/report', "!!document.querySelector('.rp-st')");
+  const notes = await p.run("Array.from(document.querySelectorAll('[data-adjustment]'), e => e.textContent)");
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /没有拆出任何步骤/);
+  assert.match(notes[1], /丙页.*没有做/);
+  assert.equal(await p.has('[data-adjustment] button'), false);
+  assert.equal(await p.has('[data-undo]'), true);
+  assert.deepEqual(p.errors, []);
+});

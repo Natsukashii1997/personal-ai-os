@@ -199,3 +199,33 @@ test('进度员复述本人答复或重拆过程也不能标为代定和允许�
   assert.equal(w.report.quota.you, '确认 2 次');
   assert.deepEqual(w.report.handled.filter(h => h.undo).map(h => h.undo), ['选蓝色']);
 });
+
+for (const drop of [false, true]) test('分步报告分清本人答复、代定、转述和' + (drop ? '被去掉的步骤' : '调整被拒的原因'), async () => {
+  let now = Date.parse(at('0:00'));
+  const steps = ['入口', '报告', '导出'].map(title => ({ title, goal: title, acceptance: title + '能打开', dependsOn: [] }));
+  const f = loadWorkflows('./workflows/paios.ts', {
+    now: () => now += 50,
+    agent: name => ({ outcome: 'done', value: name.startsWith('plan') ? {
+      steps, questions: name === 'plan-0' ? [{ q: '用哪版？', recommendation: '沿用旧版', blocksAll: true }] : [],
+    } : {
+      finished: false, summary: '核对进度', adjust: name === 'prog-0-0',
+      decisions: name === 'prog-0-0' ? ['常浩已经决定沿用旧版', '选蓝色'] : [],
+      steps: drop ? [{ ...steps[1], deliverable: 2, approach: '先整理报告' }] : [],
+    } }),
+    ask: name => ({ choice: name.startsWith('ask-plan-ok') ? '按这个拆' : '按推荐' }),
+    sh: () => ({ code: 0, out: 'https://github.com/test/project.git\n' }),
+    invoke: () => ({ outcome: 'completed', value: { merged: '已合并', prUrl: '', pending: [] } }),
+  });
+  await f.run('paios-task', { id: 'demo', task: '改三项', project: '/dummy', autoloop: false }, 3);
+  const r = f.records[0];
+  const note = r.result.decisions.find(x => x.startsWith('进度员'));
+  assert.match(note, drop ? /去掉了第 3 步「导出」，这一步没有做/ : /被拒：没有拆出任何步骤/);
+  const w = buildWork({ run: { ...r, runId: r.id, startedAt: r.from, endedAt: r.to }, steps: r.steps.map(s => ({ ...s, status: 'completed', startedAt: s.from, endedAt: s.to })), children: [], refs: [] });
+  assert.equal(w.report.quota.you, '确认 2 次');
+  assert.deepEqual(w.report.adjustments.map(x => x.full), [note]);
+  assert.equal(w.report.adjustments.some(x => x.id || x.undo), false);
+  assert.deepEqual(w.report.handled.filter(h => h.undo).map(h => h.undo), ['选蓝色']);
+  assert.deepEqual(w.events.filter(e => e.k === 'dg').map(e => e.full), ['选蓝色']);
+  assert.equal(w.events.filter(e => e.k === 'cp' && e.st === 'done').length, 2);
+  assert.ok(w.events.some(e => e.full === '常浩已经决定沿用旧版' && e.k === 'ev'));
+});
