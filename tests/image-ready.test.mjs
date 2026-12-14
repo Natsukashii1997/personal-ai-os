@@ -35,6 +35,8 @@ const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 // /flip/<名字>：Chrome 来取给 404，别的程序来取给一张好图（「另取的结果和 Chrome 收到的不一样」）。
 // /seq/<名字>：Chrome 第 1 次来取给 404，之后给 200 坏字节；别的程序来取就挂起，release 后给 404。
 // /mode/<普通>-<crossorigin>.png：同一地址按加载方式给不同结果（见路由里的注释），hits 记下每次的方式和结果。
+// /order/<标签>_<第 1 次>_<之后>.png：Chrome 第 1 次来取给第一种结果，之后给第二种（404、bad 即 200 坏字节、ok），hits 记次数。
+// /hold404/<名字>：挂起，直到测试调 release(名字)，然后给 404。
 // 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码
 async function fixture(t) {
   const held = new Map(), arrived = new Map(), open = new Set(), hits = new Map();
@@ -52,6 +54,13 @@ async function fixture(t) {
     else if (kind === '404') { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
     else if (kind === 'never') { /* 永不返回，收尾时断开 */ }
     else if (kind === 'hold') { held.set(name, () => image(RED)); arrive(name); }
+    else if (kind === 'hold404') { held.set(name, () => { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }); arrive(name); }
+    else if (kind === 'order') {
+      const n = (hits.get(name) ?? 0) + 1, [, first, rest] = name.replace(/\.png$/, '').split('_'), pick = n === 1 ? first : rest;
+      hits.set(name, n);
+      if (pick === '404') { res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end('not found'); }
+      else image(pick === 'ok' ? RED : BROKEN);
+    }
     else if ((kind === 'flip' || kind === 'seq') && /Mozilla/.test(req.headers['user-agent'] ?? '')) {
       const n = (hits.get(name) ?? 0) + 1;
       hits.set(name, n);
@@ -472,4 +481,128 @@ test('取证时同址同加载方式一直有请求没完成：最多等 1 秒�
   const err = await rejects(imagesReady(page, '.ico', { timeout: 8_000 }), ['分不清', `${x.base}/404/w.png`]);
   assert.ok(!err.message.includes('HTTP 404'), err.message);
   assert.ok(Date.now() - t0 < 3_000, `应在 1 秒左右结束，实际用了 ${Date.now() - t0} 毫秒`);
+});
+
+// 第四次审查：同址同方式的另一张图收到别的结果后被移走，页面上只剩这张，只按「页面上还剩几张」会把另一张的结果套过来。
+// 要按这张图这一次加载落定的先后对上 Chrome 的第几次请求。两种结果分配、两种插入先后都要对
+const DETACHED = src => `new Promise(r => { const im = new Image(); (window.keepImgs ??= []).push(im); im.onload = im.onerror = () => r(true); im.src = ${JSON.stringify(src)}; })`;
+const want = code => code === '404' ? ['缺失', 'HTTP 404'] : ['解码失败', 'HTTP 200'];
+
+for (const [first, rest] of [['404', 'bad'], ['bad', '404']]) for (const targetFirst of [true, false]) {
+  test(`同址同方式：另一张收到别的结果后被移走，${targetFirst ? '这张先加载' : '这张后加载'}（先 ${first} 后 ${rest}），按这张这次加载报`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `rm${targetFirst ? 1 : 2}_${first}_${rest}.png`, src = `${x.base}/order/${name}`;
+    await put('');
+    for (const id of targetFirst ? ['t', 'o'] : ['o', 't']) await p.run(ADD(id, src));
+    await p.run(`document.querySelector('#o').remove()`);
+    assert.equal(x.hits(name), 2, '前提：Chrome 为两张各取了一次');
+    const mine = targetFirst ? first : rest, [reason, why] = want(mine), other = want(mine === '404' ? 'bad' : '404')[1];
+    const err = await reasonOf(p, '#t');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.equal(err.reason, reason, `被套上了移走那张的结果：${err.message}`);
+    assert.ok(err.message.includes(why) && !err.message.includes(other), `依据应该是 ${why}：${err.message}`);
+  });
+}
+
+for (const pageFirst of [true, false]) {
+  test(`同址同方式还有页面外的请求（没挂到页面上的 new Image()）且结果不一，${pageFirst ? '这张先' : '页面外的先'}：来源不足，报分不清，不冒认`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `out${pageFirst ? 1 : 2}_404_bad.png`, src = `${x.base}/order/${name}`;
+    await put('');
+    if (pageFirst) { await p.run(ADD('t', src)); await p.run(DETACHED(src)); } else { await p.run(DETACHED(src)); await p.run(ADD('t', src)); }
+    assert.equal(x.hits(name), 2, '前提：Chrome 取了两次（一次 404、一次坏字节）');
+    const t0 = Date.now();
+    const err = await reasonOf(p, '#t');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.ok(err.message.includes('分不清'), `不该认领某一次请求的结果：${err.message}`);
+    assert.ok(!/HTTP \d/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+    assert.ok(Date.now() - t0 < 4_000, `应在等记录的上限内结束，实际用了 ${Date.now() - t0} 毫秒`);
+  });
+}
+
+for (const [first, rest] of [['404', 'bad'], ['bad', '404']]) {
+  test(`取证途中又来一张同址同方式的图、收到 ${rest} 后被移走：这份证据作废重查，仍按这张这次加载（${first}）报`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `mid_${first}_${rest}.png`, src = `${x.base}/order/${name}`;
+    await put('');
+    await p.run(ADD('t', src));
+    const page = atEvidence(p, async () => { await p.run(ADD('o', src)); await p.run(`document.querySelector('#o').remove()`); });
+    const err = await reasonOf(page, '#t');
+    assert.equal(x.hits(name), 2, '前提：取证途中 Chrome 为新来的那张又取了一次');
+    const [reason, why] = want(first), other = want(rest)[1];
+    assert.ok(err instanceof Error, '不该放行');
+    assert.equal(err.reason, reason, err.message);
+    assert.ok(err.message.includes(why) && !err.message.includes(other), `依据应该是 ${why}：${err.message}`);
+  });
+}
+
+test('本地 file:// 同址同方式：文件在两次加载之间变了，另一张被移走后各按自己那次报（缺失、解码失败两种先后）', LIMIT, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-image-ready-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'page.html'), '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>');
+  const p = await openPage(t, { width: 400, height: 300 });
+  await p.go(pathToFileURL(path.join(dir, 'page.html')).href, `!!document.querySelector('#box')`);
+  const file = path.join(dir, 'flip.png');
+  for (const missingFirst of [true, false]) {
+    await p.run(`document.querySelector('#box').innerHTML = ''`);
+    if (missingFirst) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, BROKEN);
+    await p.run(ADD('t', 'flip.png'));
+    if (missingFirst) fs.writeFileSync(file, BROKEN); else fs.rmSync(file, { force: true });
+    await p.run(ADD('o', 'flip.png'));
+    await p.run(`document.querySelector('#o').remove()`);
+    const err = await reasonOf(p, '#t');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.equal(err.reason, missingFirst ? '缺失' : '解码失败', `${missingFirst ? '先缺后坏' : '先坏后缺'}：${err.message}`);
+    assert.ok(missingFirst ? err.message.includes('不存在') : !err.message.includes('不存在'), err.message);
+  }
+});
+
+// 第四次审查：带签名参数的图片地址不能留在请求记录、报错消息、报错字段和返回值里
+test('带签名的地址：请求记录不留原始地址，报错消息、src 字段和返回值都隐去查询串，data: 不写内容', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const SECRET = 'SIG-0123456789abcdef', q = `?sig=${SECRET}&exp=1`;
+  for (const [route, reason] of [['404/s.png', '缺失'], ['broken/s.png', '解码失败']]) {
+    const raw = `${x.base}/${route}${q}`;
+    await put(`<img class="ico" src="${raw}">`);
+    const err = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), [reason, `${x.base}/${route}?…`]);
+    assert.equal(err.reason, reason);
+    for (const [what, text] of [['报错消息', err.message], ['src 字段', err.src], ['报错对象', JSON.stringify(err)]]) assert.ok(!text.includes(SECRET), `${what}里留了签名：${text}`);
+    const rec = p.imageRequests(raw);
+    assert.equal(rec.done.length, 1, '前提：按原地址仍查得到 Chrome 那次请求');
+    const dump = JSON.stringify(rec);
+    assert.ok(!dump.includes(SECRET) && !dump.includes(route), `请求记录里留了原始地址：${dump}`);
+  }
+  await put(`<img class="ico" src="${x.base}/ok/s.png${q}#frag">`);
+  const [ok] = await imagesReady(p, '.ico', { timeout: 5_000 });
+  assert.equal(ok.src, `${x.base}/ok/s.png?…（查询串已隐去）`);
+  await put(`<img class="ico" src="${x.base}/never/s.png${q}">`);
+  const slow = await rejects(imagesReady(p, '.ico', { timeout: 800 }), ['超时', `${x.base}/never/s.png?…`]);
+  assert.ok(!slow.message.includes(SECRET) && !slow.src.includes(SECRET), slow.message);
+  const payload = BROKEN.toString('base64');
+  await put(`<img class="ico" src="data:image/png;base64,${payload}">`);
+  const bad = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), ['解码失败', 'data:image/png…']);
+  assert.ok(!bad.message.includes(payload.slice(0, 24)) && !bad.src.includes(payload.slice(0, 24)), bad.message);
+});
+
+// 第四次审查：挂着不回的图片请求不能无限攒；超出上限丢掉的正好是这张那次时，不拿剩下的冒认
+test('挂起的图片请求超过上限：在途记录有界，丢掉的正好是这张的那次时报分不清', LIMIT, async t => {
+  const f = await fixture(t), p = await openPage(t, { width: 400, height: 300, imageRecords: 5 });
+  await p.go(`${f.base}/page`, `!!document.querySelector('#box')`);
+  const target = `${f.base}/hold404/cap.png`, never = i => `${f.base}/never/cap${i}.png`;
+  await p.run(`document.querySelector('#box').innerHTML = ${JSON.stringify(`<img id="t" src="${target}">`)}`);
+  await arrive(f, 'cap.png');
+  await p.run(`document.querySelector('#box').insertAdjacentHTML('beforeend', ${JSON.stringify(Array.from({ length: 8 }, (_, i) => `<img src="${never(i)}">`).join(''))})`);
+  const t0 = Date.now();
+  while (p.imageRequests(never(7)).open.length === 0 && Date.now() - t0 < 5_000) await sleep(20);
+  const open = [target, ...Array.from({ length: 8 }, (_, i) => never(i))].map(u => p.imageRequests(u));
+  assert.equal(open.reduce((n, r) => n + r.open.length, 0), 5, `在途记录应该正好留到上限 5 条：${JSON.stringify(open)}`);
+  assert.deepEqual([open[0].open.length, open[0].lossy], [0, true], '最早那条（这张图的）应被丢掉并记为不全');
+  f.release('cap.png');
+  await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('#t'))`, '这张图收到 404');
+  const err = await rejects(imagesReady(p, '#t', { timeout: 5_000 }), ['分不清', '超出上限']);
+  assert.ok(!/HTTP \d/.test(err.message), err.message);
 });

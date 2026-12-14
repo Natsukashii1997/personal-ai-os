@@ -2,14 +2,14 @@
 
 更新：2026-12-14 00:33。前三阶段常浩已验收。第四阶段 #104、PR #105 首轮返修，唯一下一步是按本次提交复审核准。未合并、未发布。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第三轮返修已提交、未合并、无需发布）
+## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第四轮返修已提交、未合并、无需发布）
 
-- 时间：开工 `2026-12-14 10:29`，第三轮 `2026-12-14 12:20` 记。截图可能早于图标加载完。第三次审查：同址一张普通、一张 crossorigin 的 img 各收到 404 和 200 坏字节，只按地址取最后一次记录会判错第一张。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 每轮重查当前节点，加载、解码完且有固有尺寸才放行；缺失还是解码失败只看 Chrome 自己那次请求（`tests/helpers/chrome.mjs` 记录），取证前后核对节点和加载次数。第三轮：记录多记加载方式（cors / no-cors），只认同方式、从这个地址发起的请求；同址同方式还有请求没完成先等（上限 1 秒）；页面上还有同址同方式的 img 时，最近几次结果一致才采用，否则报「分不清」、不带状态码；改 crossorigin 算换图；地址解析成绝对地址。`tests/image-ready.test.mjs` 共 28 条。未改模版页测试，留给 #107。
-- 测试：第三轮新增 9 条在上一版辅助模块（`abb01f3`）下 `ℹ pass 20` / `ℹ fail 8`，改后 `ℹ pass 28` / `ℹ fail 0`，连跑 3 次相同。两个变异版分别 `ℹ fail 6`、`ℹ fail 1`。协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`。`node --test tests/*.test.mjs` `ℹ pass 482` / `ℹ fail 0` / `ℹ skipped 0`。
-- 验证环境：替身（chrome-headless-shell 156 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；第三轮没重跑定稿页和真页面探针。
-- 外部前提与实测：Chrome 调试接口里带 crossorigin 的图片请求 Sec-Fetch-Mode 为 cors、普通的为 no-cors，只有前者带 Origin；file:// 无 Sec-Fetch-Mode，靠 Origin 区分，带 crossorigin 的被拦（CorsDisabledScheme），`currentSrc` 是相对地址。请求头只用来定方式，不保存。证据在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-abb01f30cb/`。
-- 遗留：没挂到页面上的同址同方式图片（如 `new Image()`）看不到，它的请求可能被认成这张的。
+- 时间：开工 `2026-12-14 10:29`，第四轮 `2026-12-14 12:39` 记。第四次审查三条：同址同方式另一张收到别的结果再被移走会套错；记录和报错留了带签名的原址；在途记录无上限。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 页面里按「地址 + 加载方式」记每次加载落定的先后（最多 500 次），同址同方式结果不一时按这张这次加载排第几对上第几次请求；两边次数对不上（页面外的请求）、记录丢过、页面上还有同址同方式的别的 img，都报「分不清」、不带状态码；报错、src 字段和返回值隐去查询串、账号密码、片段和 data: 内容。`tests/helpers/chrome.mjs` 请求记录只存地址的 SHA-256 摘要，已完成、在途各最多 500 条，丢过的记为不全，换文档清空；每个文档开头装好页面加载记录。`tests/image-ready.test.mjs` 共 39 条。未改模版页测试，留给 #107。
+- 测试：本版测试配上一版辅助模块（`625a60b`）`ℹ pass 32` / `ℹ fail 7`，改后 `ℹ pass 39` / `ℹ fail 0`，连跑 3 次相同。协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`。`node --test tests/*.test.mjs` `ℹ pass 493` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round4/`。
+- 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没重跑定稿页和真页面探针。
+- 外部前提与实测：按先后对上依赖 Chrome 先发请求完成的记录、后派发图片 load/error 事件，同址同方式的请求按完成先后排；本机 39 条连跑 3 次未见反例，未查 Chrome 源码。脱敏只去查询串等，路径本身仍写出。
+- 遗留：页面里的加载记录只看得到挂在文档上时落定的图，影子 DOM、iframe 里同址的图会让次数对不上，按「分不清」报；页面记录 500 次的上限没有专门测试。
 - 本轮新坑：无。
 
 ## 日夜接力首轮返修（2026-12-14，Codex，常浩要求修复后复审并单独同意一次真机验证；#104 已提交、未发布）

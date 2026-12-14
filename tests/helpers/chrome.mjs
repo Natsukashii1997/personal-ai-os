@@ -1,9 +1,11 @@
 // 用本机的 Chrome 打开真页面来测：无头运行，经调试端口发真实的鼠标和键盘事件，不装任何依赖。
 // 找不到 Chrome 就返回 null，测试跳过；CI 上必须有（见 pages.test.mjs），免得悄悄不跑。
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pageRecorder } from './image-ready.mjs';
 
 // 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
 // 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
@@ -56,9 +58,10 @@ if (CHROME) sweep();
 export const GUARD = 'p=$1; shift; own() { [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" = "$p" ]; }; own || exit 0; "$@" & c=$!; while own && kill -0 "$c" 2>/dev/null; do sleep 1; done; kill -9 0';
 export const guarded = (cmd, args) => spawn('/bin/sh', ['-c', GUARD, 'paios-chrome-guard', String(process.pid), cmd, ...args], { stdio: 'ignore', detached: true });
 
+// imageRecords：图片请求记录的上限（已完成、在途各这么多条），见下文；只有测上限时才调小。
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
-export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [] } = {}) {
+export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [], imageRecords = 500 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));
   fs.writeFileSync(path.join(dir, MARK), '');
   const proc = guarded(CHROME, [...HEADLESS, '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank']);
@@ -79,27 +82,45 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const waiting = new Map(), errors = [];
-  // Chrome 自己发出的图片请求：每个请求经过的地址（含跳转）、加载方式、收到的状态码、失败原因，按完成先后记下最近 500 个。
+  // Chrome 自己发出的图片请求：加载方式、收到的状态码、失败原因，按完成先后记下。
   // 图片就绪检查（image-ready.mjs）判「缺失」还是「解码失败」只认这里，不另外再取一次（另取的结果可能和 Chrome 收到的不一样）。
   // 加载方式 mode：'cors'（img 带 crossorigin）或 'no-cors'（普通 img）。同一地址两种方式是两次请求、结果可以不同，按方式分开才不会张冠李戴。
   // 以网络层实际发出的 Sec-Fetch-Mode 为准（http/https 有）；file: 没有这一项，看请求头里有没有 Origin（实测带 crossorigin 才有）。
-  // 请求头只拿来定 mode，不保存任何头、Cookie 或正文。
-  const inflight = new Map(), finished = [], early = new Map();
-  const bare = u => String(u).split('#')[0];
+  // 不留原始地址：只留发起地址（去掉片段）的 SHA-256 摘要当匹配键，跳转后的地址不记；请求头只拿来定 mode，不保存任何头、Cookie 或正文。
+  // 有界：已完成和在途的各最多 imageRecords 条，超出丢最早的，并把丢过记录的匹配键记下（也有上限，再超就当作全部不全），
+  // 就绪检查查到这些键时按「来源不足」报，不拿剩下的记录冒认。主框架换了文档就清空（页面里的加载记录也是每个文档重来）。
+  const inflight = new Map(), finished = [], early = new Map(), byKey = new Map(), lost = new Set();
+  let lostAll = false;
+  const keyOf = u => createHash('sha256').update(String(u).split('#')[0]).digest('hex');
   const header = (h, name) => Object.entries(h ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
-  const settle = (id, error) => { const r = inflight.get(id); if (!r) return; inflight.delete(id); r.error = error; finished.push(r); if (finished.length > 500) finished.shift(); };
+  const bucket = k => { if (!byKey.has(k)) byKey.set(k, { done: [], open: new Set() }); return byKey.get(k); };
+  const tidy = k => { const b = byKey.get(k); if (b && !b.done.length && !b.open.size) byKey.delete(k); };
+  const lose = k => { if (lostAll) return; lost.add(k); if (lost.size > imageRecords) { lost.clear(); lostAll = true; } };
+  const reset = () => { inflight.clear(); finished.length = 0; early.clear(); byKey.clear(); lost.clear(); lostAll = false; };
+  const settle = (id, error) => {
+    const r = inflight.get(id);
+    if (!r) return;
+    inflight.delete(id); r.error = error; finished.push(r);
+    const b = bucket(r.key); b.open.delete(r); b.done.push(r);
+    // 同一匹配键下也是先完成的在前，最早那条一定在它自己那一格的最前面
+    if (finished.length > imageRecords) { const old = finished.shift(); byKey.get(old.key)?.done.shift(); lose(old.key); tidy(old.key); }
+  };
   const network = (method, p) => {
     if (method === 'Network.requestWillBeSent' && p.type === 'Image') {
-      const r = inflight.get(p.requestId);
-      if (r) r.urls.push(bare(p.request.url));
-      else { inflight.set(p.requestId, { id: p.requestId, urls: [bare(p.request.url)], mode: early.get(p.requestId) ?? (header(p.request.headers, 'origin') === undefined ? 'no-cors' : 'cors'), status: 0, error: '' }); early.delete(p.requestId); }
+      // 同一个请求跳转时会再来一次，只认第一次（发起地址）
+      if (inflight.has(p.requestId)) return;
+      const r = { id: p.requestId, key: keyOf(p.request.url), mode: early.get(p.requestId) ?? (header(p.request.headers, 'origin') === undefined ? 'no-cors' : 'cors'), status: 0, error: '' };
+      early.delete(p.requestId);
+      inflight.set(p.requestId, r); bucket(r.key).open.add(r);
+      // 挂着不回的请求也不能无限攒：超出就丢最早的在途记录
+      if (inflight.size > imageRecords) { const [oldId, old] = inflight.entries().next().value; inflight.delete(oldId); byKey.get(old.key)?.open.delete(old); lose(old.key); tidy(old.key); }
     }
     else if (method === 'Network.requestWillBeSentExtraInfo') {
       const mode = header(p.headers, 'sec-fetch-mode');
       if (!mode) return;
       const r = inflight.get(p.requestId) ?? finished.findLast(x => x.id === p.requestId);
-      // 这条网络层信息可能比 requestWillBeSent 先到：先存着，最多留 500 条（别的类型的请求也会来）
-      if (r) r.mode = mode; else { early.set(p.requestId, mode); if (early.size > 500) early.delete(early.keys().next().value); }
+      // 这条网络层信息可能比 requestWillBeSent 先到：先存着，最多留 imageRecords 条（别的类型的请求也会来）
+      if (r) r.mode = mode; else { early.set(p.requestId, mode); if (early.size > imageRecords) early.delete(early.keys().next().value); }
     }
     else if (method === 'Network.responseReceived' && inflight.has(p.requestId)) inflight.get(p.requestId).status = p.response.status;
     else if (method === 'Network.loadingFinished') settle(p.requestId, '');
@@ -110,6 +131,7 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     const d = JSON.parse(m.data);
     if (d.id) { const [ok, no] = waiting.get(d.id); waiting.delete(d.id); if (d.error) no(new Error(d.error.message)); else ok(d.result); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
     else if (d.method?.startsWith('Network.')) network(d.method, d.params);
+    else if (d.method === 'Page.frameNavigated' && !d.params.frame.parentId) reset();
   };
   const send = (method, params = {}) => new Promise((ok, no) => { seq += 1; waiting.set(seq, [ok, no]); ws.send(JSON.stringify({ id: seq, method, params })); });
   const run = async expression => {
@@ -118,6 +140,8 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     return r.result.value;
   };
   await send('Page.enable');
+  // 每个新文档一开头就装上页面里的图片加载记录（只记先后，不外传），就绪检查靠它把这张图这次加载和 Chrome 的第几次请求对上
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: pageRecorder(true) });
   await send('Runtime.enable');
   await send('Network.enable');
   if (offline.length) await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) });
@@ -142,11 +166,11 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   };
   return {
     run, has, text, until, click, mouse, errors,
-    // 从某个地址发起的图片请求（跳转前的第一个地址就是它）：done 是已完成的，先完成的在前；open 是还没完成的。
-    // 每条 { urls, mode, status, error }，status 0 表示没收到响应。返回的是拷贝，之后的记录不会改到它
+    // 从某个地址发起的图片请求：done 是已完成的，先完成的在前；open 是还没完成的；lossy 表示这个地址的记录超出上限丢过。
+    // 每条 { mode, status, error }，status 0 表示没收到响应，不含地址。只查这个地址自己那一格，返回的是拷贝
     imageRequests: url => {
-      const mine = r => r.urls[0] === bare(url), copy = ({ id, ...r }) => ({ ...r, urls: [...r.urls] });
-      return { done: finished.filter(mine).map(copy), open: [...inflight.values()].filter(mine).map(copy) };
+      const k = keyOf(url), b = byKey.get(k), copy = ({ mode, status, error }) => ({ mode, status, error });
+      return { done: b ? b.done.map(copy) : [], open: b ? [...b.open].map(copy) : [], lossy: lostAll || lost.has(k) };
     },
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
