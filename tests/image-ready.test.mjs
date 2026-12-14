@@ -37,6 +37,9 @@ const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 // /mode/<普通>-<crossorigin>.png：同一地址按加载方式给不同结果（见路由里的注释），hits 记下每次的方式和结果。
 // /order/<标签>_<第 1 次>_<之后>.png：Chrome 第 1 次来取给第一种结果，之后给第二种（404、bad 即 200 坏字节、ok），hits 记次数。
 // /hold404/<名字>：挂起，直到测试调 release(名字)，然后给 404。
+// /share/<名字>：Chrome 第 1 次来取给 200 坏字节；之后来的都挂起，release(名字) 时一起给 404。
+// /gatecors/<名字>：允许任意来源跨域（不许带凭据）。第 1 次来取挂起，release(名字) 后给 200 坏字节；之后来的马上给 200 坏字节。
+// /imgpage?src=<地址>：页面里只有一张 class="ico" 的 img，地址由测试给（测导航到同址新文档）。
 // 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码
 async function fixture(t) {
   const held = new Map(), arrived = new Map(), open = new Set(), hits = new Map();
@@ -48,12 +51,24 @@ async function fixture(t) {
     res.on('close', () => open.delete(res));
     const url = new URL(req.url, 'http://x'), [, kind, name] = url.pathname.split('/');
     const image = body => { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); res.end(body); };
-    if (kind === 'page') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>'); }
+    if (kind === 'imgpage') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(`<!doctype html><body style="margin:0;background:#fff"><div id="box"><img class="ico" src="${url.searchParams.get('src').replace(/[<>"&]/g, '')}"></div></body>`); }
+    else if (kind === 'page') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>'); }
     else if (kind === 'ok') image(RED);
     else if (kind === 'broken') image(BROKEN);
     else if (kind === '404') { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
     else if (kind === 'never') { /* 永不返回，收尾时断开 */ }
     else if (kind === 'hold') { held.set(name, () => image(RED)); arrive(name); }
+    else if (kind === 'share') {
+      const n = (hits.get(name) ?? 0) + 1;
+      hits.set(name, n);
+      if (n === 1) image(BROKEN);
+      else { const before = held.get(name); held.set(name, () => { before?.(); res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end('not found'); }); arrive(name); }
+    }
+    else if (kind === 'gatecors') {
+      const n = (hits.get(name) ?? 0) + 1, send = () => { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }); res.end(BROKEN); };
+      hits.set(name, n);
+      if (n === 1) { held.set(name, send); arrive(name); } else send();
+    }
     else if (kind === 'hold404') { held.set(name, () => { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }); arrive(name); }
     else if (kind === 'order') {
       const n = (hits.get(name) ?? 0) + 1, [, first, rest] = name.replace(/\.png$/, '').split('_'), pick = n === 1 ? first : rest;
@@ -303,7 +318,7 @@ test('本地 file:// 页面：文件不存在报「缺失」、文件在但字�
 // 先把记录拍下来，再替换节点，最后把替换前的记录交回去，演「拿到的证据属于已经被换掉的节点」
 const atEvidence = (p, act) => {
   let done = false;
-  return { ...p, imageRequests: async url => { const snap = p.imageRequests(url); if (!done) { done = true; await act(); } return snap; } };
+  return { ...p, imageRequests: async (...args) => { const snap = p.imageRequests(...args); if (!done) { done = true; await act(); } return snap; } };
 };
 
 test('取证期间原节点被换掉：不报原节点的失败，改等当前节点', LIMIT, async t => {
@@ -411,7 +426,9 @@ for (const [plain, cors] of [['404', 'bad'], ['bad', '404']]) for (const corsFir
   });
 }
 
-test('同址同加载方式的两张图都在页面上、Chrome 两次结果不一样：分不清是哪次就不冒认', LIMIT, async t => {
+// 第五次审查：只认这张这次加载开始之后、落定之前完成的请求。a 加载期间只完成了第 1 次（404），b 加载期间只完成了第 2 次（坏字节），
+// 各绑各的；不靠「页面上还有几张」，也不按先后配对
+test('同址同加载方式的两张图都在页面上、Chrome 两次结果不一样：各按自己加载期间完成的那次报，不套另一张的', LIMIT, async t => {
   const { p, put } = await setup(t);
   const x = await fixture(t);
   const src = `${x.base}/seq/twin.png`;
@@ -419,12 +436,34 @@ test('同址同加载方式的两张图都在页面上、Chrome 两次结果不�
   await p.run(ADD('a', src));
   await p.run(ADD('b', src));
   assert.equal(x.hits('twin.png'), 2, '前提：Chrome 为两张各取了一次（第 1 次 404、第 2 次坏字节）');
-  for (const id of ['a', 'b']) {
-    const err = await reasonOf(p, `#${id}`);
-    assert.ok(err instanceof Error, `#${id} 不该放行`);
-    assert.ok(err.message.includes('分不清'), `#${id} 不该认领某一次请求的结果：${err.message}`);
-    assert.ok(!/HTTP \d/.test(err.message), `#${id} 报错里不该带某一次的状态码：${err.message}`);
-  }
+  const a = await reasonOf(p, '#a');
+  assert.ok(a instanceof Error, '#a 不该放行');
+  assert.equal(a.reason, '缺失', a.message);
+  assert.ok(a.message.includes('HTTP 404') && !a.message.includes('HTTP 200') && !a.message.includes('分不清'), `#a 落定前只有第 1 次请求完成：${a.message}`);
+  const b = await reasonOf(p, '#b');
+  assert.ok(b instanceof Error, '#b 不该放行');
+  assert.equal(b.reason, '解码失败', b.message);
+  assert.ok(b.message.includes('HTTP 200') && !b.message.includes('HTTP 404') && !b.message.includes('分不清'), `#b 加载期间只有第 2 次请求完成：${b.message}`);
+});
+
+// 第五次审查：确实绑不上的情形。两张都带 crossorigin（一张匿名、一张带凭据），Chrome 按两次请求取、记录里同是 cors 方式；
+// 匿名那张的请求挂着时，带凭据那张的请求先完成（被跨域规则拦下）。匿名那张加载期间完成了两次结果不一的请求，报分不清、不带状态码
+test('这张加载期间另有一次同址同方式的请求完成、结果不一：绑不上是哪一次，报分不清，不带状态码', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const src = `${x.base}/gatecors/amb.png`;
+  await put('');
+  await p.run(`(() => { const im = document.createElement('img'); im.id = 'a'; im.className = 'ico'; im.crossOrigin = 'anonymous'; im.src = ${JSON.stringify(src)}; document.querySelector('#box').append(im); })()`);
+  await arrive(x, 'amb.png');
+  await p.run(ADD('c', src, 'use-credentials'));
+  assert.equal(x.hits('amb.png'), 2, '前提：带凭据那张没有共用匿名那张的在途请求，Chrome 另取了一次');
+  x.release('amb.png');
+  await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('#a'))`, '匿名那张收到坏字节');
+  await p.run(`document.querySelector('#c').remove()`);
+  const err = await reasonOf(p, '#a');
+  assert.ok(err instanceof Error, '不该放行');
+  assert.ok(err.message.includes('分不清'), `不该认领其中一次的结果：${err.message}`);
+  assert.ok(!/HTTP \d|CORS/.test(err.message), `报错里不该带某一次的状态码或失败原因：${err.message}`);
 });
 
 test('同址只剩一张：另一种加载方式的请求不算它的，自己那次请求的结果照报', LIMIT, async t => {
@@ -476,7 +515,7 @@ test('取证时同址同加载方式一直有请求没完成：最多等 1 秒�
   await put(`<img class="ico" src="${x.base}/404/w.png">`);
   await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('.ico'))`, '图片收到 404');
   // 让取证时永远看到一个同址同方式、还没完成的请求
-  const page = { ...p, imageRequests: async url => { const r = await p.imageRequests(url); return { ...r, open: [...r.open, { urls: [url], mode: 'no-cors' }] }; } };
+  const page = { ...p, imageRequests: async (url, ...rest) => { const r = await p.imageRequests(url, ...rest); return { ...r, bound: false, open: [...r.open, { mode: 'no-cors' }] }; } };
   const t0 = Date.now();
   const err = await rejects(imagesReady(page, '.ico', { timeout: 8_000 }), ['分不清', `${x.base}/404/w.png`]);
   assert.ok(!err.message.includes('HTTP 404'), err.message);
@@ -484,7 +523,7 @@ test('取证时同址同加载方式一直有请求没完成：最多等 1 秒�
 });
 
 // 第四次审查：同址同方式的另一张图收到别的结果后被移走，页面上只剩这张，只按「页面上还剩几张」会把另一张的结果套过来。
-// 要按这张图这一次加载落定的先后对上 Chrome 的第几次请求。两种结果分配、两种插入先后都要对
+// 第五次审查：按页面事件先后对第几次请求也不可靠，改为只认这张这次加载开始之后、落定之前完成的请求。两种结果分配、两种插入先后都要对
 const DETACHED = src => `new Promise(r => { const im = new Image(); (window.keepImgs ??= []).push(im); im.onload = im.onerror = () => r(true); im.src = ${JSON.stringify(src)}; })`;
 const want = code => code === '404' ? ['缺失', 'HTTP 404'] : ['解码失败', 'HTTP 200'];
 
@@ -506,7 +545,7 @@ for (const [first, rest] of [['404', 'bad'], ['bad', '404']]) for (const targetF
 }
 
 for (const pageFirst of [true, false]) {
-  test(`同址同方式还有页面外的请求（没挂到页面上的 new Image()）且结果不一，${pageFirst ? '这张先' : '页面外的先'}：来源不足，报分不清，不冒认`, LIMIT, async t => {
+  test(`同址同方式还有页面外的请求（没挂到页面上的 new Image()）且结果不一，${pageFirst ? '这张先' : '页面外的先'}：按这张这次加载报，不套页面外那次`, LIMIT, async t => {
     const { p, put } = await setup(t);
     const x = await fixture(t);
     const name = `out${pageFirst ? 1 : 2}_404_bad.png`, src = `${x.base}/order/${name}`;
@@ -516,8 +555,10 @@ for (const pageFirst of [true, false]) {
     const t0 = Date.now();
     const err = await reasonOf(p, '#t');
     assert.ok(err instanceof Error, '不该放行');
-    assert.ok(err.message.includes('分不清'), `不该认领某一次请求的结果：${err.message}`);
-    assert.ok(!/HTTP \d/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+    // 第五次审查前，这两条按「两边次数对不上」报分不清；现在能绑到这张这次加载：这张先就是第 1 次（404），页面外的先就是第 2 次（坏字节）
+    const [reason, why] = want(pageFirst ? '404' : 'bad'), other = want(pageFirst ? 'bad' : '404')[1];
+    assert.equal(err.reason, reason, `被套上了页面外那次的结果：${err.message}`);
+    assert.ok(err.message.includes(why) && !err.message.includes(other), `依据应该是 ${why}：${err.message}`);
     assert.ok(Date.now() - t0 < 4_000, `应在等记录的上限内结束，实际用了 ${Date.now() - t0} 毫秒`);
   });
 }
@@ -558,6 +599,59 @@ test('本地 file:// 同址同方式：文件在两次加载之间变了，另�
     assert.equal(err.reason, missingFirst ? '缺失' : '解码失败', `${missingFirst ? '先缺后坏' : '先坏后缺'}：${err.message}`);
     assert.ok(missingFirst ? err.message.includes('不存在') : !err.message.includes('不存在'), err.message);
   }
+});
+
+// 第五次审查：没挂到页面上的 new Image() 先收到 200 坏字节，随后页面上两张同址同方式的图共用一次在途请求、都收到 404。
+// Chrome 两次请求、页面上两次落定，次数相等；移走后落定的那张，只按先后对会把 new Image() 那次的 200 套到剩下那张上
+test('页面外的请求先完成、两张图共用一次在途 404，移走后落定的那张：剩下那张按自己加载期间的 404 报，不套页面外那次的 200', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const src = `${x.base}/share/sh.png`;
+  await put('');
+  await p.run(DETACHED(src));
+  assert.equal(x.hits('sh.png'), 1, '前提：页面外的 new Image() 先取到 200 坏字节');
+  await p.run(`window.fired = []; for (const id of ['a', 'b']) { const im = document.createElement('img'); im.id = id; im.className = 'ico';
+    im.onerror = () => window.fired.push(id); im.src = ${JSON.stringify(src)}; document.querySelector('#box').append(im); }`);
+  await arrive(x, 'sh.png');
+  await sleep(200);
+  x.release('sh.png');
+  await pageUntil(p, `window.fired.length === 2`, '两张都收到 404');
+  assert.equal(x.hits('sh.png'), 2, '前提：页面上两张共用一次在途请求（Chrome 一共只取了两次）');
+  const [kept, later] = await p.run(`window.fired`);
+  await p.run(`document.querySelector('#${later}').remove()`);
+  const err = await reasonOf(p, `#${kept}`);
+  assert.ok(err instanceof Error, '不该放行');
+  assert.equal(err.reason, '缺失', `被套上了 new Image() 那次的结果：${err.message}`);
+  assert.ok(err.message.includes('HTTP 404') && !err.message.includes('HTTP 200'), `依据应该是这张加载期间那次 404：${err.message}`);
+});
+
+// 第五次审查：取证返回前导航到同址坏图的新文档，新旧首张图的节点编号、加载次数和地址都相同，旧文档的 404 不能冒充新文档的坏图
+test('取证途中导航到同址的新文档：旧文档那次的 404 作废，按新文档这张这次加载报「解码失败」', LIMIT, async t => {
+  const x = await fixture(t), p = await openPage(t, { width: 400, height: 300 });
+  const page = `${x.base}/imgpage?src=${encodeURIComponent('/order/nav_404_bad.png')}`, failed = `(i => !!i && i.complete && !i.naturalWidth)(document.querySelector('.ico'))`;
+  await p.go(page, failed);
+  const nav = atEvidence(p, () => p.go(page, failed));
+  const err = await reasonOf(nav, '.ico');
+  assert.equal(x.hits('nav_404_bad.png'), 2, '前提：两个文档各取了一次（先 404、后坏字节）');
+  assert.ok(err instanceof Error, '不该放行');
+  assert.equal(err.reason, '解码失败', `旧文档的 404 冒充了新文档的结果：${err.message}`);
+  assert.ok(err.message.includes('HTTP 200') && !err.message.includes('HTTP 404'), err.message);
+});
+
+// 第五次审查：页面端的加载记录也不能留原始地址（带 ?sig= 的图 load / error 之后被移走，签名不能还在页面内存里）
+test('带签名的图片加载完或失败后被移走：页面端的加载记录里不留原始地址', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const SECRET = 'SIG-fedcba9876543210';
+  await put(['ok/r.png', '404/r.png', 'broken/r.png'].map(r => `<img class="ico" src="${x.base}/${r}?sig=${SECRET}">`).join(''));
+  await pageUntil(p, `[...document.querySelectorAll('.ico')].every(i => i.complete)`, '三张都落定');
+  await put('');
+  const strings = await p.run(`(() => { const out = [], seen = new Set();
+    const walk = v => { if (typeof v === 'string') { out.push(v); return; } if (!v || typeof v !== 'object' || seen.has(v) || v instanceof Node || v instanceof WeakMap) return; seen.add(v);
+      if (v instanceof Map) for (const [k, w] of v) { walk(k); walk(w); } else if (v instanceof Set || Array.isArray(v)) for (const w of v) walk(w); else for (const w of Object.values(v)) walk(w); };
+    walk(window.__paiosImageReady); return out; })()`);
+  const hit = strings.filter(s => s.includes(SECRET) || s.includes('/r.png'));
+  assert.deepEqual(hit, [], `页面端的加载记录里留了原始地址：${hit.join('；')}`);
 });
 
 // 第四次审查：带签名参数的图片地址不能留在请求记录、报错消息、报错字段和返回值里

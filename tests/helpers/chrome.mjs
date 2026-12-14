@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pageRecorder } from './image-ready.mjs';
+import { LOAD_BINDING, pageRecorder } from './image-ready.mjs';
 
 // 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
 // 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
@@ -89,18 +89,33 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   // 不留原始地址：只留发起地址（去掉片段）的 SHA-256 摘要当匹配键，跳转后的地址不记；请求头只拿来定 mode，不保存任何头、Cookie 或正文。
   // 有界：已完成和在途的各最多 imageRecords 条，超出丢最早的，并把丢过记录的匹配键记下（也有上限，再超就当作全部不全），
   // 就绪检查查到这些键时按「来源不足」报，不拿剩下的记录冒认。主框架换了文档就清空（页面里的加载记录也是每个文档重来）。
-  const inflight = new Map(), finished = [], early = new Map(), byKey = new Map(), lost = new Set();
-  let lostAll = false;
+  // 加载记录：页面里每张图每次加载开始（start）、落定（end）时经 binding 报来 { 文档标记, 节点编号, 第几次加载 }（见 image-ready.mjs 的 pageRecorder），
+  // 这里记下那一刻已完成的图片请求数（每条已完成记录带完成序号 seq）。这次加载用的请求一定在开始之后、落定之前完成，
+  // 就绪检查只在 seq 落在这两个数之间的请求里找，不按次数或先后配对。开始记录同一次加载只留最早那一声。
+  // 只存这三样和一个数，开始、落定各最多 imageRecords 条，超出丢最早的（丢了开始只是少个下界，丢了落定就当没有绑定证据）。
+  const inflight = new Map(), finished = [], early = new Map(), byKey = new Map(), lost = new Set(), started = new Map(), settled = new Map();
+  let lostAll = false, completed = 0;
   const keyOf = u => createHash('sha256').update(String(u).split('#')[0]).digest('hex');
   const header = (h, name) => Object.entries(h ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
   const bucket = k => { if (!byKey.has(k)) byKey.set(k, { done: [], open: new Set() }); return byKey.get(k); };
   const tidy = k => { const b = byKey.get(k); if (b && !b.done.length && !b.open.size) byKey.delete(k); };
   const lose = k => { if (lostAll) return; lost.add(k); if (lost.size > imageRecords) { lost.clear(); lostAll = true; } };
-  const reset = () => { inflight.clear(); finished.length = 0; early.clear(); byKey.clear(); lost.clear(); lostAll = false; };
+  const reset = () => { inflight.clear(); finished.length = 0; early.clear(); byKey.clear(); lost.clear(); lostAll = false; started.clear(); settled.clear(); };
+  const loadKey = ({ doc, id, gen }) => `${doc}:${id}:${gen}`;
+  const landed = payload => {
+    let v;
+    try { v = JSON.parse(payload); } catch { return; }
+    if (typeof v?.doc !== 'string' || v.doc.length > 64 || !Number.isInteger(v.id) || !Number.isInteger(v.gen) || !['start', 'end'].includes(v.at)) return;
+    // 开始那一声的 gen 是当时已落定的次数，这次加载落定后是 gen + 1
+    const [map, k] = v.at === 'start' ? [started, loadKey({ ...v, gen: v.gen + 1 })] : [settled, loadKey(v)];
+    if (map === started && started.has(k)) return;
+    map.delete(k); map.set(k, completed);
+    if (map.size > imageRecords) map.delete(map.keys().next().value);
+  };
   const settle = (id, error) => {
     const r = inflight.get(id);
     if (!r) return;
-    inflight.delete(id); r.error = error; finished.push(r);
+    inflight.delete(id); r.error = error; r.seq = ++completed; finished.push(r);
     const b = bucket(r.key); b.open.delete(r); b.done.push(r);
     // 同一匹配键下也是先完成的在前，最早那条一定在它自己那一格的最前面
     if (finished.length > imageRecords) { const old = finished.shift(); byKey.get(old.key)?.done.shift(); lose(old.key); tidy(old.key); }
@@ -132,6 +147,7 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     if (d.id) { const [ok, no] = waiting.get(d.id); waiting.delete(d.id); if (d.error) no(new Error(d.error.message)); else ok(d.result); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
     else if (d.method?.startsWith('Network.')) network(d.method, d.params);
     else if (d.method === 'Page.frameNavigated' && !d.params.frame.parentId) reset();
+    else if (d.method === 'Runtime.bindingCalled' && d.params.name === LOAD_BINDING) landed(d.params.payload);
   };
   const send = (method, params = {}) => new Promise((ok, no) => { seq += 1; waiting.set(seq, [ok, no]); ws.send(JSON.stringify({ id: seq, method, params })); });
   const run = async expression => {
@@ -140,9 +156,10 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     return r.result.value;
   };
   await send('Page.enable');
-  // 每个新文档一开头就装上页面里的图片加载记录（只记先后，不外传），就绪检查靠它把这张图这次加载和 Chrome 的第几次请求对上
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: pageRecorder(true) });
+  // 每个新文档一开头就装上页面里的图片加载记录（不记地址），每次加载落定经 binding 报到这里，见上文 settled
   await send('Runtime.enable');
+  await send('Runtime.addBinding', { name: LOAD_BINDING });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: pageRecorder() });
   await send('Network.enable');
   if (offline.length) await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -167,10 +184,13 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   return {
     run, has, text, until, click, mouse, errors,
     // 从某个地址发起的图片请求：done 是已完成的，先完成的在前；open 是还没完成的；lossy 表示这个地址的记录超出上限丢过。
+    // 给了 load（{ doc, id, gen }，某张图的某次加载）且有它的落定记录时 bound 为真，done 只含它开始之后（有开始记录时）、落定之前完成的请求。
     // 每条 { mode, status, error }，status 0 表示没收到响应，不含地址。只查这个地址自己那一格，返回的是拷贝
-    imageRequests: url => {
+    imageRequests: (url, load) => {
       const k = keyOf(url), b = byKey.get(k), copy = ({ mode, status, error }) => ({ mode, status, error });
-      return { done: b ? b.done.map(copy) : [], open: b ? [...b.open].map(copy) : [], lossy: lostAll || lost.has(k) };
+      const upTo = load ? settled.get(loadKey(load)) : undefined, bound = upTo !== undefined, from = (bound && started.get(loadKey(load))) || 0;
+      const done = b ? b.done.filter(x => !bound || (x.seq > from && x.seq <= upTo)) : [];
+      return { done: done.map(copy), open: b ? [...b.open].map(copy) : [], lossy: lostAll || lost.has(k), bound };
     },
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
