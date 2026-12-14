@@ -5,7 +5,9 @@
 //   page 是 tests/helpers/chrome.mjs 的 openPage 返回的对象（用它的 run 和 imageRequests）。
 //   全部就绪时返回 [{ src, width, height }]；否则在 timeout 内抛错，错误的 reason 是「缺失」「解码失败」「超时」之一，
 //   消息里写明选择器、第几张、src 和原因，超时还写等了多少毫秒。
-//   返回值、报错消息和报错的 src 字段里的地址都脱敏过（见 safeSrc）：查询串、账号密码、片段和 data: 的内容不写出来，只留来源和路径。
+//   返回值、报错消息和报错的 src 字段里的地址都脱敏过（见 safeSrc）：查询串、账号密码、片段和 data: 的内容不写出来，
+//   路径默认也不写，只留来源（签名也可能放在路径里，第十次审查）。调用方核实过某些路径不含签名（如测试夹具自己的路由），
+//   可以传 showPath(地址)：传入的是去掉查询串、片段、账号密码后的地址，返回 true 的才写出路径。
 // 每一轮都按选择器重新查当前节点，不记旧节点：节点被换掉、同一节点换了 src，都只认现在页面上的那些。
 // 凡是要等的（解码、等 Chrome 的请求记录），等完先核对节点和地址没变再采用结果；变了就作废这一轮，重新查当前节点。
 // 404、坏字节这类已经确定的失败当场报，不等到超时；只有还在加载的才等。
@@ -205,11 +207,12 @@ const STILL_BROKEN = `(sel, doc, id, gen, key, seen, peers) => {
     && mark.changes(e) === seen && keyOf(e) === key && e.complete && (!e.naturalWidth || !e.naturalHeight) && peersOf(e, srcOf, modeOf) === peers);
 }`;
 
-// 地址脱敏：报错、返回值里只写来源和路径。查询串（常带签名）、账号密码、片段不写，解析不了的整个隐去。
+// 地址脱敏：报错、返回值里只写来源。查询串（常带签名）、账号密码、片段不写，解析不了的整个隐去。
+// 路径也可能带签名（如 /sig/<签名>/a.png），默认隐去；调用方给了 showPath、它对这个地址明确返回 true 的才写（第十次审查）。
 // data: 只写媒体类型，而且只写下面认得的几种：格式不对（缺逗号等）或类型不认得的，连类型一起隐去，免得把未验证的原文带出去（第七次审查）
 const DATA_TYPES = new Set(['', 'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif', 'image/apng', 'image/bmp',
   'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon', 'text/plain']);
-export function safeSrc(src) {
+export function safeSrc(src, showPath) {
   if (!src) return '';
   if (/^data:/i.test(src)) {
     const m = src.includes(',') ? /^data:([^,;]*)[;,]/i.exec(src) : null, type = m?.[1].trim().toLowerCase();
@@ -218,7 +221,10 @@ export function safeSrc(src) {
   try {
     const u = new URL(src);
     if (u.protocol === 'blob:') return 'blob:…（已隐去）';
-    return `${u.protocol}//${u.host}${u.pathname}${u.search ? '?…（查询串已隐去）' : ''}`;
+    const bare = `${u.protocol}//${u.host}${u.pathname}`;
+    let shown = u.pathname === '/';
+    if (!shown && typeof showPath === 'function') try { shown = showPath(bare) === true; } catch { shown = false; }
+    return `${shown ? bare : `${u.protocol}//${u.host}/…（路径已隐去）`}${u.search ? '?…（查询串已隐去）' : ''}`;
   } catch { return '（地址解析不了，已隐去）'; }
 }
 
@@ -258,16 +264,18 @@ function attribute(r, requests) {
     }
   }
   const all = mine.map(x => classify(r.src, x));
-  // 候选请求的结果全都一样：不管哪次是这张的，结论都一样
-  if (all.every(c => c.reason === all[0].reason)) {
+  // 候选请求的结果完全一样（类别和依据都一样，如都是 HTTP 404）：不管哪次是这张的，结论都一样
+  if (all.every(c => c.why === all[0].why)) {
     if (all.length === 1) return all[0];
-    return { reason: all[0].reason, why: `同址${kind}方式 ${all.length} 次请求都是这样：${[...new Set(all.map(c => c.why))].join('、')}` };
+    return { reason: all[0].reason, why: `同址${kind}方式 ${all.length} 次请求都是这样：${all[0].why}` };
   }
-  // 结果不一：没有能绑到其中某一次的证据，不按次数或先后去配
-  if (r.peers) return unsure(`页面上同址${kind}方式还有 ${r.peers} 张，${all.length} 次请求结果不一，不知道哪次是这张的`);
-  return unsure(bound
-    ? `这张这次加载期间同址${kind}方式完成了 ${all.length} 次请求、结果不一，绑不到是哪一次`
-    : `同址${kind}方式 ${all.length} 次请求结果不一，没有这张这次加载的落定记录，绑不到是哪一次`);
+  // 结果不一：没有能绑到其中某一次的证据，不按次数或先后去配，不写任何一次的状态码或失败原因。
+  // 类别都一样、只是依据不同（如 HTTP 404 和 HTTP 410 都是缺失）时，类别照报，依据报分不清（第十次审查）
+  const ctx = r.peers ? `页面上同址${kind}方式还有 ${r.peers} 张，${all.length} 次请求结果不一，不知道哪次是这张的`
+    : bound ? `这张这次加载期间同址${kind}方式完成了 ${all.length} 次请求、结果不一，绑不到是哪一次`
+      : `同址${kind}方式 ${all.length} 次请求结果不一，没有这张这次加载的落定记录，绑不到是哪一次`;
+  if (all.every(c => c.reason === all[0].reason)) return { reason: all[0].reason, why: `加载失败，${ctx}；几次都属「${all[0].reason}」，分不清这张收到的是哪一次的状态码或失败原因` };
+  return unsure(ctx);
 }
 
 export class ImageNotReady extends Error {
@@ -287,12 +295,12 @@ const ask = async (page, expr, ms, stuck) => {
   let timer;
   return Promise.race([page.run(expr), new Promise(ok => { timer = setTimeout(() => ok(stuck), ms); })]).finally(() => clearTimeout(timer));
 };
-const where = (selector, i, src) => `选择器 ${selector} 第 ${i + 1} 张，src ${safeSrc(src) || '（空）'}`;
+const where = (selector, i, src, showPath) => `选择器 ${selector} 第 ${i + 1} 张，src ${safeSrc(src, showPath) || '（空）'}`;
 
 // Chrome 的请求记录和页面事件走同一条调试通道，通常页面看到加载失败时记录已经到了；没到就稍等，最多等这么久
 const RECORD_WAIT = 1_000;
 
-export async function imagesReady(page, selector, { timeout = 10_000, interval = 50 } = {}) {
+export async function imagesReady(page, selector, { timeout = 10_000, interval = 50, showPath } = {}) {
   if (!page?.run || !page?.imageRequests) throw new TypeError('imagesReady 要的是 openPage 返回的页面对象');
   const end = Date.now() + timeout;
   let last = null;
@@ -301,7 +309,7 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
     if (left <= 0) break;
     // 页面那头每轮都限时；万一调试通道本身卡住，这头也按剩余时间截断
     const r = await ask(page, `(${PROBE})(${JSON.stringify(selector)}, ${Math.max(0, left - 20)})`, left + 200, { state: 'stuck' });
-    if (r.state === 'ready') return r.images.map(x => ({ ...x, src: safeSrc(x.src) }));
+    if (r.state === 'ready') return r.images.map(x => ({ ...x, src: safeSrc(x.src, showPath) }));
     if (r.state === 'broken') {
       // 核对页面上还是那个文档、那个节点、那次加载、仍然失败（返回第几张；-1 是变过；null 是页面没回应）
       const still = () => ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${JSON.stringify(r.doc)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)}, ${r.seen}, ${r.peers})`, Math.max(0, end - Date.now()) + 200, null);
@@ -319,12 +327,12 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
       // 取证完核对：还是那个文档、那个节点、那次加载、仍然失败，才报；变过就作废这份证据，接着查当前节点
       const i = c && await still();
       if (c && i === null) { last = { state: 'stuck' }; continue; }
-      if (c && i >= 0) throw new ImageNotReady(c.reason, `图片${c.reason}：${where(selector, i, r.src)}；${c.why}`, { selector, index: i, src: safeSrc(r.src) });
+      if (c && i >= 0) throw new ImageNotReady(c.reason, `图片${c.reason}：${where(selector, i, r.src, showPath)}；${c.why}`, { selector, index: i, src: safeSrc(r.src, showPath) });
       last = { state: 'pending', pending: [{ i: r.i, src: r.src, why: '检查途中节点被替换或重新加载' }] };
       continue;
     }
     if (r.state === 'fail') {
-      throw new ImageNotReady(r.reason, `图片${r.reason}：${where(selector, r.i, r.src)}；${r.why}`, { selector, index: r.i, src: safeSrc(r.src) });
+      throw new ImageNotReady(r.reason, `图片${r.reason}：${where(selector, r.i, r.src, showPath)}；${r.why}`, { selector, index: r.i, src: safeSrc(r.src, showPath) });
     }
     last = r;
     await sleep(Math.min(interval, Math.max(0, end - Date.now())));
@@ -332,6 +340,6 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
   if (!last || last.state === 'none') throw new ImageNotReady('缺失', `图片缺失：等了 ${timeout} 毫秒，选择器 ${selector} 没有匹配到任何节点`, { selector });
   if (last.state === 'stuck') throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，页面没有回应就绪检查（选择器 ${selector}）`, { selector });
   const first = last.pending[0];
-  const all = last.pending.map(x => `${where(selector, x.i, x.src)}（${x.why}）`).join('；');
-  throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒仍未就绪：${all}`, { selector, index: first.i, src: safeSrc(first.src) });
+  const all = last.pending.map(x => `${where(selector, x.i, x.src, showPath)}（${x.why}）`).join('；');
+  throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒仍未就绪：${all}`, { selector, index: first.i, src: safeSrc(first.src, showPath) });
 }

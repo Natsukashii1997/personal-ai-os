@@ -10,12 +10,17 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { CHROME, openPage } from './helpers/chrome.mjs';
-import { imagesReady, safeSrc } from './helpers/image-ready.mjs';
+import { imagesReady as checkImages, safeSrc } from './helpers/image-ready.mjs';
 
 const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 // 每条测试都显式限时，远小于 node --test 的默认上限；就绪检查自己的等待更短
 const LIMIT = { skip, timeout: 30_000 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 第十次审查：就绪检查默认不写路径（签名可能放在路径里），调用方核实过的才写。夹具路由和测试临时目录里的文件名都是测试自己起的、
+// 不含签名，下面按这个形状核实后写出路径，原有按完整路径比的断言照旧；默认行为（不核实）和不合形状的路径见「路径里带签名」那几条
+const fixturePath = href => /^https?:\/\/127\.0\.0\.1:\d+\/(ok|hold|hold404|404|broken|never|mode|seq|order|gatecors|flip|share)\/[\w.-]+$/.test(href)
+  || /^file:\/\/\/[\w./-]*\/paios-image-ready-\w+\/[\w.-]+$/.test(href);
+const imagesReady = (page, selector, opts = {}) => checkImages(page, selector, { showPath: fixturePath, ...opts });
 
 // 造一张纯色 PNG（8 位 RGB），只用 Node 自带的压缩
 const crc = buf => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
@@ -35,7 +40,7 @@ const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 // /flip/<名字>：Chrome 来取给 404，别的程序来取给一张好图（「另取的结果和 Chrome 收到的不一样」）。
 // /seq/<名字>：Chrome 第 1 次来取给 404，之后给 200 坏字节；别的程序来取就挂起，release 后给 404。
 // /mode/<普通>-<crossorigin>.png：同一地址按加载方式给不同结果（见路由里的注释），hits 记下每次的方式和结果。
-// /order/<标签>_<第 1 次>_<之后>.png：Chrome 第 1 次来取给第一种结果，之后给第二种（404、bad 即 200 坏字节、ok），hits 记次数。
+// /order/<标签>_<第 1 次>_<之后>.png：Chrome 第 1 次来取给第一种结果，之后给第二种（4xx 状态码如 404、410，bad 即 200 坏字节，ok），hits 记次数。
 // /hold404/<名字>：挂起，直到测试调 release(名字)，然后给 404。
 // /share/<名字>：Chrome 第 1 次来取给 200 坏字节；之后来的都挂起，release(名字) 时一起给 404。
 // /gatecors/<名字>：允许任意来源跨域（不许带凭据）。第 1 次来取挂起，release(名字) 后给 200 坏字节；之后来的马上给 200 坏字节。
@@ -76,7 +81,7 @@ async function fixture(t) {
     else if (kind === 'order') {
       const n = (hits.get(name) ?? 0) + 1, [, first, rest] = name.replace(/\.png$/, '').split('_'), pick = n === 1 ? first : rest;
       hits.set(name, n);
-      if (pick === '404') { res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end('not found'); }
+      if (/^4\d\d$/.test(pick)) { res.writeHead(Number(pick), { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end('not found'); }
       else image(pick === 'ok' ? RED : BROKEN);
     }
     else if ((kind === 'flip' || kind === 'seq') && /Mozilla/.test(req.headers['user-agent'] ?? '')) {
@@ -921,6 +926,82 @@ test('延迟加载的新图插入后、滚动取图前，页面外另有一次�
   assert.equal(x.hits(name), 2, '前提：页面外一次（404）、新图一次（坏字节）');
   const err = await reasonOf(p, '#t');
   assert.ok(err instanceof Error, '不该放行');
+  assert.ok(err.message.includes('分不清'), `不该认领其中一次的结果：${err.message}`);
+  assert.ok(!/HTTP \d/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+});
+
+// 第十次审查（一）：签名也可能放在路径里（如 /sig/<签名>/a.png），原来脱敏只去查询串，路径原样进了返回值、报错的 src 字段和报错消息。
+// 现在默认只写来源、路径隐去；调用方核实过的路径（showPath 明确返回 true）才写
+test('路径里带签名的地址：默认不写路径，showPath 不认、出错或不是明确的 true 也不写（纯函数）', () => {
+  const SECRET = 'PATHSIG-5e1f0a9c';
+  const raw = `https://cdn.example.test/sig/${SECRET}/a.png?exp=1#frag`;
+  assert.equal(safeSrc(raw), 'https://cdn.example.test/…（路径已隐去）?…（查询串已隐去）');
+  for (const showPath of [() => false, () => 'yes', () => { throw new Error('x'); }, 'not-a-function']) assert.ok(!safeSrc(raw, showPath).includes(SECRET), String(showPath));
+  assert.equal(safeSrc(raw, href => href === `https://cdn.example.test/sig/${SECRET}/a.png`), `https://cdn.example.test/sig/${SECRET}/a.png?…（查询串已隐去）`, '核实过才写，传进去的地址不带查询串和片段');
+  assert.equal(safeSrc('file:///Users/someone/secret-dir/a.png'), 'file:///…（路径已隐去）');
+  assert.equal(safeSrc('https://user:pw@cdn.example.test/'), 'https://cdn.example.test/');
+});
+
+test('路径里带签名的地址在真实 Chrome 里：放行、缺失、解码失败、超时，返回值、报错消息、src 字段和报错对象都不带路径', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const SECRET = 'PATHSIG-9b2d7c41';
+  const hidden = `${x.base}/…（路径已隐去）`;
+  // 不核实路径（默认），以及核实了但地址不合夹具形状（多一层路径），都不写
+  for (const [how, check] of [['默认', (pg, sel, o) => checkImages(pg, sel, o)], ['夹具核实不认', imagesReady]]) {
+    const leak = (what, text) => assert.ok(!text.includes(SECRET), `${how}：${what}里留了路径签名：${text}`);
+    await put(`<img class="ico" src="${x.base}/ok/${SECRET}/a.png">`);
+    const [ok] = await check(p, '.ico', { timeout: 5_000 });
+    assert.equal(ok.src, hidden, `${how}：返回值`);
+    for (const [route, reason] of [['404', '缺失'], ['broken', '解码失败']]) {
+      await put(`<img class="ico" src="${x.base}/${route}/${SECRET}/a.png">`);
+      const err = await rejects(check(p, '.ico', { timeout: 5_000 }), [reason, hidden]);
+      assert.equal(err.reason, reason);
+      assert.equal(err.src, hidden);
+      for (const [what, text] of [['报错消息', err.message], ['报错对象', JSON.stringify(err)]]) leak(what, text);
+    }
+    await put(`<img class="ico" src="${x.base}/never/${SECRET}/a.png">`);
+    const slow = await rejects(check(p, '.ico', { timeout: 800 }), ['超时', hidden]);
+    for (const [what, text] of [['报错消息', slow.message], ['src 字段', slow.src], ['报错对象', JSON.stringify(slow)]]) leak(what, text);
+  }
+});
+
+// 第十次审查（二）：原来只比错误类别，候选请求同属「缺失」就当结果一致，把几次的状态码都写进报错（如「HTTP 404、HTTP 410」），
+// 认领了其中不属于这张的那次。现在状态码或失败原因不一样也算结果不一：绑不上就报分不清，不写任何一次的状态码，类别都一样时类别照报
+for (const [first, rest] of [['404', '410'], ['410', '404']]) {
+  test(`同址同方式两张图都在页面上、Chrome 先给 ${first} 后给 ${rest}：都算缺失，但分不清哪次是哪张的，不写状态码`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `twin4_${first}_${rest}.png`, src = `${x.base}/order/${name}`;
+    await put('');
+    await p.run(ADD('a', src));
+    await p.run(ADD('b', src));
+    assert.equal(x.hits(name), 2, '前提：Chrome 为两张各取了一次');
+    for (const id of ['a', 'b']) {
+      const err = await reasonOf(p, `#${id}`);
+      assert.ok(err instanceof Error, `#${id} 不该放行`);
+      assert.equal(err.reason, '缺失', err.message);
+      assert.ok(err.message.includes('分不清'), `#${id} 不该认领某一次请求的结果：${err.message}`);
+      assert.ok(!/HTTP \d/.test(err.message) && !/HTTP \d/.test(JSON.stringify(err)), `#${id} 报错里不该带某一次的状态码：${err.message}`);
+    }
+  });
+}
+
+test('延迟加载的新图插入后、取图前，页面外另有一次同址同方式的请求，两次分别是 404 和 410：报缺失、分不清，不写状态码', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const name = 'lazyout4_404_410.png', src = `${x.base}/order/${name}`;
+  await put('');
+  await p.run(LAZY('t', src, true));
+  await sleep(500);
+  assert.equal(x.hits(name), 0, '前提：插入时新图还没发请求');
+  await p.run(DETACHED(src));
+  await p.run(`document.querySelector('#t').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  await pageUntil(p, failed('#t'), '新图加载失败');
+  assert.equal(x.hits(name), 2, '前提：页面外一次（404）、新图一次（410）');
+  const err = await reasonOf(p, '#t');
+  assert.ok(err instanceof Error, '不该放行');
+  assert.equal(err.reason, '缺失', err.message);
   assert.ok(err.message.includes('分不清'), `不该认领其中一次的结果：${err.message}`);
   assert.ok(!/HTTP \d/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
 });
