@@ -36,6 +36,14 @@
 // （例如节点移出文档后重载，节点上先注册的处理器调了 stopImmediatePropagation()，后挂的监听收不到），
 // 就确认不了现在这次加载是哪一次：旧证据一律作废，等一小会儿仍看不到就报「分不清」，不带状态码（第七次审查）。
 // 文档身份：页面里的加载记录每个文档一份，带一个只属于这个文档的随机标记；取证前后都核对还是同一个文档，导航过就作废重查。
+//
+// 可选截帧（#110）：await imagesReady(page, '#wfViz img', { timeout, capture: () => page.shot() }) 返回 { images, frame }，
+//   images 和不截帧时的返回值一样，frame 是 capture() 的结果。不传 capture 时行为和返回值都和原来一样。
+//   就绪那一刻（同一次页面调用里，解码核对之后）记下一份指纹：文档标记，选中的每个节点按次序的编号、加载次数、
+//   看到的会引起重新加载的变化次数、移出文档的次数、src / srcset / 当前地址 / crossorigin、complete 和固有尺寸。
+//   截完再记一份：完全一样这一帧才算数；不一样只丢这一帧，在原截止时间内重新核验当前节点（等加载、核解码、报缺失）再截。
+//   同址换新节点（编号不同）、换地址或同址重载（变化次数、加载次数）、移出又插回（移出次数）都会让指纹变。
+//   capture 抛错原样上报，不重试；不回应或丢帧后截止时间到了，报「超时」。截止时间从调用开始算，重截不延长。
 
 // 这张图实际要加载的地址，一律按页面地址解析成绝对地址：file: 页面上被跨域规则拦下的图，Chrome 给的 currentSrc 是没解析的相对地址（实测）
 const SRC = `e => { const u = e.currentSrc || e.src || e.getAttribute('src') || ''; try { return u && new URL(u, document.baseURI).href; } catch { return u; } }`;
@@ -67,7 +75,7 @@ const KEY = `e => JSON.stringify([e.getAttribute('src'), e.getAttribute('srcset'
 // openPage 在每个文档一开头就装好它；没装上时就绪检查当场补装，之前的加载没有落定记录，按「没有落定记录」处理。
 export const LOAD_BINDING = '__paiosImageLoad';
 export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
-  const s = { ids: new WeakMap(), gens: new WeakMap(), seen: new WeakMap(), acks: new WeakMap(), n: 0,
+  const s = { ids: new WeakMap(), gens: new WeakMap(), seen: new WeakMap(), acks: new WeakMap(), outs: new WeakMap(), n: 0,
     doc: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + '.' + Math.round(performance.timeOrigin * 1000).toString(36) };
   const ATTRS = ['src', 'srcset', 'sizes', 'crossorigin', 'referrerpolicy', 'media', 'type'];
   const WATCH = { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS, attributeOldValue: true };
@@ -84,6 +92,8 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   s.gen = e => s.gens.get(e) || 0;
   s.changes = e => s.seen.get(e) || 0;
   s.acked = e => s.acks.get(e) || 0;
+  // 移出文档（或在文档里挪位置）的次数：只记已有编号的节点，截帧前后比对用（移出又插回，节点、地址、加载次数都没变，画面却可能没有它）
+  s.moved = e => s.outs.get(e) || 0;
   const tell = (at, e, how, lazy) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e), ...(how ? { how } : {}), ...(lazy ? { lazy } : {}) })); } catch {} };
   // 同一个事件可能在窗口、文档（捕获）和节点自己身上各到一次：按事件对象只计一次
   const counted = new WeakSet();
@@ -141,6 +151,8 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
       else for (const n of r.addedNodes) for (const e of imgs(n)) touch(e, false, true, 'insert');
       // 移出文档的子树接着看，移出期间的变化（含 picture 里的 source）照样计
       for (const n of r.removedNodes) if (!n.isConnected && imgs(n).length) own.observe(n, WATCH);
+      // 移出次数：文档里的节点会被两个观察器各看到一次，多计不要紧（截帧只比前后是否相同）
+      for (const n of r.removedNodes) for (const e of imgs(n)) if (s.ids.has(e)) s.outs.set(e, s.moved(e) + 1);
     }
   };
   const own = new MutationObserver(onChange);
@@ -152,8 +164,12 @@ const MARK = pageRecorder();
 // 页面上（文档里）和这张同址同方式的别的 img 有几张
 const PEERS = `(e, srcOf, modeOf) => [...document.images].filter(o => o !== e && srcOf(o).split('#')[0] === srcOf(e).split('#')[0] && modeOf(o) === modeOf(e)).length`;
 
-const PROBE = `async (sel, budget) => {
-  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, srcOf = ${SRC}, peersOf = ${PEERS};
+// 截帧用的指纹（见文件开头「可选截帧」）：每个节点一项，先给没编号的节点编上号（之后它的变化、移出才计得到）
+const STAMP = `(mark, keyOf, list) => ({ doc: mark.doc, items: list.map(e => e instanceof HTMLImageElement
+  ? JSON.stringify([mark.id(e), mark.gen(e), mark.changes(e), mark.moved(e), keyOf(e), e.complete, e.naturalWidth, e.naturalHeight]) : 'not-img') })`;
+
+const PROBE = `async (sel, budget, stamped) => {
+  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, srcOf = ${SRC}, peersOf = ${PEERS}, stampOf = ${STAMP};
   const start = performance.now(), left = () => Math.max(0, budget - (performance.now() - start));
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const within = (p, ms) => Promise.race([p.then(() => 'ok', e => 'fail:' + (e && e.name || e)), wait(ms).then(() => 'slow')]);
@@ -194,7 +210,14 @@ const PROBE = `async (sel, budget) => {
   if (pending.length) return { state: 'pending', pending };
   const flat = list.findIndex(e => !e.naturalWidth || !e.naturalHeight);
   if (flat >= 0) return { state: 'pending', pending: [{ i: flat, src: srcOf(list[flat]), why: '解码后固有尺寸为 0' }] };
-  return { state: 'ready', images: list.map(e => ({ src: srcOf(e), width: e.naturalWidth, height: e.naturalHeight })) };
+  return { state: 'ready', images: list.map(e => ({ src: srcOf(e), width: e.naturalWidth, height: e.naturalHeight })), ...(stamped ? { stamp: stampOf(mark, keyOf, list) } : {}) };
+}`;
+
+// 截完这一帧后页面上的指纹，和每个节点现在的地址（只用来在报错里指出第几张、按 safeSrc 脱敏后写）
+const RESTAMP = `(sel) => {
+  const mark = ${MARK}, keyOf = ${KEY}, srcOf = ${SRC}, stampOf = ${STAMP};
+  const list = [...document.querySelectorAll(sel)];
+  return { ...stampOf(mark, keyOf, list), srcs: list.map(e => e instanceof HTMLImageElement ? srcOf(e) : '') };
 }`;
 
 // 页面上是不是还是那个文档、那个节点、那次加载、仍然失败：是就返回它现在是第几张，否则返回 -1（这一轮作废）。
@@ -434,25 +457,65 @@ const where = (selector, i, src, showPath) => `选择器 ${selector} 第 ${i + 1
 const RECORD_WAIT = 1_000;
 
 // 选择器只在页面里查节点时用原文；对外的每个出口（就绪检查自己的报错、页面那头抛出的错误）都只写脱敏后的（见 safeSelector）
-export async function imagesReady(page, selector, { timeout = 10_000, interval = 50, showPath } = {}) {
+export async function imagesReady(page, selector, { timeout = 10_000, interval = 50, showPath, capture } = {}) {
   if (!page?.run || !page?.imageRequests) throw new TypeError('imagesReady 要的是 openPage 返回的页面对象');
+  if (capture !== undefined && typeof capture !== 'function') throw new TypeError('imagesReady 的 capture 要是截图函数');
   const shown = safeSelector(selector, showPath);
+  const end = Date.now() + timeout;
   try {
-    return await check(page, selector, shown, { timeout, interval, showPath });
+    if (!capture) return await check(page, selector, shown, { timeout, end, interval, showPath });
+    return await framed(page, selector, shown, capture, { timeout, end, interval, showPath });
   } catch (err) {
+    // 截图函数自己的错误原样上报（它是调用方的，不经页面那头）
+    if (err instanceof CaptureFailed) throw err.err;
     throw err instanceof ImageNotReady ? err : scrubbed(err, selector, shown);
   }
 }
 
-async function check(page, selector, shown, { timeout, interval, showPath }) {
-  const end = Date.now() + timeout;
+class CaptureFailed { constructor(err) { this.err = err; } }
+
+// 就绪后截一帧，截完核对指纹（见文件开头「可选截帧」）；变了只丢这一帧，按原截止时间 end 重新核验再截
+async function framed(page, selector, shown, capture, opts) {
+  const { timeout, end, showPath } = opts;
+  let dropped = null;
+  for (;;) {
+    // 丢过帧、截止时间已到：不再核验，报截图期间变了（不报「没有匹配到节点」）
+    if (dropped && end - Date.now() <= 0) {
+      throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，截图期间${where(shown, dropped.i, dropped.src, showPath)}被替换、移动或重新加载，截止前没拿到有效画面`, { selector: shown, index: dropped.i, src: safeSrc(dropped.src, showPath) });
+    }
+    let ready;
+    try { ready = await check(page, selector, shown, { ...opts, stamped: true }); } catch (err) {
+      // 丢过帧之后核验不过：照报核验的结论，超时的补一句此前丢帧的原因（第几张、脱敏地址），别的原样
+      if (!dropped || !(err instanceof ImageNotReady) || err.reason !== '超时') throw err;
+      throw new ImageNotReady('超时', `${err.message}；此前截图期间${where(shown, dropped.i, dropped.src, showPath)}被替换、移动或重新加载，那一帧已丢弃`, { selector: err.selector, index: err.index, src: err.src });
+    }
+    const { images, stamp } = ready;
+    let timer;
+    const frame = await Promise.race([
+      Promise.resolve().then(capture).then(v => ({ v }), err => { throw new CaptureFailed(err); }),
+      new Promise(ok => { timer = setTimeout(() => ok(null), Math.max(0, end - Date.now())); }),
+    ]).finally(() => clearTimeout(timer));
+    if (!frame) throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，截图函数没有回应（选择器 ${shown}）`, { selector: shown });
+    const now = await ask(page, `(${RESTAMP})(${JSON.stringify(selector)})`, Math.max(0, end - Date.now()) + 200, null);
+    if (now && now.doc === stamp.doc && now.items.length === stamp.items.length && now.items.every((x, k) => x === stamp.items[k])) return { images, frame: frame.v };
+    // 指纹变了（或页面没回应、核对不了）：这一帧作废，记下第一个变了的位置，报超时时用
+    // 现在比就绪时多出节点的，指向多出来的第一张；页面没回应的，地址写空
+    const j = !now || now.doc !== stamp.doc ? 0 : stamp.items.findIndex((x, k) => now.items[k] !== x), i = j >= 0 ? j : stamp.items.length;
+    dropped = { i, src: now ? now.srcs[i] ?? now.srcs.at(-1) ?? '' : '' };
+  }
+}
+
+async function check(page, selector, shown, { timeout, end, interval, showPath, stamped = false }) {
   let last = null;
   for (;;) {
     const left = end - Date.now();
     if (left <= 0) break;
     // 页面那头每轮都限时；万一调试通道本身卡住，这头也按剩余时间截断
-    const r = await ask(page, `(${PROBE})(${JSON.stringify(selector)}, ${Math.max(0, left - 20)})`, left + 200, { state: 'stuck' });
-    if (r.state === 'ready') return r.images.map(x => ({ ...x, src: safeSrc(x.src, showPath) }));
+    const r = await ask(page, `(${PROBE})(${JSON.stringify(selector)}, ${Math.max(0, left - 20)}${stamped ? ', true' : ''})`, left + 200, { state: 'stuck' });
+    if (r.state === 'ready') {
+      const images = r.images.map(x => ({ ...x, src: safeSrc(x.src, showPath) }));
+      return stamped ? { images, stamp: r.stamp } : images;
+    }
     if (r.state === 'broken') {
       // 核对页面上还是那个文档、那个节点、那次加载、仍然失败（返回第几张；-1 是变过；null 是页面没回应）
       const still = () => ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${JSON.stringify(r.doc)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)}, ${r.seen}, ${r.peers})`, Math.max(0, end - Date.now()) + 200, null);
