@@ -2,13 +2,14 @@
 
 更新：2026-12-14 00:33。前三阶段常浩已验收。第四阶段 #104、PR #105 首轮返修，唯一下一步是按本次提交复审核准。未合并、未发布。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第二轮返修已提交、未合并、无需发布）
+## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第三轮返修已提交、未合并、无需发布）
 
-- 时间：开工 `2026-12-14 10:29`，返修 `2026-12-14` 下午。模版页截图可能早于图标加载完，连拍两张相同不能证明图标已到。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 每轮重查当前节点，请求完成、解码成功、固有尺寸大于 0 才放行。缺失、解码失败当场报，加载中到点报超时，均带选择器、序号和 src。返修：解码或取证期间节点、地址变了就作废重查。第二轮：缺失还是解码失败只看 Chrome 自己那次请求（`tests/helpers/chrome.mjs` 记下图片请求的状态码和失败原因），不再由 Node 另取；取证前后按节点编号和加载次数核对，同址换节点也作废旧证据。`tests/image-ready.test.mjs` 用本机夹具测 19 种情形。未改模版页测试，留给 #107。
-- 测试：空壳实现下新测试 `ℹ pass 0` / `ℹ fail 12`，实现后 `ℹ pass 12` / `ℹ fail 0`。第二轮新增 2 条在上一版下 `ℹ fail 2`，只按地址核对的变异版下同址换节点那条也红，改后 19 条连跑 3 次全过。`node --test tests/*.test.mjs` 第二轮返修后 `ℹ pass 473` / `ℹ fail 0` / `ℹ skipped 0`。
-- 验证环境：替身（chrome-headless-shell 加本机 HTTP 夹具）。另用临时探针在定稿页和真页面 6 条工作流上调用，12 次均通过，换坏图标报缺失和 404。未在真实环境验证：没在 CI 的 Ubuntu 上跑。
-- 外部前提与实测：Chrome 调试接口对同源、跨源、file:// 图片都给出请求记录：404 给状态码 404，坏字节给 200，本地文件不存在给 `net::ERR_FILE_NOT_FOUND`；data: 地址没有记录，直接按解码失败报。只写 viewBox 的 SVG 固有尺寸实测为 150×150。证据在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/`。
+- 时间：开工 `2026-12-14 10:29`，第三轮 `2026-12-14 12:20` 记。截图可能早于图标加载完。第三次审查：同址一张普通、一张 crossorigin 的 img 各收到 404 和 200 坏字节，只按地址取最后一次记录会判错第一张。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 每轮重查当前节点，加载、解码完且有固有尺寸才放行；缺失还是解码失败只看 Chrome 自己那次请求（`tests/helpers/chrome.mjs` 记录），取证前后核对节点和加载次数。第三轮：记录多记加载方式（cors / no-cors），只认同方式、从这个地址发起的请求；同址同方式还有请求没完成先等（上限 1 秒）；页面上还有同址同方式的 img 时，最近几次结果一致才采用，否则报「分不清」、不带状态码；改 crossorigin 算换图；地址解析成绝对地址。`tests/image-ready.test.mjs` 共 28 条。未改模版页测试，留给 #107。
+- 测试：第三轮新增 9 条在上一版辅助模块（`abb01f3`）下 `ℹ pass 20` / `ℹ fail 8`，改后 `ℹ pass 28` / `ℹ fail 0`，连跑 3 次相同。两个变异版分别 `ℹ fail 6`、`ℹ fail 1`。协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`。`node --test tests/*.test.mjs` `ℹ pass 482` / `ℹ fail 0` / `ℹ skipped 0`。
+- 验证环境：替身（chrome-headless-shell 156 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；第三轮没重跑定稿页和真页面探针。
+- 外部前提与实测：Chrome 调试接口里带 crossorigin 的图片请求 Sec-Fetch-Mode 为 cors、普通的为 no-cors，只有前者带 Origin；file:// 无 Sec-Fetch-Mode，靠 Origin 区分，带 crossorigin 的被拦（CorsDisabledScheme），`currentSrc` 是相对地址。请求头只用来定方式，不保存。证据在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-abb01f30cb/`。
+- 遗留：没挂到页面上的同址同方式图片（如 `new Image()`）看不到，它的请求可能被认成这张的。
 - 本轮新坑：无。
 
 ## 日夜接力首轮返修（2026-12-14，Codex，常浩要求修复后复审并单独同意一次真机验证；#104 已提交、未发布）

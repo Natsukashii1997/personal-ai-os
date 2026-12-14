@@ -34,6 +34,7 @@ const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 // 下面两种按来者分：带浏览器标识（Mozilla）的是 Chrome 自己取图，不带的是别的程序（Node）另取一次。
 // /flip/<名字>：Chrome 来取给 404，别的程序来取给一张好图（「另取的结果和 Chrome 收到的不一样」）。
 // /seq/<名字>：Chrome 第 1 次来取给 404，之后给 200 坏字节；别的程序来取就挂起，release 后给 404。
+// /mode/<普通>-<crossorigin>.png：同一地址按加载方式给不同结果（见路由里的注释），hits 记下每次的方式和结果。
 // 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码
 async function fixture(t) {
   const held = new Map(), arrived = new Map(), open = new Set(), hits = new Map();
@@ -59,6 +60,14 @@ async function fixture(t) {
     }
     else if (kind === 'flip') image(RED);
     else if (kind === 'seq') { held.set(name, () => { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }); arrive(name); }
+    else if (kind === 'mode') {
+      // /mode/<普通>-<crossorigin>.png：按 Chrome 这次请求的加载方式（Sec-Fetch-Mode）给不同结果，每样取值是 404、bad（200 坏字节）、ok
+      const [plain, cors] = name.replace(/\.png$/, '').split('-'), pick = req.headers['sec-fetch-mode'] === 'cors' ? cors : plain;
+      hits.set(name, [...(hits.get(name) || []), [req.headers['sec-fetch-mode'], pick]]);
+      const head = { 'cache-control': 'no-store', 'access-control-allow-origin': '*' };
+      if (pick === '404') { res.writeHead(404, { ...head, 'content-type': 'text/plain' }); res.end('not found'); }
+      else { res.writeHead(200, { ...head, 'content-type': 'image/png' }); res.end(pick === 'ok' ? RED : BROKEN); }
+    }
     else { res.writeHead(500); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -366,4 +375,101 @@ test('另一张还在解码时，同一节点换成已加载好的新地址：�
   assert.equal(waiting.error, null, waiting.error?.message);
   assert.ok(waiting.value[0].src.endsWith('/ok/c'), `第 1 张应该报新地址，实际是 ${waiting.value[0].src}`);
   assert.equal(await p.run(`window.decodedLog.some(s => s.endsWith('/ok/c'))`), true, '放行前没有解码新地址，沿用了旧地址的解码结果');
+});
+
+// 第三次审查：同一地址上一张普通 img、一张 crossorigin img，Chrome 各发一次请求、各收到不同结果。
+// 只按地址取最后一次记录，会把后到的那次套到另一张上。两种结果分配、两种插入先后都要各报各的
+const ADD = (id, src, cors) => `new Promise(r => { const im = document.createElement('img'); im.id = ${JSON.stringify(id)}; im.className = 'ico';
+  ${cors ? `im.crossOrigin = ${JSON.stringify(cors)};` : ''} im.onload = im.onerror = () => r(true); im.src = ${JSON.stringify(src)}; document.querySelector('#box').append(im); })`;
+const reasonOf = async (p, sel) => imagesReady(p, sel, { timeout: 5_000 }).then(() => '放行', e => e);
+
+for (const [plain, cors] of [['404', 'bad'], ['bad', '404']]) for (const corsFirst of [false, true]) {
+  test(`同址两张图：普通那张收到 ${plain}、crossorigin 那张收到 ${cors}，${corsFirst ? 'crossorigin 先插' : '普通先插'}，各报各的`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `${plain}-${cors}.png`, src = `${x.base}/mode/${name}`;
+    await put('');
+    for (const id of corsFirst ? ['c', 'n'] : ['n', 'c']) await p.run(ADD(id, src, id === 'c' && 'anonymous'));
+    assert.deepEqual(x.hits(name).map(h => h.join(' ')).sort(), ['cors ' + cors, 'no-cors ' + plain].sort(), '前提：Chrome 按两种方式各取了一次');
+    const want = code => code === '404' ? ['缺失', 'HTTP 404'] : ['解码失败', 'HTTP 200'];
+    for (const [id, code] of [['n', plain], ['c', cors]]) {
+      const err = await reasonOf(p, `#${id}`);
+      assert.ok(err instanceof Error, `#${id} 不该放行`);
+      const [reason, why] = want(code), other = want(code === '404' ? 'bad' : '404')[1];
+      assert.equal(err.reason, reason, `#${id} 被套上了另一张的结果：${err.message}`);
+      assert.ok(err.message.includes(why) && !err.message.includes(other), `#${id} 的依据应该是 ${why}：${err.message}`);
+    }
+  });
+}
+
+test('同址同加载方式的两张图都在页面上、Chrome 两次结果不一样：分不清是哪次就不冒认', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const src = `${x.base}/seq/twin.png`;
+  await put('');
+  await p.run(ADD('a', src));
+  await p.run(ADD('b', src));
+  assert.equal(x.hits('twin.png'), 2, '前提：Chrome 为两张各取了一次（第 1 次 404、第 2 次坏字节）');
+  for (const id of ['a', 'b']) {
+    const err = await reasonOf(p, `#${id}`);
+    assert.ok(err instanceof Error, `#${id} 不该放行`);
+    assert.ok(err.message.includes('分不清'), `#${id} 不该认领某一次请求的结果：${err.message}`);
+    assert.ok(!/HTTP \d/.test(err.message), `#${id} 报错里不该带某一次的状态码：${err.message}`);
+  }
+});
+
+test('同址只剩一张：另一种加载方式的请求不算它的，自己那次请求的结果照报', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const src = `${x.base}/mode/404-bad.png`;
+  await put('');
+  await p.run(ADD('n', src));
+  await p.run(ADD('c', src, 'use-credentials'));
+  await p.run(`document.querySelector('#c').remove()`);
+  // 普通那张收到 404；后来的 crossorigin（带凭据）请求被跨域规则拦下，只按地址取最后一次会被误判
+  const err = await reasonOf(p, '.ico');
+  assert.equal(err.reason, '缺失', err.message);
+  assert.ok(err.message.includes('HTTP 404'), err.message);
+});
+
+test('取证途中把同一节点改成 crossorigin（同址重新加载）：旧那次的 404 作废，按新加载放行', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const src = `${x.base}/mode/404-ok.png`;
+  await put('');
+  await p.run(ADD('n', src));
+  const page = atEvidence(p, () => p.run(`(i => new Promise(r => { i.onload = i.onerror = () => r(true); i.crossOrigin = 'anonymous'; }))(document.querySelector('#n'))`));
+  const images = await imagesReady(page, '.ico', { timeout: 8_000 });
+  assert.deepEqual(images.map(i => [i.width, i.height]), [[40, 30]]);
+  assert.deepEqual(x.hits('404-ok.png').map(h => h.join(' ')), ['no-cors 404', 'cors ok']);
+});
+
+test('本地 file:// 页面同址两张：普通那张坏字节报「解码失败」，crossorigin 那张被 Chrome 拦下报「缺失」，两种先后都对', LIMIT, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-image-ready-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'page.html'), '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>');
+  fs.writeFileSync(path.join(dir, 'bad.png'), BROKEN);
+  const p = await openPage(t, { width: 400, height: 300 });
+  await p.go(pathToFileURL(path.join(dir, 'page.html')).href, `!!document.querySelector('#box')`);
+  for (const corsFirst of [false, true]) {
+    await p.run(`document.querySelector('#box').innerHTML = ''`);
+    for (const id of corsFirst ? ['c', 'n'] : ['n', 'c']) await p.run(ADD(id, 'bad.png', id === 'c' && 'anonymous'));
+    const plain = await reasonOf(p, '#n'), cors = await reasonOf(p, '#c');
+    assert.equal(plain.reason, '解码失败', `普通那张（${corsFirst ? 'crossorigin 先插' : '普通先插'}）：${plain.message}`);
+    assert.equal(cors.reason, '缺失', `crossorigin 那张（${corsFirst ? 'crossorigin 先插' : '普通先插'}）：${cors.message}`);
+    assert.ok(cors.message.includes('CORS'), `应写明是被跨域规则拦下：${cors.message}`);
+  }
+});
+
+test('取证时同址同加载方式一直有请求没完成：最多等 1 秒，不冒认，报分不清', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  await put(`<img class="ico" src="${x.base}/404/w.png">`);
+  await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('.ico'))`, '图片收到 404');
+  // 让取证时永远看到一个同址同方式、还没完成的请求
+  const page = { ...p, imageRequests: async url => { const r = await p.imageRequests(url); return { ...r, open: [...r.open, { urls: [url], mode: 'no-cors' }] }; } };
+  const t0 = Date.now();
+  const err = await rejects(imagesReady(page, '.ico', { timeout: 8_000 }), ['分不清', `${x.base}/404/w.png`]);
+  assert.ok(!err.message.includes('HTTP 404'), err.message);
+  assert.ok(Date.now() - t0 < 3_000, `应在 1 秒左右结束，实际用了 ${Date.now() - t0} 毫秒`);
 });

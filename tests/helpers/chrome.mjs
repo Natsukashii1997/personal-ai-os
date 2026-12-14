@@ -79,16 +79,31 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const waiting = new Map(), errors = [];
-  // Chrome 自己发出的图片请求：每个请求经过的地址（含跳转）、收到的状态码、失败原因，按完成先后记下最近 500 个。
-  // 图片就绪检查（image-ready.mjs）判「缺失」还是「解码失败」只认这里，不另外再取一次（另取的结果可能和 Chrome 收到的不一样）
-  const inflight = new Map(), finished = [];
+  // Chrome 自己发出的图片请求：每个请求经过的地址（含跳转）、加载方式、收到的状态码、失败原因，按完成先后记下最近 500 个。
+  // 图片就绪检查（image-ready.mjs）判「缺失」还是「解码失败」只认这里，不另外再取一次（另取的结果可能和 Chrome 收到的不一样）。
+  // 加载方式 mode：'cors'（img 带 crossorigin）或 'no-cors'（普通 img）。同一地址两种方式是两次请求、结果可以不同，按方式分开才不会张冠李戴。
+  // 以网络层实际发出的 Sec-Fetch-Mode 为准（http/https 有）；file: 没有这一项，看请求头里有没有 Origin（实测带 crossorigin 才有）。
+  // 请求头只拿来定 mode，不保存任何头、Cookie 或正文。
+  const inflight = new Map(), finished = [], early = new Map();
   const bare = u => String(u).split('#')[0];
-  const settle = (id, error) => { const r = inflight.get(id); if (!r) return; inflight.delete(id); finished.push({ ...r, error }); if (finished.length > 500) finished.shift(); };
+  const header = (h, name) => Object.entries(h ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
+  const settle = (id, error) => { const r = inflight.get(id); if (!r) return; inflight.delete(id); r.error = error; finished.push(r); if (finished.length > 500) finished.shift(); };
   const network = (method, p) => {
-    if (method === 'Network.requestWillBeSent' && p.type === 'Image') { const r = inflight.get(p.requestId); if (r) r.urls.push(bare(p.request.url)); else inflight.set(p.requestId, { urls: [bare(p.request.url)], status: 0 }); }
+    if (method === 'Network.requestWillBeSent' && p.type === 'Image') {
+      const r = inflight.get(p.requestId);
+      if (r) r.urls.push(bare(p.request.url));
+      else { inflight.set(p.requestId, { id: p.requestId, urls: [bare(p.request.url)], mode: early.get(p.requestId) ?? (header(p.request.headers, 'origin') === undefined ? 'no-cors' : 'cors'), status: 0, error: '' }); early.delete(p.requestId); }
+    }
+    else if (method === 'Network.requestWillBeSentExtraInfo') {
+      const mode = header(p.headers, 'sec-fetch-mode');
+      if (!mode) return;
+      const r = inflight.get(p.requestId) ?? finished.findLast(x => x.id === p.requestId);
+      // 这条网络层信息可能比 requestWillBeSent 先到：先存着，最多留 500 条（别的类型的请求也会来）
+      if (r) r.mode = mode; else { early.set(p.requestId, mode); if (early.size > 500) early.delete(early.keys().next().value); }
+    }
     else if (method === 'Network.responseReceived' && inflight.has(p.requestId)) inflight.get(p.requestId).status = p.response.status;
     else if (method === 'Network.loadingFinished') settle(p.requestId, '');
-    else if (method === 'Network.loadingFailed') settle(p.requestId, p.blockedReason ? `${p.errorText}（${p.blockedReason}）` : p.errorText);
+    else if (method === 'Network.loadingFailed') settle(p.requestId, [p.errorText, p.blockedReason, p.corsErrorStatus && `CORS：${p.corsErrorStatus.corsError}`].filter(Boolean).join('，'));
   };
   let seq = 0;
   ws.onmessage = m => {
@@ -127,8 +142,12 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   };
   return {
     run, has, text, until, click, mouse, errors,
-    // 某个地址上 Chrome 已经完成的图片请求，先完成的在前：[{ urls, status, error }]，status 0 表示没收到响应
-    imageRequests: url => finished.filter(r => r.urls.includes(bare(url))),
+    // 从某个地址发起的图片请求（跳转前的第一个地址就是它）：done 是已完成的，先完成的在前；open 是还没完成的。
+    // 每条 { urls, mode, status, error }，status 0 表示没收到响应。返回的是拷贝，之后的记录不会改到它
+    imageRequests: url => {
+      const mine = r => r.urls[0] === bare(url), copy = ({ id, ...r }) => ({ ...r, urls: [...r.urls] });
+      return { done: finished.filter(mine).map(copy), open: [...inflight.values()].filter(mine).map(copy) };
+    },
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
     // ready：页面读完的标志，默认是真工作台的项目名出来了；打开定稿页这类别的页面时换成它自己的

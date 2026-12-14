@@ -10,9 +10,12 @@
 // 404、坏字节这类已经确定的失败当场报，不等到超时；只有还在加载的才等。
 // 加载失败的图分「缺失」还是「解码失败」，只看 Chrome 自己那次请求收到了什么（openPage 记下的状态码、失败原因），
 // 不另外再取一次：另取的结果可能和 Chrome 收到的不一样。取证前后都核对还是同一个节点、同一次加载，换过就作废重查。
+// 同一地址，普通 img 和带 crossorigin 的 img 是两次请求（加载方式 no-cors / cors），结果可以不同：只认和这张图加载方式相同的请求。
+// 页面上还有同址同方式的别的 img 时，分不清哪次请求是这张的：最近几次结果一致才采用，不一致就报「分不清」，不冒认别人的结果。
+// 同址同方式还有请求没完成时先等它完成（同样受下面 RECORD_WAIT 的上限约束），免得拿上一次的结果当这一次。
 
 // 在页面里跑一轮（budget：这一轮最多用多少毫秒，解码在它以内）
-// key：节点的 src、srcset 和当前实际地址，三者任一变了都算换了图
+// key：节点的 src、srcset、当前实际地址和 crossorigin，任一变了都算换了图（改 crossorigin 会按另一种方式重新加载）
 // 每个节点在页面里有个编号（id），每次 load / error 事件把它的加载次数（gen）加一：同址换节点、同一节点重新加载，都认得出来
 const MARK = `(() => window.__paiosImageReady ??= (() => {
   const s = { ids: new WeakMap(), gens: new WeakMap(), n: 0 };
@@ -23,15 +26,20 @@ const MARK = `(() => window.__paiosImageReady ??= (() => {
   s.gen = e => s.gens.get(e) || 0;
   return s;
 })())()`;
-const KEY = `e => JSON.stringify([e.getAttribute('src'), e.getAttribute('srcset'), e.currentSrc])`;
+const KEY = `e => JSON.stringify([e.getAttribute('src'), e.getAttribute('srcset'), e.currentSrc, e.crossOrigin])`;
+// 这张图实际要加载的地址，一律按页面地址解析成绝对地址：file: 页面上被跨域规则拦下的图，Chrome 给的 currentSrc 是没解析的相对地址（实测）
+const SRC = `e => { const u = e.currentSrc || e.src || e.getAttribute('src') || ''; try { return u && new URL(u, document.baseURI).href; } catch { return u; } }`;
+// 这张图的加载方式，和 Chrome 请求记录里的 mode 对得上：带 crossorigin（无论 anonymous 还是 use-credentials）是 cors
+const MODE = `e => e.crossOrigin === null ? 'no-cors' : 'cors'`;
+// 页面上（整个文档，不只选择器选中的）同址同方式的别的 img 有几张：它们的请求和这张的混在一起，分不清哪次是谁的
+const PEERS = `(e, srcOf, modeOf) => [...document.images].filter(o => o !== e && srcOf(o).split('#')[0] === srcOf(e).split('#')[0] && modeOf(o) === modeOf(e)).length`;
 
 const PROBE = `async (sel, budget) => {
-  const mark = ${MARK}, keyOf = ${KEY};
+  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, peersOf = ${PEERS}, srcOf = ${SRC};
   const start = performance.now(), left = () => Math.max(0, budget - (performance.now() - start));
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const within = (p, ms) => Promise.race([p.then(() => 'ok', e => 'fail:' + (e && e.name || e)), wait(ms).then(() => 'slow')]);
   const query = () => [...document.querySelectorAll(sel)];
-  const srcOf = e => e.currentSrc || e.src || e.getAttribute('src') || '';
   const list = query();
   if (!list.length) return { state: 'none' };
   // 第一个和刚才不一样的位置（节点换了、地址换了、个数变了），用来说明这一轮为什么作废
@@ -49,7 +57,7 @@ const PROBE = `async (sel, budget) => {
     if (!img.getAttribute('src') && !img.getAttribute('srcset')) return { state: 'fail', reason: '缺失', i, src, why: 'img 没有 src' };
     if (!img.complete) { pending.push({ i, src, why: '请求还没完成' }); continue; }
     // 加载失败：交给 Node 那头按 Chrome 这次请求的记录分清缺失还是解码失败，带上节点编号和加载次数，取证完再核对
-    if (!img.naturalWidth || !img.naturalHeight) return { state: 'broken', i, src, key: keyOf(img), id: mark.id(img), gen: mark.gen(img) };
+    if (!img.naturalWidth || !img.naturalHeight) return { state: 'broken', i, src, key: keyOf(img), id: mark.id(img), gen: mark.gen(img), mode: modeOf(img), peers: peersOf(img, srcOf, modeOf) };
   }
   if (pending.length) return { state: 'pending', pending };
   // 都完成了：再逐张 decode()，确认真能画出来。先记下每张的地址，解码完核对没变才采用结果
@@ -67,11 +75,11 @@ const PROBE = `async (sel, budget) => {
   return { state: 'ready', images: list.map(e => ({ src: srcOf(e), width: e.naturalWidth, height: e.naturalHeight })) };
 }`;
 
-// 取证完再看页面上是不是还是那个节点、那次加载、仍然失败：是就返回它现在是第几张，否则返回 -1（这一轮作废）
-const STILL_BROKEN = `(sel, id, gen, key) => {
-  const mark = ${MARK}, keyOf = ${KEY};
+// 取证完再看页面上是不是还是那个节点、那次加载、仍然失败、同址同方式的别的 img 张数没变：是就返回它现在是第几张，否则返回 -1（这一轮作废）
+const STILL_BROKEN = `(sel, id, gen, key, peers) => {
+  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, peersOf = ${PEERS}, srcOf = ${SRC};
   return [...document.querySelectorAll(sel)].findIndex(e => e instanceof HTMLImageElement && mark.ids.get(e) === id && mark.gen(e) === gen
-    && keyOf(e) === key && e.complete && (!e.naturalWidth || !e.naturalHeight));
+    && keyOf(e) === key && e.complete && (!e.naturalWidth || !e.naturalHeight) && peersOf(e, srcOf, modeOf) === peers);
 }`;
 
 // 按 Chrome 这次请求收到的东西分「缺失」还是「解码失败」；record 是 openPage 记下的 { status, error }
@@ -82,6 +90,26 @@ function classify(src, record) {
   if (/ERR_FILE_NOT_FOUND/.test(record.error)) return { reason: '缺失', why: `本地文件不存在（${record.error}）` };
   if (record.error) return { reason: '缺失', why: `加载失败（${record.error}）` };
   return { reason: '解码失败', why: 'Chrome 读完了但没有状态码，解不出图片' };
+}
+
+const MODE_NAME = { cors: '带 crossorigin', 'no-cors': '普通' };
+const UNSURE = '分不清缺失和解码失败';
+// 从这个地址的请求记录里找出这张图自己的那次。r 是页面那头报上来的 { src, mode, peers }，requests 是 imageRequests 的结果。
+// 返回 { wait: true }（还要等），或 { reason, why }（可以下结论；来源不足时也给结论，但写明分不清，不带任何一次的状态码）
+function attribute(r, { done, open }) {
+  const same = x => x.mode === r.mode, kind = MODE_NAME[r.mode];
+  if (open.some(same)) return { wait: true, why: `加载失败，同址${kind}方式还有请求没完成，${UNSURE}` };
+  const mine = done.filter(same);
+  if (!mine.length) {
+    return { wait: true, why: done.length ? `加载失败，Chrome 只有这个地址另一种加载方式的请求记录，不算这张的，${UNSURE}` : `加载失败，Chrome 没有这张图的请求记录，${UNSURE}` };
+  }
+  // 页面上还有 peers 张同址同方式的 img：最近 peers + 1 次请求里哪次是这张的说不准，结果一致才采用
+  const recent = mine.slice(-(r.peers + 1)).map(x => classify(r.src, x));
+  if (recent.every(c => c.reason === recent[0].reason)) {
+    if (!r.peers) return recent.at(-1);
+    return { reason: recent[0].reason, why: `页面上同址${kind}方式还有 ${r.peers} 张，最近 ${recent.length} 次请求都是这样：${[...new Set(recent.map(c => c.why))].join('、')}` };
+  }
+  return { reason: '缺失', why: `加载失败，页面上同址${kind}方式还有 ${r.peers} 张，最近 ${recent.length} 次请求结果不一，不知道哪次是这张的，${UNSURE}` };
 }
 
 export class ImageNotReady extends Error {
@@ -117,15 +145,16 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
     const r = await ask(page, `(${PROBE})(${JSON.stringify(selector)}, ${Math.max(0, left - 20)})`, left + 200, { state: 'stuck' });
     if (r.state === 'ready') return r.images;
     if (r.state === 'broken') {
-      // 取证：这个地址上 Chrome 最近完成的那次图片请求。data: 地址不走网络，内容就在地址里，解不出就是解码失败
+      // 取证：这个地址上、和这张图加载方式相同的那次图片请求。data: 地址不走网络，内容就在地址里，解不出就是解码失败
       let c = r.src.startsWith('data:') ? { reason: '解码失败', why: 'data: 地址的内容解不出图片' } : null;
       for (const until = Math.min(end, Date.now() + RECORD_WAIT); !c; await sleep(20)) {
-        const record = (await page.imageRequests(r.src)).at(-1);
-        if (record) c = classify(r.src, record);
-        else if (Date.now() >= until) c = { reason: '缺失', why: '加载失败，Chrome 没有这张图的请求记录，分不清缺失和解码失败' };
+        const a = attribute(r, await page.imageRequests(r.src));
+        // 等到上限还要等，就不再等了：按来源不足报，原因里写明缺什么
+        if (!a.wait) c = a;
+        else if (Date.now() >= until) c = { reason: '缺失', why: a.why };
       }
       // 取证完核对：还是那个节点、那次加载、仍然失败，才报；节点被换掉或重新加载过，这份证据作废，接着查当前节点
-      const i = await ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)})`, Math.max(0, end - Date.now()) + 200, null);
+      const i = await ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)}, ${r.peers})`, Math.max(0, end - Date.now()) + 200, null);
       if (i === null) { last = { state: 'stuck' }; continue; }
       if (i >= 0) throw new ImageNotReady(c.reason, `图片${c.reason}：${where(selector, i, r.src)}；${c.why}`, { selector, index: i, src: r.src });
       last = { state: 'pending', pending: [{ i: r.i, src: r.src, why: '检查途中节点被替换或重新加载' }] };
