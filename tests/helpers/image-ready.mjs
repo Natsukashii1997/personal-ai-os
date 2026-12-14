@@ -13,13 +13,13 @@
 // 不另外再取一次：另取的结果可能和 Chrome 收到的不一样。取证前后都核对还是同一个节点、同一次加载，换过就作废重查。
 // 同一地址，普通 img 和带 crossorigin 的 img 是两次请求（加载方式 no-cors / cors），结果可以不同：只认和这张图加载方式相同的请求。
 // 同址同方式有好几次请求时，只认能绑定这张图这一次加载的证据（页面经调试通道报给 openPage，它记下那一刻 Chrome 已完成多少次图片请求）：
-// - 落定：这次加载的 load / error 事件到了文档上。这次加载用的请求一定在这之前完成（上界）。
+// - 落定：这次加载的 load / error 事件到了文档上，或到了已有编号的节点自己身上（移出文档时）。这次加载用的请求一定在这之前完成（上界）。
 // - 开始：这张图换了地址、插进文档等会引起加载的变化，而且当时还没加载完（complete 为假）。这次加载用的请求一定在这之后才完成（下界）。
 //   当时已经加载完的不报：那次加载的请求可能早就完成了，拿它当下界会把真正那次排除掉。
 // 候选只有落在这两个时刻之间完成的同址同方式请求：结果都一样就照报，不一样就报「分不清」，
 // 不带任何一次的状态码，不冒认别人的结果。不按次数或先后去配对：页面外的请求（没挂到页面上的 new Image()）、
 // 几张图共用一次在途请求、别的 img 收到结果又被移走，都会让两边次数碰巧相等却对错位（第五次审查）。
-// 没有这份落定记录时（记录超出上限被丢、事件没传到文档上），退回只看同址同方式的全部请求：还有没完成的先等（受 RECORD_WAIT 约束），
+// 没有这份落定记录时（记录超出上限被丢、节点拿到编号前在文档外加载），退回只看同址同方式的全部请求：还有没完成的先等（受 RECORD_WAIT 约束），
 // 全都一样才照报，不一样报「分不清」。
 // 文档身份：页面里的加载记录每个文档一份，带一个只属于这个文档的随机标记；取证前后都核对还是同一个文档，导航过就作废重查。
 
@@ -35,24 +35,45 @@ const KEY = `e => JSON.stringify([e.getAttribute('src'), e.getAttribute('srcset'
 // （gen 是当时已落定的次数，这次加载落定后是 gen + 1）。openPage 记下每一声那一刻 Chrome 已完成的图片请求数。
 // 会引起加载的变化（HTML 规范里 img 的 relevant mutations）：img 的 src、srcset、sizes、crossorigin、referrerpolicy，img 插进文档，
 // picture 里 source 的增删和属性。看漏了不要紧，只是少一个下界，候选变多、更容易报「分不清」，不会认错。
+// 移出文档的节点照样会加载（同址重设 src、改 picture 里的 source），可它的 load / error 传不到文档上：只在文档上计次，
+// 插回后加载次数不变，旧那次的落定记录会被当成这次的证据（第六次审查：文档里 404、移出后同址重载拿到 200 坏字节再插回，误报 404）。
+// 所以节点一拿到编号（第一次报开始、落定，或就绪检查查到它），就在节点自己身上也挂 load / error，并用同一个观察器看它自己的属性：
+// 之后不管在不在文档里，每次加载都计次、报落定，旧证据跟着作废；属性变化引起的加载也报开始，能绑到这一次。
+// 同一个事件在文档和节点上各到一次，按事件对象去重，只计一次。移出期间改的是 picture 里的 source 时看不到开始，
+// 只有落定这个上界，候选包括以前的请求，结果不一就报「分不清」。拿到编号之前就发生的加载不计，那时还没有它的落定记录，不会被冒认。
 // 不记地址：节点、编号、次数都存在以节点为键的 WeakMap 里，节点被移走、回收后跟着消失，没有随页面加载次数增长的列表。
 // openPage 在每个文档一开头就装好它；没装上时就绪检查当场补装，之前的加载没有落定记录，按「没有落定记录」处理。
 export const LOAD_BINDING = '__paiosImageLoad';
 export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   const s = { ids: new WeakMap(), gens: new WeakMap(), n: 0,
     doc: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + '.' + Math.round(performance.timeOrigin * 1000).toString(36) };
-  s.id = e => { if (!s.ids.has(e)) s.ids.set(e, ++s.n); return s.ids.get(e); };
+  const ATTRS = ['src', 'srcset', 'sizes', 'crossorigin', 'referrerpolicy', 'media', 'type'];
+  // 拿到编号的节点：自己身上挂 load / error，自己的属性也看着，移出文档后的加载照样计次（见上文）
+  s.id = e => {
+    if (!s.ids.has(e)) {
+      s.ids.set(e, ++s.n);
+      e.addEventListener('load', bump);
+      e.addEventListener('error', bump);
+      own.observe(e, { attributes: true, attributeFilter: ATTRS });
+    }
+    return s.ids.get(e);
+  };
   s.gen = e => s.gens.get(e) || 0;
   const tell = (at, e) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e) })); } catch {} };
+  // 同一个事件先在文档（捕获）、再在节点自己身上到：按事件对象只计一次
+  const counted = new WeakSet();
   const bump = ev => {
     const e = ev.target;
-    if (!(e instanceof HTMLImageElement)) return;
+    if (!(e instanceof HTMLImageElement) || counted.has(ev)) return;
+    counted.add(ev);
     s.gens.set(e, s.gen(e) + 1);
     tell('end', e);
   };
   document.addEventListener('load', bump, true);
   document.addEventListener('error', bump, true);
   const start = e => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e); };
+  // 文档里的节点下面的观察器也会看到，开始记录同一次加载只留最早那一声（openPage 那头），重复不要紧
+  const own = new MutationObserver(list => { for (const r of list) start(r.target); });
   const inside = n => { if (n instanceof HTMLImageElement) start(n); else if (n instanceof Element) for (const e of n.getElementsByTagName('img')) start(e); };
   new MutationObserver(list => {
     for (const r of list) {
@@ -61,7 +82,7 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
       else if (r.type === 'attributes') start(t);
       else for (const n of r.addedNodes) inside(n);
     }
-  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'sizes', 'crossorigin', 'referrerpolicy', 'media', 'type'] });
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS });
   return s;
 })())()`;
 const MARK = pageRecorder();

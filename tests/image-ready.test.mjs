@@ -700,3 +700,44 @@ test('挂起的图片请求超过上限：在途记录有界，丢掉的正好�
   const err = await rejects(imagesReady(p, '#t', { timeout: 5_000 }), ['分不清', '超出上限']);
   assert.ok(!/HTTP \d/.test(err.message), err.message);
 });
+
+// 第六次审查：同一个 img 在文档里收到 404，移出文档后同址重新加载、收到 200 坏字节，再插回去。
+// 文档外的 load / error 传不到文档上，只按文档上的事件计次，加载次数不变，旧那次的落定记录会继续被当成这次的证据，误报旧的 HTTP 404。
+// 两种重新加载：同一节点重设 src（这张的属性变化看得到，能绑到移出期间那次，报「解码失败」）；
+// 节点在 <picture> 里、移出后改的是 source（看不到这次加载从什么时候开始，绑不上，报分不清且不带状态码）。
+// 两个时机：插回之后才检查；检查取证途中移出、重载、插回
+const RELOAD = {
+  img: { html: src => `<img class="ico" id="t" src="${src}">`,
+    reload: `(t => new Promise(r => { t.onload = t.onerror = () => r(true); t.src = t.getAttribute('src'); }))(document.querySelector('#t'))` },
+  picture: { html: src => `<picture id="pic"><source srcset="${src}"><img class="ico" id="t" src="/ok/fallback.png"></picture>`,
+    reload: `(t => new Promise(r => { t.onload = t.onerror = () => r(true); const s = t.parentElement.querySelector('source'); s.srcset = s.getAttribute('srcset'); }))(document.querySelector('#t'))` },
+};
+for (const kind of ['img', 'picture']) for (const during of [false, true]) {
+  test(`同一节点 404 后移出文档、同址重载收到坏字节再插回（${kind === 'img' ? '重设 src' : '改 picture 的 source'}，${during ? '取证途中' : '插回后检查'}）：旧那次的 404 作废${kind === 'img' ? '，按这次报「解码失败」' : '，绑不上报分不清'}`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `back${kind}${during ? 1 : 2}_404_bad.png`, src = `${x.base}/order/${name}`, { html, reload } = RELOAD[kind];
+    await put(html(src));
+    await pageUntil(p, `(i => !!i && i.complete && !i.naturalWidth)(document.querySelector('#t'))`, '在文档里收到 404');
+    const outer = kind === 'img' ? '#t' : '#pic';
+    const cycle = async () => {
+      await p.run(`window.parked = document.querySelector(${JSON.stringify(outer)}); window.parked.remove()`);
+      await p.run(`(t => ${reload.replace(`document.querySelector('#t')`, 't')})(window.parked.matches('img') ? window.parked : window.parked.querySelector('img'))`);
+      await p.run(`document.querySelector('#box').append(window.parked)`);
+      assert.equal(x.hits(name), 2, '前提：移出文档期间 Chrome 同址又取了一次（第 2 次给 200 坏字节）');
+    };
+    let page = p;
+    if (during) page = atEvidence(p, cycle); else await cycle();
+    const err = await reasonOf(page, '#t');
+    if (during) assert.equal(x.hits(name), 2, '前提：取证途中完成了移出、重载、插回');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.ok(!err.message.includes('HTTP 404'), `移出文档期间重载过，还在拿旧那次的 404 当证据：${err.message}`);
+    if (kind === 'img') {
+      assert.equal(err.reason, '解码失败', err.message);
+      assert.ok(err.message.includes('HTTP 200') && !err.message.includes('分不清'), `依据应该是移出期间那次 200：${err.message}`);
+    } else {
+      assert.ok(err.message.includes('分不清'), `看不到这次加载从何时开始，不该认领其中一次：${err.message}`);
+      assert.ok(!/HTTP \d|CORS/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+    }
+  });
+}
