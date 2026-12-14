@@ -36,8 +36,11 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
 
   async function collect(since, at) {
     let data;
-    try { data = facts(readDb(db => db.results()), at); }
-    catch { fail('RESULTS_UNAVAILABLE', 503, '运行记录读不全，本次未能复盘'); }
+    try {
+      const snapshot = readDb(db => db.results());
+      // 取基准时间后、建立快照前也可能开工。仅用读取结束时间校验是否来自未来。
+      data = facts(snapshot, at, now().getTime());
+    } catch { fail('RESULTS_UNAVAILABLE', 503, '运行记录读不全，本次未能复盘'); }
     try { data.thinking = await thinking.results(since, at); }
     catch { data.thinking = null; }
     return data;

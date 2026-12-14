@@ -71,11 +71,12 @@ function runFact(tree, at) {
   };
 }
 
-export function facts({ trees, nights }, at) {
+export function facts({ trees, nights }, at, readThrough = at) {
+  if (!Number.isFinite(readThrough) || readThrough < at) throw new Error('读取时间待核对');
   const rows = trees.map(t => runFact(t, at));
   const ids = new Set();
   for (const r of [...rows, ...nights.map(n => ({ id: n.runId, start: Date.parse(n.startedAt) }))]) {
-    if (typeof r.id !== 'string' || !/^[A-Za-z0-9_:-]{1,128}$/.test(r.id) || ids.has(r.id) || !Number.isFinite(r.start) || r.start > at) throw new Error('运行时间或编号待核对');
+    if (typeof r.id !== 'string' || !/^[A-Za-z0-9_:-]{1,128}$/.test(r.id) || ids.has(r.id) || !Number.isFinite(r.start) || r.start > readThrough) throw new Error('运行时间或编号待核对');
     ids.add(r.id);
   }
   const parents = Map.groupBy(trees, t => t.run.parentRunId);
@@ -83,7 +84,8 @@ export function facts({ trees, nights }, at) {
     const tasks = parents.get(n.runId)?.length ?? 0;
     return { start: Date.parse(n.startedAt), tasks, aligned: valid(n, at) && n.status === 'completed' && n.result?.items === tasks };
   });
-  return { rows, shifts };
+  // 统计和观察都只看到基准时刻之前及当时的数据，稍后开工的首发下次再读。
+  return { rows: rows.filter(r => r.start <= at), shifts: shifts.filter(s => s.start <= at) };
 }
 
 // 指标只描述可观察的事件。分母为同类、已结束且能判定的首发，不把试跑和续办拿来下判断。
