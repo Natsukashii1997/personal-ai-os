@@ -1,6 +1,17 @@
 # 当前状态
 
-更新：2026-12-15。常浩已验收前四阶段。第五阶段待明确启动。旧交接见 docs/history/CURRENT-2026-12.md。
+更新：2026-12-15。常浩已验收前四阶段。第五阶段 #113 已启动，常浩确认启用侧栏「结果」。当前分支待审查、合并和正式采用。旧交接见 docs/history/CURRENT-2026-12.md。
+
+## 第五阶段工作流和托管复盘（2026-12-15，Codex，常浩启动本阶段并确认启用「结果」；分支已提交，未合并、未发布）
+
+- 时间：开工 `2026-12-15 00:29`。把工作流与托管的改进建议落实到可核实的原件和可撤回的观察。
+- 改了哪些文件：`workbench/retrospect.mjs` 按实际运行分组，`results.mjs` 记录每日汇总与观察，服务端只读 T3 与评审，`public/results.*` 接原侧栏入口。接口见第 5.13 节。
+- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 575` / `ℹ fail 0` / `ℹ skipped 0`。两种桌面尺寸可查原件、重开和撤回。原四页定稿对照通过。
+- 验证环境：真实本机 T3 运行库与思维评审记录只读对账，真实无头 Chrome、隔离工作台和隔离复盘日志。联网、派单与通知使用替身，未改正式数据。未在正式服务上验证每日自动复盘和长期建议效果。
+- 外部前提与实测：近 7 天 12 次工程运行，首发 4、续办 6、试跑 2，核准完成 5。交出 3 次、接回 1 次。近 30 天 37 次，10 次旧记录未标模式。触发比例仅作线索，不能推断因果。证据在 `~/Library/Application Support/personal-ai-os/evidence/stage5-20261215-0029/` 的 `before.txt`、`full.log` 和 `final-compare.log`。
+- 截图：同目录 `before-`、`flow-`、`host-`、`observe-`、`daily-` 各有 1440、1280 两种宽度。
+- 发布与回读：未发布。按原流程独立审查与合并后再正式采用，验收由常浩确认。
+- 本轮新坑：无。
 
 ## 第四阶段验收（2026-12-15，Codex，常浩回复「验收」，仅登记，无需发布）
 
@@ -52,29 +63,6 @@
 - 遗留：观察器看整个文档的节点和属性变化，页面在截图期间别处频繁改动时每次都要按选择器重查一遍，只在截图窗口里开着。
 - 本轮新坑：无。
 
-## #110 截帧首轮返修（2026-12-14，Claude，按 PR #111 审查意见返修；已提交、未合并、无需发布）
-
-- 时间：开工 `2026-12-14 17:40`。审查指出三条：核验结果在截止后才送回仍去截图并采用；等别的图解码期间某张图同址重载，沿用上一次加载的解码结果；交接缺推送后改动清单两项结果。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 截帧路径在启动截图前、采用帧前都核对同一截止时间，过了报「超时」并写明卡在哪一步；截帧时解码前后各记一次指纹，不一样就作废这一轮、重新解码。不截帧的路径未改。`tests/image-ready-capture.test.mjs` 新增 3 条（就绪迟到、核对迟到、解码期间同址重载），共 16 条；原 13 条和 `tests/image-ready.test.mjs` 83 条未改。
-- 测试：新 3 条配改前辅助模块（`ecd2e42`）`ℹ pass 0` / `ℹ fail 3`；改后 `ℹ pass 3` / `ℹ fail 0`；`node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 5 次均 `ℹ pass 99` / `ℹ fail 0`；全量结果见下一行。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/20261214-110-s1-review-fix/`。
-- 全量：`node --test tests/*.test.mjs` 原样结果 `ℹ tests 553` / `ℹ pass 553` / `ℹ fail 0` / `ℹ skipped 0`（输出在同一证据目录 full-t3-67c8db3a.txt）。
-- 验证环境：替身（chrome-headless-shell 加本机夹具；迟到两条用测试里包一层延时的页面对象演）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
-- 外部前提与实测：同一节点把 src 设成同一个值，Chrome 不发请求但会再派发一次 load（本轮第 3 条新测试实测，load 计数从 0 变 1）。
-- 审查：受审 `f14b483`。`change-review.mjs review` 交 Codex 审 1 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改），结论「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T092051-3994-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已刷新 PR 正文的改动清单。
-- 遗留：无新增。
-- 本轮新坑：无。
-
-## 图片就绪检查加可选截帧（2026-12-14，Claude，常浩批准 #107 续篇分两步推进，本节是第 1 步 #110；已提交、未合并、无需发布）
-
-- 时间：开工 `2026-12-14 16:46`。就绪之后到截图之间，图标可能被同址新节点替换、换成 404 或同一节点重新加载，截下的画面不一定对应已核验的图。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 加可选 `capture`：就绪那一刻记指纹（文档标记，按次序每个节点的编号、加载次数、重载变化次数、移出次数、地址、加载状态），截完再比，变了只丢这一帧，在原截止时间内重新核验再截；返回 `{ images, frame }`，截图函数抛错原样上报，不回应或截止前没拿到有效帧报「超时」。页面加载记录多记一项移出次数（移出又插回时指纹也要变）。不传 `capture` 时调用和返回值不变。新增 `tests/image-ready-capture.test.mjs` 13 条；`tests/image-ready.test.mjs` 原 83 条一条未改。未改 `chrome.mjs`、模版页测试，留给 #107。
-- 测试：新测试配改前辅助模块（`87c60e0`）`ℹ pass 0` / `ℹ fail 13`；改后 `node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 3 次均 `ℹ pass 96` / `ℹ fail 0`；`node --test tests/*.test.mjs` `ℹ pass 550` / `ℹ fail 0`。临时去掉移出次数那行，「移出又插回」那条变红（`ℹ fail 1`），已还原。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-capture-20261214-s1/`（before.log、after-1..3.log、full.log）。
-- 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
-- 外部前提与实测：Chrome 同一文档里已加载完的地址，响应带 no-store 也照样复用：同址插入新节点、同一节点把 src 设成同一个值都不再发请求、立刻 complete；加 crossorigin 换加载方式才重新取图（本轮调试脚本实测），所以「新节点要等加载」「同节点同址重载」用加 crossorigin 演。
-- 审查：PR #111。`change-review.mjs review` 交 Codex 审 1 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改），结论「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T090304-44445-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已写进 PR 正文，结论「可以合并」。
-- 遗留：#107 接入时传 `capture: () => page.shot()`，取返回值的 `frame`；模版页重绘同址图标多半立刻完成，丢帧后通常一次重截就过。只核对选中的图，不管容器自己被隐藏之类的别的画面变化。
-- 本轮新坑：无。
-
 ## 主线
 
 多步任务的主线清单写在这里，状态一变就改（全局规则第 12 节「主线清单」，完整写法见 agent-kit `docs/主线清单.md`）。
@@ -87,7 +75,7 @@
 2. ✅ #95、#96 两条工作流均已真实试跑、核准、选用、回退（#99、#100、#101），12-13 常浩验收
 3. ✅ #102、#103 思维评审已发布，原会话收到回信、工作台重开核对通过，12-13 常浩验收
 4. ✅ #104、#105 日夜接力已采用，#107、#112 同一任务双向切换，12-15 常浩验收
-5. ⏳ 待授权。后台分别评估工作流与托管，按真实结果给出可验证、可撤回的建议
+5. ▶ #113 后台分别评估工作流与托管，按真实结果给出可验证、可撤回的建议。下一步为完成本次变更的独立审查。
 
 主线：Personal AI OS 三天上线（施工依据 [docs/最终施工方案.md](docs/最终施工方案.md)）
 
