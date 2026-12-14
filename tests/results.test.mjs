@@ -249,3 +249,30 @@ test('同版首发的模式未知时暂停对比，不把缺失记录当作触�
   for (const patch of [{ host: 'host' }, { engine: 9 }, { version: '第 2 版' }, { source: 'resume' }, { source: 'trial' }])
     assert.equal(observe(card, [...known, { ...unknown, ...patch }], at).status, 'lower');
 });
+
+test('取基准时间后、建 SQLite 快照前写入的首发留给后续观察，真未来时间仍拒绝', async t => {
+  const f = fixture(t);
+  const { readT3 } = await import('../workbench/t3-db.mjs');
+  const action = begin(await f.api.list());
+  const late = new Date(Date.parse(f.clock.time) + 1).toISOString();
+  const newApi = createWorkbenchApi({ dataDir: join(f.journal, '../..'), homeDir: join(f.journal, '../..'),
+    now: () => new Date(f.clock.time),
+    readDb: fn => {
+      f.clock.time = late;
+      f.sql(`INSERT INTO workflow_runs(run_id, workflow, version, input_json, status, started_at, ended_at)
+        SELECT 'new', workflow, version, json_set(input_json,'$.id','new'), 'stopped', '${late}', '${late}'
+        FROM workflow_runs WHERE run_id='one';
+        INSERT INTO workflow_steps(run_id, name, kind, status, started_at, ended_at, result_json)
+        SELECT 'new', name, kind, status, '${late}', '${late}', result_json FROM workflow_steps WHERE run_id='one'`);
+      return readT3(f.file, fn);
+    },
+  }).results;
+  await newApi.change(action);
+  const [watch] = (await f.create().list()).watches;
+  assert.equal(watch.asOf, Date.parse(at('7:00')));
+  assert.deepEqual(watch.card.ids, ['one']);
+  assert.deepEqual(watch.result.after.map(r => r.id), ['new']);
+  assert.deepEqual(watch.result.next, { hits: 1, n: 1, done: 0 });
+  f.sql(`UPDATE workflow_runs SET started_at='${at('7:01')}' WHERE run_id='new'`);
+  await assert.rejects(f.api.list(), { code: 'RESULTS_UNAVAILABLE' });
+});
