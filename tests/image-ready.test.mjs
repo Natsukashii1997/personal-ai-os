@@ -40,6 +40,7 @@ const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 // /share/<名字>：Chrome 第 1 次来取给 200 坏字节；之后来的都挂起，release(名字) 时一起给 404。
 // /gatecors/<名字>：允许任意来源跨域（不许带凭据）。第 1 次来取挂起，release(名字) 后给 200 坏字节；之后来的马上给 200 坏字节。
 // /imgpage?src=<地址>：页面里只有一张 class="ico" 的 img，地址由测试给（测导航到同址新文档）。
+// /parsed/<名字>?src=<地址>：同上，但 img 前面有一段 600 毫秒才回来的同步脚本（/slowjs）卡住解析器，预加载扫描器先把图取完，解析器之后才把 img 插进文档。
 // 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码
 async function fixture(t) {
   const held = new Map(), arrived = new Map(), open = new Set(), hits = new Map();
@@ -51,7 +52,9 @@ async function fixture(t) {
     res.on('close', () => open.delete(res));
     const url = new URL(req.url, 'http://x'), [, kind, name] = url.pathname.split('/');
     const image = body => { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); res.end(body); };
-    if (kind === 'imgpage') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(`<!doctype html><body style="margin:0;background:#fff"><div id="box"><img class="ico" src="${url.searchParams.get('src').replace(/[<>"&]/g, '')}"></div></body>`); }
+    if (kind === 'slowjs') setTimeout(() => { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); res.end('window.slowDone = true;'); }, 600);
+    else if (kind === 'parsed') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(`<!doctype html><body style="margin:0;background:#fff"><script src="/slowjs/${name}"></script><div id="box"><img class="ico" src="${url.searchParams.get('src').replace(/[<>"&]/g, '')}"></div></body>`); }
+    else if (kind === 'imgpage') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(`<!doctype html><body style="margin:0;background:#fff"><div id="box"><img class="ico" src="${url.searchParams.get('src').replace(/[<>"&]/g, '')}"></div></body>`); }
     else if (kind === 'page') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>'); }
     else if (kind === 'ok') image(RED);
     else if (kind === 'broken') image(BROKEN);
@@ -855,3 +858,18 @@ for (const [what, act] of Object.entries(UNRELATED)) for (const during of [false
     assert.ok(Date.now() - started < 900, `证据齐全不该干等：用了 ${Date.now() - started} 毫秒`);
   });
 }
+
+// 推送前检查里偶发：页面在 img 插进文档时报「开始」，可解析器（和预加载扫描器）在插入之前就取图了，机器一忙请求先完成、
+// 「开始」后到，这张自己那次请求被当成「开始之前完成的」排除掉，报成分不清（2026-12-14 加压复现，上一版 18 次红 1 次）。
+// 这里用一段慢的同步脚本卡住解析器，让预加载先把图取完、再插入，稳定复现这个先后
+test('解析器插入 img 之前预加载已经取完图（插入时报的「开始」晚于请求完成）：仍按这张这次加载报「解码失败」', LIMIT, async t => {
+  const x = await fixture(t), p = await openPage(t, { width: 400, height: 300 });
+  const src = `/order/parsed_bad_bad.png`;
+  await p.go(`${x.base}/parsed/a?src=${encodeURIComponent(src)}`, `window.slowDone === true && (i => !!i && i.complete && !i.naturalWidth)(document.querySelector('.ico'))`);
+  const err = await reasonOf(p, '.ico');
+  assert.equal(x.hits('parsed_bad_bad.png'), 1, '前提：只取了一次');
+  assert.ok(err instanceof Error, '不该放行');
+  assert.equal(err.reason, '解码失败', err.message);
+  assert.ok(err.message.includes('HTTP 200') && !err.message.includes('分不清'), `这张这次加载只有一次请求，不该被「开始」排除：${err.message}`);
+});
+

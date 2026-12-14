@@ -4,12 +4,12 @@
 
 ## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第八轮返修已提交、未合并、无需发布）
 
-- 时间：开工 `2026-12-14 10:29`，第八轮 `2026-12-14 14:13` 记。第八次审查一条：把 `<picture>` 里所有子节点变化都算成重新加载，HTTP 200 坏图落定后只追加一条注释，就丢掉有效证据、约 1 秒后报分不清。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 页面端只计在 Chrome 里逐项实测会重新加载的变化（picture 直接子节点 source 的增删和 srcset、sizes、media、type，img 进出 picture，img 的 src、srcset、sizes，crossorigin、referrerpolicy 状态真变了），注释、文本、别的元素、picture 自身属性、img 的 media、type 等不计。`tests/image-ready.test.mjs` 新增 10 条，共 65 条；原有断言未改。`chrome.mjs` 未改。未改模版页测试，留给 #107。
-- 测试：本版测试配上一版辅助模块（`d289f10`）`ℹ pass 55` / `ℹ fail 4`（红的正是审查原例 4 条），改后 `ℹ pass 65` / `ℹ fail 0`，连跑 3 次相同；协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`；`node --test tests/*.test.mjs` `ℹ pass 519` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round8/`。
+- 时间：开工 `2026-12-14 10:29`，第八轮 `2026-12-14 14:13` 记。第八次审查：picture 里加一条注释也被算成重载，丢了有效证据报分不清。推送时撞上前几轮留下的偶发红（导航到同址新文档），一并修。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 只计 Chrome 实测会重新加载的变化（清单见文件注释），注释、文本、别的元素等不计；插进文档引起的「开始」标成 insert。`tests/helpers/chrome.mjs` insert 的开始须那一刻同址同方式有请求在途才当下界。`tests/image-ready.test.mjs` 新增 11 条，共 66 条；原有断言未改。未改模版页测试，留给 #107。
+- 测试：审查原例：本版测试配 `d289f10` 辅助模块 `ℹ pass 55` / `ℹ fail 4`；偶发：本版测试配 `d8a2c24` 辅助模块 `ℹ pass 65` / `ℹ fail 1`（解析器插入那条，稳定复现）；改后 `ℹ pass 66` / `ℹ fail 0`，连跑 3 次相同；加压导航和解析器用例 30 次、整套并发 8 次全过（改前 4 路红 2 路）；协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`；`node --test tests/*.test.mjs` `ℹ pass 520` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round8/`。
 - 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没重跑定稿页和真页面探针。
-- 外部前提与实测：依赖上面那份「哪些变化会重新加载」清单，2026-12-14 在本机 chrome-headless-shell 逐项实测（Chrome 在 img 后面追加 source 也重新加载，比规范宽），换 Chrome 版本可能变；五个变异各红 4、2、4、2、2 条，见 mutation.log；未查源码。
-- 遗留：同址同方式两张图都在页面上、结果不一仍报分不清（原断言要求）；拿到编号之前就在文档外加载过的节点那几次不计；影子 DOM、iframe 里同址的图按全部请求判。
+- 外部前提与实测：依赖重新加载清单和「同页同址同方式在途请求会共用」，本机实测见 chrome-probe/，换 Chrome 版本可能变；七个变异全红；未查源码。
+- 遗留：同址同方式两张图都在页面上、结果不一仍报分不清（原断言要求）；插入引起的开始仍有极窄的认错窗口（见 chrome.mjs 注释），Chrome 里构造不出，未测；影子 DOM、iframe 里同址的图按全部请求判。
 - 本轮新坑：无。
 
 ## 日夜接力首轮返修（2026-12-14，Codex，常浩要求修复后复审并单独同意一次真机验证；#104 已提交、未发布）

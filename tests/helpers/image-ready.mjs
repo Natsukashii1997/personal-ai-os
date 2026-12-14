@@ -16,6 +16,10 @@
 // - 落定：这次加载的 load / error 事件到了文档上，或到了已有编号的节点自己身上（移出文档时）。这次加载用的请求一定在这之前完成（上界）。
 // - 开始：这张图换了地址、插进文档等会引起加载的变化，而且当时还没加载完（complete 为假）。这次加载用的请求一定在这之后才完成（下界）。
 //   当时已经加载完的不报：那次加载的请求可能早就完成了，拿它当下界会把真正那次排除掉。
+//   属性变化（换地址、改 picture 的 source 等）引起的开始可靠：观察器的回调排在这次取图之前。插进文档引起的开始不一定：
+//   解析器、预加载扫描器、先设地址后插入的脚本在插入之前就取图了，请求可能已经完成，只是 load / error 还没派发
+//   （推送前检查里偶发，2026-12-14 用慢脚本卡住解析器稳定复现）。所以插入引起的开始标成 insert，openPage 那头先核对：
+//   那一刻同址同方式确实有请求在途，才当下界用；否则不用下界，候选变多、结果不一报「分不清」。
 // 候选只有落在这两个时刻之间完成的同址同方式请求：结果都一样就照报，不一样就报「分不清」，
 // 不带任何一次的状态码，不冒认别人的结果。不按次数或先后去配对：页面外的请求（没挂到页面上的 new Image()）、
 // 几张图共用一次在途请求、别的 img 收到结果又被移走，都会让两边次数碰巧相等却对错位（第五次审查）。
@@ -75,7 +79,7 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   s.gen = e => s.gens.get(e) || 0;
   s.changes = e => s.seen.get(e) || 0;
   s.acked = e => s.acks.get(e) || 0;
-  const tell = (at, e) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e) })); } catch {} };
+  const tell = (at, e, how) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e), ...(how ? { how } : {}) })); } catch {} };
   // 同一个事件可能在窗口、文档（捕获）和节点自己身上各到一次：按事件对象只计一次
   const counted = new WeakSet();
   const bump = ev => {
@@ -88,10 +92,11 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   };
   // 窗口上的捕获最先到（error 会经过窗口；load 不经过窗口，文档上的捕获最先到），比页面自己挂的都早
   for (const t of [window, document]) { t.addEventListener('load', bump, true); t.addEventListener('error', bump, true); }
-  const start = e => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e); };
+  // how：'change' 是属性变化引起的（可靠），'insert' 是插进文档或插进 picture 引起的（请求可能早已发出，见文件开头）
+  const start = (e, how) => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e, how); };
   // relevant：这次变化会引起重新加载（见上文实测清单）；只记已有编号的节点
   // announce：报不报开始。移出文档的 picture 里的变化只计变化、不报开始（和上一版一样只有落定这个上界，候选含以前的请求，结果不一报「分不清」）
-  const touch = (e, relevant, announce = true) => { if (!(e instanceof HTMLImageElement)) return; if (relevant && s.ids.has(e)) s.seen.set(e, s.changes(e) + 1); if (announce) start(e); };
+  const touch = (e, relevant, announce = true, how = 'change') => { if (!(e instanceof HTMLImageElement)) return; if (relevant && s.ids.has(e)) s.seen.set(e, s.changes(e) + 1); if (announce) start(e, how); };
   const imgs = n => n instanceof HTMLImageElement ? [n] : n instanceof Element ? [...n.getElementsByTagName('img')] : [];
   const kids = pic => [...pic.children].filter(n => n instanceof HTMLImageElement);
   const POLICIES = ['no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
@@ -124,10 +129,10 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
         const nodes = [...r.addedNodes, ...r.removedNodes];
         // 增删 source：picture 里每张 img 都重新选图；img 自己进出 picture：它重新加载；注释、文本、别的元素：不算
         if (nodes.some(n => n instanceof HTMLSourceElement)) for (const e of kids(t)) touch(e, true, t.isConnected);
-        for (const n of nodes) if (n instanceof HTMLImageElement) touch(n, true, t.isConnected);
-        for (const n of r.addedNodes) if (!(n instanceof HTMLImageElement)) for (const e of imgs(n)) touch(e, false);
+        for (const n of r.removedNodes) if (n instanceof HTMLImageElement) touch(n, true, t.isConnected);
+        for (const n of r.addedNodes) if (n instanceof HTMLImageElement) touch(n, true, t.isConnected, 'insert'); else for (const e of imgs(n)) touch(e, false, true, 'insert');
       }
-      else for (const n of r.addedNodes) for (const e of imgs(n)) touch(e, false);
+      else for (const n of r.addedNodes) for (const e of imgs(n)) touch(e, false, true, 'insert');
       // 移出文档的子树接着看，移出期间的变化（含 picture 里的 source）照样计
       for (const n of r.removedNodes) if (!n.isConnected && imgs(n).length) own.observe(n, WATCH);
     }
@@ -300,7 +305,7 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
       let c = r.src.startsWith('data:') ? { reason: '解码失败', why: 'data: 地址的内容解不出图片' } : null;
       for (const until = Math.min(end, Date.now() + RECORD_WAIT); !c; await sleep(20)) {
         // 页面上同址同方式还有别的 img：不按这次加载筛，取这个地址的全部请求（见 attribute）
-        const a = attribute(r, await page.imageRequests(r.src, r.peers ? undefined : { doc: r.doc, id: r.id, gen: r.gen }));
+        const a = attribute(r, await page.imageRequests(r.src, r.peers ? undefined : { doc: r.doc, id: r.id, gen: r.gen, mode: r.mode }));
         // 等到上限还要等，就不再等了：按来源不足报，原因里写明缺什么
         if (!a.wait) c = a;
         else if (Date.now() >= until) c = { reason: '缺失', why: a.why };

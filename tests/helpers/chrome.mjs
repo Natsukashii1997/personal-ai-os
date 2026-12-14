@@ -93,8 +93,10 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   // 这里记下那一刻已完成的图片请求数（每条已完成记录带完成序号 seq）。这次加载用的请求一定在开始之后、落定之前完成，
   // 就绪检查只在 seq 落在这两个数之间的请求里找，不按次数或先后配对。开始记录同一次加载只留最早那一声。
   // 只存这三样和一个数，开始、落定各最多 imageRecords 条，超出丢最早的（丢了开始只是少个下界，丢了落定就当没有绑定证据）。
+  // 插进文档引起的开始（how 为 insert）不一定早于这次取图（解析器、预加载扫描器在插入前就取了），另记那一刻已发出的图片请求数，
+  // 查的时候核对：那一刻同址同方式有请求在途，才当下界用，否则不用（见 image-ready.mjs 开头）。
   const inflight = new Map(), finished = [], early = new Map(), byKey = new Map(), lost = new Set(), started = new Map(), settled = new Map();
-  let lostAll = false, completed = 0;
+  let lostAll = false, completed = 0, sent = 0;
   const keyOf = u => createHash('sha256').update(String(u).split('#')[0]).digest('hex');
   const header = (h, name) => Object.entries(h ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
   const bucket = k => { if (!byKey.has(k)) byKey.set(k, { done: [], open: new Set() }); return byKey.get(k); };
@@ -106,10 +108,11 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     let v;
     try { v = JSON.parse(payload); } catch { return; }
     if (typeof v?.doc !== 'string' || v.doc.length > 64 || !Number.isInteger(v.id) || !Number.isInteger(v.gen) || !['start', 'end'].includes(v.at)) return;
+    if (v.how !== undefined && !['change', 'insert'].includes(v.how)) return;
     // 开始那一声的 gen 是当时已落定的次数，这次加载落定后是 gen + 1
     const [map, k] = v.at === 'start' ? [started, loadKey({ ...v, gen: v.gen + 1 })] : [settled, loadKey(v)];
     if (map === started && started.has(k)) return;
-    map.delete(k); map.set(k, completed);
+    map.delete(k); map.set(k, map === started ? { at: completed, sent, insert: v.how === 'insert' } : completed);
     if (map.size > imageRecords) map.delete(map.keys().next().value);
   };
   const settle = (id, error) => {
@@ -124,7 +127,8 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     if (method === 'Network.requestWillBeSent' && p.type === 'Image') {
       // 同一个请求跳转时会再来一次，只认第一次（发起地址）
       if (inflight.has(p.requestId)) return;
-      const r = { id: p.requestId, key: keyOf(p.request.url), mode: early.get(p.requestId) ?? (header(p.request.headers, 'origin') === undefined ? 'no-cors' : 'cors'), status: 0, error: '' };
+      // sent：第几个发出的图片请求（核对插入引起的开始用）
+      const r = { id: p.requestId, key: keyOf(p.request.url), mode: early.get(p.requestId) ?? (header(p.request.headers, 'origin') === undefined ? 'no-cors' : 'cors'), status: 0, error: '', sent: ++sent };
       early.delete(p.requestId);
       inflight.set(p.requestId, r); bucket(r.key).open.add(r);
       // 挂着不回的请求也不能无限攒：超出就丢最早的在途记录
@@ -184,11 +188,19 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   return {
     run, has, text, until, click, mouse, errors,
     // 从某个地址发起的图片请求：done 是已完成的，先完成的在前；open 是还没完成的；lossy 表示这个地址的记录超出上限丢过。
-    // 给了 load（{ doc, id, gen }，某张图的某次加载）且有它的落定记录时 bound 为真，done 只含它开始之后（有开始记录时）、落定之前完成的请求。
+    // 给了 load（{ doc, id, gen, mode }，某张图的某次加载和它的加载方式）且有它的落定记录时 bound 为真，done 只含它开始之后（有可用的开始记录时）、落定之前完成的请求。
     // 每条 { mode, status, error }，status 0 表示没收到响应，不含地址。只查这个地址自己那一格，返回的是拷贝
     imageRequests: (url, load) => {
       const k = keyOf(url), b = byKey.get(k), copy = ({ mode, status, error }) => ({ mode, status, error });
-      const upTo = load ? settled.get(loadKey(load)) : undefined, bound = upTo !== undefined, from = (bound && started.get(loadKey(load))) || 0;
+      const upTo = load ? settled.get(loadKey(load)) : undefined, bound = upTo !== undefined, st = bound ? started.get(loadKey(load)) : undefined;
+      let from = st?.at || 0;
+      if (st?.insert) {
+        // 那一刻同址同方式有请求在途（已发出、还没完成；没完成的没有 seq）。没有就是这张的请求可能早已完成，不用这个下界。
+        // Chrome 同一页面里同址同方式的在途请求会共用（2026-12-14 实测，响应头带 no-store 也共用），这张的请求若早已完成，
+        // 在途的只能是它完成之后才另发的：要在插入前发出、插入时还在途、又赶在这张落定前完成，才会认错，窗口极窄，见 CURRENT.md 遗留
+        const live = b ? [...b.done, ...b.open].filter(x => x.mode === load.mode && x.sent <= st.sent && !(x.seq <= st.at)) : [];
+        if (!live.length) from = 0;
+      }
       const done = b ? b.done.filter(x => !bound || (x.seq > from && x.seq <= upTo)) : [];
       return { done: done.map(copy), open: b ? [...b.open].map(copy) : [], lossy: lostAll || lost.has(k), bound };
     },
