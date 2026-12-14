@@ -1088,6 +1088,11 @@ test('选择器脱敏（纯函数）：转义后的空白属于转义，无引�
     assert.ok(shown.startsWith('img'), `属性之前的结构照写：${shown}`);
     assert.ok(shown.endsWith('…（其余已隐去）'), `从那个属性起整段隐去：${raw} → ${shown}`);
   }
+  // 注释里能放任意文字：属性内外都不原样写
+  assert.equal(gone(`img/*${SECRET}*/.ico`, '注释'), 'img/*…*/.ico');
+  gone(`img[src=a/*${SECRET}*/]`, '值里的注释');
+  assert.ok(gone(`img[src=/*x*/"${SECRET}"]`, '值前的注释').endsWith('…（其余已隐去）'));
+  assert.ok(gone(`img/*${SECRET}`, '注释没收尾').endsWith('…（其余已隐去）'));
   // 属性之外的转义照写，不影响后面的结构
   assert.equal(safeSelector('#\\31 23 img.ico'), '#\\31 23 img.ico');
   assert.equal(safeSelector('img[src="https://cdn.example.test/a.png"] , img[alt=x]'), 'img[src="https://cdn.example.test/…（路径已隐去）"] , img[alt=…（已隐去）]');
