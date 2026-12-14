@@ -8,8 +8,10 @@ const paths = { first: '首发', resume: '续办', trial: '试跑' };
 const outcomes = { done: '已核准', unverified: '待核对', review: '只审不合', stop: '已停止',
   parked: '已搁置', owner: '等你决定', fail: '出错', time: '到点收工', unknown: '结果未知', run: '进行中' };
 const tabs = { flow: '工作流', host: '托管', watch: '观察', daily: '自动复盘' };
+const childLabel = c => c.kind !== 'task' ? '' : c.childEngines === 'none' ? '未派子任务'
+  : c.childEngines ? '子引擎 ' + c.childEngines : '子引擎待核对';
 const label = c => c.kind === 'thinking' ? types.thinking
-  : [types[c.kind], '引擎 ' + c.engine, c.version, modes[c.host]].filter(Boolean).map(esc).join(' · ');
+  : [types[c.kind], '引擎 ' + c.engine, childLabel(c), c.version, modes[c.host]].filter(Boolean).map(esc).join(' · ');
 const stat = (title, value, note) => `<div><small>${title}</small><strong>${value}</strong><small>${note}</small></div>`;
 const timing = wait => wait === null ? '待核对' : wait ? dur(Math.round(wait / 60000)) : '0 分钟';
 const tag = t => `<span class="result-tag">${esc(t)}</span>`;
@@ -87,7 +89,7 @@ function observations(r) {
     ${r.watches.map(w => {
       const { card: c, result: x } = w, b = c.baseline;
       return `<article><div class="spread"><b>${esc(c.title)}</b>${tag(w.until ? '已撤回' : '观察中')}</div>
-        <small>${label(c)}　${formatBeijingDateTime(w.at)} 开始</small>
+        <small>${label(c)}　${formatBeijingDateTime(w.asOf ?? w.at)} 开始</small>
         <p>${esc(c.try)}</p><p>${esc(c.measure)}　开始前 ${b.hits}/${b.n} 次${x?.next ? x.next.n ? '　开始后 ' + x.next.hits + '/' + x.next.n + ' 次' : '　尚无可比的新样本' : ''}</p>
         ${x?.next?.n && c.kind !== 'thinking' ? `<p>核准完成　开始前 ${b.done}/${b.n} 次　开始后 ${x.next.done}/${x.next.n} 次</p>` : ''}
         ${w.until ? `<small>${formatBeijingDateTime(w.until)} 撤回</small>` :

@@ -21,6 +21,8 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
         c.daily.push(event);
       } else if (type === 'start') {
         if (!card?.baseline || !period(event.days) || c.watches.some(x => !x.until && same(x.card, card))) invalid();
+        if ('asOf' in event && (!Number.isSafeInteger(event.asOf) || event.asOf > Date.parse(event.at) ||
+          windowStart(event.asOf, event.days) !== event.from || !Array.isArray(event.sameTime))) invalid();
         c.watches.push({ ...event, key: checksum });
       } else if (type === 'withdraw') {
         const watch = c.watches.find(x => x.key === event.key);
@@ -51,7 +53,7 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
     const watches = c.watches.map(w => {
       if (w.until) return w;
       const rows = w.card.kind === 'thinking' ? data.thinking : data.rows;
-      const result = rows ? observe(w.card, rows, Date.parse(w.at)) : { status: 'unavailable' };
+      const result = rows ? observe(w.card, rows, w.asOf ?? Date.parse(w.at), w.sameTime) : { status: 'unavailable' };
       return { ...w, result };
     });
     const daily = c.daily.slice(-7).reverse();
@@ -71,7 +73,10 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
       const card = report.suggestions.find(x => x.token === body.token);
       if (body.from !== report.from || report.from !== windowStart(now().getTime(), body.days) ||
         !card || c.watches.some(x => !x.until && same(x.card, card))) stale();
-      await log.append(c, { type: 'start', days: body.days, from: report.from, card });
+      // 观察从取基准的快照开始。日志 at 只记写入时间，读评审期间可能已有工程启动。
+      // 同一毫秒内按快照中已有的编号区分，包含当时尚未结束、未入选基准的运行。
+      const sameTime = report.rows.filter(r => r.kind === card.kind && r.start === report.at).map(r => r.id);
+      await log.append(c, { type: 'start', days: body.days, from: report.from, asOf: report.at, sameTime, card });
     }
     const saved = await log.read();
     if (saved.revision !== c.revision) stale();

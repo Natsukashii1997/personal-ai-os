@@ -17,6 +17,14 @@ const valid = (r, at) => Number.isFinite(Date.parse(r.startedAt)) && Date.parse(
   (terminal.has(r.status) ? Date.parse(r.endedAt) >= Date.parse(r.startedAt) && Date.parse(r.endedAt) <= at
     : ['running', 'waiting', 'queued'].includes(r.status) && !r.endedAt);
 
+// 分步只看实际派出的子引擎组合。相同版本重复出现不拆组；未派出与版本缺失分开。
+function childVersions(children) {
+  if (!children.length) return 'none';
+  const versions = children.map(c => c.run.version);
+  if (versions.some(v => !Number.isSafeInteger(v) || v < 1)) return null;
+  return [...new Set(versions)].sort((a, b) => a - b).join('+');
+}
+
 function runFact(tree, at) {
   const { run, children, night } = tree;
   const input = run.input;
@@ -25,8 +33,9 @@ function runFact(tree, at) {
   const trial = labelOf(input?.id).startsWith('试跑');
   const source = input?.resume != null ? 'resume' : trial ? 'trial' : 'first';
   const nodes = [tree, ...children];
+  const childEngines = summary.workflow === 'task' ? childVersions(children) : undefined;
   const issue = typeof input?.id !== 'string' || !input.id || typeof input.project !== 'string' || !input.project ||
-    !Number.isSafeInteger(run.version) || run.version < 1 || handoff?.issue ||
+    !Number.isSafeInteger(run.version) || run.version < 1 || childEngines === null || handoff?.issue ||
     nodes.some(n => !valid(n.run, at)) ||
     children.some(c => c.run.parentRunId !== run.runId || c.run.workflow !== 'paios-dev') ||
     (night && (night.workflow !== 'paios-night' || night.runId !== run.parentRunId || !valid(night, at)));
@@ -48,7 +57,7 @@ function runFact(tree, at) {
   }
   return {
     id: run.runId, start: Date.parse(run.startedAt), end: Date.parse(run.endedAt) || null,
-    kind: summary.workflow, engine: Number.isSafeInteger(run.version) ? run.version : null,
+    kind: summary.workflow, childEngines, engine: Number.isSafeInteger(run.version) ? run.version : null,
     version: labelOf(input?.id) || (input?.handoff === true ? '内置版' : '无版本标记'),
     source, host, outcome: issue ? 'unverified' : summary.outcome,
     children: children.length, sent, back: count(changes, x => !x.host && !x.expired),
@@ -99,7 +108,14 @@ const rules = [
 const hosted = r => ['mixed', 'night', 'host'].includes(r.host);
 const eligible = (r, rule) => r.source === 'first' && known(r) && r.host !== 'unknown' &&
   (rule.track !== 'host' || hosted(r)) && (rule.id === 'thinking' ? r.kind === 'thinking' : r.kind !== 'thinking');
-const versionKey = r => [r.kind, r.engine, r.version, r.host].join('/');
+const versionKey = r => [r.kind, r.engine, r.version, r.host, ...(r.kind === 'task' ? [r.childEngines] : [])].join('/');
+
+// 先排除能确定属于别组的首发。模式、子版本缺失或分步尚未派完时，不能把它静默丢出分母。
+function comparable(r, card) {
+  if (r.source !== 'first' || r.kind !== card.kind || r.engine !== card.engine || r.version !== card.version) return false;
+  if (r.host !== 'unknown' && r.host !== card.host) return false;
+  return r.kind !== 'task' || r.childEngines === card.childEngines || r.childEngines === null || !r.end;
+}
 const policy = rule => hash([1, rule.id, rule.measure, rule.try]);
 
 function sample(rows, rule) {
@@ -115,8 +131,8 @@ function suggestions(rows) {
       const hits = group.filter(rule.test);
       if (!hits.length) continue;
       const { test, ...copy } = rule;
-      const { kind, engine, version, host } = group[0];
-      output.push({ ...copy, kind, engine, version, host, key, policy: policy(rule),
+      const { kind, engine, version, host, childEngines } = group[0];
+      output.push({ ...copy, kind, engine, version, host, childEngines, key, policy: policy(rule),
         baseline: sample(group, rule), examples: hits.map(r => r.id),
         token: hash([policy(rule), key, group]), ids: group.map(x => x.id) });
     }
@@ -124,15 +140,17 @@ function suggestions(rows) {
   return output.sort((a, b) => b.baseline.hits - a.baseline.hits || a.token.localeCompare(b.token));
 }
 
-export function observe(card, rows, at) {
+export function observe(card, rows, at, sameTime) {
   const rule = rules.find(r => r.id === card.id);
   if (!rule || policy(rule) !== card.policy) return { status: 'changed' };
   const set = new Set(card.ids);
   const before = rows.filter(r => r.kind === card.kind && set.has(r.id));
   if (suggestions(before).find(c => c.key === card.key && c.id === card.id)?.token !== card.token)
     return { status: 'changed' };
-  const after = rows.filter(r => r.start > at && !set.has(r.id) && versionKey(r) === card.key && r.source === 'first');
-  const usable = after.filter(r => eligible(r, rule));
+  const existing = sameTime && new Set(sameTime);
+  const after = rows.filter(r => (r.start > at || (r.start === at && existing && !existing.has(r.id))) &&
+    !set.has(r.id) && comparable(r, card));
+  const usable = after.filter(r => versionKey(r) === card.key && eligible(r, rule));
   const next = sample(usable, rule), base = card.baseline;
   // 不足五次只给数字。即使样本够，也只陈述比例，不能推断这次尝试造成了结果。
   const status = after.length !== usable.length ? 'incomplete'
