@@ -9,7 +9,7 @@
 - 测试：新 3 条配改前辅助模块（`804fec4`）`ℹ pass 1` / `ℹ fail 2`（过的那条是「无关图不丢帧」，改前本来就该过）；改后 `ℹ pass 3` / `ℹ fail 0`；`node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 5 次均 `ℹ pass 102` / `ℹ fail 0`；`node --test tests/*.test.mjs` 原样结果 `ℹ tests 556` / `ℹ pass 556` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/20261214-110-s1-review-fix2/`（before.txt、after.txt、repeat-1..5.txt、full.txt）。
 - 验证环境：替身（chrome-headless-shell 加本机夹具；迟到那条用测试里包一层延时的页面对象演）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
 - 外部前提与实测：依赖浏览器在一个任务结束、画下一帧之前先跑完变化观察器的回调（HTML 事件循环规定的次序），同一任务里加了又删的不会画出来，也就不记；本轮「临时加图」那条在真实 Chrome 里实测记到了。
-- 审查：推送后跑 `change-review.mjs review` 和 `pr`，结果在下一次提交补记。
+- 审查：受审 `6865e15`。`change-review.mjs review` 交 Codex 审 3 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改，`:186`、`:191` 观察器里两句提前返回被识别成缩小测试范围），结论均「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T094041-37210-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已刷新 PR 正文的改动清单。
 - 遗留：观察器看整个文档的节点和属性变化，页面在截图期间别处频繁改动时每次都要按选择器重查一遍，只在截图窗口里开着。
 - 本轮新坑：无。
 
