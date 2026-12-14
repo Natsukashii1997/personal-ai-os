@@ -7,10 +7,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
+import { imagesReady, safeSrc } from './helpers/image-ready.mjs';
 import { diffPng } from './helpers/png.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..');
@@ -167,11 +168,11 @@ async function open(t) {
   // 在线字体（Google Fonts）两边都拦掉（FONT_HOSTS），都用同样的替补字体画：开着时每次下载快慢不同，
   // 真页面还是异步挂上字体的，实测同一页面重开 10 次能截出 3 种画面；拦掉后两边各重开 10 次都只有一种。
   // 两边引用的是不是同一套字体，由上面「字体链接」那条逐字比。截图前连拍到前后两张一样才算画完（全局坑 G-11）
-  const shot = async () => {
-    let last = await p.shot();
+  const shot = async (take = () => p.shot()) => {
+    let last = await take();
     for (let i = 0; i < 20; i += 1) {
       await sleep(150);
-      const next = await p.shot();
+      const next = await take();
       if (next.equals(last)) return next;
       last = next;
     }
@@ -275,6 +276,33 @@ function designUnmerged(t) {
   return { wf, url: pathToFileURL(copy).href };
 }
 
+const TEMPLATE_IMG = '#wfViz img';
+const ICON_PATHS = Object.keys(DESIGN_SHA).filter(k => k.startsWith('icons/'));
+const DESIGN_ICON_FILES = new Set(ICON_PATHS.map(rel => path.join(DESIGN, rel)));
+// 模版流程图图标路径白名单：只对已锁指纹的本项目图标（定稿本地文件、真页面本地服务）写出文件名，未知地址保持默认隐去
+export function templateIconPath(side, realUrl) {
+  if (side === '定稿') return href => href.startsWith('file:') && (() => { try { return DESIGN_ICON_FILES.has(fileURLToPath(href)); } catch { return false; } })();
+  if (side === '真页面') {
+    const realIcons = new Set(ICON_PATHS.map(rel => `${new URL(realUrl).origin}/${rel}`));
+    return href => realIcons.has(href);
+  }
+  return () => false;
+}
+
+test('模版图标路径核实：本项目四枚图标显示文件名，未知地址和查询串保留隐藏', () => {
+  const realUrl = 'http://127.0.0.1:4317/';
+  const showDesign = templateIconPath('定稿', realUrl), showReal = templateIconPath('真页面', realUrl);
+  const designGpt = pathToFileURL(path.join(DESIGN, 'icons/gpt.svg')).href;
+  assert.equal(safeSrc(`${realUrl}icons/gpt.svg`, showReal), 'http://127.0.0.1:4317/icons/gpt.svg');
+  assert.equal(safeSrc(`${realUrl}icons/gpt.svg?sig=SECRET`, showReal), 'http://127.0.0.1:4317/icons/gpt.svg?…（查询串已隐去）');
+  assert.equal(safeSrc(designGpt, showDesign), designGpt);
+  assert.equal(safeSrc(`${realUrl}icons/other.svg`, showReal), 'http://127.0.0.1:4317/…（路径已隐去）');
+  assert.equal(safeSrc('https://cdn.example/icons/gpt.svg', showReal), 'https://cdn.example/…（路径已隐去）');
+  assert.equal(safeSrc(designGpt, showReal), 'file:///…（路径已隐去）');
+  assert.equal(safeSrc(`${realUrl}icons/gpt.svg`, showDesign), 'http://127.0.0.1:4317/…（路径已隐去）');
+  assert.equal(safeSrc(pathToFileURL(path.join(DESIGN, 'icons/other.svg')).href, showDesign), 'file:///…（路径已隐去）');
+});
+
 test('模版页：六条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样；定稿只抹平登记过的「合并前」', { skip, timeout: 240_000 }, async t => {
   const { w, p, designStep, realStep, still, shot, same, allSame, settled } = await open(t);
   const { wf: designWf, url } = designUnmerged(t);
@@ -285,13 +313,15 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
   assert.deepEqual(realWf, fixed);
   assert.equal(realWf.length, 6);
 
-  const shots = async () => {
+  const shots = async side => {
     const out = {}, say = {}, geo = {}, flow = {};
+    const showPath = templateIconPath(side, w.url);
     // 跟着真数据变的两处藏掉（占的位置留着，四周版面照比），另比它们的位置和字体：托管时的睡前预检问题卡、
     // 底部「到几点、排在第几件」。这两处的真数据由 tests/pages.test.mjs 照真实队列和预检问题核对
     await still('#host,#footHint{visibility:hidden!important}');
     for (const x of realWf) for (const m of ['on', 'host']) {
-      const k = `${x.name}-${m === 'on' ? '在场' : '托管'}`;
+      const mode = m === 'on' ? '在场' : '托管';
+      const k = `${x.name}-${mode}`;
       await p.click(`.wfr[data-wf="${x.id}"]`);
       await p.click(`.mode-opt[data-m="${m}"]`);
       await sleep(400);
@@ -299,19 +329,25 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
       [say[k], geo[k], flow[k]] = await settled(`[document.querySelector('#wfSay').textContent, ${HIDDEN_GEO}, ${FLOW_GEO}]`);
       // 「一次做完」在场那句是改定过的（两边原文不同），两边换成同一个占位字再截，版面照比
       if (x.id === 'dev' && m === 'on') await p.run(`document.querySelector('#wfSay').textContent = '占位'`);
-      out[k] = await shot();
+      out[k] = await shot(async () => {
+        try {
+          return (await imagesReady(p, TEMPLATE_IMG, { showPath, capture: () => p.shot() })).frame;
+        } catch (err) {
+          throw new Error(`${side} 模版页 ${k}：${err.message}`, { cause: err });
+        }
+      });
     }
     return { out, say, geo, flow };
   };
   await p.go(url, `!!document.querySelector('#stepRail')`);
   await sleep(600);
   await designStep(2);
-  const want = await shots();
+  const want = await shots('定稿');
   await p.go(w.url);
   await p.click('#ta');
   await p.type(TASK);
   await realStep(2);
-  const got = await shots();
+  const got = await shots('真页面');
   assert.equal(Object.keys(got.out).length, 12);
   for (const k of Object.keys(want.out)) same(`模版页 ${k}`, want.out[k], got.out[k]);
   allSame();
