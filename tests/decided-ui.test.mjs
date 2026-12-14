@@ -397,11 +397,11 @@ function findGreen() {
 
 // 在页面里跑：点之前先确认这个坐标真的落在要点的入口上（没被别的东西挡住）
 // 入口上不能带链接、新窗口目标、点击处理（带了就可能开新标签，原页面的地址却不变）
-const DISABLED = `[...document.querySelectorAll('.nav-item[aria-disabled="true"]')].map(e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, hit: e.contains(document.elementFromPoint(x, y)), text: e.textContent.trim(), link: [e.getAttribute('href'), e.getAttribute('target'), e.getAttribute('onclick')] }; })`;
+const RESULTS = `[...document.querySelectorAll('button#navResults[aria-haspopup="dialog"]:enabled')].map(e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, hit: e.contains(document.elementFromPoint(x, y)), text: e.textContent.trim(), link: [e.getAttribute('href'), e.getAttribute('target'), e.getAttribute('onclick')] }; })`;
 // 点前点后：完整地址、页面是不是重新载入过（timeOrigin 会变）、打开的弹层、所在步骤
 const STATE = `[location.href, performance.timeOrigin, [...document.querySelectorAll('.show, [aria-expanded="true"], [open]')].map(e => e.id || e.className).sort().join('|'), document.querySelector('#stepRail .on')?.dataset.step]`;
 
-test('登记表写死的数字，在真页面上量（三个角留白、侧栏、顶栏、输入框、报告框、不用绿色、灰着的入口）', { skip, timeout: 120_000 }, async t => {
+test('登记表写死的数字，在真页面上量（三个角留白、侧栏、顶栏、输入框、报告框、不用绿色、结果和设置入口）', { skip, timeout: 120_000 }, async t => {
   const { w, p } = await open(t);
   await p.go(w.url);
   const m = await p.run(`(() => { const b = s => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; }, c = s => getComputedStyle(document.querySelector(s));
@@ -425,12 +425,14 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
   await p.until('侧栏展开', async () => (await p.run(`document.querySelector('.side').getBoundingClientRect().width`)) > 200);
   await sleep(400);
   assert.deepEqual(await p.run(`[document.querySelector('.side').getBoundingClientRect().width, getComputedStyle(document.querySelector('.side')).backgroundColor !== 'rgba(0, 0, 0, 0)']`), [201.59375, true]);
-  // 2026-12-10「结果」仍未开放，设置已有真页面：确认真点在入口上，点完地址、打开的弹层、所在步骤都不变
-  const spots = await p.run(DISABLED);
+  // 2026-12-15 启用「结果」。两个入口都在原页开弹窗，关闭后地址、弹层和步骤复原。
+  const spots = await p.run(RESULTS);
   assert.deepEqual(spots.map(x => [x.text, x.hit, x.link]), [['结果', true, [null, null, null]]]);
   const before = await p.run(STATE);
   for (const { x, y } of spots) { await p.mouse('mouseMoved', { x, y }); await p.mouse('mousePressed', { x, y }); await p.mouse('mouseReleased', { x, y }); }
-  await sleep(300);
+  await p.until('真实结果已打开', () => p.has('#results[open] .result-stats'));
+  await p.click('#results [data-close]');
+  await p.until('关闭结果回到原页', async () => !await p.has('#results'));
   assert.deepEqual(await p.run(STATE), before);
   await p.click('#navSettings');
   await p.until('真实设置已打开', () => p.has('#standards[open] [data-kind="task"]'));

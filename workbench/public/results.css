@@ -1,0 +1,51 @@
+/* 结果沿用设置的弹窗和切换按钮。复盘的开关只在弹窗内生效。 */
+#results {
+  margin: auto; padding: 0; border: 0; border-radius: 22px;
+  width: 960px; height: min(744px, 100vh - 64px);
+  background: white; color: var(--ink); box-shadow: var(--sh-2);
+  font: inherit; font-size: 14px; line-height: 1.55;
+  &::backdrop { background: rgb(20 20 28 / 19%); backdrop-filter: blur(5px); }
+  .result-wrap { height: 100%; display: flex; flex-direction: column; }
+  .result-wrap[aria-busy] .result-body { cursor: progress; opacity: .72; }
+  header, footer, .result-tabs, .spread, .sample {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  header { padding: 0 26px 0 32px; height: 78px; flex: none; border-bottom: 1px solid var(--line); }
+  h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+  h2, h3 { font-size: 19px; font-weight: 600; }
+  h3:not(:first-child) { margin-top: 22px; }
+  p { margin: 9px 0; color: var(--ink-2); }
+  small { display: block; font-size: 13px; color: var(--ink-3); }
+  b { font-weight: 550; }
+  button { background: var(--soft); color: var(--ink); font: inherit; font-weight: 500; padding: 8px 15px; border-radius: 10px; flex: none; }
+  button:hover { background: var(--soft-2); }
+  button.primary { background: var(--ink); color: white; }
+  button.primary:hover { background: #35353d; }
+  button[data-close] { display: grid; padding: 9px; background: none; }
+  button[data-close]:hover { background: var(--soft); }
+  .result-tabs { position: absolute; left: 50%; transform: translateX(-50%); border-radius: 12px; background: var(--soft); padding: 4px; gap: 2px; }
+  .result-tabs button { padding: 6px 22px; color: var(--ink-2); border-radius: 9px; }
+  .result-tabs [aria-pressed="true"] { background: white; color: var(--ink); box-shadow: var(--nav-active-sh); }
+  [data-days], [data-open] { font-size: 13px; padding: 6px 12px; background: none; }
+  [data-days][aria-pressed="true"], .result-tag { color: var(--todo); background: var(--todo-bg); }
+  .result-tag { font-size: 12px; border-radius: 6px; padding: 2px 8px; }
+  [role="status"]:not(:empty), .warn { padding: 10px 32px; background: var(--warn-bg); color: var(--warn-t); }
+  .result-body { padding: 20px 32px 26px; flex: 1; overflow: auto; }
+  .result-stats { display: grid; grid-template-columns: repeat(4, 1fr); margin: 16px 0 12px; background: var(--side-bg); border-radius: 14px; padding: 18px 0; }
+  .result-stats > div { padding: 0 18px; }
+  .result-stats > div + div { border-left: 1px solid var(--line); }
+  strong { display: block; font-size: 24px; font-weight: 600; margin: 4px 0; }
+  .result-focus { padding-left: 14px; border-left: 3px solid var(--todo); margin: 16px 0; }
+  article { margin: 12px 0; padding: 16px 20px; border-radius: 14px; border: 1px solid var(--line-2); }
+  article b, .result-focus b { font-size: 16px; }
+  article small, .result-focus small { margin-top: 3px; }
+  .spread:has(details[open]) { align-items: flex-start; }
+  details { flex: 1; min-width: 0; }
+  summary { padding: 5px 0; color: var(--todo); font-weight: 500; cursor: pointer; }
+  .sample { padding: 10px 0; border-top: 1px solid var(--line); }
+  .sample b { font-size: 14px; }
+  .sample [data-open] { color: var(--todo); }
+  .result-note { padding: 12px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .result-empty { text-align: center; margin-top: 80px; color: var(--ink-3); }
+  footer { padding: 14px 30px; border-top: 1px solid var(--line); }
+}

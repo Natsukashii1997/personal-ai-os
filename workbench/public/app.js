@@ -267,6 +267,12 @@ initReport({ process: toProcess, refresh, setup: () => {
 
 $('#stepRail').addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b) pickStep(Number(b.dataset.step)); });
 $('#backToStep1').addEventListener('click', () => toHome().then(focusDraft));
+$('#navResults').addEventListener('click', async () => {
+  try {
+    const { openResults } = await import('./results.js');
+    await openResults(id => openWork(id));
+  } catch (err) { toast(err.message, 6000); }
+});
 $('#navSettings').addEventListener('click', async () => {
   try {
     const { openSettings } = await import('./standards.js');
