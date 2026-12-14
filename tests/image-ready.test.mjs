@@ -10,7 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { CHROME, openPage } from './helpers/chrome.mjs';
-import { imagesReady } from './helpers/image-ready.mjs';
+import { imagesReady, safeSrc } from './helpers/image-ready.mjs';
 
 const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 // 每条测试都显式限时，远小于 node --test 的默认上限；就绪检查自己的等待更短
@@ -426,9 +426,9 @@ for (const [plain, cors] of [['404', 'bad'], ['bad', '404']]) for (const corsFir
   });
 }
 
-// 第五次审查：只认这张这次加载开始之后、落定之前完成的请求。a 加载期间只完成了第 1 次（404），b 加载期间只完成了第 2 次（坏字节），
-// 各绑各的；不靠「页面上还有几张」，也不按先后配对
-test('同址同加载方式的两张图都在页面上、Chrome 两次结果不一样：各按自己加载期间完成的那次报，不套另一张的', LIMIT, async t => {
+// 0a508ea 原断言（第七次审查要求恢复）：同址同方式的两张图都还在页面上、结果不一，报「分不清」、不带状态码。
+// 按这张这次加载的先后去绑，只用在已移走或页面外的同址图上（见下文那几条）
+test('同址同加载方式的两张图都在页面上、Chrome 两次结果不一样：分不清是哪次就不冒认', LIMIT, async t => {
   const { p, put } = await setup(t);
   const x = await fixture(t);
   const src = `${x.base}/seq/twin.png`;
@@ -436,14 +436,12 @@ test('同址同加载方式的两张图都在页面上、Chrome 两次结果不�
   await p.run(ADD('a', src));
   await p.run(ADD('b', src));
   assert.equal(x.hits('twin.png'), 2, '前提：Chrome 为两张各取了一次（第 1 次 404、第 2 次坏字节）');
-  const a = await reasonOf(p, '#a');
-  assert.ok(a instanceof Error, '#a 不该放行');
-  assert.equal(a.reason, '缺失', a.message);
-  assert.ok(a.message.includes('HTTP 404') && !a.message.includes('HTTP 200') && !a.message.includes('分不清'), `#a 落定前只有第 1 次请求完成：${a.message}`);
-  const b = await reasonOf(p, '#b');
-  assert.ok(b instanceof Error, '#b 不该放行');
-  assert.equal(b.reason, '解码失败', b.message);
-  assert.ok(b.message.includes('HTTP 200') && !b.message.includes('HTTP 404') && !b.message.includes('分不清'), `#b 加载期间只有第 2 次请求完成：${b.message}`);
+  for (const id of ['a', 'b']) {
+    const err = await reasonOf(p, `#${id}`);
+    assert.ok(err instanceof Error, `#${id} 不该放行`);
+    assert.ok(err.message.includes('分不清'), `#${id} 不该认领某一次请求的结果：${err.message}`);
+    assert.ok(!/HTTP \d/.test(err.message), `#${id} 报错里不该带某一次的状态码：${err.message}`);
+  }
 });
 
 // 第五次审查：确实绑不上的情形。两张都带 crossorigin（一张匿名、一张带凭据），Chrome 按两次请求取、记录里同是 cors 方式；
@@ -741,3 +739,72 @@ for (const kind of ['img', 'picture']) for (const during of [false, true]) {
     }
   });
 }
+
+// 第七次审查：节点上先注册的 onerror 调了 stopImmediatePropagation()，节点移出文档后同址重载那次的 error
+// 到不了后挂的监听（文档上的也收不到），加载次数不变，旧那次的落定记录会被当成这次的证据，误报旧的 HTTP 404。
+// 看不到那次落定就确认不了当前这次加载：旧证据作废，报分不清、不带状态码。
+// 对照两种不该作废的：同样吞掉事件但一直在文档里、没有重载（文档上的捕获在节点之前，照样看得到）；移出又插回但没有重载
+const EAT = `onerror="event.stopImmediatePropagation(); window.eaten = (window.eaten || 0) + 1"`;
+for (const [kind, during] of [['img', false], ['img', true], ['picture', false], ['picture', true]]) {
+  test(`节点上先注册的 onerror 吞掉事件：404 后移出文档、同址重载收到坏字节再插回（${kind === 'img' ? '重设 src' : '改 picture 的 source'}，${during ? '取证途中' : '插回后检查'}）：旧那次的 404 作废，报分不清、不带状态码`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `eat${kind}${during ? 1 : 2}_404_bad.png`, src = `${x.base}/order/${name}`;
+    await put(kind === 'img' ? `<img class="ico" id="t" ${EAT} src="${src}">`
+      : `<picture id="pic"><source srcset="${src}"><img class="ico" id="t" ${EAT} src="/ok/fallback.png"></picture>`);
+    await pageUntil(p, `window.eaten === 1`, '在文档里收到 404');
+    const outer = kind === 'img' ? '#t' : '#pic';
+    const cycle = async () => {
+      await p.run(`window.parked = document.querySelector(${JSON.stringify(outer)}); window.parked.remove()`);
+      await p.run(kind === 'img' ? `(t => { t.src = t.getAttribute('src'); })(window.parked)`
+        : `(s => { s.srcset = s.getAttribute('srcset'); })(window.parked.querySelector('source'))`);
+      await pageUntil(p, `window.eaten === 2`, '移出文档期间同址重载、error 被先注册的处理器吞掉');
+      await p.run(`document.querySelector('#box').append(window.parked)`);
+      assert.equal(x.hits(name), 2, '前提：移出文档期间 Chrome 同址又取了一次（第 2 次给 200 坏字节）');
+    };
+    let page = p;
+    if (during) page = atEvidence(p, cycle); else await cycle();
+    const err = await reasonOf(page, '#t');
+    if (during) assert.equal(x.hits(name), 2, '前提：取证途中完成了移出、重载、插回');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.ok(!err.message.includes('HTTP 404'), `移出文档期间重载过、没看到那次落定，还在拿旧那次的 404 当证据：${err.message}`);
+    assert.ok(err.message.includes('分不清'), `确认不了当前这次加载，不该认领其中一次：${err.message}`);
+    assert.ok(!/HTTP \d|CORS/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+  });
+}
+
+for (const moved of [false, true]) {
+  test(`节点上先注册的 onerror 吞掉事件、${moved ? '移出又插回但' : '一直在文档里'}没有重载：仍按那次报「缺失」HTTP 404`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    await put(`<img class="ico" id="t" ${EAT} src="${x.base}/404/eat.png">`);
+    await pageUntil(p, `window.eaten === 1`, '在文档里收到 404');
+    if (moved) await p.run(`(t => { t.remove(); document.querySelector('#box').append(t); })(document.querySelector('#t'))`);
+    const err = await reasonOf(p, '#t');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.equal(err.reason, '缺失', err.message);
+    assert.ok(err.message.includes('HTTP 404') && !err.message.includes('分不清'), `没有重载，那次 404 就是这张这次加载的：${err.message}`);
+  });
+}
+
+// 第七次审查：data: 地址缺逗号又没有分号时，原来把整个未验证的字符串当媒体类型写进报错消息和 src 字段。
+// 格式不对的 data: 一律整体隐去，格式对的也只留形如「类型/子类型」的媒体类型
+test('格式无效的 data: 地址：报错消息和 src 字段里不带地址里的任何内容（纯函数）', () => {
+  const MARK = 'SYNTH-MARK-7f3e';
+  for (const bad of [`data:${MARK}`, `data:${MARK};base64`, `data:image/${MARK}`, `data:${MARK},x`, `data:image/png${MARK},x`, `DATA:${MARK}`, `data:image/png;${MARK}`]) {
+    const out = safeSrc(bad);
+    assert.ok(!out.includes(MARK), `${JSON.stringify(bad)} 脱敏后还带着原文：${out}`);
+    assert.ok(out.startsWith('data:') && out.includes('已隐去'), out);
+  }
+  assert.equal(safeSrc('data:image/png;base64,AAAA'), 'data:image/png…（内容已隐去）');
+  assert.equal(safeSrc('data:image/svg+xml,<svg/>'), 'data:image/svg+xml…（内容已隐去）');
+  assert.equal(safeSrc('data:,abc'), 'data:…（内容已隐去）');
+});
+
+test('格式无效的 data: 地址在真实 Chrome 里加载失败：报错消息、src 字段和报错对象都不带地址内容', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const MARK = 'SYNTH-MARK-c41d';
+  await put(`<img class="ico" src="data:${MARK}">`);
+  const err = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), ['data:']);
+  for (const [what, text] of [['报错消息', err.message], ['src 字段', err.src], ['报错对象', JSON.stringify(err)]]) assert.ok(!text.includes(MARK), `${what}里带出了 data: 地址的内容：${text}`);
+});

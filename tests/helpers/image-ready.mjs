@@ -21,6 +21,11 @@
 // 几张图共用一次在途请求、别的 img 收到结果又被移走，都会让两边次数碰巧相等却对错位（第五次审查）。
 // 没有这份落定记录时（记录超出上限被丢、节点拿到编号前在文档外加载），退回只看同址同方式的全部请求：还有没完成的先等（受 RECORD_WAIT 约束），
 // 全都一样才照报，不一样报「分不清」。
+// 页面上同址同方式还有别的 img 时不用这两个时刻去绑，退回看同址同方式的全部请求，结果不一就报「分不清」（0a508ea 原断言）：
+// 按这次加载去绑只用在已移走或页面外的同址图上。
+// 看不到落定：页面看到这张图有会引起重新加载的变化（改 src 等属性、picture 里的 source），之后却没看到它落定
+// （例如节点移出文档后重载，节点上先注册的处理器调了 stopImmediatePropagation()，后挂的监听收不到），
+// 就确认不了现在这次加载是哪一次：旧证据一律作废，等一小会儿仍看不到就报「分不清」，不带状态码（第七次审查）。
 // 文档身份：页面里的加载记录每个文档一份，带一个只属于这个文档的随机标记；取证前后都核对还是同一个文档，导航过就作废重查。
 
 // 这张图实际要加载的地址，一律按页面地址解析成绝对地址：file: 页面上被跨域规则拦下的图，Chrome 给的 currentSrc 是没解析的相对地址（实测）
@@ -37,17 +42,20 @@ const KEY = `e => JSON.stringify([e.getAttribute('src'), e.getAttribute('srcset'
 // picture 里 source 的增删和属性。看漏了不要紧，只是少一个下界，候选变多、更容易报「分不清」，不会认错。
 // 移出文档的节点照样会加载（同址重设 src、改 picture 里的 source），可它的 load / error 传不到文档上：只在文档上计次，
 // 插回后加载次数不变，旧那次的落定记录会被当成这次的证据（第六次审查：文档里 404、移出后同址重载拿到 200 坏字节再插回，误报 404）。
-// 所以节点一拿到编号（第一次报开始、落定，或就绪检查查到它），就在节点自己身上也挂 load / error，并用同一个观察器看它自己的属性：
-// 之后不管在不在文档里，每次加载都计次、报落定，旧证据跟着作废；属性变化引起的加载也报开始，能绑到这一次。
-// 同一个事件在文档和节点上各到一次，按事件对象去重，只计一次。移出期间改的是 picture 里的 source 时看不到开始，
-// 只有落定这个上界，候选包括以前的请求，结果不一就报「分不清」。拿到编号之前就发生的加载不计，那时还没有它的落定记录，不会被冒认。
+// 所以节点一拿到编号（第一次报开始、落定，或就绪检查查到它），就在节点自己身上也挂 load / error，并用同一个观察器看它自己的属性；
+// 移出文档的子树（含 img 的）也接着看，移出期间改 picture 里的 source 也看得到。同一个事件在窗口、文档和节点上各到一次，按事件对象只计一次。
+// 节点自己身上的监听可能收不到：页面在它之前注册的处理器调了 stopImmediatePropagation()（在文档里时文档上的捕获先到，不受影响）。
+// 所以另记一个数：拿到编号后看到几次会引起重新加载的变化（changes），每次落定时记下当时看到第几次（acked）。
+// 两者不等就是有一次加载没看到落定，确认不了现在这次是哪一次，就绪检查不用旧证据（见文件开头「看不到落定」）。
+// 插进普通父节点、移出文档本身不引起重新加载，不算变化：只是挪了位置的图仍按那次报。拿到编号之前就发生的加载不计，那时还没有它的落定记录，不会被冒认。
 // 不记地址：节点、编号、次数都存在以节点为键的 WeakMap 里，节点被移走、回收后跟着消失，没有随页面加载次数增长的列表。
 // openPage 在每个文档一开头就装好它；没装上时就绪检查当场补装，之前的加载没有落定记录，按「没有落定记录」处理。
 export const LOAD_BINDING = '__paiosImageLoad';
 export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
-  const s = { ids: new WeakMap(), gens: new WeakMap(), n: 0,
+  const s = { ids: new WeakMap(), gens: new WeakMap(), seen: new WeakMap(), acks: new WeakMap(), n: 0,
     doc: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + '.' + Math.round(performance.timeOrigin * 1000).toString(36) };
   const ATTRS = ['src', 'srcset', 'sizes', 'crossorigin', 'referrerpolicy', 'media', 'type'];
+  const WATCH = { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS };
   // 拿到编号的节点：自己身上挂 load / error，自己的属性也看着，移出文档后的加载照样计次（见上文）
   s.id = e => {
     if (!s.ids.has(e)) {
@@ -59,36 +67,48 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
     return s.ids.get(e);
   };
   s.gen = e => s.gens.get(e) || 0;
+  s.changes = e => s.seen.get(e) || 0;
+  s.acked = e => s.acks.get(e) || 0;
   const tell = (at, e) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e) })); } catch {} };
-  // 同一个事件先在文档（捕获）、再在节点自己身上到：按事件对象只计一次
+  // 同一个事件可能在窗口、文档（捕获）和节点自己身上各到一次：按事件对象只计一次
   const counted = new WeakSet();
   const bump = ev => {
     const e = ev.target;
     if (!(e instanceof HTMLImageElement) || counted.has(ev)) return;
     counted.add(ev);
     s.gens.set(e, s.gen(e) + 1);
+    s.acks.set(e, s.changes(e));
     tell('end', e);
   };
-  document.addEventListener('load', bump, true);
-  document.addEventListener('error', bump, true);
+  // 窗口上的捕获最先到（error 会经过窗口；load 不经过窗口，文档上的捕获最先到），比页面自己挂的都早
+  for (const t of [window, document]) { t.addEventListener('load', bump, true); t.addEventListener('error', bump, true); }
   const start = e => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e); };
-  // 文档里的节点下面的观察器也会看到，开始记录同一次加载只留最早那一声（openPage 那头），重复不要紧
-  const own = new MutationObserver(list => { for (const r of list) start(r.target); });
-  const inside = n => { if (n instanceof HTMLImageElement) start(n); else if (n instanceof Element) for (const e of n.getElementsByTagName('img')) start(e); };
-  new MutationObserver(list => {
+  // relevant：这次变化会引起重新加载（img 的属性、picture 里的 source 和 img 增删）；只记已有编号的节点
+  // announce：报不报开始。移出文档的 picture 里的变化只计变化、不报开始（和上一版一样只有落定这个上界，候选含以前的请求，结果不一报「分不清」）
+  const touch = (e, relevant, announce = true) => { if (!(e instanceof HTMLImageElement)) return; if (relevant && s.ids.has(e)) s.seen.set(e, s.changes(e) + 1); if (announce) start(e); };
+  const imgs = n => n instanceof HTMLImageElement ? [n] : n instanceof Element ? [...n.getElementsByTagName('img')] : [];
+  // 文档里的节点会被两个观察器各看到一次，变化计两次、开始报两声都不要紧：落定时一并确认，开始只留最早那一声（openPage 那头）
+  const onChange = list => {
     for (const r of list) {
-      const t = r.target;
-      if (t instanceof HTMLPictureElement || (t instanceof HTMLSourceElement && t.parentElement instanceof HTMLPictureElement)) inside(t instanceof HTMLPictureElement ? t : t.parentElement);
-      else if (r.type === 'attributes') start(t);
-      else for (const n of r.addedNodes) inside(n);
+      const t = r.target, pic = t instanceof HTMLPictureElement ? t : t instanceof HTMLSourceElement && t.parentElement instanceof HTMLPictureElement ? t.parentElement : null;
+      if (pic) for (const e of [...imgs(pic), ...[...r.removedNodes].flatMap(n => n instanceof HTMLImageElement ? [n] : [])]) touch(e, true, pic.isConnected);
+      else if (r.type === 'attributes') touch(t, true);
+      else for (const n of r.addedNodes) for (const e of imgs(n)) touch(e, false);
+      // 移出文档的子树接着看，移出期间的变化（含 picture 里的 source）照样计
+      for (const n of r.removedNodes) if (!n.isConnected && imgs(n).length) own.observe(n, WATCH);
     }
-  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS });
+  };
+  const own = new MutationObserver(onChange);
+  new MutationObserver(onChange).observe(document, WATCH);
   return s;
 })())()`;
 const MARK = pageRecorder();
 
+// 页面上（文档里）和这张同址同方式的别的 img 有几张
+const PEERS = `(e, srcOf, modeOf) => [...document.images].filter(o => o !== e && srcOf(o).split('#')[0] === srcOf(e).split('#')[0] && modeOf(o) === modeOf(e)).length`;
+
 const PROBE = `async (sel, budget) => {
-  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, srcOf = ${SRC};
+  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, srcOf = ${SRC}, peersOf = ${PEERS};
   const start = performance.now(), left = () => Math.max(0, budget - (performance.now() - start));
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const within = (p, ms) => Promise.race([p.then(() => 'ok', e => 'fail:' + (e && e.name || e)), wait(ms).then(() => 'slow')]);
@@ -109,8 +129,12 @@ const PROBE = `async (sel, budget) => {
     if (!(img instanceof HTMLImageElement)) return { state: 'fail', reason: '缺失', i, src, why: '选中的是 <' + img.tagName.toLowerCase() + '>，不是 img' };
     if (!img.getAttribute('src') && !img.getAttribute('srcset')) return { state: 'fail', reason: '缺失', i, src, why: 'img 没有 src' };
     if (!img.complete) { pending.push({ i, src, why: '请求还没完成' }); continue; }
-    // 加载失败：交给 Node 那头按 Chrome 这次请求的记录分清缺失还是解码失败，带上文档标记、节点编号和加载次数，取证完再核对
-    if (!img.naturalWidth || !img.naturalHeight) return { state: 'broken', i, src, key: keyOf(img), doc: mark.doc, id: mark.id(img), gen: mark.gen(img), mode: modeOf(img) };
+    // 加载失败：交给 Node 那头按 Chrome 这次请求的记录分清缺失还是解码失败，带上文档标记、节点编号、加载次数、看到的变化次数
+    // 和同址同方式的别的 img 张数，取证完再核对。blind：有一次重新加载没看到落定（见文件开头「看不到落定」）
+    if (!img.naturalWidth || !img.naturalHeight) {
+      const id = mark.id(img);
+      return { state: 'broken', i, src, key: keyOf(img), doc: mark.doc, id, gen: mark.gen(img), seen: mark.changes(img), blind: mark.changes(img) !== mark.acked(img), mode: modeOf(img), peers: peersOf(img, srcOf, modeOf) };
+    }
   }
   if (pending.length) return { state: 'pending', pending };
   // 都完成了：再逐张 decode()，确认真能画出来。先记下每张的地址，解码完核对没变才采用结果
@@ -129,18 +153,25 @@ const PROBE = `async (sel, budget) => {
 }`;
 
 // 页面上是不是还是那个文档、那个节点、那次加载、仍然失败：是就返回它现在是第几张，否则返回 -1（这一轮作废）。
-// 文档标记不同就是换过文档：新文档里节点编号、加载次数、地址都可能和旧的一样，不能只比这些
-const STILL_BROKEN = `(sel, doc, id, gen, key) => {
-  const mark = ${MARK}, keyOf = ${KEY};
+// 文档标记不同就是换过文档：新文档里节点编号、加载次数、地址都可能和旧的一样，不能只比这些。
+// 看到的变化次数变了（取证途中又重新加载过，落定可能看不到）、同址同方式的别的 img 张数变了，也作废
+const STILL_BROKEN = `(sel, doc, id, gen, key, seen, peers) => {
+  const mark = ${MARK}, keyOf = ${KEY}, modeOf = ${MODE}, srcOf = ${SRC}, peersOf = ${PEERS};
   if (mark.doc !== doc) return -1;
   return [...document.querySelectorAll(sel)].findIndex(e => e instanceof HTMLImageElement && mark.ids.get(e) === id && mark.gen(e) === gen
-    && keyOf(e) === key && e.complete && (!e.naturalWidth || !e.naturalHeight));
+    && mark.changes(e) === seen && keyOf(e) === key && e.complete && (!e.naturalWidth || !e.naturalHeight) && peersOf(e, srcOf, modeOf) === peers);
 }`;
 
-// 地址脱敏：报错、返回值里只写来源和路径。查询串（常带签名）、账号密码、片段不写，data: 只写类型，解析不了的整个隐去
+// 地址脱敏：报错、返回值里只写来源和路径。查询串（常带签名）、账号密码、片段不写，解析不了的整个隐去。
+// data: 只写媒体类型，而且只写下面认得的几种：格式不对（缺逗号等）或类型不认得的，连类型一起隐去，免得把未验证的原文带出去（第七次审查）
+const DATA_TYPES = new Set(['', 'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif', 'image/apng', 'image/bmp',
+  'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon', 'text/plain']);
 export function safeSrc(src) {
   if (!src) return '';
-  if (/^data:/i.test(src)) return `data:${src.slice(5).split(/[;,]/)[0]}…（内容已隐去）`;
+  if (/^data:/i.test(src)) {
+    const m = src.includes(',') ? /^data:([^,;]*)[;,]/i.exec(src) : null, type = m?.[1].trim().toLowerCase();
+    return `data:${m && DATA_TYPES.has(type) ? type : ''}…（内容已隐去）`;
+  }
   try {
     const u = new URL(src);
     if (u.protocol === 'blob:') return 'blob:…（已隐去）';
@@ -162,11 +193,15 @@ const MODE_NAME = { cors: '带 crossorigin', 'no-cors': '普通' };
 const UNSURE = '分不清缺失和解码失败';
 const unsure = why => ({ reason: '缺失', why: `加载失败，${why}，${UNSURE}` });
 // 从这个地址的请求记录里找出这张图这一次加载用的那次请求。
-// r 是页面那头报上来的 { src, mode }，requests 是 imageRequests(src, 这次加载) 的结果 { done, open, lossy, bound }：
+// r 是页面那头报上来的 { src, mode, peers, blind }，requests 是 imageRequests(src, 这次加载) 的结果 { done, open, lossy, bound }：
 // bound 为真时 done 只含这次加载开始之后（有开始记录时）、落定之前完成的请求，否则是这个地址的全部已完成请求。
+// 页面上同址同方式还有别的 img（peers）时不用 bound，按全部请求判。
 // 返回 { wait: true, why }（还要等），或 { reason, why }（可以下结论；来源不足时也给结论，但写明分不清，不带任何一次的状态码）
-function attribute(r, { done, open, lossy, bound }) {
+function attribute(r, requests) {
+  const { done, open, lossy } = requests, bound = requests.bound && !r.peers;
   const same = x => x.mode === r.mode, kind = MODE_NAME[r.mode];
+  // 有一次重新加载没看到落定：现在这次是哪一次确认不了，旧证据都不用；落定可能还在路上，先等（等到上限仍是这样就按这句报）
+  if (r.blind) return { wait: true, why: `加载失败，这张图之后又重新加载过、没看到那次加载落定，确认不了是哪次请求，${UNSURE}` };
   // 这个地址的请求记录超过上限丢过：丢掉的可能正是这张的那次
   if (lossy) return unsure(`这个地址的请求记录超出上限被丢弃过，可能缺了这张图那次`);
   const mine = done.filter(same);
@@ -186,6 +221,7 @@ function attribute(r, { done, open, lossy, bound }) {
     return { reason: all[0].reason, why: `同址${kind}方式 ${all.length} 次请求都是这样：${[...new Set(all.map(c => c.why))].join('、')}` };
   }
   // 结果不一：没有能绑到其中某一次的证据，不按次数或先后去配
+  if (r.peers) return unsure(`页面上同址${kind}方式还有 ${r.peers} 张，${all.length} 次请求结果不一，不知道哪次是这张的`);
   return unsure(bound
     ? `这张这次加载期间同址${kind}方式完成了 ${all.length} 次请求、结果不一，绑不到是哪一次`
     : `同址${kind}方式 ${all.length} 次请求结果不一，没有这张这次加载的落定记录，绑不到是哪一次`);
@@ -225,11 +261,12 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
     if (r.state === 'ready') return r.images.map(x => ({ ...x, src: safeSrc(x.src) }));
     if (r.state === 'broken') {
       // 核对页面上还是那个文档、那个节点、那次加载、仍然失败（返回第几张；-1 是变过；null 是页面没回应）
-      const still = () => ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${JSON.stringify(r.doc)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)})`, Math.max(0, end - Date.now()) + 200, null);
+      const still = () => ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${JSON.stringify(r.doc)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)}, ${r.seen}, ${r.peers})`, Math.max(0, end - Date.now()) + 200, null);
       // 取证：这个地址上、和这张图加载方式相同、能绑到这一次加载的请求。data: 地址不走网络，内容就在地址里，解不出就是解码失败
       let c = r.src.startsWith('data:') ? { reason: '解码失败', why: 'data: 地址的内容解不出图片' } : null;
       for (const until = Math.min(end, Date.now() + RECORD_WAIT); !c; await sleep(20)) {
-        const a = attribute(r, await page.imageRequests(r.src, { doc: r.doc, id: r.id, gen: r.gen }));
+        // 页面上同址同方式还有别的 img：不按这次加载筛，取这个地址的全部请求（见 attribute）
+        const a = attribute(r, await page.imageRequests(r.src, r.peers ? undefined : { doc: r.doc, id: r.id, gen: r.gen }));
         // 等到上限还要等，就不再等了：按来源不足报，原因里写明缺什么
         if (!a.wait) c = a;
         else if (Date.now() >= until) c = { reason: '缺失', why: a.why };
