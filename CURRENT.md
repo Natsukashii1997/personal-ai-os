@@ -9,7 +9,7 @@
 - 测试：新 2 条配改前辅助模块（`a4a207a`）`ℹ pass 0` / `ℹ fail 2`（报的是「页面没有回应就绪检查」，多等了核对余量）；改后 `ℹ pass 2` / `ℹ fail 0`；`node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 5 次均 `ℹ pass 104` / `ℹ fail 0`；`node --test tests/*.test.mjs` 原样结果 `ℹ tests 558` / `ℹ pass 558` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/20261214-110-s1-review-fix3/`（before.txt、after.txt、repeat-1..5.txt、full.txt）。
 - 验证环境：替身（chrome-headless-shell 加本机夹具；探针迟到、核对不回应用测试里包一层的页面对象演）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
 - 外部前提与实测：无新增外部前提；耗时在本机实测：探针约 170 毫秒送回，改后断言 160～320 毫秒内报出并通过；丢帧那条探针约 870 毫秒送回，断言 1020 毫秒内报出并通过。
-- 审查：推送后补记。
+- 审查：受审 `67908bf`。`change-review.mjs review` 交 Codex 审 3 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改，`:187`、`:192` 观察器里两句提前返回被识别成缩小测试范围），结论均「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T095759-9205-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已刷新 PR 正文的改动清单，结论「可以合并」（本地分支名和远端不同，用临时包装给 `gh pr view` 补上 PR 号才定位到）。
 - 遗留：不截帧的路径有同样的余量（探针迟到时取证核对最多再等约 200 毫秒），按本步约束未改。
 - 本轮新坑：无。
 
