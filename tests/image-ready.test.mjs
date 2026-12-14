@@ -3,7 +3,11 @@
 // 背景：模版页截图曾在图标还没加载完时就截了（连拍两张一样就放行），见 #107、#108。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { imagesReady } from './helpers/image-ready.mjs';
@@ -27,6 +31,8 @@ const RED = png(40, 30, [220, 30, 30]);
 const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 
 // 本机夹具：/hold/<名字> 挂起，直到测试调 release(名字)；/never 永不返回；/404；/broken；/ok
+// /gate/<名字>：浏览器来取当场给 404；不是浏览器（就绪检查在 Node 这头核对状态码）来取就挂起，release 后才给 404。
+// 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码，只能由 Node 这头核对
 async function fixture(t) {
   const held = new Map(), arrived = new Map(), open = new Set();
   const waitArrive = name => new Promise(r => { if (held.has(name)) r(); else arrived.set(name, r); });
@@ -41,6 +47,8 @@ async function fixture(t) {
     else if (kind === '404') { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
     else if (kind === 'never') { /* 永不返回，收尾时断开 */ }
     else if (kind === 'hold') { held.set(name, () => image(RED)); arrived.get(name)?.(); }
+    else if (kind === 'gate' && /Mozilla/.test(req.headers['user-agent'] ?? '')) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
+    else if (kind === 'gate') { held.set(name, () => { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }); arrived.get(name)?.(); }
     else { res.writeHead(500); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -61,6 +69,16 @@ async function setup(t) {
   const put = html => p.run(`document.querySelector('#box').innerHTML = ${JSON.stringify(html)}`);
   return { f, p, put };
 }
+
+// 等夹具收到某个请求，最多等 ms 毫秒，免得实现不对时干等到测试总超时
+const arrive = (f, name, ms = 5_000) => { let timer; return Promise.race([f.waitArrive(name), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`${ms} 毫秒内夹具没收到 ${name} 的请求`)), ms); })]).finally(() => clearTimeout(timer)); };
+// 等页面里的条件成立（如解码被拦住、地址换好了）
+const pageUntil = async (p, expr, what, ms = 5_000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await p.run(expr)) return; assert.fail(`${ms} 毫秒内没等到：${what}`); };
+// 在页面里拦住 decode()：带 data-gate 的 img 第一次 decode 不落定，直到测试调 gates[名字].ok() 或 .no()；
+// 之后再 decode 照常走浏览器自己的。每次调用都记下当时的地址，看就绪检查到底解码了哪张
+const GATE = `(() => { window.gates = {}; window.decodedLog = []; const orig = HTMLImageElement.prototype.decode;
+  HTMLImageElement.prototype.decode = function () { window.decodedLog.push(this.currentSrc || this.src); const g = this.dataset.gate;
+    if (g && !window.gates[g]) return new Promise((ok, no) => { window.gates[g] = { ok, no }; }); return orig.call(this); }; })()`;
 
 // 看一个 Promise 现在是不是还没落定
 const state = promise => { const s = { done: false, error: null, value: null }; promise.then(v => { s.done = true; s.value = v; }, e => { s.done = true; s.error = e; }); return s; };
@@ -213,4 +231,94 @@ test('选择器选中的不是 img：直接报错，不当作就绪', LIMIT, asy
   const { p, put } = await setup(t);
   await put('<span class="ico">x</span>');
   await rejects(imagesReady(p, '.ico', { timeout: 2_000 }), ['不是 img', '第 1 张']);
+});
+
+test('跨源图片（页面里读不到状态码）：404 报「缺失」、坏字节报「解码失败」，都带 src', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  await put(`<img class="ico" src="${x.base}/404/c.png">`);
+  const missing = await rejects(imagesReady(p, '.ico', { timeout: 8_000 }), ['缺失', `${x.base}/404/c.png`, 'HTTP 404']);
+  assert.equal(missing.reason, '缺失');
+  await put(`<img class="ico" src="${x.base}/broken/c.png">`);
+  const broken = await rejects(imagesReady(p, '.ico', { timeout: 8_000 }), ['解码失败', `${x.base}/broken/c.png`]);
+  assert.equal(broken.reason, '解码失败');
+});
+
+// 原模版对照里定稿页是 file:// 打开的，图标也是本地文件：读不到 HTTP 状态码，要另外分清「文件不在」和「文件在但坏了」
+test('本地 file:// 页面：文件不存在报「缺失」、文件在但字节坏了报「解码失败」，完好的放行', LIMIT, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-image-ready-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'page.html'), '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>');
+  fs.writeFileSync(path.join(dir, 'good.png'), RED);
+  fs.writeFileSync(path.join(dir, 'bad.png'), BROKEN);
+  const p = await openPage(t, { width: 400, height: 300 });
+  await p.go(pathToFileURL(path.join(dir, 'page.html')).href, `!!document.querySelector('#box')`);
+  const put = html => p.run(`document.querySelector('#box').innerHTML = ${JSON.stringify(html)}`);
+  const url = name => pathToFileURL(path.join(dir, name)).href;
+
+  await put('<img class="ico" src="good.png">');
+  assert.deepEqual((await imagesReady(p, '.ico', { timeout: 5_000 })).map(x => [x.src, x.width, x.height]), [[url('good.png'), 40, 30]]);
+
+  await put('<img class="ico" src="good.png"><img class="ico" src="nope.png">');
+  const missing = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), ['缺失', url('nope.png'), '第 2 张', '不存在']);
+  assert.equal(missing.reason, '缺失');
+
+  await put('<img class="ico" src="bad.png">');
+  const t0 = Date.now();
+  const broken = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), ['解码失败', url('bad.png'), '第 1 张']);
+  assert.equal(broken.reason, '解码失败');
+  assert.ok(Date.now() - t0 < 3_000, `解码失败应该很快报出，实际用了 ${Date.now() - t0} 毫秒`);
+});
+
+test('核对状态码期间原节点被换掉：不报原节点的失败，改等当前节点', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  const x = await fixture(t);
+  // 跨源 404：页面里拿不到状态码，就绪检查要去 Node 这头核对，夹具把这次核对挂住
+  await put(`<img class="ico" src="${x.base}/gate/g">`);
+  await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('.ico'))`, '跨源图片加载失败');
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await arrive(x, 'g');
+  await put(`<img class="ico" src="${f.base}/hold/new">`);
+  await arrive(f, 'new');
+  x.release('g');
+  await sleep(500);
+  assert.equal(waiting.done, false, `原节点已经不在页面上，却按它的结果落定了：${waiting.error?.message ?? '放行了'}`);
+  f.release('new');
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.ok(waiting.value[0].src.endsWith('/hold/new'), `通过的应该是新节点，实际是 ${waiting.value[0].src}`);
+});
+
+test('解码期间原节点被换掉、原节点解码失败：不报原节点，改等当前节点', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await p.run(GATE);
+  await put(`<img class="ico" data-gate="a" src="${f.base}/ok/a">`);
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await pageUntil(p, `!!window.gates.a`, '就绪检查开始解码原节点');
+  await put(`<img class="ico" src="${f.base}/hold/new">`);
+  await arrive(f, 'new');
+  await p.run(`window.gates.a.no(new DOMException('拦下的解码失败', 'EncodingError'))`);
+  await sleep(500);
+  assert.equal(waiting.done, false, `原节点已经不在页面上，却按它的解码结果落定了：${waiting.error?.message ?? '放行了'}`);
+  f.release('new');
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.ok(waiting.value[0].src.endsWith('/hold/new'), `通过的应该是新节点，实际是 ${waiting.value[0].src}`);
+});
+
+test('另一张还在解码时，同一节点换成已加载好的新地址：不沿用旧地址的解码结果，新地址也要解码', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await p.run(GATE);
+  await put(`<img class="ico" id="first" src="${f.base}/ok/a"><img class="ico" data-gate="b" src="${f.base}/ok/b">`);
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await pageUntil(p, `!!window.gates.b && window.decodedLog.some(s => s.endsWith('/ok/a'))`, '两张都开始解码');
+  // 第 1 张在第 2 张解码途中换地址，等新地址加载完、有固有尺寸（「已加载好的新地址」）
+  await p.run(`document.querySelector('#first').src = ${JSON.stringify(`${f.base}/ok/c`)}`);
+  await pageUntil(p, `(i => i.complete && i.naturalWidth > 0 && i.currentSrc.endsWith('/ok/c'))(document.querySelector('#first'))`, '第 1 张换成新地址并加载完');
+  assert.equal(await p.run(`window.decodedLog.some(s => s.endsWith('/ok/c'))`), false, '前提：新地址此时还没被解码过');
+  await p.run(`window.gates.b.ok()`);
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.ok(waiting.value[0].src.endsWith('/ok/c'), `第 1 张应该报新地址，实际是 ${waiting.value[0].src}`);
+  assert.equal(await p.run(`window.decodedLog.some(s => s.endsWith('/ok/c'))`), true, '放行前没有解码新地址，沿用了旧地址的解码结果');
 });
