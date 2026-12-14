@@ -10,7 +10,7 @@
 - 全量：`node --test tests/*.test.mjs` 原样结果 `ℹ tests 553` / `ℹ pass 553` / `ℹ fail 0` / `ℹ skipped 0`（输出在同一证据目录 full-t3-67c8db3a.txt）。
 - 验证环境：替身（chrome-headless-shell 加本机夹具；迟到两条用测试里包一层延时的页面对象演）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
 - 外部前提与实测：同一节点把 src 设成同一个值，Chrome 不发请求但会再派发一次 load（本轮第 3 条新测试实测，load 计数从 0 变 1）。
-- 审查：推送后跑改动清单审查，结果补记在下一次提交。
+- 审查：受审 `f14b483`。`change-review.mjs review` 交 Codex 审 1 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改），结论「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T092051-3994-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已刷新 PR 正文的改动清单。
 - 遗留：无新增。
 - 本轮新坑：无。
 
