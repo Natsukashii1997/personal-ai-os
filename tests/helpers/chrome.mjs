@@ -1,9 +1,11 @@
 // 用本机的 Chrome 打开真页面来测：无头运行，经调试端口发真实的鼠标和键盘事件，不装任何依赖。
 // 找不到 Chrome 就返回 null，测试跳过；CI 上必须有（见 pages.test.mjs），免得悄悄不跑。
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { LOAD_BINDING, pageRecorder } from './image-ready.mjs';
 
 // 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
 // 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
@@ -56,9 +58,10 @@ if (CHROME) sweep();
 export const GUARD = 'p=$1; shift; own() { [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" = "$p" ]; }; own || exit 0; "$@" & c=$!; while own && kill -0 "$c" 2>/dev/null; do sleep 1; done; kill -9 0';
 export const guarded = (cmd, args) => spawn('/bin/sh', ['-c', GUARD, 'paios-chrome-guard', String(process.pid), cmd, ...args], { stdio: 'ignore', detached: true });
 
+// imageRecords：图片请求记录的上限（已完成、在途各这么多条），见下文；只有测上限时才调小。
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
-export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [] } = {}) {
+export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [], imageRecords = 500 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));
   fs.writeFileSync(path.join(dir, MARK), '');
   const proc = guarded(CHROME, [...HEADLESS, '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank']);
@@ -79,10 +82,78 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const waiting = new Map(), errors = [];
+  // Chrome 自己发出的图片请求：加载方式、收到的状态码、失败原因，按完成先后记下。
+  // 图片就绪检查（image-ready.mjs）判「缺失」还是「解码失败」只认这里，不另外再取一次（另取的结果可能和 Chrome 收到的不一样）。
+  // 加载方式 mode：'cors'（img 带 crossorigin）或 'no-cors'（普通 img）。同一地址两种方式是两次请求、结果可以不同，按方式分开才不会张冠李戴。
+  // 以网络层实际发出的 Sec-Fetch-Mode 为准（http/https 有）；file: 没有这一项，看请求头里有没有 Origin（实测带 crossorigin 才有）。
+  // 不留原始地址：只留发起地址（去掉片段）的 SHA-256 摘要当匹配键，跳转后的地址不记；请求头只拿来定 mode，不保存任何头、Cookie 或正文。
+  // 有界：已完成和在途的各最多 imageRecords 条，超出丢最早的，并把丢过记录的匹配键记下（也有上限，再超就当作全部不全），
+  // 就绪检查查到这些键时按「来源不足」报，不拿剩下的记录冒认。主框架换了文档就清空（页面里的加载记录也是每个文档重来）。
+  // 加载记录：页面里每张图每次加载开始（start）、落定（end）时经 binding 报来 { 文档标记, 节点编号, 第几次加载 }（见 image-ready.mjs 的 pageRecorder），
+  // 这里记下那一刻已完成的图片请求数（每条已完成记录带完成序号 seq）。这次加载用的请求一定在开始之后、落定之前完成，
+  // 就绪检查只在 seq 落在这两个数之间的请求里找，不按次数或先后配对。开始记录同一次加载只留最早那一声。
+  // 只存这三样和一个数，开始、落定各最多 imageRecords 条，超出丢最早的（丢了开始只是少个下界，丢了落定就当没有绑定证据）。
+  // 插进文档引起的开始（how 为 insert）不一定早于这次取图（解析器、预加载扫描器在插入前就取了），另记那一刻已发出的图片请求数，
+  // 查的时候核对：那一刻同址同方式有请求在途，才当下界用；没有在途的，那一刻是 loading=lazy（lazy）也当下界用（请求插入之后才发），
+  // 否则不用下界（见 image-ready.mjs 开头）。
+  const inflight = new Map(), finished = [], early = new Map(), byKey = new Map(), lost = new Set(), started = new Map(), settled = new Map();
+  let lostAll = false, completed = 0, sent = 0;
+  const keyOf = u => createHash('sha256').update(String(u).split('#')[0]).digest('hex');
+  const header = (h, name) => Object.entries(h ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
+  const bucket = k => { if (!byKey.has(k)) byKey.set(k, { done: [], open: new Set() }); return byKey.get(k); };
+  const tidy = k => { const b = byKey.get(k); if (b && !b.done.length && !b.open.size) byKey.delete(k); };
+  const lose = k => { if (lostAll) return; lost.add(k); if (lost.size > imageRecords) { lost.clear(); lostAll = true; } };
+  const reset = () => { inflight.clear(); finished.length = 0; early.clear(); byKey.clear(); lost.clear(); lostAll = false; started.clear(); settled.clear(); };
+  const loadKey = ({ doc, id, gen }) => `${doc}:${id}:${gen}`;
+  const landed = payload => {
+    let v;
+    try { v = JSON.parse(payload); } catch { return; }
+    if (typeof v?.doc !== 'string' || v.doc.length > 64 || !Number.isInteger(v.id) || !Number.isInteger(v.gen) || !['start', 'end'].includes(v.at)) return;
+    if (v.how !== undefined && !['change', 'insert'].includes(v.how)) return;
+    if (v.lazy !== undefined && v.lazy !== true) return;
+    // 开始那一声的 gen 是当时已落定的次数，这次加载落定后是 gen + 1
+    const [map, k] = v.at === 'start' ? [started, loadKey({ ...v, gen: v.gen + 1 })] : [settled, loadKey(v)];
+    if (map === started && started.has(k)) return;
+    map.delete(k); map.set(k, map === started ? { at: completed, sent, insert: v.how === 'insert', lazy: v.how === 'insert' && v.lazy === true } : completed);
+    if (map.size > imageRecords) map.delete(map.keys().next().value);
+  };
+  const settle = (id, error) => {
+    const r = inflight.get(id);
+    if (!r) return;
+    inflight.delete(id); r.error = error; r.seq = ++completed; finished.push(r);
+    const b = bucket(r.key); b.open.delete(r); b.done.push(r);
+    // 同一匹配键下也是先完成的在前，最早那条一定在它自己那一格的最前面
+    if (finished.length > imageRecords) { const old = finished.shift(); byKey.get(old.key)?.done.shift(); lose(old.key); tidy(old.key); }
+  };
+  const network = (method, p) => {
+    if (method === 'Network.requestWillBeSent' && p.type === 'Image') {
+      // 同一个请求跳转时会再来一次，只认第一次（发起地址）
+      if (inflight.has(p.requestId)) return;
+      // sent：第几个发出的图片请求（核对插入引起的开始用）
+      const r = { id: p.requestId, key: keyOf(p.request.url), mode: early.get(p.requestId) ?? (header(p.request.headers, 'origin') === undefined ? 'no-cors' : 'cors'), status: 0, error: '', sent: ++sent };
+      early.delete(p.requestId);
+      inflight.set(p.requestId, r); bucket(r.key).open.add(r);
+      // 挂着不回的请求也不能无限攒：超出就丢最早的在途记录
+      if (inflight.size > imageRecords) { const [oldId, old] = inflight.entries().next().value; inflight.delete(oldId); byKey.get(old.key)?.open.delete(old); lose(old.key); tidy(old.key); }
+    }
+    else if (method === 'Network.requestWillBeSentExtraInfo') {
+      const mode = header(p.headers, 'sec-fetch-mode');
+      if (!mode) return;
+      const r = inflight.get(p.requestId) ?? finished.findLast(x => x.id === p.requestId);
+      // 这条网络层信息可能比 requestWillBeSent 先到：先存着，最多留 imageRecords 条（别的类型的请求也会来）
+      if (r) r.mode = mode; else { early.set(p.requestId, mode); if (early.size > imageRecords) early.delete(early.keys().next().value); }
+    }
+    else if (method === 'Network.responseReceived' && inflight.has(p.requestId)) inflight.get(p.requestId).status = p.response.status;
+    else if (method === 'Network.loadingFinished') settle(p.requestId, '');
+    else if (method === 'Network.loadingFailed') settle(p.requestId, [p.errorText, p.blockedReason, p.corsErrorStatus && `CORS：${p.corsErrorStatus.corsError}`].filter(Boolean).join('，'));
+  };
   let seq = 0;
   ws.onmessage = m => {
     const d = JSON.parse(m.data);
     if (d.id) { const [ok, no] = waiting.get(d.id); waiting.delete(d.id); if (d.error) no(new Error(d.error.message)); else ok(d.result); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+    else if (d.method?.startsWith('Network.')) network(d.method, d.params);
+    else if (d.method === 'Page.frameNavigated' && !d.params.frame.parentId) reset();
+    else if (d.method === 'Runtime.bindingCalled' && d.params.name === LOAD_BINDING) landed(d.params.payload);
   };
   const send = (method, params = {}) => new Promise((ok, no) => { seq += 1; waiting.set(seq, [ok, no]); ws.send(JSON.stringify({ id: seq, method, params })); });
   const run = async expression => {
@@ -91,8 +162,12 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     return r.result.value;
   };
   await send('Page.enable');
+  // 每个新文档一开头就装上页面里的图片加载记录（不记地址），每次加载落定经 binding 报到这里，见上文 settled
   await send('Runtime.enable');
-  if (offline.length) { await send('Network.enable'); await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) }); }
+  await send('Runtime.addBinding', { name: LOAD_BINDING });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: pageRecorder() });
+  await send('Network.enable');
+  if (offline.length) await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
   const q = JSON.stringify;
@@ -114,6 +189,25 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   };
   return {
     run, has, text, until, click, mouse, errors,
+    // 从某个地址发起的图片请求：done 是已完成的，先完成的在前；open 是还没完成的；lossy 表示这个地址的记录超出上限丢过。
+    // 给了 load（{ doc, id, gen, mode }，某张图的某次加载和它的加载方式）且有它的落定记录时 bound 为真，done 只含它开始之后（有可用的开始记录时）、落定之前完成的请求。
+    // 每条 { mode, status, error }，status 0 表示没收到响应，不含地址。只查这个地址自己那一格，返回的是拷贝
+    imageRequests: (url, load) => {
+      const k = keyOf(url), b = byKey.get(k), copy = ({ mode, status, error }) => ({ mode, status, error });
+      const upTo = load ? settled.get(loadKey(load)) : undefined, bound = upTo !== undefined, st = bound ? started.get(loadKey(load)) : undefined;
+      let from = st?.at || 0;
+      if (st?.insert) {
+        // 那一刻同址同方式有请求在途（已发出、还没完成；没完成的没有 seq）。没有就是这张的请求可能早已完成，也可能还没发。
+        // Chrome 同一页面里同址同方式的在途请求会共用（2026-12-14 实测，响应头带 no-store 也共用），这张的请求若早已完成，
+        // 在途的只能是它完成之后才另发的：要在插入前发出、插入时还在途、又赶在这张落定前完成，才会认错，窗口极窄，见 CURRENT.md 遗留
+        const live = b ? [...b.done, ...b.open].filter(x => x.mode === load.mode && x.sent <= st.sent && !(x.seq <= st.at)) : [];
+        // 还没发：那一刻是 loading=lazy 的图，请求要等插入之后才发（Chrome 实测，见 image-ready.mjs 开头），照用这个下界。
+        // 那一刻没有在途的，之前发出的同址同方式请求都已完成，下界之后完成的就是插入之后才发出的；一条都没有就报分不清，不退回看以前的
+        if (!live.length && !st.lazy) from = 0;
+      }
+      const done = b ? b.done.filter(x => !bound || (x.seq > from && x.seq <= upTo)) : [];
+      return { done: done.map(copy), open: b ? [...b.open].map(copy) : [], lossy: lostAll || lost.has(k), bound };
+    },
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
     // ready：页面读完的标志，默认是真工作台的项目名出来了；打开定稿页这类别的页面时换成它自己的
