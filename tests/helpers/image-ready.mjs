@@ -19,7 +19,10 @@
 //   属性变化（换地址、改 picture 的 source 等）引起的开始可靠：观察器的回调排在这次取图之前。插进文档引起的开始不一定：
 //   解析器、预加载扫描器、先设地址后插入的脚本在插入之前就取图了，请求可能已经完成，只是 load / error 还没派发
 //   （推送前检查里偶发，2026-12-14 用慢脚本卡住解析器稳定复现）。所以插入引起的开始标成 insert，openPage 那头先核对：
-//   那一刻同址同方式确实有请求在途，才当下界用；否则不用下界，候选变多、结果不一报「分不清」。
+//   那一刻同址同方式确实有请求在途，才当下界用。没有在途的，可能是请求早已完成（预加载），也可能是还没发（延迟加载）：
+//   插入那一刻是 loading=lazy 的图，Chrome 要等它进了文档、到了视口附近才取图，预加载扫描器也不提前取（2026-12-14 实测，
+//   见 image-ready 测试第九次审查那几条），这次的请求一定在插入之后才发出，照样当下界用（第九次审查）；
+//   不是 lazy 的不用下界，候选变多、结果不一报「分不清」。
 // 候选只有落在这两个时刻之间完成的同址同方式请求：结果都一样就照报，不一样就报「分不清」，
 // 不带任何一次的状态码，不冒认别人的结果。不按次数或先后去配对：页面外的请求（没挂到页面上的 new Image()）、
 // 几张图共用一次在途请求、别的 img 收到结果又被移走，都会让两边次数碰巧相等却对错位（第五次审查）。
@@ -79,7 +82,7 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   s.gen = e => s.gens.get(e) || 0;
   s.changes = e => s.seen.get(e) || 0;
   s.acked = e => s.acks.get(e) || 0;
-  const tell = (at, e, how) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e), ...(how ? { how } : {}) })); } catch {} };
+  const tell = (at, e, how, lazy) => { const f = window.${LOAD_BINDING}; if (typeof f === 'function') try { f(JSON.stringify({ at, doc: s.doc, id: s.id(e), gen: s.gen(e), ...(how ? { how } : {}), ...(lazy ? { lazy } : {}) })); } catch {} };
   // 同一个事件可能在窗口、文档（捕获）和节点自己身上各到一次：按事件对象只计一次
   const counted = new WeakSet();
   const bump = ev => {
@@ -93,7 +96,8 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   // 窗口上的捕获最先到（error 会经过窗口；load 不经过窗口，文档上的捕获最先到），比页面自己挂的都早
   for (const t of [window, document]) { t.addEventListener('load', bump, true); t.addEventListener('error', bump, true); }
   // how：'change' 是属性变化引起的（可靠），'insert' 是插进文档或插进 picture 引起的（请求可能早已发出，见文件开头）
-  const start = (e, how) => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e, how); };
+  // lazy：插进文档那一刻是 loading=lazy（这次的请求要等插入之后才发，见文件开头）
+  const start = (e, how) => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e, how, how === 'insert' && e.loading === 'lazy'); };
   // relevant：这次变化会引起重新加载（见上文实测清单）；只记已有编号的节点
   // announce：报不报开始。移出文档的 picture 里的变化只计变化、不报开始（和上一版一样只有落定这个上界，候选含以前的请求，结果不一报「分不清」）
   const touch = (e, relevant, announce = true, how = 'change') => { if (!(e instanceof HTMLImageElement)) return; if (relevant && s.ids.has(e)) s.seen.set(e, s.changes(e) + 1); if (announce) start(e, how); };

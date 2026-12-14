@@ -94,7 +94,8 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   // 就绪检查只在 seq 落在这两个数之间的请求里找，不按次数或先后配对。开始记录同一次加载只留最早那一声。
   // 只存这三样和一个数，开始、落定各最多 imageRecords 条，超出丢最早的（丢了开始只是少个下界，丢了落定就当没有绑定证据）。
   // 插进文档引起的开始（how 为 insert）不一定早于这次取图（解析器、预加载扫描器在插入前就取了），另记那一刻已发出的图片请求数，
-  // 查的时候核对：那一刻同址同方式有请求在途，才当下界用，否则不用（见 image-ready.mjs 开头）。
+  // 查的时候核对：那一刻同址同方式有请求在途，才当下界用；没有在途的，那一刻是 loading=lazy（lazy）也当下界用（请求插入之后才发），
+  // 否则不用下界（见 image-ready.mjs 开头）。
   const inflight = new Map(), finished = [], early = new Map(), byKey = new Map(), lost = new Set(), started = new Map(), settled = new Map();
   let lostAll = false, completed = 0, sent = 0;
   const keyOf = u => createHash('sha256').update(String(u).split('#')[0]).digest('hex');
@@ -109,10 +110,11 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     try { v = JSON.parse(payload); } catch { return; }
     if (typeof v?.doc !== 'string' || v.doc.length > 64 || !Number.isInteger(v.id) || !Number.isInteger(v.gen) || !['start', 'end'].includes(v.at)) return;
     if (v.how !== undefined && !['change', 'insert'].includes(v.how)) return;
+    if (v.lazy !== undefined && v.lazy !== true) return;
     // 开始那一声的 gen 是当时已落定的次数，这次加载落定后是 gen + 1
     const [map, k] = v.at === 'start' ? [started, loadKey({ ...v, gen: v.gen + 1 })] : [settled, loadKey(v)];
     if (map === started && started.has(k)) return;
-    map.delete(k); map.set(k, map === started ? { at: completed, sent, insert: v.how === 'insert' } : completed);
+    map.delete(k); map.set(k, map === started ? { at: completed, sent, insert: v.how === 'insert', lazy: v.how === 'insert' && v.lazy === true } : completed);
     if (map.size > imageRecords) map.delete(map.keys().next().value);
   };
   const settle = (id, error) => {
@@ -195,11 +197,13 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
       const upTo = load ? settled.get(loadKey(load)) : undefined, bound = upTo !== undefined, st = bound ? started.get(loadKey(load)) : undefined;
       let from = st?.at || 0;
       if (st?.insert) {
-        // 那一刻同址同方式有请求在途（已发出、还没完成；没完成的没有 seq）。没有就是这张的请求可能早已完成，不用这个下界。
+        // 那一刻同址同方式有请求在途（已发出、还没完成；没完成的没有 seq）。没有就是这张的请求可能早已完成，也可能还没发。
         // Chrome 同一页面里同址同方式的在途请求会共用（2026-12-14 实测，响应头带 no-store 也共用），这张的请求若早已完成，
         // 在途的只能是它完成之后才另发的：要在插入前发出、插入时还在途、又赶在这张落定前完成，才会认错，窗口极窄，见 CURRENT.md 遗留
         const live = b ? [...b.done, ...b.open].filter(x => x.mode === load.mode && x.sent <= st.sent && !(x.seq <= st.at)) : [];
-        if (!live.length) from = 0;
+        // 还没发：那一刻是 loading=lazy 的图，请求要等插入之后才发（Chrome 实测，见 image-ready.mjs 开头），照用这个下界。
+        // 那一刻没有在途的，之前发出的同址同方式请求都已完成，下界之后完成的就是插入之后才发出的；一条都没有就报分不清，不退回看以前的
+        if (!live.length && !st.lazy) from = 0;
       }
       const done = b ? b.done.filter(x => !bound || (x.seq > from && x.seq <= upTo)) : [];
       return { done: done.map(copy), open: b ? [...b.open].map(copy) : [], lossy: lostAll || lost.has(k), bound };

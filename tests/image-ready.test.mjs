@@ -873,3 +873,54 @@ test('解析器插入 img 之前预加载已经取完图（插入时报的「开
   assert.ok(err.message.includes('HTTP 200') && !err.message.includes('分不清'), `这张这次加载只有一次请求，不该被「开始」排除：${err.message}`);
 });
 
+
+// 第九次审查：上一版插进文档时报的「开始」那一刻同址同方式没有在途请求就不当下界，可「插入时还没发请求」也是这样：
+// 移走已失败的同址旧图，再插入视口外的 loading=lazy 新图，滚动后它才取图，旧图那次请求被算进候选、结果不一，报成分不清。
+// Chrome 实测（2026-12-14）：loading=lazy 的图不在文档里、插在视口 3000px 外都不取图，预加载扫描器也不提前取（视口内的也不取），
+// 要等插进文档、进到视口附近才发请求，所以插入时是 lazy 的，这次加载的请求一定在插入之后才发出。两种结果先后、视口内外都要对
+const LAZY = (id, src, far) => `(() => { const box = document.querySelector('#box'), gap = document.createElement('div'); gap.style.height = '${far ? 20000 : 0}px';
+  const im = document.createElement('img'); im.id = ${JSON.stringify(id)}; im.className = 'ico'; im.loading = 'lazy'; im.width = 10; im.height = 10; im.src = ${JSON.stringify(src)}; box.append(gap, im); })()`;
+const failed = sel => `(i => !!i && i.complete && !i.naturalWidth)(document.querySelector(${JSON.stringify(sel)}))`;
+for (const [first, rest] of [['404', 'bad'], ['bad', '404']]) for (const far of [true, false]) {
+  test(`同址同方式：旧图收到 ${first} 后被移走，再插入${far ? '视口外的延迟加载新图、滚动后才取图' : '视口内的延迟加载新图'}（收到 ${rest}）：按新图这次加载报`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `lazy${far ? 1 : 2}_${first}_${rest}.png`, src = `${x.base}/order/${name}`;
+    await put('');
+    await p.run(ADD('o', src));
+    await p.run(`document.querySelector('#o').remove()`);
+    await p.run(LAZY('t', src, far));
+    if (far) {
+      await sleep(500);
+      assert.equal(x.hits(name), 1, '前提：插入时新图还没发请求');
+      await p.run(`document.querySelector('#t').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    }
+    await pageUntil(p, failed('#t'), '新图加载失败');
+    assert.equal(x.hits(name), 2, '前提：新图另取了一次');
+    const [reason, why] = want(rest), other = want(first)[1];
+    const err = await reasonOf(p, '#t');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.equal(err.reason, reason, `被套上了移走那张的结果或报成分不清：${err.message}`);
+    assert.ok(err.message.includes(why) && !err.message.includes(other) && !err.message.includes('分不清'), `依据应该是 ${why}：${err.message}`);
+  });
+}
+
+// 来源不足不冒认：延迟加载的新图插入之后、取图之前，页面外又有一次同址同方式的请求（结果不同），两次都在这张这次加载期间完成，
+// 插入这个下界分不开它们，报分不清、不带状态码
+test('延迟加载的新图插入后、滚动取图前，页面外另有一次同址同方式的请求且结果不一：报分不清，不带状态码', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const name = 'lazyout_404_bad.png', src = `${x.base}/order/${name}`;
+  await put('');
+  await p.run(LAZY('t', src, true));
+  await sleep(500);
+  assert.equal(x.hits(name), 0, '前提：插入时新图还没发请求');
+  await p.run(DETACHED(src));
+  await p.run(`document.querySelector('#t').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  await pageUntil(p, failed('#t'), '新图加载失败');
+  assert.equal(x.hits(name), 2, '前提：页面外一次（404）、新图一次（坏字节）');
+  const err = await reasonOf(p, '#t');
+  assert.ok(err instanceof Error, '不该放行');
+  assert.ok(err.message.includes('分不清'), `不该认领其中一次的结果：${err.message}`);
+  assert.ok(!/HTTP \d/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+});
