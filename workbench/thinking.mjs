@@ -1,4 +1,4 @@
-// 只在设置里按需操作。工作台不代替原会话发送、补发或审批，也不写驿窗与协同台账。
+// 设置中按需记录取舍，复盘只读本机记录。工作台不代替原会话发送、补发或审批，也不写驿窗与协同台账。
 import { hash, journal } from './journal.mjs';
 import { history, inspectRelay, uuid } from './thinking-source.mjs';
 
@@ -118,5 +118,22 @@ export function createThinking({ dir, homeDir, now, HttpError }) {
       exit: source.exit, recommendation, decisions });
     return inspect({ id });
   }
-  return { list, prepare, inspect, record };
+  // 只复盘工作台准备的评审。协同台账的早期记录没有同一份分条取舍，不能凑入样本。
+  async function results(since, at) {
+    const c = await read();
+    const rows = [];
+    for (const item of c.cases.values()) {
+      const start = Date.parse(item.at);
+      if (!Number.isFinite(start) || start > at) invalid();
+      if (start < since) continue;
+      const source = await inspectRelay(homeDir, item);
+      const note = item.notes.findLast(n => matchesNote(n, source));
+      rows.push({ id: item.id, start, kind: 'thinking', source: 'first', host: 'on', version: '', engine: item.version,
+        outcome: note ? 'done' : 'unverified', rounds: source.rounds ?? null, points: source.points?.length ?? null,
+        supplement: note?.decisions.some(x => x.action === '补证据') ?? null,
+        evidence: note ? hash(note) : null });
+    }
+    return rows;
+  }
+  return { list, prepare, inspect, record, results };
 }

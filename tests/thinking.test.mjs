@@ -750,3 +750,20 @@ test('补格式请求后原信才补齐，沿用原回复下标，不虚构第�
     assert.equal((await inspect()).source.points, undefined, alter.toString());
   }
 });
+
+test('复盘只统计能与回信逐条匹配的取舍，不带出个人问题、原文和去向', async t => {
+  const { w, api, inspect, item, write } = await setup(t);
+  const list = async () => (await fetch(w.url + 'api/results')).json();
+  write(relay(item));
+  assert.deepEqual((await list()).totals.thinking, { count: 1, decided: 0 });
+  await api().record(decisions(await inspect()));
+  const r = await list();
+  assert.deepEqual(r.totals.thinking, { count: 1, decided: 1 });
+  assert.deepEqual(r.suggestions.find(c => c.kind === 'thinking').baseline, { n: 1, hits: 1, done: 1 });
+  assert.doesNotMatch(JSON.stringify(r), /先扩展样本|核对样本|原会话补齐|补录异常|反例/);
+  write(relay(item, body('成熟退出', '通过', lines.slice(1))));
+  const changed = await list();
+  assert.equal(changed.totals.thinking.decided, 0);
+  assert.ok(!changed.suggestions.some(c => c.kind === 'thinking'));
+  assert.deepEqual(w.log, []);
+});

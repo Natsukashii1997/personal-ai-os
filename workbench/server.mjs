@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
 import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
+import { createResults } from './results.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
@@ -364,6 +365,8 @@ export function createWorkbenchApi(options = {}) {
   const pullWaitMs = options.pullWaitMs ?? 2500;
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
   const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, github });
+  const thinking = createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError });
+  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
@@ -1380,7 +1383,7 @@ export function createWorkbenchApi(options = {}) {
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
-    thinking: createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError }),
+    thinking, results,
     standards: {
       read: standards.read, preview: standards.preview,
       save: body => withQueueLock(() => standards.save(body)),
@@ -1406,6 +1409,8 @@ export function createWorkbenchServer(options = {}) {
     if (is('GET', '/api/state')) return api.getState();
     if (is('GET', '/api/handoff')) return { rows: api.handoff.list() };
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
+    if (is('GET', '/api/results')) return api.results.list(Number(query.get('days') ?? 7));
+    if (is('POST', '/api/results')) return api.results.change(await json());
     if (is('GET', '/api/thinking')) return api.thinking.list();
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/thinking\/(prepare|inspect|record)$/))) return api.thinking[id](await json());
     if (is('GET', '/api/standards')) return api.standards.read();
@@ -1461,7 +1466,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (port === DEFAULT_PORT) {
     const file = path.join(os.homedir(), 'Library/Application Support/personal-ai-os/workbench/watch.json');
     const tick = createWatch({ look: since => server.api.look(since), send: server.api.sendFeishu, file });
-    tick();
-    setInterval(tick, 60_000);
+    const check = () => {
+      void tick();
+      void server.api.results.daily().catch(() => console.error('自动复盘未完成'));
+    };
+    check();
+    setInterval(check, 60_000);
   }
 }
