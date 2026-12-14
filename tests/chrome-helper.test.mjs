@@ -51,15 +51,6 @@ test('看门 shell 起来时父进程已经不是那个测试进程（测试进�
 });
 
 test('清扫：只删带标记、没人用、10 分钟没动的目录；别人的同前缀目录和刚建的都不碰', t => {
-  // 其他套件加载 Chrome 助手也会清扫。不能让它在此处把目录做旧和启动占用进程之间删掉夹具。
-  const previous = process.env.TMPDIR;
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-test-'));
-  process.env.TMPDIR = root;
-  t.after(() => {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
-    fs.rmSync(root, { recursive: true, force: true });
-  });
   const old = (Date.now() - 3_600_000) / 1000;
   const make = (marked, aged) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));

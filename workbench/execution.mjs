@@ -1,7 +1,5 @@
 // 仅重放持久化步骤，不依赖展示节点、模型摘要或 GitHub 此刻的状态。
 // 缺证据与记录矛盾都需要核对，不能从缺记录推断当时违规。
-import { handoffEvidence } from './handoff-evidence.mjs';
-
 const done = s => s?.status === 'completed' && Date.parse(s.startedAt) <= Date.parse(s.endedAt);
 const before = (a, b) => Date.parse(a?.endedAt) <= Date.parse(b?.startedAt);
 const phase = (s, pattern) => s.kind === 'agent' && pattern.test(s.name);
@@ -102,13 +100,13 @@ function childIssue(parent, child, n, previous, call) {
 }
 
 // 分步推进按实际派出的编号串起来。改过计划允许跳号，不能给同一步认两份结果。
-export function deliveryIssues(tree, plan, handoff = handoffEvidence(tree)) {
+export function deliveryIssues(tree, plan) {
   const { run, steps, children } = tree;
-  const issues = handoff?.issue ? [handoff.issue] : [];
-  if (run.workflow === 'paios-dev') return issues.concat(devIssues(tree));
+  if (run.workflow === 'paios-dev') return devIssues(tree);
+  const issues = [];
   const split = steps.findLast(s => phase(s, /^plan/) && done(s) && s.result?.steps?.length);
   const answer = steps.findLast(s => s.kind === 'ask' && /^ask-plan-ok-/.test(s.name));
-  const confirm = handoff ? handoff.confirm?.host === false : run.version >= 3 && run.input?.autoloop === false;
+  const confirm = run.version >= 3 && run.input?.autoloop === false;
   if (!plan.length || !split) issues.push('拆解记录不全');
   if (confirm && (!done(answer) || answer.result?.choice !== '按这个拆' || !before(split, answer))) issues.push('没有确认最终拆法的记录');
   let previous = confirm ? answer : split;

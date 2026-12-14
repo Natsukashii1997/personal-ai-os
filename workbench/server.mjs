@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
-import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
@@ -164,10 +163,7 @@ const sameTask = (a, b) => {
   const x = originalTask(a), y = originalTask(b);
   return a?.project === b.project && (a.task === b.task || x === y || x?.startsWith(y + '\n\n常浩睡前答复：'));
 };
-const identity = p => crypto.createHash('sha256').update(JSON.stringify([
-  p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.handoff ?? false,
-  p.resume?.id, p.resume?.url, p.resume?.touched,
-])).digest('hex');
+const identity = p => crypto.createHash('sha256').update(JSON.stringify([p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.resume?.id, p.resume?.url, p.resume?.touched])).digest('hex');
 
 // 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
 export function parseNightUntilFromTitle(title) {
@@ -664,13 +660,12 @@ export function createWorkbenchApi(options = {}) {
       return dispatchLocked(input, extra);
     });
   }
-  async function dispatchLocked({ task, project, implementer, workflow, id, reserve, handoff }, extra) {
+  async function dispatchLocked({ task, project, implementer, workflow, id, reserve }, extra) {
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
-    if (handoff) payload.handoff = true;
     const listed = await fetchAllRuns();
     const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
     for (const item of extractQueueItems(queue)) {
@@ -693,7 +688,7 @@ export function createWorkbenchApi(options = {}) {
 
   async function enqueueTask(body) {
     return withQueueLock(async () => {
-      const { task, project, implementer, workflow, id, handoff } = await standards.prepare(body);
+      const { task, project, implementer, workflow, id } = await standards.prepare(body);
       const key = `paios/queue/${id}`;
       // 写入前回读，重试同一编号时避免重复写入
       const entries = await listStore('paios/queue/');
@@ -703,8 +698,7 @@ export function createWorkbenchApi(options = {}) {
         const ex = hit.value;
         const same = ex.project === project && ex.task === task
           && (ex.implementer || 'claude') === implementer
-          && (ex.workflow || 'dev') === workflow
-          && (ex.handoff ?? false) === (handoff ?? false);
+          && (ex.workflow || 'dev') === workflow;
         if (same) {
           return { key, item: ex, deduplicated: true };
         }
@@ -733,7 +727,6 @@ export function createWorkbenchApi(options = {}) {
         workflow,
         order,
         answers: '',
-        ...(handoff && { handoff }),
         addedAt: now().toISOString(),
       };
       await setStore(key, item);
@@ -1379,7 +1372,6 @@ export function createWorkbenchApi(options = {}) {
 
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
-    handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
     thinking: createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError }),
     standards: {
       read: standards.read, preview: standards.preview,
@@ -1404,8 +1396,6 @@ export function createWorkbenchServer(options = {}) {
     let id;
     if (is('GET', '/api/health')) return {};
     if (is('GET', '/api/state')) return api.getState();
-    if (is('GET', '/api/handoff')) return { rows: api.handoff.list() };
-    if (is('POST', '/api/handoff')) return api.handoff.change(await json());
     if (is('GET', '/api/thinking')) return api.thinking.list();
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/thinking\/(prepare|inspect|record)$/))) return api.thinking[id](await json());
     if (is('GET', '/api/standards')) return api.standards.read();

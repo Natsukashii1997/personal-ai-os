@@ -1,8 +1,6 @@
 // 假的 T3 运行环境：把 workflows/*.ts 去掉类型后真的执行起来，按脚本回放执行方、gh 命令和提问，用来测工作流自己的分支走向。
 // 只模拟工作流用到的那几样（step、agent.try、ask、stop、invoke、store、pullRequests.wait、Effect.gen 等），不是 T3 的实现；
 // 在这里通过只能算「替身通过」：真实 T3 的事务、并发认领、崩溃重放另由 verify/t3-probe/run.mjs 在真 T3 上实测，超时没覆盖。
-import { createHash } from "node:crypto";
-import { resolve } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -154,7 +152,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
       if (r.outcome !== "done") s.failed = String(r.reason);
       return r.outcome === "done" ? { ...r, value: parse(cfg.returns, r.value, `执行方 ${name} 交回的结果`) } : r;
     }) },
-    ask: (name, cfg) => note(name, "ask", async () => { log.push(`ask ${name}`); const a = script.ask ? await script.ask(name, cfg, current.getStore()?.id) : null; return a ? some(a) : none; }),
+    ask: (name, cfg) => note(name, "ask", async () => { log.push(`ask ${name}`); const a = script.ask ? await script.ask(name, cfg) : null; return a ? some(a) : none; }),
     invoke: (name, wf, payload, opts) => note(name, "wait", async () => {
       log.push(`invoke ${name}`);
       const run = (w, p) => runWf(w, p, { key: opts?.key, wait: name });
@@ -179,8 +177,8 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     }, (e) => cb(Object.assign(e, { code: 1 }), "", String(e)));
   };
   const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "").replace(/^export default /m, "");
-  const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync", "Date", "DatabaseSync", "createHash", "resolve"];
-  new Function(...names, src)(T3, Schema, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", () => false, () => {}, script.readFile ?? (() => ""), script.writeFile ?? (() => {}), Clock, script.DatabaseSync, createHash, resolve);
+  const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync", "Date"];
+  new Function(...names, src)(T3, Schema, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", () => false, () => {}, () => "", script.writeFile ?? (() => {}), Clock);
   const find = (name, version) => registry.filter((w) => w.name === name && (version === undefined || w.version === version)).sort((a, b) => b.version - a.version)[0];
   return { log, threads, store, registry, records, started, find, run: (name, payload, version, key) => runWf(find(name, version), payload, { key }) };
 }

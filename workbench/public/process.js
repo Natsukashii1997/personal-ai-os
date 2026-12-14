@@ -177,7 +177,7 @@ function view(L, st) {
     <div class="exec-hl">
       <div class="exec-title-row"><span class="exec-pill ${pillCls}">${pillIco}${pillTxt}</span><h2 class="exec-h">${esc(titleOf(st))}</h2></div>
       <div class="exec-sub">
-        <span><b>${esc(w.wfName)}</b> · ${esc(w.modeLabel ?? (w.mode === 'host' ? '夜间托管' : '在场协作'))}</span>
+        <span><b>${esc(w.wfName)}</b> · ${w.mode === 'host' ? '夜间托管' : '在场协作'}</span>
         <span class="sep">·</span>
         <span class="num">第 <b>${st.s + 1}</b> / ${w.steps.length} 步 · ${esc(w.steps[st.s]?.n)}</span>
       </div>
