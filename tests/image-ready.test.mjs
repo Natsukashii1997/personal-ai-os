@@ -1091,11 +1091,67 @@ test('选择器脱敏（纯函数）：转义后的空白属于转义，无引�
   // 注释里能放任意文字：属性内外都不原样写
   assert.equal(gone(`img/*${SECRET}*/.ico`, '注释'), 'img/*…*/.ico');
   gone(`img[src=a/*${SECRET}*/]`, '值里的注释');
-  assert.ok(gone(`img[src=/*x*/"${SECRET}"]`, '值前的注释').endsWith('…（其余已隐去）'));
+  assert.equal(gone(`img[src=/*x*/"${SECRET}"]`, '值前的注释'), 'img[src=/*…*/"…（已隐去）"]');
   assert.ok(gone(`img/*${SECRET}`, '注释没收尾').endsWith('…（其余已隐去）'));
   // 属性之外的转义照写，不影响后面的结构
   assert.equal(safeSelector('#\\31 23 img.ico'), '#\\31 23 img.ico');
   assert.equal(safeSelector('img[src="https://cdn.example.test/a.png"] , img[alt=x]'), 'img[src="https://cdn.example.test/…（路径已隐去）"] , img[alt=…（已隐去）]');
+});
+
+// 第十三次审查：注释里的 ] 不是属性结尾。原来扫无引号的值时把注释里的 ] 当属性结尾，注释后半段原样写进报错消息、selector 字段和报错对象。
+// 现在注释出现在值前、值后、大小写标记前后都按注释读，换成占位；注释没收尾、注释隔开两段值的从那个属性起整段隐去
+test('选择器脱敏（纯函数）：注释里的 ] 不当属性结尾，值前值后、大小写标记前后的注释都换成占位', () => {
+  const { safeSelector } = ready;
+  const SECRET = 'SELSIG-7e2b40c3';
+  const gone = (raw, why) => { const shown = safeSelector(raw); assert.ok(!shown.includes(SECRET) && !shown.includes('7e2b40c3') && !shown.includes('测试标记'), `${why}：${raw} → ${shown}`); return shown; };
+  assert.equal(gone('img[src=a/*]测试标记*/]', '审查给的写法'), 'img[src=…（已隐去）/*…*/]');
+  assert.equal(gone(`img[src=a/*]${SECRET}*/]`, '值后注释带 ]'), 'img[src=…（已隐去）/*…*/]');
+  assert.equal(gone(`img[src=/*]${SECRET}*/a]`, '值前注释带 ]'), 'img[src=/*…*/…（已隐去）]');
+  assert.equal(gone(`img[src=a /*]${SECRET}*/ i /*]${SECRET}*/]`, '大小写标记前后的注释'), 'img[src=…（已隐去） /*…*/ i /*…*/]');
+  assert.equal(gone(`img[src=a/*]${SECRET}*/s]`, '注释直接接大小写标记'), 'img[src=…（已隐去）/*…*/s]');
+  assert.equal(gone(`img[src="https://cdn.example.test/a.png"/*]${SECRET}*/]`, '引号值后的注释'), 'img[src="https://cdn.example.test/…（路径已隐去）"/*…*/]');
+  assert.equal(gone(`img/*]${SECRET}*/[alt=x]`, '属性前的注释带 ]'), 'img/*…*/[alt=…（已隐去）]');
+  assert.equal(gone(`img[src/*]${SECRET}*/=a]`, '属性名后的注释带 ]'), 'img[src/*…*/=…（已隐去）]');
+  // 读不准：注释没收尾、注释隔开两段值、注释后不是大小写标记
+  for (const raw of [`img[src=a/*]${SECRET}`, `img[src=a/*]x*/${SECRET}]`, `img[src=/*]${SECRET}`, `img[src=a i/*]${SECRET}`, `img[src=a/*x*/ is ${SECRET}]`]) {
+    const shown = gone(raw, '读不准');
+    assert.ok(shown.endsWith('…（其余已隐去）'), `从那个属性起整段隐去：${raw} → ${shown}`);
+  }
+});
+
+test('选择器里的注释带 ] 和签名在真实 Chrome 里：缺失、解码失败、没匹配、选择器写错，报错消息、selector 字段和报错对象都不带注释内容', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const SECRET = 'SELSIG-b85d1f46';
+  const clean = (how, err) => {
+    assert.ok(err instanceof Error, `${how}：应该报错`);
+    for (const [what, text] of [['报错消息', err.message], ['selector 字段', err.selector], ['报错对象', JSON.stringify(err)],
+      ['完整打印', util.inspect(err, { depth: 5 })], ['stack', err.stack]]) {
+      assert.ok(!String(text).includes(SECRET) && !String(text).includes('测试标记'), `${how}：${what}里留了注释内容：${text}`);
+    }
+  };
+  for (const [route, reason] of [['404', '缺失'], ['broken', '解码失败']]) {
+    const rel = `${route}/a.png`;
+    await put(`<img class="ico" src="${rel}">`);
+    const esc = await p.run(`CSS.escape(${JSON.stringify(rel)})`);
+    // 值前、值后、大小写标记后、属性之外各放一段带 ] 的注释；Chrome 照样选中这张图
+    const sels = [`img[src=${esc}/*]测试标记 ${SECRET}*/]`, `img[src=/*]${SECRET}*/${esc}]`, `img[src=${esc} /*]${SECRET}*/ i/*]${SECRET}*/]`, `img/*]${SECRET}*/[src=${esc}]`];
+    for (const sel of sels) {
+      assert.equal(await p.run(`document.querySelectorAll(${JSON.stringify(sel)}).length`), 1, `Chrome 应该选中这张图：${sel}`);
+      for (const [how, check] of [['默认', (pg, s, o) => checkImages(pg, s, o)], ['夹具核实', imagesReady]]) {
+        const err = await rejects(check(p, sel, { timeout: 5_000 }), [reason, '/*…*/']);
+        assert.equal(err.reason, reason, err.message);
+        assert.ok(!err.selector.includes('其余已隐去'), `能读准的不该整段隐去：${err.selector}`);
+        clean(`${how} ${route} ${sel.slice(0, 12)}`, err);
+        const bad = await check(p, `${sel}:paios-bogus`, { timeout: 2_000 }).then(() => null, e => e);
+        assert.ok(bad && !(bad instanceof ready.ImageNotReady), `${how}：选择器写错应该抛页面那头的错：${bad?.message}`);
+        assert.ok(bad.message.includes('就绪检查出错'), bad.message);
+        clean(`${how} 选择器写错`, bad);
+      }
+    }
+  }
+  for (const [how, check] of [['默认', (pg, s, o) => checkImages(pg, s, o)], ['夹具核实', imagesReady]]) {
+    clean(`${how} 没匹配`, await rejects(check(p, `img[src=nothing/*]测试标记 ${SECRET}*/]`, { timeout: 300 }), ['没有匹配到任何节点']));
+  }
 });
 
 test('按 CSS.escape 生成的选择器选数字开头的带签名相对地址在真实 Chrome 里：404 和选择器写错，报错消息、selector 字段和报错对象都不带签名', LIMIT, async t => {

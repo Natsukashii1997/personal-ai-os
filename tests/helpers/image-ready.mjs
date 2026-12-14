@@ -234,7 +234,9 @@ export function safeSrc(src, showPath) {
 // 其余（相对地址、普通文字）一律隐去，不猜哪些不含签名；空值照写。只有这些位置能放任意文字，标签名、类名、id 原样写。
 // 值按完整的 CSS 写法读（第十二次审查）：十六进制转义后面可以跟一个空白（\r\n 算一个），这个空白属于转义、不是值的结束，
 // CSS.escape 给数字开头的值生成的就是这种（如 \34 04/…）。读不准的（引号没配对、方括号没闭合、值后面还有不认得的东西、
-// 末尾单个反斜杠等）不猜：从那个属性选择器起整段隐去，只留前面已经读准的结构。注释（/* */）里也能放任意文字，换成占位
+// 末尾单个反斜杠等）不猜：从那个属性选择器起整段隐去，只留前面已经读准的结构。注释（/* */）里也能放任意文字，换成占位。
+// 注释在 CSS 里出现在任意两个记号之间（值前、值后、大小写标记前后都算），注释里的 ] 不是属性结尾，
+// 无引号的值读到 /* 就结束（第十三次审查：原来把注释里的 ] 当属性结尾，后半段原样写出去）
 const URL_PROTOCOLS = new Set(['http:', 'https:', 'file:', 'data:', 'blob:']);
 // CSS 转义（CSS Syntax 第 4.3.7 节）：反斜杠后 1–6 位十六进制再加至多一个空白，或反斜杠后任一字符；返回转义的长度，不是转义返回 0
 const ESCAPE = /\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[\s\S])/y;
@@ -265,6 +267,23 @@ function parseSelector(s, showPath) {
     }
     return -1;
   };
+  // 读一个注释，返回收尾之后的位置；k 处不是注释返回 0，没收尾返回 -1。注释正文记进 values，报错消息里也一并隐去
+  const comment = k => {
+    if (!s.startsWith('/*', k)) return 0;
+    const end = s.indexOf('*/', k + 2);
+    if (end < 0) return -1;
+    values.push(s.slice(k + 2, end));
+    out += '/*…*/';
+    return end + 2;
+  };
+  // 跳过空白和注释（空白照写、注释换成占位），返回之后的位置；注释没收尾返回 -1
+  const gap = k => {
+    while (k < s.length) {
+      if (CSS_WS.test(s[k])) out += s[k++];
+      else { const n = comment(k); if (n < 0) return -1; if (!n) break; k = n; }
+    }
+    return k;
+  };
   const quoted = () => {
     const end = str(i);
     if (end < 0) return false;
@@ -278,19 +297,20 @@ function parseSelector(s, showPath) {
     const ch = s[i];
     if (ch === '"' || ch === "'") { if (!quoted()) return unsure(); }
     // 注释里能放任意文字：换成占位；没收尾的算读不准
-    else if (s.startsWith('/*', i)) { const end = s.indexOf('*/', i + 2); if (end < 0) return unsure(); out += '/*…*/'; i = end + 2; }
+    else if (s.startsWith('/*', i)) { i = comment(i); if (i < 0) return unsure(); }
     else if (ch === '\\') { const n = escapeAt(s, i); if (!n) return unsure(); out += s.slice(i, i + n); i += n; }
     else if (ch === '[') { if (attr >= 0) return unsure(); attr = out.length; out += ch; i += 1; }
     else if (ch === ']') { attr = -1; out += ch; i += 1; }
     else if (attr >= 0 && ch === '=') {
       out += ch;
       i += 1;
-      while (i < s.length && CSS_WS.test(s[i])) out += s[i++];
+      i = gap(i);
+      if (i < 0) return unsure();
       if (s[i] === '"' || s[i] === "'") { if (!quoted()) return unsure(); }
       else {
-        // 无引号的值：读到未转义的空白或 ]，转义整个读（十六进制转义后面那个空白属于转义）
+        // 无引号的值：读到未转义的空白、] 或注释开头，转义整个读（十六进制转义后面那个空白属于转义）
         let k = i;
-        while (k < s.length && !CSS_WS.test(s[k]) && s[k] !== ']') {
+        while (k < s.length && !CSS_WS.test(s[k]) && s[k] !== ']' && !s.startsWith('/*', k)) {
           if (s[k] === '\\') { const n = escapeAt(s, k); if (!n) return unsure(); k += n; }
           else if (s[k] === '"' || s[k] === "'" || s[k] === '[') return unsure();
           else k += 1;
@@ -300,11 +320,17 @@ function parseSelector(s, showPath) {
         out += safeValue(s.slice(i, k), showPath);
         i = k;
       }
-      // 值后面只能是空白、可选的大小写标记 i 或 s、再是 ]；别的都算读不准
-      const tail = /^[ \t\n\r\f]*(?:[iIsS][ \t\n\r\f]*)?\]/.exec(s.slice(i));
-      if (!tail) return unsure();
-      out += tail[0];
-      i += tail[0].length;
+      // 值后面只能是空白或注释、可选的大小写标记 i 或 s、再是空白或注释、再是 ]；别的都算读不准
+      i = gap(i);
+      if (i < 0) return unsure();
+      if (/[iIsS]/.test(s[i] ?? '') && (i + 1 >= s.length || CSS_WS.test(s[i + 1]) || s[i + 1] === ']' || s.startsWith('/*', i + 1))) {
+        out += s[i];
+        i = gap(i + 1);
+        if (i < 0) return unsure();
+      }
+      if (s[i] !== ']') return unsure();
+      out += ']';
+      i += 1;
       attr = -1;
     } else { out += ch; i += 1; }
   }

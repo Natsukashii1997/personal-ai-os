@@ -2,13 +2,13 @@
 
 更新：2026-12-14 00:33。前三阶段常浩已验收。第四阶段 #104、PR #105 首轮返修，唯一下一步是按本次提交复审核准。未合并、未发布。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第十二轮返修已提交、未合并、无需发布）
+## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第十三轮返修已提交、未合并、无需发布）
 
-- 时间：开工 `2026-12-14 10:29`，第十二轮 `2026-12-14 16:11` 记。第十二次审查一条：选择器脱敏把 CSS 十六进制转义后面那个空白当成无引号属性值的结束，CSS.escape 生成的选择器里空白后的签名进了报错。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 选择器改为按完整 CSS 写法逐字读（转义连同其后的一个空白整个读，\r\n 算一个；注释换成占位），读不准的（引号没配对、方括号没闭合或嵌套、值后还有别的、末尾单个反斜杠）从那个属性起整段隐去；页面那头的报错在选择器读不准时整段隐去。`tests/image-ready.test.mjs` 新增 2 条，共 81 条，原有断言未改。未改 `chrome.mjs`、模版页测试，留给 #107。
-- 测试：新测试配 `6ce785e` 辅助模块 `ℹ pass 0` / `ℹ fail 2`（真实 Chrome 报错消息里带签名），注释断言配 `63100fa` 辅助模块 `ℹ fail 1`；改后 `node --test tests/image-ready.test.mjs` 连跑 3 次均 `ℹ pass 81` / `ℹ fail 0`；协调方 `same-address.mjs` 复跑 2 次均 2/2 通过；`node --test tests/*.test.mjs` `ℹ pass 535` / `ℹ fail 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round12/`。
+- 时间：开工 `2026-12-14 10:29`，第十三轮 `2026-12-14 16:34` 记。第十三次审查一条：无引号属性值扫描没认注释，`img[src=a/*]测试标记*/]` 里注释的 `]` 被当成属性结尾，后半段原样进了报错消息、selector 字段和报错对象。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 注释在值前、值后、大小写标记前后都按注释读、换成占位，无引号的值读到 `/*` 结束，注释正文也进页面报错的隐去清单；注释没收尾、注释隔开两段值的仍从那个属性起整段隐去。`tests/image-ready.test.mjs` 新增 2 条，共 83 条；上一轮自加的「值前注释整段隐去」改为精确等值（能读准了，签名照样不出现），其余原有断言未改。未改 `chrome.mjs`、模版页测试，留给 #107。
+- 测试：新测试配 `34309e0` 辅助模块 `ℹ pass 2` / `ℹ fail 2`（真实 Chrome 报错消息里带注释里的签名）；改后 `node --test tests/image-ready.test.mjs` 连跑 3 次均 `ℹ pass 83` / `ℹ fail 0`；协调方 `same-address.mjs` 复跑 2 次均 2/2 通过；`node --test tests/*.test.mjs` `ℹ pass 537` / `ℹ fail 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round13/`。
 - 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没重跑定稿页和真页面探针。
-- 外部前提与实测：Chrome 的 CSS.escape 给数字开头的值生成「\34 04…」这种带空格的转义，querySelectorAll 照样选中（本轮测试里实测）；选择器写错抛 SyntaxError 沿用第十一轮实测；loading=lazy 沿用第九轮实测。
+- 外部前提与实测：Chrome 把值前、值后、大小写标记后和属性外带 `]` 的注释都当注释，`querySelectorAll` 照样选中这张图（本轮测试里实测）；CSS.escape 写法沿用第十二轮实测；选择器写错抛 SyntaxError 沿用第十一轮实测。
 - 遗留：#107 接入时要给模版页传 showPath，否则报错里只有来源、没有路径；选择器里的非地址属性值一律隐去，读不准的属性连同后面整段隐去；同址同方式两张图都在页面上、结果不一仍报分不清（原断言要求）。
 - 本轮新坑：无。
 
