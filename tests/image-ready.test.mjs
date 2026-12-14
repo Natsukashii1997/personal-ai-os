@@ -1,0 +1,216 @@
+// 图片就绪检查（tests/helpers/image-ready.mjs）的独立测试：真实 Chrome + 本机 HTTP 夹具，不连外网。
+// 夹具能挂起图片响应、返回 404、返回坏字节、永不返回；页面上的图片节点由测试自己插入和替换。
+// 背景：模版页截图曾在图标还没加载完时就截了（连拍两张一样就放行），见 #107、#108。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import zlib from 'node:zlib';
+import { CHROME, openPage } from './helpers/chrome.mjs';
+import { imagesReady } from './helpers/image-ready.mjs';
+
+const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
+// 每条测试都显式限时，远小于 node --test 的默认上限；就绪检查自己的等待更短
+const LIMIT = { skip, timeout: 30_000 };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// 造一张纯色 PNG（8 位 RGB），只用 Node 自带的压缩
+const crc = buf => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+const chunk = (kind, body) => { const len = Buffer.alloc(4), sum = Buffer.alloc(4), head = Buffer.from(kind, 'latin1'); len.writeUInt32BE(body.length); sum.writeUInt32BE(crc(Buffer.concat([head, body]))); return Buffer.concat([len, head, body, sum]); };
+function png(width, height, [r, g, b]) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => [r, g, b]).flat())]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(height).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+const RED = png(40, 30, [220, 30, 30]);
+// 坏字节：PNG 文件头对、后面是乱码，浏览器收完了但解不出来
+const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
+
+// 本机夹具：/hold/<名字> 挂起，直到测试调 release(名字)；/never 永不返回；/404；/broken；/ok
+async function fixture(t) {
+  const held = new Map(), arrived = new Map(), open = new Set();
+  const waitArrive = name => new Promise(r => { if (held.has(name)) r(); else arrived.set(name, r); });
+  const server = http.createServer((req, res) => {
+    open.add(res);
+    res.on('close', () => open.delete(res));
+    const url = new URL(req.url, 'http://x'), [, kind, name] = url.pathname.split('/');
+    const image = body => { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); res.end(body); };
+    if (kind === 'page') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>'); }
+    else if (kind === 'ok') image(RED);
+    else if (kind === 'broken') image(BROKEN);
+    else if (kind === '404') { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
+    else if (kind === 'never') { /* 永不返回，收尾时断开 */ }
+    else if (kind === 'hold') { held.set(name, () => image(RED)); arrived.get(name)?.(); }
+    else { res.writeHead(500); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  // 挂起和永不返回的请求、Chrome 留着的长连接一并断开，收尾不等
+  t.after(async () => { for (const res of open) res.destroy(); const closed = new Promise(r => server.close(r)); server.closeAllConnections(); await closed; });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {
+    base,
+    waitArrive,
+    release: name => { const send = held.get(name); assert.ok(send, `夹具没收到 /hold/${name} 的请求`); send(); },
+  };
+}
+
+async function setup(t) {
+  const f = await fixture(t), p = await openPage(t, { width: 400, height: 300 });
+  await p.go(`${f.base}/page`, `!!document.querySelector('#box')`);
+  // 页面读完以后再插图片：图片挂着时 document 不会到 complete，go() 会一直等
+  const put = html => p.run(`document.querySelector('#box').innerHTML = ${JSON.stringify(html)}`);
+  return { f, p, put };
+}
+
+// 看一个 Promise 现在是不是还没落定
+const state = promise => { const s = { done: false, error: null, value: null }; promise.then(v => { s.done = true; s.value = v; }, e => { s.done = true; s.error = e; }); return s; };
+const rejects = async (promise, parts) => {
+  const err = await promise.then(() => null, e => e);
+  assert.ok(err, '应该报错，却放行了');
+  for (const part of parts) assert.ok(err.message.includes(part), `报错里应该有「${part}」，实际是：${err.message}`);
+  return err;
+};
+
+test('图片响应挂起时，连拍两张一模一样，就绪检查也不放行；放行响应、解码完、有固有尺寸才通过', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/hold/a" style="display:block;width:40px;height:30px">`);
+  await f.waitArrive('a');
+  // 画面已经稳定：两张连拍逐像素相同。只看这一点就会提前截图（#107 的成因）
+  const s1 = await p.shot(); await sleep(200); const s2 = await p.shot();
+  assert.ok(s1.equals(s2), '图片挂着时画面应该是稳定的，前提不成立');
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await sleep(800);
+  assert.equal(waiting.done, false, `响应还挂着，就绪检查却已经落定：${waiting.error?.message ?? '放行了'}`);
+  f.release('a');
+  const t0 = Date.now();
+  while (!waiting.done && Date.now() - t0 < 10_000) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.equal(waiting.done, true);
+  assert.deepEqual(waiting.value.map(x => [x.width, x.height]), [[40, 30]]);
+  assert.ok(waiting.value[0].src.endsWith('/hold/a'));
+  // 页面上真的画出来了
+  assert.deepEqual(await p.run(`(() => { const i = document.querySelector('.ico'); return [i.complete, i.naturalWidth, i.naturalHeight]; })()`), [true, 40, 30]);
+  assert.equal((await p.shot()).equals(s2), false, '通过以后图片应该已经画在画面上');
+});
+
+test('多张图片：只要有一张还在加载就不放行，全部就绪才通过', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/1"><img class="ico" src="${f.base}/hold/b"><img class="ico" src="${f.base}/ok/2">`);
+  await f.waitArrive('b');
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await sleep(600);
+  assert.equal(waiting.done, false, '第 2 张还挂着就放行了');
+  f.release('b');
+  const got = await imagesReady(p, '.ico', { timeout: 5_000 });
+  assert.equal(got.length, 3);
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+});
+
+test('404：报「缺失」，带 src、选择器和第几张，不等到超时', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/1"><img class="ico" src="${f.base}/404/gone.png">`);
+  const t0 = Date.now();
+  const err = await rejects(imagesReady(p, '.ico', { timeout: 8_000 }), ['缺失', `${f.base}/404/gone.png`, '.ico', '第 2 张', '404']);
+  assert.equal(err.reason, '缺失');
+  assert.ok(Date.now() - t0 < 5_000, `404 应该很快报出，实际用了 ${Date.now() - t0} 毫秒`);
+});
+
+test('选择器一个节点都没匹配到：到点报「缺失」，写明选择器和等了多久', LIMIT, async t => {
+  const { p } = await setup(t);
+  const t0 = Date.now();
+  const err = await rejects(imagesReady(p, '#wfViz img', { timeout: 1_000 }), ['缺失', '#wfViz img', '1000 毫秒']);
+  assert.equal(err.reason, '缺失');
+  assert.ok(Date.now() - t0 < 4_000, `应该在约 1 秒后报出，实际用了 ${Date.now() - t0} 毫秒`);
+});
+
+test('没写 src 的 img（浏览器把它当作已完成）：报「缺失」', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  await put('<img class="ico" alt="空">');
+  await rejects(imagesReady(p, '.ico', { timeout: 2_000 }), ['缺失', '没有 src', '第 1 张']);
+});
+
+test('坏字节（200 但解不出图）：报「解码失败」，带 src，不等到超时', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/broken/x.png">`);
+  const t0 = Date.now();
+  const err = await rejects(imagesReady(p, '.ico', { timeout: 8_000 }), ['解码失败', `${f.base}/broken/x.png`, '第 1 张']);
+  assert.equal(err.reason, '解码失败');
+  assert.ok(Date.now() - t0 < 5_000, `解码失败应该很快报出，实际用了 ${Date.now() - t0} 毫秒`);
+});
+
+test('永不返回：到点报「超时」，带 src 和等待时长，按时结束', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/never/n.png">`);
+  const t0 = Date.now();
+  const err = await rejects(imagesReady(p, '.ico', { timeout: 1_500 }), ['超时', `${f.base}/never/n.png`, '1500 毫秒', '第 1 张']);
+  const took = Date.now() - t0;
+  assert.equal(err.reason, '超时');
+  assert.ok(took >= 1_500 && took < 4_000, `应该在约 1.5 秒时报出，实际用了 ${took} 毫秒`);
+});
+
+test('节点替换：旧节点已就绪、换成还在加载的新节点，要等新节点；新节点就绪才通过', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/old">`);
+  assert.equal((await imagesReady(p, '.ico', { timeout: 5_000 })).length, 1, '旧节点应该先就绪');
+  await put(`<img class="ico" src="${f.base}/hold/new">`);
+  await f.waitArrive('new');
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await sleep(600);
+  assert.equal(waiting.done, false, '新节点还在加载，却因为旧节点就绪过放行了');
+  f.release('new');
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.ok(waiting.value[0].src.endsWith('/hold/new'), `通过的应该是新节点，实际是 ${waiting.value[0].src}`);
+});
+
+test('节点替换：等待中原节点被换掉，原节点的响应先到也不放行，只认当前节点', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  // 原节点不挂在页面上也要保留引用，否则请求会被取消，演不出「过期节点先就绪」
+  await p.run(`window.keep = []`);
+  await put(`<img class="ico" src="${f.base}/hold/first">`);
+  await f.waitArrive('first');
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await sleep(300);
+  await p.run(`window.keep.push(document.querySelector('.ico'))`);
+  await put(`<img class="ico" src="${f.base}/hold/second">`);
+  await f.waitArrive('second');
+  f.release('first');
+  assert.deepEqual(await p.run(`(async () => { const i = window.keep[0]; for (let k = 0; k < 100 && !(i.complete && i.naturalWidth); k += 1) await new Promise(r => setTimeout(r, 20)); return [i.isConnected, i.complete, i.naturalWidth]; })()`), [false, true, 40], '原节点应该已经加载完、但已离开页面');
+  await sleep(400);
+  assert.equal(waiting.done, false, '原节点（已被替换）加载完就放行了');
+  f.release('second');
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.ok(waiting.value[0].src.endsWith('/hold/second'));
+});
+
+test('节点替换：旧节点已就绪、新节点 404，要报「缺失」并指向新节点', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/old">`);
+  await imagesReady(p, '.ico', { timeout: 5_000 });
+  await put(`<img class="ico" src="${f.base}/404/new.png">`);
+  const err = await rejects(imagesReady(p, '.ico', { timeout: 8_000 }), ['缺失', `${f.base}/404/new.png`]);
+  assert.ok(!err.message.includes('/ok/old'), `报错不该指向旧节点：${err.message}`);
+});
+
+test('同一节点换 src：新地址还在加载时不放行，就绪后报的是新地址', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/old">`);
+  await imagesReady(p, '.ico', { timeout: 5_000 });
+  await p.run(`document.querySelector('.ico').src = ${JSON.stringify(`${f.base}/hold/swap`)}`);
+  await f.waitArrive('swap');
+  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
+  await sleep(600);
+  assert.equal(waiting.done, false, '新地址还挂着就放行了');
+  f.release('swap');
+  while (!waiting.done) await sleep(20);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.ok(waiting.value[0].src.endsWith('/hold/swap'));
+});
+
+test('选择器选中的不是 img：直接报错，不当作就绪', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  await put('<span class="ico">x</span>');
+  await rejects(imagesReady(p, '.ico', { timeout: 2_000 }), ['不是 img', '第 1 张']);
+});
