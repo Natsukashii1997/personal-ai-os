@@ -270,6 +270,70 @@ test('未知地址：截图期间换成带签名路径的 404 图，报错消息
   assert.ok(!util.inspect(late).includes('SIG-PATH-99') && !late.message.includes('SIG-PATH-99'), `超时报错不该有未知路径：${late.message}`);
 });
 
+// 把页面调用包一层，按调用内容加延时，演「页面结果在截止时间之后才送回」（真实 Chrome 里页面那头早就算完了）
+const delayed = (p, wait) => ({ run: async expr => { const r = await p.run(expr); await sleep(wait(expr)); return r; }, imageRequests: (...a) => p.imageRequests(...a) });
+const isRestamp = expr => expr.includes('srcs:');
+
+test('就绪核验的结果在截止时间之后才送回：不再截图，按原截止时间报「超时」（#111 审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/a">`);
+  await imagesReady(p, '.ico', { timeout: 5_000 });
+  let calls = 0;
+  const t0 = Date.now();
+  const err = await failOf(imagesReady(delayed(p, () => 150), '.ico', { timeout: 100, capture: () => { calls += 1; return 'late'; } }));
+  const took = Date.now() - t0;
+  assert.ok(err instanceof ImageNotReady, err.message);
+  assert.equal(err.reason, '超时');
+  for (const part of ['超时', '100 毫秒', '没有截图', '.ico']) assert.ok(err.message.includes(part), `报错里应该有「${part}」：${err.message}`);
+  assert.equal(calls, 0, '截止时间过了还去截图');
+  assert.ok(took < 600, `应该在截止后很快报出，实际用了 ${took} 毫秒`);
+});
+
+test('截完的核对在截止时间之后才有结论：那一帧不采用，报「超时」（#111 审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/a">`);
+  await imagesReady(p, '.ico', { timeout: 5_000 });
+  let calls = 0;
+  const t0 = Date.now();
+  // 只拖慢截完之后的那次核对，让它在截止后约 100 毫秒、页面调用的余量之内送回
+  const page = delayed(p, expr => isRestamp(expr) ? Math.max(0, t0 + 900 - Date.now()) : 0);
+  const err = await failOf(imagesReady(page, '.ico', { timeout: 800, capture: () => { calls += 1; return 'frame'; } }));
+  const took = Date.now() - t0;
+  assert.ok(err instanceof ImageNotReady, err.message);
+  assert.equal(err.reason, '超时');
+  for (const part of ['超时', '800 毫秒', '没有采用', '.ico']) assert.ok(err.message.includes(part), `报错里应该有「${part}」：${err.message}`);
+  assert.equal(calls, 1);
+  assert.ok(took >= 800 && took < 1_400, `应该在约 0.9 秒时报出，实际用了 ${took} 毫秒`);
+});
+
+test('等第 2 张解码期间第 1 张同址重新加载完：不沿用上一次加载的解码结果，重新解码后才截（#111 审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/a"><img class="ico" src="${f.base}/ok/b">`);
+  await until(() => p.run(`[...document.querySelectorAll('.ico')].every(e => e.complete && e.naturalWidth > 0)`), '两张图加载完');
+  // 第 1 张：每次 decode() 记下当时它收到过几次 load；第 2 张：第一次 decode() 挂住，等测试放行
+  await p.run(`(() => {
+    const [a, b] = document.querySelectorAll('.ico'), dec = HTMLImageElement.prototype.decode;
+    window.__loads = 0; window.__decodes = [];
+    a.addEventListener('load', () => { window.__loads += 1; });
+    a.decode = function () { window.__decodes.push(window.__loads); return dec.call(this); };
+    let held = false;
+    b.decode = function () { if (held) return dec.call(this); held = true; return new Promise(r => { window.__release = () => r(); }); };
+  })()`);
+  const calls = [];
+  const capture = async () => { calls.push(await p.run(`window.__decodes.slice()`)); return calls.length; };
+  const waiting = state(imagesReady(p, '.ico', { timeout: 8_000, capture }));
+  await until(() => p.run(`typeof window.__release === 'function'`), '第 2 张开始解码');
+  assert.deepEqual(await p.run(`window.__decodes.slice()`), [0], '第 1 张应该已按第一次加载解码过');
+  await p.run(`(() => { const a = document.querySelector('.ico'); a.src = a.src; })()`);
+  await until(() => p.run(`window.__loads === 1 && document.querySelector('.ico').complete`), '第 1 张同址重新加载完');
+  await p.run(`window.__release()`);
+  await until(() => waiting.done, '就绪检查落定', 8_000);
+  assert.equal(waiting.error, null, waiting.error?.message);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], [0, 1], '截图前应该按重新加载后的那次重新解码第 1 张，不能沿用上一次加载的解码结果');
+  assert.equal(waiting.value.frame, 1);
+});
+
 test('capture 不是函数：直接报参数错', async () => {
   await assert.rejects(checkImages({ run: () => {}, imageRequests: () => {} }, '.ico', { capture: 'shot' }), TypeError);
 });
