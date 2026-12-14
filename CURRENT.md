@@ -2,14 +2,12 @@
 
 更新：2026-12-14 00:33。前三阶段常浩已验收。第四阶段 #104、PR #105 首轮返修，唯一下一步是按本次提交复审核准。未合并、未发布。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## #107 模版页截图接入图片就绪与截帧核对（2026-12-14，Antigravity，常浩两次答复确认；已提交、未合并、无需发布）
+## #107 模版截图就绪与截帧（2026-12-14，Antigravity，已确认；PR #112 返修）
 
-- 时间：开工 `2026-12-14 18:19`。接通 #109、#111 到模版页十二组定稿对照，慢图等到解码、真缺图明确指出，保留全部原断言。
-- 改了哪些文件：`tests/decided-ui.test.mjs` 让 `shot` 接受可选单帧截屏回调（首页默认行为不变），模版页定稿与真页面切换六条工作流 × 两种模式后，以固定选择器 `#wfViz img` 调用 `imagesReady(..., { showPath, capture: () => p.shot() })` 完成每次连续帧稳定截图；`templateIconPath` 仅放行已锁指纹的本项目四枚图标路径（定稿本地文件与真页面本地服务分侧核实），未知地址和查询串保留隐藏；失败时附带哪边（定稿/真页面）、哪条流程、哪种模式及原始 `ImageNotReady` 的第几张图与原因；补 1 条图标路径核实单测，原有全部断言、容差和差异图不变。CURRENT.md 超篇幅上限，最旧一节原样挪到 `docs/history/CURRENT-2026-12.md`。
-- 测试：改前对照证据见 `~/Library/Application Support/personal-ai-os/evidence/107-live-before-164541/`（`ICON_CASE=delay` 误报 2 组像素差 223px，`ICON_CASE=missing` 仅报 4 组像素差）。改后：`node --test tests/decided-ui.test.mjs` 原样结果 `ℹ tests 11` / `ℹ pass 11` / `ℹ fail 0`；`ICON_CASE=delay`（`/icons/gpt.svg` 延迟 1601ms）`ℹ tests 1` / `ℹ pass 1` / `ℹ fail 0`；`ICON_CASE=missing` 立即报 `真页面 模版页 分步推进-在场：图片缺失：选择器 #wfViz img 第 2 张，src http://127.0.0.1:<port>/icons/gpt.svg；HTTP 404`（`ℹ fail 1`）；`node --test tests/*.test.mjs` 原样结果 `ℹ tests 559` / `ℹ pass 559` / `ℹ fail 0` / `ℹ skipped 0`。原始日志在 `~/Library/Application Support/personal-ai-os/evidence/107-live-after-20261214/`。
-- 验证环境：替身（本机 chrome-headless-shell 加 fakeWorkbench，以及仅本地测试进程生效的 `controlled-icon.mjs` 拦截 `/icons/gpt.svg`）。未在真实环境验证：没在 CI 的 Ubuntu 上跑。
-- 外部前提与实测：依赖已合入的 `imagesReady` 与 `capture` 截帧核对及本地 Chrome；改后在真实 Chrome 上分别实测正常、1.6 秒延迟、ENOENT 缺失三种条件，日志见 `~/Library/Application Support/personal-ai-os/evidence/107-live-after-20261214/`（`decided-ui.log`、`delay.log`、`missing.log`、`full.log`）。
-- 遗留：无新增。
+- 时间：开工 `2026-12-14 18:19`，返修 `18:38`；改 `tests/decided-ui.test.mjs`。
+- 测试：`decided-ui` 11/0、`delay` 1/0、`missing` 0/1 报缺图；全量 `ℹ pass 559`/`ℹ fail 0`。
+- 验证环境：替身（本机 Chrome+fakeWorkbench）；未在真实环境验证：CI Ubuntu。
+- 外部前提与实测：#109/#111 及本机 Chrome；证据见 `evidence/107-live-before-164541/`、`107-live-after-20261214/`、PR #112。
 - 本轮新坑：无。
 
 ## #110 截帧第三轮返修（2026-12-14，Claude，按 PR #111 第三次审查意见返修；已提交、未合并、无需发布）
@@ -55,6 +53,16 @@
 - 外部前提与实测：Chrome 同一文档里已加载完的地址，响应带 no-store 也照样复用：同址插入新节点、同一节点把 src 设成同一个值都不再发请求、立刻 complete；加 crossorigin 换加载方式才重新取图（本轮调试脚本实测），所以「新节点要等加载」「同节点同址重载」用加 crossorigin 演。
 - 审查：PR #111。`change-review.mjs review` 交 Codex 审 1 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改），结论「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T090304-44445-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已写进 PR 正文，结论「可以合并」。
 - 遗留：#107 接入时传 `capture: () => page.shot()`，取返回值的 `frame`；模版页重绘同址图标多半立刻完成，丢帧后通常一次重截就过。只核对选中的图，不管容器自己被隐藏之类的别的画面变化。
+- 本轮新坑：无。
+
+## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第十三轮返修已提交、未合并、无需发布）
+
+- 时间：开工 `2026-12-14 10:29`，第十三轮 `2026-12-14 16:34` 记。第十三次审查一条：无引号属性值扫描没认注释，`img[src=a/*]测试标记*/]` 里注释的 `]` 被当成属性结尾，后半段原样进了报错消息、selector 字段和报错对象。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 注释在值前、值后、大小写标记前后都按注释读、换成占位，无引号的值读到 `/*` 结束，注释正文也进页面报错的隐去清单；注释没收尾、注释隔开两段值的仍从那个属性起整段隐去。`tests/image-ready.test.mjs` 新增 2 条，共 83 条；上一轮自加的「值前注释整段隐去」改为精确等值（能读准了，签名照样不出现），其余原有断言未改。未改 `chrome.mjs`、模版页测试，留给 #107。
+- 测试：新测试配 `34309e0` 辅助模块 `ℹ pass 2` / `ℹ fail 2`（真实 Chrome 报错消息里带注释里的签名）；改后 `node --test tests/image-ready.test.mjs` 连跑 3 次均 `ℹ pass 83` / `ℹ fail 0`；协调方 `same-address.mjs` 复跑 2 次均 2/2 通过；`node --test tests/*.test.mjs` `ℹ pass 537` / `ℹ fail 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round13/`。
+- 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没重跑定稿页和真页面探针。
+- 外部前提与实测：Chrome 把值前、值后、大小写标记后和属性外带 `]` 的注释都当注释，`querySelectorAll` 照样选中这张图（本轮测试里实测）；CSS.escape 写法沿用第十二轮实测；选择器写错抛 SyntaxError 沿用第十一轮实测。
+- 遗留：#107 接入时要给模版页传 showPath，否则报错里只有来源、没有路径；选择器里的非地址属性值一律隐去，读不准的属性连同后面整段隐去；同址同方式两张图都在页面上、结果不一仍报分不清（原断言要求）。
 - 本轮新坑：无。
 
 ## 主线
