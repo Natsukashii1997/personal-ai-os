@@ -51,6 +51,7 @@
 //   匹配到的节点或次序和就绪时有一次不同就记下（只记第一次，之后变回来也不抹掉），截完核对时一并看；记过就丢这一帧（#111 第二次审查）。
 //   页面在同一个任务里加了又删、浏览器没机会画出来的，观察器回调时已经复原，不算。观察器在截完的核对里断开。
 //   截帧路径上，核验的失败结论（缺失、解码失败）到截止时间之后才得出的，同样不采用，按「超时」报（#111 第二次审查）。
+//   取证途中每次等待返回后都先看截止时间，到点就不再取证或核对，直接报「超时」，不再多等一次页面调用的余量（#111 第三次审查）。
 
 // 这张图实际要加载的地址，一律按页面地址解析成绝对地址：file: 页面上被跨域规则拦下的图，Chrome 给的 currentSrc 是没解析的相对地址（实测）
 const SRC = `e => { const u = e.currentSrc || e.src || e.getAttribute('src') || ''; try { return u && new URL(u, document.baseURI).href; } catch { return u; } }`;
@@ -563,6 +564,11 @@ async function framed(page, selector, shown, capture, opts) {
 
 async function check(page, selector, shown, { timeout, end, interval, showPath, stamped = false }) {
   let last = null;
+  // 截帧路径上，加载失败的那张取证时每次等待（就绪探针、请求记录、取证核对）返回后先看截止时间：到点就不再接着取证或核对，
+  // 直接报超时，不再多等下一次页面调用的余量（#111 第三次审查）。不截帧的路径不看，行为不变
+  const overdue = r => {
+    if (stamped && Date.now() >= end) throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，${where(shown, r.i, r.src, showPath)} 加载失败，核验到截止时间之后还在取证，没有采用`, { selector: shown, index: r.i, src: safeSrc(r.src, showPath) });
+  };
   for (;;) {
     const left = end - Date.now();
     if (left <= 0) break;
@@ -573,6 +579,7 @@ async function check(page, selector, shown, { timeout, end, interval, showPath, 
       return stamped ? { images, stamp: r.stamp, win: r.win } : images;
     }
     if (r.state === 'broken') {
+      overdue(r);
       // 核对页面上还是那个文档、那个节点、那次加载、仍然失败（返回第几张；-1 是变过；null 是页面没回应）
       const still = () => ask(page, `(${STILL_BROKEN})(${JSON.stringify(selector)}, ${JSON.stringify(r.doc)}, ${r.id}, ${r.gen}, ${JSON.stringify(r.key)}, ${r.seen}, ${r.peers})`, Math.max(0, end - Date.now()) + 200, null);
       // 取证：这个地址上、和这张图加载方式相同、能绑到这一次加载的请求。data: 地址不走网络，内容就在地址里，解不出就是解码失败
@@ -580,14 +587,16 @@ async function check(page, selector, shown, { timeout, end, interval, showPath, 
       for (const until = Math.min(end, Date.now() + RECORD_WAIT); !c; await sleep(20)) {
         // 页面上同址同方式还有别的 img：不按这次加载筛，取这个地址的全部请求（见 attribute）
         const a = attribute(r, await page.imageRequests(r.src, r.peers ? undefined : { doc: r.doc, id: r.id, gen: r.gen, mode: r.mode }));
+        overdue(r);
         // 等到上限还要等，就不再等了：按来源不足报，原因里写明缺什么
         if (!a.wait) c = a;
         else if (Date.now() >= until) c = { reason: '缺失', why: a.why };
         // 要接着等的，先看这张还在不在；换过就不再等，重查当前节点
-        else if (!((await still()) >= 0)) break;
+        else { const k = await still(); overdue(r); if (!(k >= 0)) break; }
       }
       // 取证完核对：还是那个文档、那个节点、那次加载、仍然失败，才报；变过就作废这份证据，接着查当前节点
       const i = c && await still();
+      if (c) overdue(r);
       if (c && i === null) { last = { state: 'stuck' }; continue; }
       if (c && i >= 0) throw new ImageNotReady(c.reason, `图片${c.reason}：${where(shown, i, r.src, showPath)}；${c.why}`, { selector: shown, index: i, src: safeSrc(r.src, showPath) });
       last = { state: 'pending', pending: [{ i: r.i, src: r.src, why: '检查途中节点被替换或重新加载' }] };

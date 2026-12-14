@@ -398,6 +398,63 @@ test('丢帧后核验到截止时间之后才得出「缺失」：不采用这�
   assert.ok(took >= 800 && took < 1_500, `应该在约 0.9 秒时报出，实际用了 ${took} 毫秒`);
 });
 
+// 页面调用按内容分流：就绪探针拖到 probeAt 时刻才送回，取证核对（STILL_BROKEN）一律不回应，别的照常
+const isProbe = expr => expr.includes('async (sel, budget, stamped)');
+const isStill = expr => expr.includes('seen, peers) =>');
+const lateProbe = (p, probeAt) => ({
+  run: async expr => {
+    if (isStill(expr)) return new Promise(() => {});
+    const r = await p.run(expr);
+    if (isProbe(expr)) await sleep(Math.max(0, probeAt() - Date.now()));
+    return r;
+  },
+  imageRequests: (...a) => p.imageRequests(...a),
+});
+
+test('就绪探针在截止后才送回「加载失败」、之后的取证核对不回应：不再取证，到点直接报「超时」，不多等核对的余量（#111 第三次审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/404/gone.png">`);
+  await until(() => p.run(`(e => e.complete && !e.naturalWidth)(document.querySelector('.ico'))`), '404 图加载失败落定');
+  let calls = 0, t0 = 0;
+  const page = lateProbe(p, () => t0 + 170);
+  t0 = Date.now();
+  const err = await failOf(imagesReady(page, '.ico', { timeout: 100, capture: () => { calls += 1; return 'frame'; } }));
+  const took = Date.now() - t0;
+  assert.ok(err instanceof ImageNotReady, err.message);
+  assert.equal(err.reason, '超时');
+  for (const part of ['超时', '100 毫秒', '截止时间之后', '没有采用', '.ico', '第 1 张', `${f.base}/404/gone.png`]) assert.ok(err.message.includes(part), `报错里应该有「${part}」：${err.message}`);
+  assert.equal(err.index, 0);
+  assert.equal(calls, 0, '没就绪不该截图');
+  // 探针约 170 毫秒送回；改前还要再等取证核对的 200 毫秒余量（约 390 毫秒才报）
+  assert.ok(took >= 160 && took < 320, `探针送回后应该马上报出，实际用了 ${took} 毫秒`);
+});
+
+test('丢帧后就绪探针在截止后才送回「加载失败」、取证核对不回应：到点直接报「超时」并带上丢帧原因（#111 第三次审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/a"><img class="ico" src="${f.base}/ok/b">`);
+  await imagesReady(p, '.ico', { timeout: 5_000 });
+  let calls = 0, slow = false, t0 = 0;
+  const page = lateProbe(p, () => slow ? t0 + 870 : 0);
+  const capture = async () => {
+    calls += 1;
+    if (calls === 1) {
+      await p.run(`document.querySelectorAll('.ico')[1].src = ${JSON.stringify(`${f.base}/404/late2.png`)}`);
+      await until(() => p.run(`(e => e.complete && !e.naturalWidth)(document.querySelectorAll('.ico')[1])`), '新图 404 落定');
+      slow = true;
+    }
+    return calls;
+  };
+  t0 = Date.now();
+  const err = await failOf(imagesReady(page, '.ico', { timeout: 800, capture }));
+  const took = Date.now() - t0;
+  assert.ok(err instanceof ImageNotReady, err.message);
+  assert.equal(err.reason, '超时');
+  for (const part of ['超时', '800 毫秒', '截止时间之后', '没有采用', '第 2 张', `${f.base}/404/late2.png`, '那一帧已丢弃']) assert.ok(err.message.includes(part), `报错里应该有「${part}」：${err.message}`);
+  assert.equal(err.index, 1);
+  assert.equal(calls, 1);
+  assert.ok(took >= 860 && took < 1_020, `探针送回后应该马上报出，实际用了 ${took} 毫秒`);
+});
+
 test('capture 不是函数：直接报参数错', async () => {
   await assert.rejects(checkImages({ run: () => {}, imageRequests: () => {} }, '.ico', { capture: 'shot' }), TypeError);
 });
