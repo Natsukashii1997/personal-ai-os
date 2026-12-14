@@ -9,6 +9,7 @@
 - 测试：新测试配改前辅助模块（`87c60e0`）`ℹ pass 0` / `ℹ fail 13`；改后 `node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 3 次均 `ℹ pass 96` / `ℹ fail 0`；`node --test tests/*.test.mjs` `ℹ pass 550` / `ℹ fail 0`。临时去掉移出次数那行，「移出又插回」那条变红（`ℹ fail 1`），已还原。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-capture-20261214-s1/`（before.log、after-1..3.log、full.log）。
 - 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
 - 外部前提与实测：Chrome 同一文档里已加载完的地址，响应带 no-store 也照样复用：同址插入新节点、同一节点把 src 设成同一个值都不再发请求、立刻 complete；加 crossorigin 换加载方式才重新取图（本轮调试脚本实测），所以「新节点要等加载」「同节点同址重载」用加 crossorigin 演。
+- 审查：PR #111。`change-review.mjs review` 交 Codex 审 1 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改），结论「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T090304-44445-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已写进 PR 正文，结论「可以合并」。
 - 遗留：#107 接入时传 `capture: () => page.shot()`，取返回值的 `frame`；模版页重绘同址图标多半立刻完成，丢帧后通常一次重截就过。只核对选中的图，不管容器自己被隐藏之类的别的画面变化。
 - 本轮新坑：无。
 
