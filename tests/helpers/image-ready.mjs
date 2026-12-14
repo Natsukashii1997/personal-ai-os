@@ -231,9 +231,15 @@ export function safeSrc(src, showPath) {
 // 选择器脱敏：调用方可能按含签名的地址选图（如 img[src="https://cdn/a.png?sig=…"]），原样写进报错就把签名带出去了（第十一次审查）。
 // 原选择器只在页面里查节点时用；报错消息、报错对象的 selector 字段里一律写脱敏后的。
 // 属性选择器的值（[名 = 值]，带不带引号都算）和别处的引号字符串都换掉：能解析成 http(s)、file、data、blob 绝对地址的按 safeSrc 写，
-// 其余（相对地址、普通文字）一律隐去，不猜哪些不含签名；空值照写。只有这些位置能放任意文字，标签名、类名、id 原样写
+// 其余（相对地址、普通文字）一律隐去，不猜哪些不含签名；空值照写。只有这些位置能放任意文字，标签名、类名、id 原样写。
+// 值按完整的 CSS 写法读（第十二次审查）：十六进制转义后面可以跟一个空白（\r\n 算一个），这个空白属于转义、不是值的结束，
+// CSS.escape 给数字开头的值生成的就是这种（如 \34 04/…）。读不准的（引号没配对、方括号没闭合、值后面还有不认得的东西、
+// 末尾单个反斜杠等）不猜：从那个属性选择器起整段隐去，只留前面已经读准的结构
 const URL_PROTOCOLS = new Set(['http:', 'https:', 'file:', 'data:', 'blob:']);
-const cssUnescape = s => s.replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\([\s\S])/g, (_, hex, ch) => {
+// CSS 转义（CSS Syntax 第 4.3.7 节）：反斜杠后 1–6 位十六进制再加至多一个空白，或反斜杠后任一字符；返回转义的长度，不是转义返回 0
+const ESCAPE = /\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[\s\S])/y;
+const escapeAt = (s, k) => { ESCAPE.lastIndex = k; return ESCAPE.exec(s)?.[0].length ?? 0; };
+const cssUnescape = s => s.replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|\\([\s\S])/g, (_, hex, ch) => {
   if (ch !== undefined) return ch === '\n' ? '' : ch;
   const n = parseInt(hex, 16);
   return n && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '�';
@@ -244,50 +250,83 @@ const safeValue = (raw, showPath) => {
   try { if (URL_PROTOCOLS.has(new URL(v).protocol)) return safeSrc(v, showPath); } catch {}
   return '…（已隐去）';
 };
-export function safeSelector(selector, showPath) {
-  const s = String(selector ?? '');
-  let out = '', i = 0, inAttr = false;
-  // 读一段到 stop 为止（含转义），返回结束位置
-  const scan = (from, stop) => { let k = from; while (k < s.length && !stop(s[k])) k += s[k] === '\\' ? 2 : 1; return Math.min(k, s.length); };
+const CSS_WS = /[ \t\n\r\f]/;
+// 逐字读选择器：out 是脱敏后的写法，values 是读到的每个值的原文；sure 为假时 out 已从读不准的那个属性起整段隐去
+function parseSelector(s, showPath) {
+  const values = [];
+  let out = '', i = 0, attr = -1; // attr：当前属性选择器在 out 里的起点，-1 是不在属性选择器里
+  const unsure = () => ({ out: `${attr >= 0 ? out.slice(0, attr) : out}…（其余已隐去）`, values, sure: false });
+  // 读一个引号字符串，返回收尾引号之后的位置；没闭合、有未转义的换行、末尾单个反斜杠都返回 -1
+  const str = k => {
+    const q = s[k];
+    for (k += 1; k < s.length;) {
+      if (s[k] === q) return k + 1;
+      if (s[k] === '\\') { const n = escapeAt(s, k); if (!n) return -1; k += n; } else if (/[\n\r\f]/.test(s[k])) return -1; else k += 1;
+    }
+    return -1;
+  };
+  const quoted = () => {
+    const end = str(i);
+    if (end < 0) return false;
+    const raw = s.slice(i + 1, end - 1);
+    values.push(raw);
+    out += s[i] + safeValue(raw, showPath) + s[i];
+    i = end;
+    return true;
+  };
   while (i < s.length) {
     const ch = s[i];
-    if (ch === '"' || ch === "'") {
-      const close = scan(i + 1, c => c === ch);
-      out += ch + safeValue(s.slice(i + 1, close), showPath) + ch;
-      i = close + 1;
-    } else if (ch === '\\') { out += s.slice(i, i + 2); i += 2; }
-    else if (ch === '[') { inAttr = true; out += ch; i += 1; }
-    else if (ch === ']') { inAttr = false; out += ch; i += 1; }
-    else if (inAttr && ch === '=') {
+    if (ch === '"' || ch === "'") { if (!quoted()) return unsure(); }
+    else if (ch === '\\') { const n = escapeAt(s, i); if (!n) return unsure(); out += s.slice(i, i + n); i += n; }
+    else if (ch === '[') { if (attr >= 0) return unsure(); attr = out.length; out += ch; i += 1; }
+    else if (ch === ']') { attr = -1; out += ch; i += 1; }
+    else if (attr >= 0 && ch === '=') {
       out += ch;
       i += 1;
-      const lead = scan(i, c => !/\s/.test(c));
-      out += s.slice(i, lead);
-      i = lead;
-      if (s[i] !== '"' && s[i] !== "'") {
-        const close = scan(i, c => /\s/.test(c) || c === ']');
-        out += safeValue(s.slice(i, close), showPath);
-        i = close;
+      while (i < s.length && CSS_WS.test(s[i])) out += s[i++];
+      if (s[i] === '"' || s[i] === "'") { if (!quoted()) return unsure(); }
+      else {
+        // 无引号的值：读到未转义的空白或 ]，转义整个读（十六进制转义后面那个空白属于转义）
+        let k = i;
+        while (k < s.length && !CSS_WS.test(s[k]) && s[k] !== ']') {
+          if (s[k] === '\\') { const n = escapeAt(s, k); if (!n) return unsure(); k += n; }
+          else if (s[k] === '"' || s[k] === "'" || s[k] === '[') return unsure();
+          else k += 1;
+        }
+        if (k === i) return unsure();
+        values.push(s.slice(i, k));
+        out += safeValue(s.slice(i, k), showPath);
+        i = k;
       }
+      // 值后面只能是空白、可选的大小写标记 i 或 s、再是 ]；别的都算读不准
+      const tail = /^[ \t\n\r\f]*(?:[iIsS][ \t\n\r\f]*)?\]/.exec(s.slice(i));
+      if (!tail) return unsure();
+      out += tail[0];
+      i += tail[0].length;
+      attr = -1;
     } else { out += ch; i += 1; }
   }
-  return out;
+  return attr >= 0 ? unsure() : { out, values, sure: true };
+}
+export function safeSelector(selector, showPath) {
+  return parseSelector(String(selector ?? ''), showPath).out;
 }
 
 // 页面那头抛出的错误（如选择器写错，Chrome 的报错消息里会原样带上选择器）：不原样往外抛，
-// 原选择器和其中每个值（原文和解开转义后的）都换成脱敏后的写法，不保留原错误对象（cause、stack 里也有原文）
+// 原选择器和其中每个值（原文和解开转义后的）都换成脱敏后的写法，不保留原错误对象（cause、stack 里也有原文）。
+// 选择器读不准时不知道值从哪到哪，页面那头的消息整段隐去
 function scrubbed(err, selector, shown) {
   let msg = String(err?.message ?? err ?? '');
-  const values = [];
-  for (const m of String(selector ?? '').matchAll(/"((?:[^"\\]|\\[\s\S])*)"?|'((?:[^'\\]|\\[\s\S])*)'?|=\s*([^\s"'\]]+)/g)) {
-    const raw = m[1] ?? m[2] ?? m[3];
-    if (raw) values.push(raw, cssUnescape(raw), JSON.stringify(raw).slice(1, -1));
+  const { values: raws, sure } = parseSelector(String(selector ?? ''));
+  if (!sure) msg = '页面那头的报错内容已隐去（选择器读不准，可能带签名）';
+  else {
+    const values = raws.filter(Boolean).flatMap(raw => [raw, cssUnescape(raw), JSON.stringify(raw).slice(1, -1)]);
+    // 先把整段选择器换成占位，再逐个隐去值（只隐去 3 个字符以上的，太短的会把消息里的普通字也换掉，整段选择器那步已覆盖常见写法），最后把占位换回脱敏写法
+    const HOLE = '\u0000选择器\u0000';
+    for (const part of [selector, JSON.stringify(String(selector)).slice(1, -1)]) if (part) msg = msg.split(String(part)).join(HOLE);
+    for (const v of values.sort((a, b) => b.length - a.length)) if (v.length >= 3) msg = msg.split(v).join('…（已隐去）');
+    msg = msg.split(HOLE).join(shown);
   }
-  // 先把整段选择器换成占位，再逐个隐去值（只隐去 3 个字符以上的，太短的会把消息里的普通字也换掉，整段选择器那步已覆盖常见写法），最后把占位换回脱敏写法
-  const HOLE = '\u0000选择器\u0000';
-  for (const part of [selector, JSON.stringify(String(selector)).slice(1, -1)]) if (part) msg = msg.split(String(part)).join(HOLE);
-  for (const v of values.sort((a, b) => b.length - a.length)) if (v.length >= 3) msg = msg.split(v).join('…（已隐去）');
-  msg = msg.split(HOLE).join(shown);
   const e = new Error(`就绪检查出错（选择器 ${shown}）：${msg}`);
   if (typeof err?.name === 'string') e.name = err.name;
   e.selector = shown;

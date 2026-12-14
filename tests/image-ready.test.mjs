@@ -1068,3 +1068,53 @@ test('按含签名地址的选择器选图在真实 Chrome 里：缺失、解码
     clean(`${how} 选择器写错`, bad);
   }
 });
+
+// 第十二次审查：CSS 十六进制转义后面可以跟一个空白（如 CSS.escape 给数字开头的值生成的 \34 04），它属于转义、不是值的结束。
+// 原来扫无引号属性值时遇到这个空白就当值结束，空白后面的签名原样写进报错。现在按完整的 CSS 属性值脱敏，解析不确定的从那个属性起整段隐去
+test('选择器脱敏（纯函数）：转义后的空白属于转义，无引号的值整段隐去；解析不确定的从那个属性起整段隐去', () => {
+  const { safeSelector } = ready;
+  const SECRET = 'SELSIG-5d7b2e91';
+  const gone = (raw, why) => { const shown = safeSelector(raw); assert.ok(!shown.includes(SECRET) && !shown.includes('5d7b2e91'), `${why}：${raw} → ${shown}`); return shown; };
+  // CSS.escape('404/<签名>.png?sig=<签名>') 的写法：数字开头转成 \34 加一个空格
+  assert.equal(gone(`img[src=\\34 04\\/${SECRET}\\.png\\?sig\\=${SECRET}]`, 'CSS.escape 的写法'), 'img[src=…（已隐去）]');
+  assert.equal(gone(`img[src=\\34 04\\/${SECRET} i]`, '带大小写标记'), 'img[src=…（已隐去） i]');
+  for (const ws of ['\t', '\n', '\r\n', '\f']) gone(`img[src=\\34${ws}04\\/${SECRET}]`, `转义后跟 ${JSON.stringify(ws)}`);
+  gone(`img[src=\\000034 ${SECRET}]`, '六位转义后跟空格');
+  gone(`img[src=\\34 04\\/${SECRET}]:not([alt=\\31 ${SECRET}])`, '两个属性');
+  // 解析不确定：值后面还有不认得的东西、引号没配对、方括号没闭合、方括号里又开方括号、末尾单个反斜杠
+  for (const raw of [`img[src=a ${SECRET}]`, `img[src=a"${SECRET}"]`, `img[src=${SECRET}`, `img[src=\\34 ${SECRET}`, `img[src="a" ${SECRET}]`,
+    `img[src=[${SECRET}]]`, `img[src=a\\`, `img[src="a\n${SECRET}"]`, `img[src= \\34 04 ${SECRET} ]`]) {
+    const shown = gone(raw, '解析不确定');
+    assert.ok(shown.startsWith('img'), `属性之前的结构照写：${shown}`);
+    assert.ok(shown.endsWith('…（其余已隐去）'), `从那个属性起整段隐去：${raw} → ${shown}`);
+  }
+  // 属性之外的转义照写，不影响后面的结构
+  assert.equal(safeSelector('#\\31 23 img.ico'), '#\\31 23 img.ico');
+  assert.equal(safeSelector('img[src="https://cdn.example.test/a.png"] , img[alt=x]'), 'img[src="https://cdn.example.test/…（路径已隐去）"] , img[alt=…（已隐去）]');
+});
+
+test('按 CSS.escape 生成的选择器选数字开头的带签名相对地址在真实 Chrome 里：404 和选择器写错，报错消息、selector 字段和报错对象都不带签名', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const SECRET = 'SELSIG-c41a9e70';
+  // 页面在 <夹具>/page，相对地址 404/… 落到夹具的 404 路由；选择器用 Chrome 自己的 CSS.escape 生成
+  const rel = `404/${SECRET}/a.png?sig=${SECRET}`;
+  await put(`<img class="ico" src="${rel}">`);
+  const sel = await p.run(`'img[src=' + CSS.escape(${JSON.stringify(rel)}) + ']'`);
+  assert.ok(sel.startsWith('img[src=\\34 04'), `CSS.escape 应给数字开头的值生成带空格的十六进制转义：${sel}`);
+  assert.equal(await p.run(`document.querySelectorAll(${JSON.stringify(sel)}).length`), 1, '选择器在 Chrome 里应该选中这张图');
+  const clean = (how, err) => {
+    assert.ok(err instanceof Error, `${how}：应该报错`);
+    for (const [what, text] of [['报错消息', err.message], ['selector 字段', err.selector], ['报错对象', JSON.stringify(err)],
+      ['完整打印', util.inspect(err, { depth: 5 })], ['stack', err.stack]]) assert.ok(!String(text).includes(SECRET), `${how}：${what}里留了签名：${text}`);
+  };
+  for (const [how, check] of [['默认', (pg, s, o) => checkImages(pg, s, o)], ['夹具核实', imagesReady]]) {
+    const err = await rejects(check(p, sel, { timeout: 5_000 }), ['缺失', 'HTTP 404', '选择器 img[src=…（已隐去）]']);
+    assert.equal(err.reason, '缺失', err.message);
+    assert.equal(err.selector, 'img[src=…（已隐去）]');
+    clean(`${how} 404`, err);
+    const bad = await check(p, `${sel}:paios-bogus`, { timeout: 2_000 }).then(() => null, e => e);
+    assert.ok(bad && !(bad instanceof ready.ImageNotReady), `${how}：选择器写错应该抛页面那头的错：${bad?.message}`);
+    assert.ok(bad.message.includes('就绪检查出错'), bad.message);
+    clean(`${how} 选择器写错`, bad);
+  }
+});
