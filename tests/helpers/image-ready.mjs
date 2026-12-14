@@ -23,7 +23,7 @@
 // 全都一样才照报，不一样报「分不清」。
 // 页面上同址同方式还有别的 img 时不用这两个时刻去绑，退回看同址同方式的全部请求，结果不一就报「分不清」（0a508ea 原断言）：
 // 按这次加载去绑只用在已移走或页面外的同址图上。
-// 看不到落定：页面看到这张图有会引起重新加载的变化（改 src 等属性、picture 里的 source），之后却没看到它落定
+// 看不到落定：页面看到这张图有会引起重新加载的变化（改 src 等属性、picture 里的 source，只算实测会重新加载的，见 pageRecorder 前的清单），之后却没看到它落定
 // （例如节点移出文档后重载，节点上先注册的处理器调了 stopImmediatePropagation()，后挂的监听收不到），
 // 就确认不了现在这次加载是哪一次：旧证据一律作废，等一小会儿仍看不到就报「分不清」，不带状态码（第七次审查）。
 // 文档身份：页面里的加载记录每个文档一份，带一个只属于这个文档的随机标记；取证前后都核对还是同一个文档，导航过就作废重查。
@@ -38,8 +38,14 @@ const KEY = `e => JSON.stringify([e.getAttribute('src'), e.getAttribute('srcset'
 // 页面里的加载记录：一个只属于这个文档的随机标记（doc），每个节点一个编号（id），每次 load / error 事件把它的加载次数（gen）加一，
 // 并经调试通道的 binding（LOAD_BINDING，openPage 装）报一声 { at: 'end', doc, id, gen }；开始一次新加载时报 { at: 'start', doc, id, gen }
 // （gen 是当时已落定的次数，这次加载落定后是 gen + 1）。openPage 记下每一声那一刻 Chrome 已完成的图片请求数。
-// 会引起加载的变化（HTML 规范里 img 的 relevant mutations）：img 的 src、srcset、sizes、crossorigin、referrerpolicy，img 插进文档，
-// picture 里 source 的增删和属性。看漏了不要紧，只是少一个下界，候选变多、更容易报「分不清」，不会认错。
+// 会引起加载的变化（HTML 规范里 img 的 relevant mutations，按 Chrome 逐项实测为准，2026-12-14）：
+// - img 的 src、srcset、sizes：一设就重新加载，设成同一个值也算；crossorigin（不写 / anonymous / use-credentials）、
+//   referrerpolicy（认不得的值算空）：状态真变了才算，写成同一状态（如 '' 改 'anonymous'）不重新加载；img 的 media、type、width 不算。
+// - picture 的直接子节点 source 增删（Chrome 比规范宽：source 在 img 前后都算）、它的 srcset、sizes、media、type（同值也算）；
+//   source 的 src、crossorigin、width、height 不算；套在别的元素里的 source 不算。
+// - img 进出 picture。picture 自己的属性、picture 里的注释、文本和别的元素都不算（第八次审查：追加一条注释被当成重载，丢了有效证据）。
+// - img 插进文档：只报开始，不算变化（见下文）。
+// 看漏了不要紧，只是少一个下界，候选变多、更容易报「分不清」，不会认错；多算了却会让「看不到落定」误报，所以只算上面这些。
 // 移出文档的节点照样会加载（同址重设 src、改 picture 里的 source），可它的 load / error 传不到文档上：只在文档上计次，
 // 插回后加载次数不变，旧那次的落定记录会被当成这次的证据（第六次审查：文档里 404、移出后同址重载拿到 200 坏字节再插回，误报 404）。
 // 所以节点一拿到编号（第一次报开始、落定，或就绪检查查到它），就在节点自己身上也挂 load / error，并用同一个观察器看它自己的属性；
@@ -55,14 +61,14 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   const s = { ids: new WeakMap(), gens: new WeakMap(), seen: new WeakMap(), acks: new WeakMap(), n: 0,
     doc: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + '.' + Math.round(performance.timeOrigin * 1000).toString(36) };
   const ATTRS = ['src', 'srcset', 'sizes', 'crossorigin', 'referrerpolicy', 'media', 'type'];
-  const WATCH = { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS };
+  const WATCH = { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS, attributeOldValue: true };
   // 拿到编号的节点：自己身上挂 load / error，自己的属性也看着，移出文档后的加载照样计次（见上文）
   s.id = e => {
     if (!s.ids.has(e)) {
       s.ids.set(e, ++s.n);
       e.addEventListener('load', bump);
       e.addEventListener('error', bump);
-      own.observe(e, { attributes: true, attributeFilter: ATTRS });
+      own.observe(e, { attributes: true, attributeFilter: ATTRS, attributeOldValue: true });
     }
     return s.ids.get(e);
   };
@@ -83,16 +89,44 @@ export const pageRecorder = () => `(() => window.__paiosImageReady ??= (() => {
   // 窗口上的捕获最先到（error 会经过窗口；load 不经过窗口，文档上的捕获最先到），比页面自己挂的都早
   for (const t of [window, document]) { t.addEventListener('load', bump, true); t.addEventListener('error', bump, true); }
   const start = e => { if (e instanceof HTMLImageElement && !e.complete) tell('start', e); };
-  // relevant：这次变化会引起重新加载（img 的属性、picture 里的 source 和 img 增删）；只记已有编号的节点
+  // relevant：这次变化会引起重新加载（见上文实测清单）；只记已有编号的节点
   // announce：报不报开始。移出文档的 picture 里的变化只计变化、不报开始（和上一版一样只有落定这个上界，候选含以前的请求，结果不一报「分不清」）
   const touch = (e, relevant, announce = true) => { if (!(e instanceof HTMLImageElement)) return; if (relevant && s.ids.has(e)) s.seen.set(e, s.changes(e) + 1); if (announce) start(e); };
   const imgs = n => n instanceof HTMLImageElement ? [n] : n instanceof Element ? [...n.getElementsByTagName('img')] : [];
+  const kids = pic => [...pic.children].filter(n => n instanceof HTMLImageElement);
+  const POLICIES = ['no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
+  const stateOf = (name, v) => name === 'crossorigin' ? (v === null ? 'none' : v.toLowerCase() === 'use-credentials' ? 'use-credentials' : 'anonymous')
+    : POLICIES.includes(String(v).toLowerCase()) ? String(v).toLowerCase() : '';
+  const imgReloads = (name, before, after) => ['src', 'srcset', 'sizes'].includes(name)
+    || (['crossorigin', 'referrerpolicy'].includes(name) && stateOf(name, before) !== stateOf(name, after));
+  const SOURCE_ATTRS = ['srcset', 'sizes', 'media', 'type'];
   // 文档里的节点会被两个观察器各看到一次，变化计两次、开始报两声都不要紧：落定时一并确认，开始只留最早那一声（openPage 那头）
   const onChange = list => {
+    // 每条属性记录改成了什么：同一批里同一节点同一属性的下一条记录的旧值，没有下一条就是现在的值
+    const after = new Map(), later = new Map();
+    for (let k = list.length - 1; k >= 0; k -= 1) {
+      const r = list[k];
+      if (r.type !== 'attributes') continue;
+      if (!later.has(r.target)) later.set(r.target, new Map());
+      const m = later.get(r.target);
+      after.set(r, m.has(r.attributeName) ? m.get(r.attributeName) : r.target.getAttribute(r.attributeName));
+      m.set(r.attributeName, r.oldValue);
+    }
     for (const r of list) {
-      const t = r.target, pic = t instanceof HTMLPictureElement ? t : t instanceof HTMLSourceElement && t.parentElement instanceof HTMLPictureElement ? t.parentElement : null;
-      if (pic) for (const e of [...imgs(pic), ...[...r.removedNodes].flatMap(n => n instanceof HTMLImageElement ? [n] : [])]) touch(e, true, pic.isConnected);
-      else if (r.type === 'attributes') touch(t, true);
+      const t = r.target;
+      if (r.type === 'attributes') {
+        if (t instanceof HTMLImageElement) { if (imgReloads(r.attributeName, r.oldValue, after.get(r))) touch(t, true); }
+        else if (t instanceof HTMLSourceElement && t.parentElement instanceof HTMLPictureElement && SOURCE_ATTRS.includes(r.attributeName)) {
+          for (const e of kids(t.parentElement)) touch(e, true, t.parentElement.isConnected);
+        }
+        // picture 自己的属性、不在 picture 里的 source 的属性：不引起加载
+      } else if (t instanceof HTMLPictureElement) {
+        const nodes = [...r.addedNodes, ...r.removedNodes];
+        // 增删 source：picture 里每张 img 都重新选图；img 自己进出 picture：它重新加载；注释、文本、别的元素：不算
+        if (nodes.some(n => n instanceof HTMLSourceElement)) for (const e of kids(t)) touch(e, true, t.isConnected);
+        for (const n of nodes) if (n instanceof HTMLImageElement) touch(n, true, t.isConnected);
+        for (const n of r.addedNodes) if (!(n instanceof HTMLImageElement)) for (const e of imgs(n)) touch(e, false);
+      }
       else for (const n of r.addedNodes) for (const e of imgs(n)) touch(e, false);
       // 移出文档的子树接着看，移出期间的变化（含 picture 里的 source）照样计
       for (const n of r.removedNodes) if (!n.isConnected && imgs(n).length) own.observe(n, WATCH);

@@ -709,15 +709,20 @@ const RELOAD = {
     reload: `(t => new Promise(r => { t.onload = t.onerror = () => r(true); t.src = t.getAttribute('src'); }))(document.querySelector('#t'))` },
   picture: { html: src => `<picture id="pic"><source srcset="${src}"><img class="ico" id="t" src="/ok/fallback.png"></picture>`,
     reload: `(t => new Promise(r => { t.onload = t.onerror = () => r(true); const s = t.parentElement.querySelector('source'); s.srcset = s.getAttribute('srcset'); }))(document.querySelector('#t'))` },
+  // 第八次审查收窄了「会引起重新加载的变化」，referrerpolicy 状态真变了实测会重新加载，留作对照（img 后面追加 source 的对照见下面吞掉事件那组）
+  referrer: { html: src => `<img class="ico" id="t" src="${src}">`,
+    reload: `(t => new Promise(r => { t.onload = t.onerror = () => r(true); t.referrerPolicy = 'no-referrer'; }))(document.querySelector('#t'))` },
 };
-for (const kind of ['img', 'picture']) for (const during of [false, true]) {
-  test(`同一节点 404 后移出文档、同址重载收到坏字节再插回（${kind === 'img' ? '重设 src' : '改 picture 的 source'}，${during ? '取证途中' : '插回后检查'}）：旧那次的 404 作废${kind === 'img' ? '，按这次报「解码失败」' : '，绑不上报分不清'}`, LIMIT, async t => {
+const RELOAD_NAME = { img: '重设 src', picture: '改 picture 的 source', pictureAfter: 'img 后面追加 source', referrer: '改 referrerpolicy' };
+for (const kind of Object.keys(RELOAD)) for (const during of [false, true]) {
+  const own = kind === 'img' || kind === 'referrer';
+  test(`同一节点 404 后移出文档、同址重载收到坏字节再插回（${RELOAD_NAME[kind]}，${during ? '取证途中' : '插回后检查'}）：旧那次的 404 作废${own ? '，按这次报「解码失败」' : '，绑不上报分不清'}`, LIMIT, async t => {
     const { p, put } = await setup(t);
     const x = await fixture(t);
     const name = `back${kind}${during ? 1 : 2}_404_bad.png`, src = `${x.base}/order/${name}`, { html, reload } = RELOAD[kind];
     await put(html(src));
     await pageUntil(p, `(i => !!i && i.complete && !i.naturalWidth)(document.querySelector('#t'))`, '在文档里收到 404');
-    const outer = kind === 'img' ? '#t' : '#pic';
+    const outer = own ? '#t' : '#pic';
     const cycle = async () => {
       await p.run(`window.parked = document.querySelector(${JSON.stringify(outer)}); window.parked.remove()`);
       await p.run(`(t => ${reload.replace(`document.querySelector('#t')`, 't')})(window.parked.matches('img') ? window.parked : window.parked.querySelector('img'))`);
@@ -730,7 +735,7 @@ for (const kind of ['img', 'picture']) for (const during of [false, true]) {
     if (during) assert.equal(x.hits(name), 2, '前提：取证途中完成了移出、重载、插回');
     assert.ok(err instanceof Error, '不该放行');
     assert.ok(!err.message.includes('HTTP 404'), `移出文档期间重载过，还在拿旧那次的 404 当证据：${err.message}`);
-    if (kind === 'img') {
+    if (own) {
       assert.equal(err.reason, '解码失败', err.message);
       assert.ok(err.message.includes('HTTP 200') && !err.message.includes('分不清'), `依据应该是移出期间那次 200：${err.message}`);
     } else {
@@ -745,19 +750,27 @@ for (const kind of ['img', 'picture']) for (const during of [false, true]) {
 // 看不到那次落定就确认不了当前这次加载：旧证据作废，报分不清、不带状态码。
 // 对照两种不该作废的：同样吞掉事件但一直在文档里、没有重载（文档上的捕获在节点之前，照样看得到）；移出又插回但没有重载
 const EAT = `onerror="event.stopImmediatePropagation(); window.eaten = (window.eaten || 0) + 1"`;
-for (const [kind, during] of [['img', false], ['img', true], ['picture', false], ['picture', true]]) {
-  test(`节点上先注册的 onerror 吞掉事件：404 后移出文档、同址重载收到坏字节再插回（${kind === 'img' ? '重设 src' : '改 picture 的 source'}，${during ? '取证途中' : '插回后检查'}）：旧那次的 404 作废，报分不清、不带状态码`, LIMIT, async t => {
+// 第八次审查收窄了「会引起重新加载的变化」后加两种对照：img 后面追加 source（规范不算，Chrome 实测重新选图、同址再取一次）、
+// referrerpolicy 状态真变了。事件被吞时只能靠变化计数发现这次重载，漏算就会拿旧那次的 404 当证据
+const EAT_RELOAD = {
+  img: `(t => { t.src = t.getAttribute('src'); })(window.parked)`,
+  picture: `(s => { s.srcset = s.getAttribute('srcset'); })(window.parked.querySelector('source'))`,
+  pictureAfter: `(pic => { const s = document.createElement('source'); s.srcset = '/ok/later.png'; pic.append(s); })(window.parked)`,
+  referrer: `(t => { t.referrerPolicy = 'no-referrer'; })(window.parked)`,
+};
+for (const kind of Object.keys(EAT_RELOAD)) for (const during of [false, true]) {
+  test(`节点上先注册的 onerror 吞掉事件：404 后移出文档、同址重载收到坏字节再插回（${RELOAD_NAME[kind]}，${during ? '取证途中' : '插回后检查'}）：旧那次的 404 作废，报分不清、不带状态码`, LIMIT, async t => {
     const { p, put } = await setup(t);
     const x = await fixture(t);
+    const own = kind === 'img' || kind === 'referrer';
     const name = `eat${kind}${during ? 1 : 2}_404_bad.png`, src = `${x.base}/order/${name}`;
-    await put(kind === 'img' ? `<img class="ico" id="t" ${EAT} src="${src}">`
+    await put(own ? `<img class="ico" id="t" ${EAT} src="${src}">`
       : `<picture id="pic"><source srcset="${src}"><img class="ico" id="t" ${EAT} src="/ok/fallback.png"></picture>`);
     await pageUntil(p, `window.eaten === 1`, '在文档里收到 404');
-    const outer = kind === 'img' ? '#t' : '#pic';
+    const outer = own ? '#t' : '#pic';
     const cycle = async () => {
       await p.run(`window.parked = document.querySelector(${JSON.stringify(outer)}); window.parked.remove()`);
-      await p.run(kind === 'img' ? `(t => { t.src = t.getAttribute('src'); })(window.parked)`
-        : `(s => { s.srcset = s.getAttribute('srcset'); })(window.parked.querySelector('source'))`);
+      await p.run(EAT_RELOAD[kind]);
       await pageUntil(p, `window.eaten === 2`, '移出文档期间同址重载、error 被先注册的处理器吞掉');
       await p.run(`document.querySelector('#box').append(window.parked)`);
       assert.equal(x.hits(name), 2, '前提：移出文档期间 Chrome 同址又取了一次（第 2 次给 200 坏字节）');
@@ -808,3 +821,37 @@ test('格式无效的 data: 地址在真实 Chrome 里加载失败：报错消�
   const err = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), ['data:']);
   for (const [what, text] of [['报错消息', err.message], ['src 字段', err.src], ['报错对象', JSON.stringify(err)]]) assert.ok(!text.includes(MARK), `${what}里带出了 data: 地址的内容：${text}`);
 });
+
+// 第八次审查：把 <picture> 里所有子节点变化都算成重新加载，HTTP 200 坏图落定后只追加一条 HTML 注释，
+// 请求和 error 事件仍各一次，却被当成「有一次重新加载没看到落定」，丢掉有效证据、约 1 秒后报分不清。
+// 只算真会引起重新加载的变化（2026-12-14 在 Chrome 里逐项实测）：增删 picture 的直接子节点 source、改它的 srcset / sizes / media / type，
+// img 进出 picture，img 的 src / srcset / sizes（改成同一个值也算），crossorigin、referrerpolicy 状态真变了。
+// 下面这些实测都不重新加载、不发请求，不该作废证据：
+const UNRELATED = {
+  注释: `pic.append(document.createComment('x'))`,
+  其余无关变化: `pic.append(' '); pic.append(document.createElement('span')); pic.insertBefore(document.createComment('y'), img);
+    pic.setAttribute('media', 'x'); pic.setAttribute('type', 'x'); img.setAttribute('media', 'x'); img.setAttribute('type', 'x'); img.setAttribute('width', '10');
+    img.setAttribute('referrerpolicy', 'bogus'); const s = pic.querySelector('source'); s.setAttribute('src', '/ok/q.png'); s.setAttribute('crossorigin', ''); s.setAttribute('width', '10');
+    const d = document.createElement('div'); d.innerHTML = '<source srcset="/ok/k.png">'; pic.append(d);`,
+};
+for (const [what, act] of Object.entries(UNRELATED)) for (const during of [false, true]) {
+  test(`picture 里的图 HTTP 200 坏字节落定后，又有和加载无关的变化（${what}，${during ? '取证途中' : '检查之前'}）：证据照用，报「解码失败」`, LIMIT, async t => {
+    const { p, put } = await setup(t);
+    const x = await fixture(t);
+    const name = `pic${what === '注释' ? 'c' : 'm'}${during ? 1 : 2}_bad_bad.png`;
+    await put(`<picture id="pic"><source srcset="${x.base}/order/${name}"><img class="ico" id="t" referrerpolicy="" src="/ok/fallback.png"></picture>`);
+    await pageUntil(p, `(i => !!i && i.complete && !i.naturalWidth)(document.querySelector('#t'))`, '收到 200 坏字节');
+    const mutate = async () => {
+      await p.run(`(() => { const pic = document.querySelector('#pic'), img = document.querySelector('#t'); ${act} })()`);
+      await sleep(300);
+    };
+    let page = p;
+    if (during) page = atEvidence(p, mutate); else await mutate();
+    const started = Date.now(), err = await reasonOf(page, '#t');
+    assert.equal(x.hits(name), 1, '前提：这些变化没让 Chrome 再取一次');
+    assert.ok(err instanceof Error, '不该放行');
+    assert.equal(err.reason, '解码失败', err.message);
+    assert.ok(err.message.includes('HTTP 200') && !err.message.includes('分不清'), `只有一次加载、一次请求，证据不该作废：${err.message}`);
+    assert.ok(Date.now() - started < 900, `证据齐全不该干等：用了 ${Date.now() - started} 毫秒`);
+  });
+}

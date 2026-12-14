@@ -2,13 +2,13 @@
 
 更新：2026-12-14 00:33。前三阶段常浩已验收。第四阶段 #104、PR #105 首轮返修，唯一下一步是按本次提交复审核准。未合并、未发布。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第七轮返修已提交、未合并、无需发布）
+## 图片就绪检查（2026-12-14，Claude，常浩批准分两步修 #107，本节是第 1 步 #108；第八轮返修已提交、未合并、无需发布）
 
-- 时间：开工 `2026-12-14 10:29`，第七轮 `2026-12-14 13:52` 记。第七次审查三条：上一轮改了 `0a508ea`「同址同方式两张都在页面上报分不清」的原断言；先注册的 onerror 吞掉事件时移出后重载仍报旧 404；格式无效的 `data:` 原文进了报错。
-- 改了哪些文件：`tests/helpers/image-ready.mjs` 页面端另记看到的重新加载变化次数和落定时确认到的次数，对不上就作废旧证据、报分不清不带状态码；移出的子树接着看；同址同方式还有别的 img 时按全部请求判；`data:` 只写认得的媒体类型。`tests/image-ready.test.mjs` 恢复原断言（与 `0a508ea` 一字不差），新增 8 条，共 55 条；其余原有断言未改。`chrome.mjs` 未改。未改模版页测试，留给 #107。
-- 测试：本版测试配上一版辅助模块（`b57c8fb`）`ℹ pass 48` / `ℹ fail 7`（红的正是恢复的原断言和新增 6 条），改后 `ℹ pass 55` / `ℹ fail 0`，连跑 3 次相同；协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`；`node --test tests/*.test.mjs` `ℹ pass 509` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round7/`。
+- 时间：开工 `2026-12-14 10:29`，第八轮 `2026-12-14 14:13` 记。第八次审查一条：把 `<picture>` 里所有子节点变化都算成重新加载，HTTP 200 坏图落定后只追加一条注释，就丢掉有效证据、约 1 秒后报分不清。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 页面端只计在 Chrome 里逐项实测会重新加载的变化（picture 直接子节点 source 的增删和 srcset、sizes、media、type，img 进出 picture，img 的 src、srcset、sizes，crossorigin、referrerpolicy 状态真变了），注释、文本、别的元素、picture 自身属性、img 的 media、type 等不计。`tests/image-ready.test.mjs` 新增 10 条，共 65 条；原有断言未改。`chrome.mjs` 未改。未改模版页测试，留给 #107。
+- 测试：本版测试配上一版辅助模块（`d289f10`）`ℹ pass 55` / `ℹ fail 4`（红的正是审查原例 4 条），改后 `ℹ pass 65` / `ℹ fail 0`，连跑 3 次相同；协调方 `same-address.mjs` 复跑 `ℹ pass 2` / `ℹ fail 0`；`node --test tests/*.test.mjs` `ℹ pass 519` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/image-ready-20261214/fix109-round8/`。
 - 验证环境：替身（chrome-headless-shell 加本机夹具）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没重跑定稿页和真页面探针。
-- 外部前提与实测：依赖每次重新加载前观察器看得到变化、之后派发 load/error（实测吞事件时观察器照样看到）；三个变异各红 4、2、1 条，见 mutation.log；未查源码。
+- 外部前提与实测：依赖上面那份「哪些变化会重新加载」清单，2026-12-14 在本机 chrome-headless-shell 逐项实测（Chrome 在 img 后面追加 source 也重新加载，比规范宽），换 Chrome 版本可能变；五个变异各红 4、2、4、2、2 条，见 mutation.log；未查源码。
 - 遗留：同址同方式两张图都在页面上、结果不一仍报分不清（原断言要求）；拿到编号之前就在文档外加载过的节点那几次不计；影子 DOM、iframe 里同址的图按全部请求判。
 - 本轮新坑：无。
 
