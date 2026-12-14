@@ -86,11 +86,12 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
     try {
       const c = await log.read();
       if (!c.daily.some(x => x.day === day)) {
-        const data = await collect(windowStart(at, 7), at);
-        if (!data.thinking || formatBeijingDate(now()) !== day) throw new Error();
-        const { from, totals, suggestions } = recap(data, at, 7);
+        const { from, totals, suggestions, watches, at: asOf } = await load(c, 7);
+        if (!totals.thinking || formatBeijingDate(asOf) !== day || formatBeijingDate(now()) !== day) throw new Error();
+        const active = watches.filter(w => !w.until).map(({ key, result }) =>
+          ({ key, status: result.status, next: result.next, excluded: result.excluded }));
         // 日报只留分组、数字和当时的建议，原文和运行清单不进入后台日志。
-        await log.append(c, { type: 'daily', day, from, asOf: at, totals,
+        await log.append(c, { type: 'daily', day, from, asOf, totals, active,
           suggestions: suggestions.map(({ ids, examples, ...card }) => card) });
         if ((await log.read()).revision !== c.revision) stale();
       }

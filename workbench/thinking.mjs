@@ -1,6 +1,6 @@
 // 设置中按需记录取舍，复盘只读本机记录。工作台不代替原会话发送、补发或审批，也不写驿窗与协同台账。
 import { hash, journal } from './journal.mjs';
-import { history, inspectRelay, uuid } from './thinking-source.mjs';
+import { history, inspectBook, inspectRelay, uuid } from './thinking-source.mjs';
 
 function packet(d) {
   const title = `思维评审｜${d.question}｜${d.id.slice(0, 12)}`;
@@ -122,11 +122,13 @@ export function createThinking({ dir, homeDir, now, HttpError }) {
   async function results(since, at) {
     const c = await read();
     const rows = [];
+    let inspect;
     for (const item of c.cases.values()) {
       const start = Date.parse(item.at);
       if (!Number.isFinite(start) || start > at) invalid();
       if (start < since) continue;
-      const source = await inspectRelay(homeDir, item);
+      inspect ??= await inspectBook(homeDir);
+      const source = await inspect(item);
       const note = item.notes.findLast(n => matchesNote(n, source));
       rows.push({ id: item.id, start, kind: 'thinking', source: 'first', host: 'on', version: '', engine: item.version,
         outcome: note ? 'done' : 'unverified', rounds: source.rounds ?? null, points: source.points?.length ?? null,

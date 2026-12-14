@@ -169,3 +169,20 @@ test('旧版缺少模式和未结束的受阻运行只进总数，不能推荐�
   assert.deepEqual([r.totals.runs, r.totals.unknownMode, r.totals.pending], [2, 1, 1]);
   assert.deepEqual(r.suggestions, []);
 });
+
+test('自动复盘独立核对活动观察，撤回后不再追踪，旧快照不随撤回改变', async t => {
+  const f = fixture(t);
+  await f.api.change(begin(await f.api.list()));
+  f.clock.time = at('26:00');
+  await f.create().daily();
+  const result = await f.api.list();
+  assert.equal(result.daily[0].active.length, 1);
+  const [w] = result.watches;
+  assert.deepEqual(result.daily[0].active[0], { key: w.key, status: 'few', next: { n: 0, hits: 0, done: 0 }, excluded: 0 });
+  await f.api.change({ action: 'withdraw', key: w.key, revision: result.revision });
+  f.clock.time = at('50:00');
+  await f.api.daily();
+  const after = await f.create().list();
+  assert.deepEqual(after.daily.map(s => s.active.length), [0, 1]);
+  assert.deepEqual(after.daily[1].active, result.daily[0].active);
+});

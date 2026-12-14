@@ -767,3 +767,19 @@ test('复盘只统计能与回信逐条匹配的取舍，不带出个人问题�
   assert.ok(!changed.suggestions.some(c => c.kind === 'thinking'));
   assert.deepEqual(w.log, []);
 });
+
+test('评审台账读不到时仍可看工程，不拿零条评审写入当天复盘', async t => {
+  const { w, dir, item, write } = await setup(t);
+  const api = createWorkbenchApi({ homeDir: w.dir, dataDir: join(w.dir, 'data'),
+    t3DbPath: join(w.dir, 't3.sqlite'), runT3: () => assert.fail('不派单') }).results;
+  write(relay(item));
+  const file = join(dir, 'handoffs.json');
+  renameSync(file, file + '.off');
+  await api.daily();
+  const failed = await api.list();
+  assert.equal(failed.totals.thinking, null);
+  assert.ok(failed.totals.runs > 0 && failed.error);
+  assert.equal(failed.daily.length, 0);
+  renameSync(file + '.off', file);
+  assert.deepEqual((await api.list()).totals.thinking, { count: 1, decided: 0 });
+});

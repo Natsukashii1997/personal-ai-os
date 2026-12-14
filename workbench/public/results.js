@@ -91,7 +91,7 @@ function observations(r) {
         <p>${esc(c.try)}</p><p>${esc(c.measure)}　开始前 ${b.hits}/${b.n} 次${x?.next ? x.next.n ? '　开始后 ' + x.next.hits + '/' + x.next.n + ' 次' : '　尚无可比的新样本' : ''}</p>
         ${x?.next?.n && c.kind !== 'thinking' ? `<p>核准完成　开始前 ${b.done}/${b.n} 次　开始后 ${x.next.done}/${x.next.n} 次</p>` : ''}
         ${w.until ? `<small>${formatBeijingDateTime(w.until)} 撤回</small>` :
-          `<p>${states[x.status]}${x.excluded ? ' 暂未计入 ' + x.excluded + ' 次。' : ''}</p>
+          `<p>${states[x.status]}${b.n < 5 && x.status === 'few' ? ' 本次基准已固定，可等同类样本够了再撤回、重新观察。' : ''}${x.excluded ? ' 暂未计入 ' + x.excluded + ' 次。' : ''}</p>
           ${evidence(x.before ?? [], '开始前的样本')}
           <div class="spread">${evidence(x.after ?? [], '开始后的记录')}
           <button data-withdraw="${esc(w.key)}">撤回观察</button></div>`}
@@ -103,6 +103,10 @@ function history(r) {
   return section('最近 7 次自动复盘', `<p>正式工作台每天首次检查时，保存当时近 7 天的统计和建议。休眠或停用期间不补写历史。手动刷新只重读当前数据。</p>
     ${r.daily.map(s => `<article><b>${formatBeijingDateTime(s.asOf)}</b>
         <p>${s.totals.runs} 次工程运行 · ${s.totals.done} 次核准完成 · ${s.totals.hosted} 次曾托管</p>
+        ${s.active.map(a => {
+          const w = r.watches.find(w => w.key === a.key);
+          return `<p>观察　${esc(w.card.title)} · ${label(w.card)}${a.next?.n ? '　开始后 ' + a.next.hits + '/' + a.next.n + ' 次' : ''}<small>${states[a.status]}</small></p>`;
+        }).join('')}
         <details><summary>当时的建议 · ${s.suggestions.length}</summary>
         ${s.suggestions.map(x => `<p>${tabs[x.track]} · ${esc(x.title)}　${x.baseline.hits}/${x.baseline.n} 次${esc(x.measure)}
             <small>${label(x)}　${esc(x.try)}</small></p>`).join('')}</details>
