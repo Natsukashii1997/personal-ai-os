@@ -79,10 +79,22 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const waiting = new Map(), errors = [];
+  // Chrome 自己发出的图片请求：每个请求经过的地址（含跳转）、收到的状态码、失败原因，按完成先后记下最近 500 个。
+  // 图片就绪检查（image-ready.mjs）判「缺失」还是「解码失败」只认这里，不另外再取一次（另取的结果可能和 Chrome 收到的不一样）
+  const inflight = new Map(), finished = [];
+  const bare = u => String(u).split('#')[0];
+  const settle = (id, error) => { const r = inflight.get(id); if (!r) return; inflight.delete(id); finished.push({ ...r, error }); if (finished.length > 500) finished.shift(); };
+  const network = (method, p) => {
+    if (method === 'Network.requestWillBeSent' && p.type === 'Image') { const r = inflight.get(p.requestId); if (r) r.urls.push(bare(p.request.url)); else inflight.set(p.requestId, { urls: [bare(p.request.url)], status: 0 }); }
+    else if (method === 'Network.responseReceived' && inflight.has(p.requestId)) inflight.get(p.requestId).status = p.response.status;
+    else if (method === 'Network.loadingFinished') settle(p.requestId, '');
+    else if (method === 'Network.loadingFailed') settle(p.requestId, p.blockedReason ? `${p.errorText}（${p.blockedReason}）` : p.errorText);
+  };
   let seq = 0;
   ws.onmessage = m => {
     const d = JSON.parse(m.data);
     if (d.id) { const [ok, no] = waiting.get(d.id); waiting.delete(d.id); if (d.error) no(new Error(d.error.message)); else ok(d.result); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+    else if (d.method?.startsWith('Network.')) network(d.method, d.params);
   };
   const send = (method, params = {}) => new Promise((ok, no) => { seq += 1; waiting.set(seq, [ok, no]); ws.send(JSON.stringify({ id: seq, method, params })); });
   const run = async expression => {
@@ -92,7 +104,8 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   };
   await send('Page.enable');
   await send('Runtime.enable');
-  if (offline.length) { await send('Network.enable'); await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) }); }
+  await send('Network.enable');
+  if (offline.length) await send('Network.setBlockedURLs', { urls: offline.map(h => `*://${h}/*`) });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
   const q = JSON.stringify;
@@ -114,6 +127,8 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   };
   return {
     run, has, text, until, click, mouse, errors,
+    // 某个地址上 Chrome 已经完成的图片请求，先完成的在前：[{ urls, status, error }]，status 0 表示没收到响应
+    imageRequests: url => finished.filter(r => r.urls.includes(bare(url))),
     type: s => send('Input.insertText', { text: s }),
     value: s => run(`document.querySelector(${q(s)}).value`),
     // ready：页面读完的标志，默认是真工作台的项目名出来了；打开定稿页这类别的页面时换成它自己的

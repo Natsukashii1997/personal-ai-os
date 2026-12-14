@@ -31,11 +31,15 @@ const RED = png(40, 30, [220, 30, 30]);
 const BROKEN = Buffer.concat([RED.subarray(0, 16), Buffer.alloc(64, 0x5a)]);
 
 // 本机夹具：/hold/<名字> 挂起，直到测试调 release(名字)；/never 永不返回；/404；/broken；/ok
-// /gate/<名字>：浏览器来取当场给 404；不是浏览器（就绪检查在 Node 这头核对状态码）来取就挂起，release 后才给 404。
-// 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码，只能由 Node 这头核对
+// 下面两种按来者分：带浏览器标识（Mozilla）的是 Chrome 自己取图，不带的是别的程序（Node）另取一次。
+// /flip/<名字>：Chrome 来取给 404，别的程序来取给一张好图（「另取的结果和 Chrome 收到的不一样」）。
+// /seq/<名字>：Chrome 第 1 次来取给 404，之后给 200 坏字节；别的程序来取就挂起，release 后给 404。
+// 用另起一个端口的夹具当跨源图片站：跨源又没有 Timing-Allow-Origin，页面里读不到状态码
 async function fixture(t) {
-  const held = new Map(), arrived = new Map(), open = new Set();
-  const waitArrive = name => new Promise(r => { if (held.has(name)) r(); else arrived.set(name, r); });
+  const held = new Map(), arrived = new Map(), open = new Set(), hits = new Map();
+  // 同一个名字可以有好几处在等，到了一起通知
+  const waitArrive = name => new Promise(r => { if (held.has(name)) r(); else arrived.set(name, [...(arrived.get(name) ?? []), r]); });
+  const arrive = name => { for (const r of arrived.get(name) ?? []) r(); arrived.delete(name); };
   const server = http.createServer((req, res) => {
     open.add(res);
     res.on('close', () => open.delete(res));
@@ -46,9 +50,15 @@ async function fixture(t) {
     else if (kind === 'broken') image(BROKEN);
     else if (kind === '404') { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
     else if (kind === 'never') { /* 永不返回，收尾时断开 */ }
-    else if (kind === 'hold') { held.set(name, () => image(RED)); arrived.get(name)?.(); }
-    else if (kind === 'gate' && /Mozilla/.test(req.headers['user-agent'] ?? '')) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
-    else if (kind === 'gate') { held.set(name, () => { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }); arrived.get(name)?.(); }
+    else if (kind === 'hold') { held.set(name, () => image(RED)); arrive(name); }
+    else if ((kind === 'flip' || kind === 'seq') && /Mozilla/.test(req.headers['user-agent'] ?? '')) {
+      const n = (hits.get(name) ?? 0) + 1;
+      hits.set(name, n);
+      if (kind === 'seq' && n > 1) image(BROKEN);
+      else { res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end('not found'); }
+    }
+    else if (kind === 'flip') image(RED);
+    else if (kind === 'seq') { held.set(name, () => { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }); arrive(name); }
     else { res.writeHead(500); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -58,6 +68,7 @@ async function fixture(t) {
   return {
     base,
     waitArrive,
+    hits: name => hits.get(name) ?? 0,
     release: name => { const send = held.get(name); assert.ok(send, `夹具没收到 /hold/${name} 的请求`); send(); },
   };
 }
@@ -270,23 +281,57 @@ test('本地 file:// 页面：文件不存在报「缺失」、文件在但字�
   assert.ok(Date.now() - t0 < 3_000, `解码失败应该很快报出，实际用了 ${Date.now() - t0} 毫秒`);
 });
 
-test('核对状态码期间原节点被换掉：不报原节点的失败，改等当前节点', LIMIT, async t => {
+// 取证时机：就绪检查看到图片加载失败后，去读 Chrome 这次请求的记录。下面几条在它读记录的那一刻动手脚：
+// 先把记录拍下来，再替换节点，最后把替换前的记录交回去，演「拿到的证据属于已经被换掉的节点」
+const atEvidence = (p, act) => {
+  let done = false;
+  return { ...p, imageRequests: async url => { const snap = p.imageRequests(url); if (!done) { done = true; await act(); } return snap; } };
+};
+
+test('取证期间原节点被换掉：不报原节点的失败，改等当前节点', LIMIT, async t => {
   const { f, p, put } = await setup(t);
   const x = await fixture(t);
-  // 跨源 404：页面里拿不到状态码，就绪检查要去 Node 这头核对，夹具把这次核对挂住
-  await put(`<img class="ico" src="${x.base}/gate/g">`);
+  await put(`<img class="ico" src="${x.base}/404/g.png">`);
   await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('.ico'))`, '跨源图片加载失败');
-  const waiting = state(imagesReady(p, '.ico', { timeout: 15_000 }));
-  await arrive(x, 'g');
-  await put(`<img class="ico" src="${f.base}/hold/new">`);
+  const page = atEvidence(p, async () => { await put(`<img class="ico" src="${f.base}/hold/new">`); await arrive(f, 'new'); });
+  const waiting = state(imagesReady(page, '.ico', { timeout: 15_000 }));
   await arrive(f, 'new');
-  x.release('g');
   await sleep(500);
   assert.equal(waiting.done, false, `原节点已经不在页面上，却按它的结果落定了：${waiting.error?.message ?? '放行了'}`);
   f.release('new');
   while (!waiting.done) await sleep(20);
   assert.equal(waiting.error, null, waiting.error?.message);
   assert.ok(waiting.value[0].src.endsWith('/hold/new'), `通过的应该是新节点，实际是 ${waiting.value[0].src}`);
+});
+
+// 审查意见：另取一次的结果和 Chrome 收到的不一样时，不能按另取的结果下结论
+test('Chrome 取图收到 404、别的程序再取会拿到好图：按 Chrome 那次报「缺失」，不误报「解码失败」', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  await put(`<img class="ico" src="${x.base}/flip/a.png">`);
+  const err = await rejects(imagesReady(p, '.ico', { timeout: 8_000 }), ['缺失', `${x.base}/flip/a.png`, 'HTTP 404', '第 1 张']);
+  assert.equal(err.reason, '缺失', err.message);
+  assert.equal(x.hits('a.png'), 1, '前提：Chrome 只取过一次');
+});
+
+// 审查意见：同一地址换了新节点，旧节点那次的 404 不能套到新节点上；新节点收到的是 200 坏字节，应报「解码失败」
+test('同址换节点：旧节点 404 的证据作废，新节点收到坏字节报「解码失败」', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const src = `${x.base}/seq/s.png`;
+  await put(`<img class="ico" id="old" src="${src}">`);
+  await pageUntil(p, `(i => i.complete && !i.naturalWidth)(document.querySelector('#old'))`, '旧节点收到 404');
+  // 换成同一地址的新节点，等 Chrome 第 2 次取图（200 坏字节）落定、新节点也加载失败
+  const swap = async () => {
+    await put(`<img class="ico" id="new" src="${src}">`);
+    await pageUntil(p, `(i => !!i && i.complete && !i.naturalWidth)(document.querySelector('#new'))`, '新节点收到坏字节');
+    assert.equal(x.hits('s.png'), 2, '前提：Chrome 为新节点又取了一次');
+  };
+  // 不管就绪检查在哪一步取证（读 Chrome 的记录，或者自己另取一次），都在取证途中换节点
+  x.waitArrive('s.png').then(async () => { await swap(); x.release('s.png'); }, () => {});
+  const err = await rejects(imagesReady(atEvidence(p, swap), '.ico', { timeout: 8_000 }), ['解码失败', src, '第 1 张']);
+  assert.equal(err.reason, '解码失败', `旧节点的 404 被套到了新节点上：${err.message}`);
+  assert.ok(!err.message.includes('404'), `报错不该带旧节点那次的 404：${err.message}`);
 });
 
 test('解码期间原节点被换掉、原节点解码失败：不报原节点，改等当前节点', LIMIT, async t => {
