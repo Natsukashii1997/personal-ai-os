@@ -334,6 +334,70 @@ test('等第 2 张解码期间第 1 张同址重新加载完：不沿用上一�
   assert.equal(waiting.value.frame, 1);
 });
 
+// 截图时临时加进一张匹配的图、截完又移走：截图前后两次查到的节点一样，只有截图窗口里的观察看得到（#111 第二次审查）
+const flash = (p, cls, src) => p.run(`(() => { const e = Object.assign(document.createElement('img'), { className: ${JSON.stringify(cls)}, src: ${JSON.stringify(src)} });
+  e.dataset.v = 'tmp'; e.style.cssText = 'display:block;width:40px;height:30px'; document.querySelector('#box').append(e); })()`);
+const unflash = p => p.run(`document.querySelector('[data-v="tmp"]').remove()`);
+
+test('截图时临时加进一张匹配的未核验图、截完又移走：前后查到的节点相同，这一帧也丢弃，重截后才采用（#111 第二次审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" data-v="x" src="${f.base}/ok/a" style="display:block;width:40px;height:30px">`);
+  const calls = [];
+  const capture = async () => {
+    const n = calls.length + 1;
+    if (n === 1) await flash(p, 'ico', `${f.base}/hold/t`);
+    const at = await p.run(`[...document.querySelectorAll('.ico')].map(e => e.dataset.v)`);
+    const shot = await p.shot();
+    if (n === 1) await unflash(p);
+    calls.push({ n, at });
+    return { n, at, shot };
+  };
+  const got = await imagesReady(p, '.ico', { timeout: 5_000, capture });
+  assert.deepEqual(calls[0].at, ['x', 'tmp'], '第 1 帧截图时页面上应多出那张临时图');
+  assert.equal(calls.length, 2, '第 1 帧里有没核验过的图，应该丢掉重截');
+  assert.equal(got.frame.n, 2);
+  assert.deepEqual(got.frame.at, ['x']);
+  assert.deepEqual(got.images, [{ src: `${f.base}/ok/a`, width: 40, height: 30 }]);
+});
+
+test('截图时临时加进又移走的是不匹配选择器的图：这一帧照常采用，不因无关变化丢帧', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/a">`);
+  let calls = 0;
+  const capture = async () => { calls += 1; await flash(p, 'other', `${f.base}/hold/u`); await unflash(p); return calls; };
+  const got = await imagesReady(p, '.ico', { timeout: 5_000, capture });
+  assert.equal(calls, 1, '无关的图进出不该让这一帧作废');
+  assert.equal(got.frame, 1);
+});
+
+test('丢帧后核验到截止时间之后才得出「缺失」：不采用这个迟到的结论，按原截止时间报「超时」（#111 第二次审查）', LIMIT, async t => {
+  const { f, p, put } = await setup(t);
+  await put(`<img class="ico" src="${f.base}/ok/a"><img class="ico" src="${f.base}/ok/b">`);
+  await imagesReady(p, '.ico', { timeout: 5_000 });
+  let calls = 0, slow = false, t0 = 0;
+  // 丢帧之后的核验（页面那头的就绪探针和取证核对）拖到截止后约 70 毫秒才送回；截完的那次核对不拖
+  const page = delayed(p, expr => slow && !isRestamp(expr) ? Math.max(0, t0 + 870 - Date.now()) : 0);
+  const capture = async () => {
+    calls += 1;
+    if (calls === 1) {
+      await p.run(`document.querySelectorAll('.ico')[1].src = ${JSON.stringify(`${f.base}/404/late.png`)}`);
+      // 等新图加载失败落定，丢帧后的那次核验才会走到「缺失」的取证，而不是「还在加载」
+      await until(() => p.run(`(e => e.complete && !e.naturalWidth)(document.querySelectorAll('.ico')[1])`), '新图 404 落定');
+      slow = true;
+    }
+    return calls;
+  };
+  t0 = Date.now();
+  const err = await failOf(imagesReady(page, '.ico', { timeout: 800, capture }));
+  const took = Date.now() - t0;
+  assert.ok(err instanceof ImageNotReady, err.message);
+  assert.equal(err.reason, '超时', `迟到的结论不该采用：${err.message}`);
+  for (const part of ['超时', '800 毫秒', '截止时间之后', '没有采用', '.ico', '第 2 张', `${f.base}/404/late.png`]) assert.ok(err.message.includes(part), `报错里应该有「${part}」：${err.message}`);
+  assert.equal(err.index, 1);
+  assert.equal(calls, 1);
+  assert.ok(took >= 800 && took < 1_500, `应该在约 0.9 秒时报出，实际用了 ${took} 毫秒`);
+});
+
 test('capture 不是函数：直接报参数错', async () => {
   await assert.rejects(checkImages({ run: () => {}, imageRequests: () => {} }, '.ico', { capture: 'shot' }), TypeError);
 });
