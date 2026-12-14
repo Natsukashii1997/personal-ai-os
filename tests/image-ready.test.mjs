@@ -7,19 +7,34 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import util from 'node:util';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { CHROME, openPage } from './helpers/chrome.mjs';
-import { imagesReady as checkImages, safeSrc } from './helpers/image-ready.mjs';
+import * as ready from './helpers/image-ready.mjs';
+
+const { imagesReady: checkImages, safeSrc } = ready;
 
 const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 // 每条测试都显式限时，远小于 node --test 的默认上限；就绪检查自己的等待更短
 const LIMIT = { skip, timeout: 30_000 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // 第十次审查：就绪检查默认不写路径（签名可能放在路径里），调用方核实过的才写。夹具路由和测试临时目录里的文件名都是测试自己起的、
-// 不含签名，下面按这个形状核实后写出路径，原有按完整路径比的断言照旧；默认行为（不核实）和不合形状的路径见「路径里带签名」那几条
+// 不含签名，下面核实后写出路径，原有按完整路径比的断言照旧；默认行为（不核实）和不合形状的路径见「路径里带签名」那几条。
+// file: 夹具按本次测试登记的文件精确放行（第十一次审查：原来按形状匹配，临时目录含空格、中文时地址是百分号编码，正则不认，
+// 好图通过就绪检查后在原有的完整地址断言处失败）：把地址转回文件路径，和 localFixture 登记的比
+const localFiles = new Set();
 const fixturePath = href => /^https?:\/\/127\.0\.0\.1:\d+\/(ok|hold|hold404|404|broken|never|mode|seq|order|gatecors|flip|share)\/[\w.-]+$/.test(href)
-  || /^file:\/\/\/[\w./-]*\/paios-image-ready-\w+\/[\w.-]+$/.test(href);
+  || (href.startsWith('file:') && (() => { try { return localFiles.has(fileURLToPath(href)); } catch { return false; } })());
+// 建一个 file: 夹具目录：files 是 { 文件名: 内容 }，内容为 null 的只登记不建（测试里要报「不存在」或中途才写的文件）
+function localFixture(t, files, parent = os.tmpdir()) {
+  const dir = fs.mkdtempSync(path.join(parent, 'paios-image-ready-')), mine = Object.keys(files).map(name => path.join(dir, name));
+  for (const f of mine) localFiles.add(f);
+  for (const [name, body] of Object.entries(files)) if (body !== null) fs.writeFileSync(path.join(dir, name), body);
+  t.after(() => { for (const f of mine) localFiles.delete(f); fs.rmSync(dir, { recursive: true, force: true }); });
+  return { dir, url: name => pathToFileURL(path.join(dir, name)).href };
+}
+const PAGE_HTML = '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>';
 const imagesReady = (page, selector, opts = {}) => checkImages(page, selector, { showPath: fixturePath, ...opts });
 
 // 造一张纯色 PNG（8 位 RGB），只用 Node 自带的压缩
@@ -297,16 +312,11 @@ test('跨源图片（页面里读不到状态码）：404 报「缺失」、坏�
 });
 
 // 原模版对照里定稿页是 file:// 打开的，图标也是本地文件：读不到 HTTP 状态码，要另外分清「文件不在」和「文件在但坏了」
-test('本地 file:// 页面：文件不存在报「缺失」、文件在但字节坏了报「解码失败」，完好的放行', LIMIT, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-image-ready-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'page.html'), '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>');
-  fs.writeFileSync(path.join(dir, 'good.png'), RED);
-  fs.writeFileSync(path.join(dir, 'bad.png'), BROKEN);
+async function localBasics(t, parent) {
+  const { url } = localFixture(t, { 'page.html': PAGE_HTML, 'good.png': RED, 'bad.png': BROKEN, 'nope.png': null }, parent);
   const p = await openPage(t, { width: 400, height: 300 });
-  await p.go(pathToFileURL(path.join(dir, 'page.html')).href, `!!document.querySelector('#box')`);
+  await p.go(url('page.html'), `!!document.querySelector('#box')`);
   const put = html => p.run(`document.querySelector('#box').innerHTML = ${JSON.stringify(html)}`);
-  const url = name => pathToFileURL(path.join(dir, name)).href;
 
   await put('<img class="ico" src="good.png">');
   assert.deepEqual((await imagesReady(p, '.ico', { timeout: 5_000 })).map(x => [x.src, x.width, x.height]), [[url('good.png'), 40, 30]]);
@@ -320,6 +330,16 @@ test('本地 file:// 页面：文件不存在报「缺失」、文件在但字�
   const broken = await rejects(imagesReady(p, '.ico', { timeout: 5_000 }), ['解码失败', url('bad.png'), '第 1 张']);
   assert.equal(broken.reason, '解码失败');
   assert.ok(Date.now() - t0 < 3_000, `解码失败应该很快报出，实际用了 ${Date.now() - t0} 毫秒`);
+}
+test('本地 file:// 页面：文件不存在报「缺失」、文件在但字节坏了报「解码失败」，完好的放行', LIMIT, t => localBasics(t));
+
+// 第十一次审查（二）：临时目录含空格、中文（TMPDIR 这样设时）地址是百分号编码，原来按形状放行的正则不认，
+// 好图通过就绪检查后在上面同一组完整地址断言处失败。现在按登记的夹具文件精确放行，同一组断言原样再跑一遍
+test('本地 file:// 页面在含空格和中文的目录里：同一组断言照过，地址按登记的夹具文件写全', LIMIT, async t => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'paios 图片 夹具 '));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  assert.match(pathToFileURL(parent).href, /%20.*%E5%9B%BE/, '前提：目录地址里有百分号编码的空格和中文');
+  await localBasics(t, parent);
 });
 
 // 取证时机：就绪检查看到图片加载失败后，去读 Chrome 这次请求的记录。下面几条在它读记录的那一刻动手脚：
@@ -499,12 +519,9 @@ test('取证途中把同一节点改成 crossorigin（同址重新加载）：�
 });
 
 test('本地 file:// 页面同址两张：普通那张坏字节报「解码失败」，crossorigin 那张被 Chrome 拦下报「缺失」，两种先后都对', LIMIT, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-image-ready-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'page.html'), '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>');
-  fs.writeFileSync(path.join(dir, 'bad.png'), BROKEN);
+  const { url } = localFixture(t, { 'page.html': PAGE_HTML, 'bad.png': BROKEN });
   const p = await openPage(t, { width: 400, height: 300 });
-  await p.go(pathToFileURL(path.join(dir, 'page.html')).href, `!!document.querySelector('#box')`);
+  await p.go(url('page.html'), `!!document.querySelector('#box')`);
   for (const corsFirst of [false, true]) {
     await p.run(`document.querySelector('#box').innerHTML = ''`);
     for (const id of corsFirst ? ['c', 'n'] : ['n', 'c']) await p.run(ADD(id, 'bad.png', id === 'c' && 'anonymous'));
@@ -587,11 +604,9 @@ for (const [first, rest] of [['404', 'bad'], ['bad', '404']]) {
 }
 
 test('本地 file:// 同址同方式：文件在两次加载之间变了，另一张被移走后各按自己那次报（缺失、解码失败两种先后）', LIMIT, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-image-ready-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'page.html'), '<!doctype html><body style="margin:0;background:#fff"><div id="box"></div></body>');
+  const { dir, url } = localFixture(t, { 'page.html': PAGE_HTML, 'flip.png': null });
   const p = await openPage(t, { width: 400, height: 300 });
-  await p.go(pathToFileURL(path.join(dir, 'page.html')).href, `!!document.querySelector('#box')`);
+  await p.go(url('page.html'), `!!document.querySelector('#box')`);
   const file = path.join(dir, 'flip.png');
   for (const missingFirst of [true, false]) {
     await p.run(`document.querySelector('#box').innerHTML = ''`);
@@ -1004,4 +1019,52 @@ test('延迟加载的新图插入后、取图前，页面外另有一次同址�
   assert.equal(err.reason, '缺失', err.message);
   assert.ok(err.message.includes('分不清'), `不该认领其中一次的结果：${err.message}`);
   assert.ok(!/HTTP \d/.test(err.message), `报错里不该带某一次的状态码：${err.message}`);
+});
+
+// 第十一次审查（一）：调用方按含签名的地址选图（img[src="…"]）时，src 已隐去，原选择器却原样写进报错消息和报错对象的 selector 字段。
+// 现在原选择器只在页面里查节点时用，对外一律写脱敏后的：属性值能解析成绝对地址的按地址脱敏写，其余值隐去
+test('选择器脱敏（纯函数）：属性值和引号字符串换成脱敏写法，结构照写', () => {
+  const SECRET = 'SELSIG-3f9c1d27';
+  assert.equal(typeof ready.safeSelector, 'function', '应导出 safeSelector');
+  const { safeSelector } = ready;
+  assert.equal(safeSelector('#wfViz img'), '#wfViz img');
+  assert.equal(safeSelector(`img[src="https://cdn.example.test/sig/${SECRET}/a.png?sig=${SECRET}"]`), 'img[src="https://cdn.example.test/…（路径已隐去）?…（查询串已隐去）"]');
+  assert.equal(safeSelector(`img[src="https://cdn.example.test/a/b.png?sig=${SECRET}"]`, () => true), 'img[src="https://cdn.example.test/a/b.png?…（查询串已隐去）"]', '路径核实过才写，查询串照样隐去');
+  for (const raw of [`img[src='/rel/${SECRET}.png']`, `img[src=${SECRET}]`, `img[ data-k = "${SECRET}" i]`, `img:not([src*="${SECRET}"])`, `img[*|src=${SECRET}]`,
+    `img[src$="\\53 ELSIG-3f9c1d27"]`, `img[src="https://cdn.example.test/${SECRET}`, `img[src="a.png?sig=${SECRET}"]`]) {
+    const shown = safeSelector(raw);
+    assert.ok(!shown.includes(SECRET) && !shown.includes('3f9c1d27'), `${raw} → ${shown}`);
+    assert.ok(shown.startsWith('img'), shown);
+  }
+  assert.equal(safeSelector('img[alt=""]'), 'img[alt=""]', '空值照写');
+});
+
+test('按含签名地址的选择器选图在真实 Chrome 里：缺失、解码失败、超时、没匹配、选择器写错，报错消息、selector 字段和报错对象都不带签名', LIMIT, async t => {
+  const { p, put } = await setup(t);
+  const x = await fixture(t);
+  const SECRET = 'SELSIG-8a4e6b02';
+  const leak = (how, what, text) => assert.ok(!String(text).includes(SECRET), `${how}：${what}里留了选择器里的签名：${text}`);
+  const clean = (how, err) => {
+    assert.ok(err instanceof Error, `${how}：应该报错`);
+    for (const [what, text] of [['报错消息', err.message], ['selector 字段', err.selector], ['报错对象', JSON.stringify(err)],
+      ['完整打印', util.inspect(err, { depth: 5 })], ['stack', err.stack]]) leak(how, what, text);
+  };
+  for (const [how, check] of [['默认', (pg, sel, o) => checkImages(pg, sel, o)], ['夹具核实', imagesReady]]) {
+    for (const [route, reason] of [['404', '缺失'], ['broken', '解码失败']]) {
+      const src = `${x.base}/${route}/${SECRET}/a.png?sig=${SECRET}`;
+      await put(`<img class="ico" src="${src}">`);
+      const err = await rejects(check(p, `img[src="${src}"]`, { timeout: 5_000 }), [reason, '选择器 img[src="']);
+      assert.equal(err.reason, reason, err.message);
+      clean(`${how} ${route}`, err);
+    }
+    const slowSrc = `${x.base}/never/${SECRET}/a.png?sig=${SECRET}`;
+    await put(`<img class="ico" src="${slowSrc}">`);
+    clean(`${how} 超时`, await rejects(check(p, `img[src='${slowSrc}']`, { timeout: 800 }), ['超时']));
+    clean(`${how} 没匹配`, await rejects(check(p, `img[src="${x.base}/ok/${SECRET}/a.png?sig=${SECRET}"]`, { timeout: 300 }), ['没有匹配到任何节点']));
+    // 选择器写错（认不得的伪类）：Chrome 抛的 SyntaxError 消息里原样带着选择器，原来直接透出去
+    const bad = await check(p, `img[src="${x.base}/ok/${SECRET}/a.png?sig=${SECRET}"]:paios-bogus`, { timeout: 2_000 }).then(() => null, e => e);
+    assert.ok(bad && !(bad instanceof ready.ImageNotReady), `${how}：选择器写错应该抛页面那头的错：${bad?.message}`);
+    assert.ok(bad.message.includes('就绪检查出错'), bad.message);
+    clean(`${how} 选择器写错`, bad);
+  }
 });

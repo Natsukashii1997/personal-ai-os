@@ -4,7 +4,7 @@
 // 用法：await imagesReady(page, '#wfViz img', { timeout: 10_000 })
 //   page 是 tests/helpers/chrome.mjs 的 openPage 返回的对象（用它的 run 和 imageRequests）。
 //   全部就绪时返回 [{ src, width, height }]；否则在 timeout 内抛错，错误的 reason 是「缺失」「解码失败」「超时」之一，
-//   消息里写明选择器、第几张、src 和原因，超时还写等了多少毫秒。
+//   消息里写明选择器、第几张、src 和原因，超时还写等了多少毫秒。选择器里属性的值也可能带签名，报错里写的是脱敏后的（见 safeSelector）。
 //   返回值、报错消息和报错的 src 字段里的地址都脱敏过（见 safeSrc）：查询串、账号密码、片段和 data: 的内容不写出来，
 //   路径默认也不写，只留来源（签名也可能放在路径里，第十次审查）。调用方核实过某些路径不含签名（如测试夹具自己的路由），
 //   可以传 showPath(地址)：传入的是去掉查询串、片段、账号密码后的地址，返回 true 的才写出路径。
@@ -228,6 +228,72 @@ export function safeSrc(src, showPath) {
   } catch { return '（地址解析不了，已隐去）'; }
 }
 
+// 选择器脱敏：调用方可能按含签名的地址选图（如 img[src="https://cdn/a.png?sig=…"]），原样写进报错就把签名带出去了（第十一次审查）。
+// 原选择器只在页面里查节点时用；报错消息、报错对象的 selector 字段里一律写脱敏后的。
+// 属性选择器的值（[名 = 值]，带不带引号都算）和别处的引号字符串都换掉：能解析成 http(s)、file、data、blob 绝对地址的按 safeSrc 写，
+// 其余（相对地址、普通文字）一律隐去，不猜哪些不含签名；空值照写。只有这些位置能放任意文字，标签名、类名、id 原样写
+const URL_PROTOCOLS = new Set(['http:', 'https:', 'file:', 'data:', 'blob:']);
+const cssUnescape = s => s.replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\([\s\S])/g, (_, hex, ch) => {
+  if (ch !== undefined) return ch === '\n' ? '' : ch;
+  const n = parseInt(hex, 16);
+  return n && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '�';
+});
+const safeValue = (raw, showPath) => {
+  const v = cssUnescape(raw);
+  if (!v) return '';
+  try { if (URL_PROTOCOLS.has(new URL(v).protocol)) return safeSrc(v, showPath); } catch {}
+  return '…（已隐去）';
+};
+export function safeSelector(selector, showPath) {
+  const s = String(selector ?? '');
+  let out = '', i = 0, inAttr = false;
+  // 读一段到 stop 为止（含转义），返回结束位置
+  const scan = (from, stop) => { let k = from; while (k < s.length && !stop(s[k])) k += s[k] === '\\' ? 2 : 1; return Math.min(k, s.length); };
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '"' || ch === "'") {
+      const close = scan(i + 1, c => c === ch);
+      out += ch + safeValue(s.slice(i + 1, close), showPath) + ch;
+      i = close + 1;
+    } else if (ch === '\\') { out += s.slice(i, i + 2); i += 2; }
+    else if (ch === '[') { inAttr = true; out += ch; i += 1; }
+    else if (ch === ']') { inAttr = false; out += ch; i += 1; }
+    else if (inAttr && ch === '=') {
+      out += ch;
+      i += 1;
+      const lead = scan(i, c => !/\s/.test(c));
+      out += s.slice(i, lead);
+      i = lead;
+      if (s[i] !== '"' && s[i] !== "'") {
+        const close = scan(i, c => /\s/.test(c) || c === ']');
+        out += safeValue(s.slice(i, close), showPath);
+        i = close;
+      }
+    } else { out += ch; i += 1; }
+  }
+  return out;
+}
+
+// 页面那头抛出的错误（如选择器写错，Chrome 的报错消息里会原样带上选择器）：不原样往外抛，
+// 原选择器和其中每个值（原文和解开转义后的）都换成脱敏后的写法，不保留原错误对象（cause、stack 里也有原文）
+function scrubbed(err, selector, shown) {
+  let msg = String(err?.message ?? err ?? '');
+  const values = [];
+  for (const m of String(selector ?? '').matchAll(/"((?:[^"\\]|\\[\s\S])*)"?|'((?:[^'\\]|\\[\s\S])*)'?|=\s*([^\s"'\]]+)/g)) {
+    const raw = m[1] ?? m[2] ?? m[3];
+    if (raw) values.push(raw, cssUnescape(raw), JSON.stringify(raw).slice(1, -1));
+  }
+  // 先把整段选择器换成占位，再逐个隐去值（只隐去 3 个字符以上的，太短的会把消息里的普通字也换掉，整段选择器那步已覆盖常见写法），最后把占位换回脱敏写法
+  const HOLE = '\u0000选择器\u0000';
+  for (const part of [selector, JSON.stringify(String(selector)).slice(1, -1)]) if (part) msg = msg.split(String(part)).join(HOLE);
+  for (const v of values.sort((a, b) => b.length - a.length)) if (v.length >= 3) msg = msg.split(v).join('…（已隐去）');
+  msg = msg.split(HOLE).join(shown);
+  const e = new Error(`就绪检查出错（选择器 ${shown}）：${msg}`);
+  if (typeof err?.name === 'string') e.name = err.name;
+  e.selector = shown;
+  return e;
+}
+
 // 按 Chrome 这次请求收到的东西分「缺失」还是「解码失败」；record 是 openPage 记下的 { status, error }
 function classify(src, record) {
   const local = src.startsWith('file:');
@@ -300,8 +366,18 @@ const where = (selector, i, src, showPath) => `选择器 ${selector} 第 ${i + 1
 // Chrome 的请求记录和页面事件走同一条调试通道，通常页面看到加载失败时记录已经到了；没到就稍等，最多等这么久
 const RECORD_WAIT = 1_000;
 
+// 选择器只在页面里查节点时用原文；对外的每个出口（就绪检查自己的报错、页面那头抛出的错误）都只写脱敏后的（见 safeSelector）
 export async function imagesReady(page, selector, { timeout = 10_000, interval = 50, showPath } = {}) {
   if (!page?.run || !page?.imageRequests) throw new TypeError('imagesReady 要的是 openPage 返回的页面对象');
+  const shown = safeSelector(selector, showPath);
+  try {
+    return await check(page, selector, shown, { timeout, interval, showPath });
+  } catch (err) {
+    throw err instanceof ImageNotReady ? err : scrubbed(err, selector, shown);
+  }
+}
+
+async function check(page, selector, shown, { timeout, interval, showPath }) {
   const end = Date.now() + timeout;
   let last = null;
   for (;;) {
@@ -327,19 +403,19 @@ export async function imagesReady(page, selector, { timeout = 10_000, interval =
       // 取证完核对：还是那个文档、那个节点、那次加载、仍然失败，才报；变过就作废这份证据，接着查当前节点
       const i = c && await still();
       if (c && i === null) { last = { state: 'stuck' }; continue; }
-      if (c && i >= 0) throw new ImageNotReady(c.reason, `图片${c.reason}：${where(selector, i, r.src, showPath)}；${c.why}`, { selector, index: i, src: safeSrc(r.src, showPath) });
+      if (c && i >= 0) throw new ImageNotReady(c.reason, `图片${c.reason}：${where(shown, i, r.src, showPath)}；${c.why}`, { selector: shown, index: i, src: safeSrc(r.src, showPath) });
       last = { state: 'pending', pending: [{ i: r.i, src: r.src, why: '检查途中节点被替换或重新加载' }] };
       continue;
     }
     if (r.state === 'fail') {
-      throw new ImageNotReady(r.reason, `图片${r.reason}：${where(selector, r.i, r.src, showPath)}；${r.why}`, { selector, index: r.i, src: safeSrc(r.src, showPath) });
+      throw new ImageNotReady(r.reason, `图片${r.reason}：${where(shown, r.i, r.src, showPath)}；${r.why}`, { selector: shown, index: r.i, src: safeSrc(r.src, showPath) });
     }
     last = r;
     await sleep(Math.min(interval, Math.max(0, end - Date.now())));
   }
-  if (!last || last.state === 'none') throw new ImageNotReady('缺失', `图片缺失：等了 ${timeout} 毫秒，选择器 ${selector} 没有匹配到任何节点`, { selector });
-  if (last.state === 'stuck') throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，页面没有回应就绪检查（选择器 ${selector}）`, { selector });
+  if (!last || last.state === 'none') throw new ImageNotReady('缺失', `图片缺失：等了 ${timeout} 毫秒，选择器 ${shown} 没有匹配到任何节点`, { selector: shown });
+  if (last.state === 'stuck') throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，页面没有回应就绪检查（选择器 ${shown}）`, { selector: shown });
   const first = last.pending[0];
-  const all = last.pending.map(x => `${where(selector, x.i, x.src, showPath)}（${x.why}）`).join('；');
-  throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒仍未就绪：${all}`, { selector, index: first.i, src: safeSrc(first.src, showPath) });
+  const all = last.pending.map(x => `${where(shown, x.i, x.src, showPath)}（${x.why}）`).join('；');
+  throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒仍未就绪：${all}`, { selector: shown, index: first.i, src: safeSrc(first.src, showPath) });
 }
