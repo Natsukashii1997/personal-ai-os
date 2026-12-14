@@ -339,3 +339,37 @@ test('分步交接不能越过确认、认领别的子运行或用最后一次�
   missing.steps.splice(4, 1);
   assert.equal(buildWork(missing).report.ok, false);
 });
+
+test('复盘只统计真实生效的交出和接回，不把子运行再算一次，未实际派出不算接回', async () => {
+  const { facts, recap } = await import('../workbench/retrospect.mjs');
+  const tree = task(true);
+  const now = Date.parse(at('1:30'));
+  const read = () => recap(facts({ trees: [tree], nights: [] }, now), now, 7).totals;
+  const a = read();
+  assert.deepEqual([a.runs, a.children, a.hosted, a.sent, a.back, a.done], [1, 1, 1, 1, 1, 1]);
+  tree.run.result.outcome = 'parked';
+  tree.steps = tree.steps.filter(x => !x.name.startsWith('step-'));
+  tree.children = [];
+  const b = read();
+  assert.deepEqual([b.runs, b.children, b.sent, b.back, b.done], [1, 0, 1, 0, 0]);
+});
+
+test('分步托管观察区分未派出，后续子任务的接力凭据矛盾时不能放行比较', async () => {
+  const { facts, recap, observe } = await import('../workbench/retrospect.mjs');
+  const tree = task(true);
+  const now = Date.parse(at('1:30'));
+  const row = () => facts({ trees: [tree], nights: [] }, now).rows[0];
+  tree.run.result.outcome = 'parked';
+  const baseline = row();
+  const card = recap({ rows: [baseline], shifts: [] }, now, 7).suggestions.find(c => c.id === 'stop');
+  assert.equal(card.childEngines, '8');
+  tree.children[0].steps[0].result.root = 'other';
+  const conflict = { ...row(), start: now + 1, id: 'later' };
+  assert.equal(conflict.host, 'unknown');
+  assert.equal(observe(card, [baseline, conflict], now).status, 'incomplete');
+  tree.steps = tree.steps.filter(s => !s.name.startsWith('step-'));
+  tree.children = [];
+  const empty = { ...row(), start: now + 2, id: 'empty' };
+  assert.equal(empty.childEngines, 'none');
+  assert.equal(observe(card, [baseline, empty], now).after.length, 0);
+});

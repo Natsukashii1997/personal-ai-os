@@ -94,6 +94,12 @@ function reader(db) {
     // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
     dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(WORK_WORKFLOWS)})`).all(...WORK_WORKFLOWS).map(toRun),
     works: () => trees(topRuns()),
+    // 复盘的班次、父子运行、步骤和引用须属于同一个只读快照。
+    results() {
+      db.exec('BEGIN');
+      try { return { trees: this.works(), nights: this.nights() }; }
+      finally { db.exec('ROLLBACK'); }
+    },
     // 手动打开日夜接力时只取尚未结束的工程，按键读本件的最新交接。
     activeWorks: () => trees(topRuns(true)),
     handoffRequests: id => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs

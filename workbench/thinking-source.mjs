@@ -272,11 +272,21 @@ function draftBlocked(h, item, next) {
     fail.at <= h.updatedAt && h.updatedAt < next.createdAt;
 }
 
-export async function inspectRelay(home, item, handoff) {
+// 同一轮复盘只打开一次台账。原件打开和保存仍各自重读，不跨请求缓存。
+async function readBook(home) {
+  const all = JSON.parse(await readFile(path.join(folder(home), 'handoffs.json'), 32 * 1024 * 1024));
+  check(Array.isArray(all));
+  return all;
+}
+export async function inspectBook(home) {
+  const all = await readBook(home);
+  return item => inspectRelay(home, item, undefined, all);
+}
+
+export async function inspectRelay(home, item, handoff, book) {
   const historical = handoff !== undefined;
   try {
-    const all = JSON.parse(await readFile(path.join(folder(home), 'handoffs.json'), 32 * 1024 * 1024));
-    check(Array.isArray(all));
+    const all = book ?? await readBook(home);
     const matches = all.filter(h => historical ? h?.id === handoff : h?.title === item.title);
     if (!matches.length) return { message: '未找到对应接力，先查原会话，不要重复发送', missing: true };
     check(matches.length === 1 || (!historical && matches.length === 2));

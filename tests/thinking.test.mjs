@@ -750,3 +750,36 @@ test('补格式请求后原信才补齐，沿用原回复下标，不虚构第�
     assert.equal((await inspect()).source.points, undefined, alter.toString());
   }
 });
+
+test('复盘只统计能与回信逐条匹配的取舍，不带出个人问题、原文和去向', async t => {
+  const { w, api, inspect, item, write } = await setup(t);
+  const list = async () => (await fetch(w.url + 'api/results')).json();
+  write(relay(item));
+  assert.deepEqual((await list()).totals.thinking, { count: 1, decided: 0 });
+  await api().record(decisions(await inspect()));
+  const r = await list();
+  assert.deepEqual(r.totals.thinking, { count: 1, decided: 1 });
+  assert.deepEqual(r.suggestions.find(c => c.kind === 'thinking').baseline, { n: 1, hits: 1, done: 1 });
+  assert.doesNotMatch(JSON.stringify(r), /先扩展样本|核对样本|原会话补齐|补录异常|反例/);
+  write(relay(item, body('成熟退出', '通过', lines.slice(1))));
+  const changed = await list();
+  assert.equal(changed.totals.thinking.decided, 0);
+  assert.ok(!changed.suggestions.some(c => c.kind === 'thinking'));
+  assert.deepEqual(w.log, []);
+});
+
+test('评审台账读不到时仍可看工程，不拿零条评审写入当天复盘', async t => {
+  const { w, dir, item, write } = await setup(t);
+  const api = createWorkbenchApi({ homeDir: w.dir, dataDir: join(w.dir, 'data'),
+    t3DbPath: join(w.dir, 't3.sqlite'), runT3: () => assert.fail('不派单') }).results;
+  write(relay(item));
+  const file = join(dir, 'handoffs.json');
+  renameSync(file, file + '.off');
+  await api.daily();
+  const failed = await api.list();
+  assert.equal(failed.totals.thinking, null);
+  assert.ok(failed.totals.runs > 0 && failed.error);
+  assert.equal(failed.daily.length, 0);
+  renameSync(file + '.off', file);
+  assert.deepEqual((await api.list()).totals.thinking, { count: 1, decided: 0 });
+});
