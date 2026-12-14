@@ -186,3 +186,66 @@ test('自动复盘独立核对活动观察，撤回后不再追踪，旧快照�
   assert.deepEqual(after.daily.map(s => s.active.length), [0, 1]);
   assert.deepEqual(after.daily[1].active, result.daily[0].active);
 });
+
+test('快照后到落盘前新开工的工程，重开后进入观察。同毫秒已在库的工程不重算', async t => {
+  const f = fixture(t, [blocked('one'), blocked('busy', { status: 'running', from: at('7:00'), to: null, steps: [] })]);
+  const { createResults } = await import('../workbench/results.mjs');
+  const { readT3 } = await import('../workbench/t3-db.mjs');
+  const action = begin(await f.api.list());
+  const api = createResults({ dir: f.journal, now: () => new Date(f.clock.time), HttpError: Error,
+    readDb: fn => readT3(f.file, fn), thinking: { async results() {
+      for (const [id, start] of [['same', at('7:00')], ['later', at('7:01')]]) {
+        f.sql(`INSERT INTO workflow_runs(run_id, workflow, version, input_json, status, started_at, ended_at)
+          SELECT '${id}', workflow, version, json_set(input_json,'$.id','${id}'), 'stopped', '${start}', '${at('7:02')}'
+          FROM workflow_runs WHERE run_id='one'`);
+      }
+      f.clock.time = at('7:03');
+      return [];
+    } } });
+  await api.change(action);
+  f.sql(`UPDATE workflow_runs SET status='stopped', ended_at='${at('7:04')}' WHERE run_id='busy'`);
+  f.clock.time = at('7:05');
+  const [watch] = (await f.create().list()).watches;
+  assert.deepEqual(watch.result.after.map(r => r.id).sort(), ['later', 'same']);
+  assert.equal(watch.result.next.n, 2);
+  assert.equal(watch.asOf, Date.parse(at('7:00')));
+  assert.equal(watch.at, at('7:03'));
+});
+
+test('只改分步子执行版本就应停止原对照，按实际版本组合分组，缺版本不出建议', async t => {
+  const f = fixture(t, nightRuns());
+  const first = await f.api.list();
+  const stop = r => r.suggestions.find(c => c.id === 'stop');
+  await f.api.change({ ...begin(first), token: stop(first).token });
+  f.sql("UPDATE workflow_runs SET version=8 WHERE parent_run_id='job'");
+  const newer = await f.create().list();
+  assert.equal(newer.watches[0].result.status, 'changed');
+  assert.notEqual(stop(newer).key, stop(first).key);
+  f.sql("UPDATE workflow_runs SET version=7 WHERE run_id='job-2'");
+  const mixed = await f.api.list();
+  assert.equal(stop(mixed).childEngines, '7+8');
+  const rows = [first, newer, mixed].map((r, i) => ({ ...r.rows[0], id: 'task' + i }));
+  const groups = recap({ rows, shifts: [] }, first.at, 7).suggestions.filter(c => c.id === 'stop');
+  assert.deepEqual(groups.map(c => c.baseline.n), [1, 1, 1]);
+  const later = rows.map(r => ({ ...r, id: 'new-' + r.id, start: first.at + 1 }));
+  for (const card of groups) assert.equal(observe(card, [...rows, ...later], first.at).next.n, 1);
+  f.sql("UPDATE workflow_runs SET version=NULL WHERE run_id='job-1'");
+  assert.equal(stop(await f.api.list()), undefined);
+});
+
+test('同版首发的模式未知时暂停对比，不把缺失记录当作触发占比下降', async t => {
+  const f = fixture(t, [blocked('before'), blocked('missing', { input: { project: '/repo/demo', id: 'missing' } })]);
+  const { rows, at } = await f.api.list();
+  const item = (i, patch) => ({ ...rows.find(r => r.id === 'before'), id: String(i), start: at + i, ...patch });
+  const before = [-5, -4, -3, -2, -1].map(i => item(i));
+  const [card] = recap({ rows: before, shifts: [] }, at, 7).suggestions;
+  const known = [...before, ...[1, 2, 3, 4, 5].map(i => item(i, { blocked: false }))];
+  const unknown = { ...rows.find(r => r.id === 'missing'), start: at + 6 };
+  assert.equal(unknown.host, 'unknown');
+  for (const row of [unknown, { ...unknown, outcome: 'unverified' }]) {
+    const x = observe(card, [...known, row], at);
+    assert.deepEqual([x.status, x.next.n, x.excluded, x.after.length], ['incomplete', 5, 1, 6]);
+  }
+  for (const patch of [{ host: 'host' }, { engine: 9 }, { version: '第 2 版' }, { source: 'resume' }, { source: 'trial' }])
+    assert.equal(observe(card, [...known, { ...unknown, ...patch }], at).status, 'lower');
+});
