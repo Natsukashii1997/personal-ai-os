@@ -15,10 +15,19 @@ export async function readCandidates({ homeDir = homedir(), now = () => new Date
   dir = join(homeDir, 'Library/Application Support/personal-ai-os/workbench'),
   file = join(homeDir, '.t3/userdata/statev2.sqlite'), readDb = fn => readT3(file, fn),
 } = {}) {
-  const goals = createGoals({ dir: join(dir, 'goals'), now, readDb, HttpError: ReadError,
+  // 在 A2 自己读取时保留同一快照。限定只读能力，既不重查 T3，也不为此改变原工作台路径。
+  let snapshot;
+  const capture = fn => readDb(db => fn({
+    costs(options) {
+      if (snapshot || !options?.forGoals) throw new Error('目标快照读取不一致');
+      snapshot = db.costs(options);
+      return snapshot;
+    },
+  }));
+  const goals = createGoals({ dir: join(dir, 'goals'), now, readDb: capture, HttpError: ReadError,
     marks: createMarks(join(dir, 'marks.json')),
     thinking: createThinking({ dir: join(dir, 'thinking'), homeDir, now, HttpError: ReadError }) });
-  const { view, snapshot } = await goals.readEvidence();
+  const view = await goals.list();
   return candidateReport(view, snapshot);
 }
 
