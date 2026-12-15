@@ -6,10 +6,10 @@ import { normalizeBeijingUntil, defaultAutoloopUntil } from './public/time.js';
 import { ENGINE } from './public/standard-plan.js';
 import { titleSay } from './say.mjs';
 
-const digest = (root, turn, revision, target, until) =>
+export const digest = (root, turn, revision, target, until) =>
   createHash('sha256').update(JSON.stringify([root, turn, revision, target, until])).digest('hex');
 const live = r => r && !r.endedAt && ['running', 'waiting'].includes(r.status);
-const commandKey = p => `handoff/${p.root}/${p.request}/${p.expires}`;
+export const commandKey = p => `handoff/${p.root}/${p.request}/${p.expires}`;
 function authorized(db, s, project) {
   if (!s.revision) return !s.approval;
   const cmd = s.approval && db.handoffApproval(s.approval);

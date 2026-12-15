@@ -29,6 +29,19 @@ const toStep = s => ({
   startedAt: s.started_at, endedAt: s.ended_at, result: parse(s.result_json), who: PROVIDER[s.provider] ?? null,
 });
 
+function costRun(row) {
+  const run = toRun(row);
+  if (!run.input || (row.result_json != null && run.result == null && row.result_json.trim() !== 'null'))
+    throw Error('运行输入或结果无法解析');
+  return run;
+}
+
+const costStep = s => {
+  const step = toStep(s);
+  if (s.result_json != null && step.result == null && s.result_json.trim() !== 'null') throw Error('步骤结果无法解析');
+  return { ...step, ordinal: s.ordinal, attempts: s.attempts };
+};
+
 const RUN_COLS = 'run_id, workflow, version, idempotency_key, title, status, detail, result_json, input_json, started_at, updated_at, ended_at, parent_run_id, parent_wait';
 
 // 打开一次、读一批、关掉：fn 拿到读接口，返回值原样带回
@@ -48,10 +61,10 @@ export function readT3(dbPath, fn) {
 
 function reader(db) {
   const marks = list => list.map(() => '?').join(',');
-  const stepsOf = ids => (ids.length ? db.prepare(
-    `SELECT s.run_id, s.name, s.kind, s.status, s.detail, s.thread_id, s.started_at, s.ended_at, s.result_json, t.default_provider AS provider
+  const stepsOf = (ids, extra = '') => (ids.length ? db.prepare(
+    `SELECT s.run_id, s.name, s.kind, s.status, s.detail, s.thread_id, s.started_at, s.ended_at, s.result_json, t.default_provider AS provider${extra}
        FROM workflow_steps s LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
-      WHERE s.run_id IN (${marks(ids)}) ORDER BY s.started_at, s.rowid`).all(...ids).map(toStep) : []);
+      WHERE s.run_id IN (${marks(ids)}) ORDER BY s.started_at, s.rowid`).all(...ids).map(extra ? costStep : toStep) : []);
   const refsOf = ids => (ids.length ? db.prepare(
     `SELECT run_id, title, url, state, noted_at FROM workflow_run_references WHERE kind = 'pullRequest' AND run_id IN (${marks(ids)}) ORDER BY noted_at`)
     .all(...ids).map(r => ({ runId: r.run_id, title: r.title, url: r.url, at: r.noted_at })) : []);
@@ -99,6 +112,28 @@ function reader(db) {
       db.exec('BEGIN');
       try { return { trees: this.works(), nights: this.nights() }; }
       finally { db.exec('ROLLBACK'); }
+    },
+    // A1 仅按需读取。按工程全表取步骤，缺失父运行的孤儿仍进对账。保留同毫秒落盘顺序。
+    costs() {
+      db.exec('BEGIN');
+      try {
+        const all = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs
+          WHERE workflow IN ('paios-dev','paios-task','paios-night','paios-handoff') ORDER BY started_at, run_id`).all().map(costRun);
+        const runs = all.filter(r => WORK_WORKFLOWS.includes(r.workflow));
+        const nights = all.filter(r => r.workflow === 'paios-night');
+        const commands = all.filter(r => r.workflow === 'paios-handoff');
+        const ids = runs.map(r => r.runId);
+        const attempts = db.prepare('PRAGMA table_info(workflow_steps)').all().some(c => c.name === 'attempts');
+        const extra = ', s.rowid AS ordinal, ' + (attempts ? 's.attempts' : 'NULL') + ' AS attempts';
+        const steps = group(stepsOf(ids.concat(commands.map(c => c.runId)), extra), 'runId');
+        const refs = group(refsOf(ids), 'runId');
+        const nodes = runs.map(run => ({ run, steps: steps.get(run.runId) ?? [], refs: refs.get(run.runId) ?? [] }));
+        const items = group(db.prepare(`SELECT run_id, name, kind, status, started_at, ended_at, result_json
+          FROM workflow_steps WHERE name GLOB 'item-*' AND run_id IN
+          (SELECT run_id FROM workflow_runs WHERE workflow='paios-night')`).all().map(costStep), 'runId');
+        return { nodes, nights: nights.map(n => ({ ...n, steps: items.get(n.runId) ?? [] })),
+          commands: commands.map(c => ({ ...c, steps: steps.get(c.runId) ?? [] })) };
+      } finally { db.exec('ROLLBACK'); }
     },
     // 手动打开日夜接力时只取尚未结束的工程，按键读本件的最新交接。
     activeWorks: () => trees(topRuns(true)),

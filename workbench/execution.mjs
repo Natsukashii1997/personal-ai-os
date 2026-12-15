@@ -15,11 +15,13 @@ export function prUrlOf(url) {
   const m = String(url ?? '').trim().match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d*)(?=$|[/?#])/);
   return m && ![m[1], m[2]].some(x => x === '.' || x === '..') ? m[0] : '';
 }
-export function pullSources({ run, steps, refs = [] }) {
+export function pullReferences({ run, steps, refs = [] }) {
   const results = steps.filter(s => phase(s, /^(impl|fix)-/) || /^checks-\d+-\d+$/.test(s.name))
     .map(s => s.kind === 'agent' ? s.result?.prUrl : s.result?.url);
-  return [run.result?.prUrl, ...refs.map(r => r.url).reverse(), ...results.reverse(), run.input?.resume?.url]
-    .map(prUrlOf).filter(Boolean);
+  return [run.result?.prUrl, ...refs.map(r => r.url).reverse(), ...results.reverse(), run.input?.resume?.url];
+}
+export function pullSources(tree) {
+  return pullReferences(tree).map(prUrlOf).filter(Boolean);
 }
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 
@@ -86,7 +88,7 @@ function devIssues(tree) {
 
 // T3 的 step-N 是等待，实际派出动作是 step-N/start，返回子运行编号。
 // 历史库中子运行会早于等待登记，须核对派出、子运行、等待结束的时序。
-function childIssue(parent, child, n, previous, call) {
+export function childIssue(parent, child, n, previous, call) {
   const starts = parent.steps.filter(s => s.name === call.name + '/start');
   const [start] = starts;
   const { run } = parent;
