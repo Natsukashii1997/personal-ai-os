@@ -31,3 +31,9 @@
 - `answers` 只数已回答的原始提问。`requests` 单列本人验证与登记，`changes` 只列派发凭据核实的交出、接回、调整截止和到期。仅登记后收工的接回不算生效。
 
 用 `node --test tests/delivery-cost.test.mjs` 复跑合成样本与临时数据库。真实对照另外从只读库按运行分组复算步骤数和毫秒，再以同一时刻比较原报告及 7 天、30 天复盘。
+
+## 按目标核对交付（A2）
+
+已运行的工作台上只读访问 `http://127.0.0.1:4317/api/goals`。先看 `goals` 的范围、`engineering` 和 `paused`，再从 `units` 按成员编号查必交项和历次尝试。最后查 `rows` 的原结论与成本，保留无 PR、失败和续办。旧的 `node verify/delivery-cost.mjs` 仍按 PR 统计。两种视角的投入不能相加。独立审查和思维评审单列。修订契约见[接口约定 5.14](../docs/接口约定.md#514-目标关联和修订核准)。
+
+用 `node --test tests/goal*.test.mjs tests/delivery-cost.test.mjs tests/dispatch-evidence.test.mjs` 复跑合成任务、回执丢失、冲突、撤回和冻结核准。真实记录核验时只读正式 T3 库，修订另用隔离的工作台数据目录。不要把演练修订写到正式目标记录。
