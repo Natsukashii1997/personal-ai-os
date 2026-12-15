@@ -1,5 +1,6 @@
 // 候选只提出可推翻的改法。完整目标计一次，续办保留原始结果和增量投入，禁止把各卡成本相加。
 import { hash } from './journal.mjs';
+import { originalRequest } from './goal-evidence.mjs';
 import { mainState } from './execution.mjs';
 import { matchedRules } from './retrospect.mjs';
 import { FOOTER, labelOf } from './public/standard-plan.js';
@@ -88,7 +89,8 @@ function inspect(rows, nodes, alert) {
       }
       if (s.kind === 'agent' && finished(s) && /^review-\d/.test(s.name)) {
         const text = [...(Array.isArray(value?.issues) ? value.issues : []), value?.summary].filter(x => typeof x === 'string').join('\n');
-        if (value?.verdict === 'fix') returns.push({ run, step, clue: clue(text), evidence: hash(value) });
+        if (value?.verdict === 'fix') returns.push({ run, step, resumed: row.source === 'resume',
+          clue: clue(text), evidence: hash(value) });
         if (Array.isArray(value?.issues) && value.issues.some(i => typeof i === 'string' &&
           (/^\s*(?:\[\s*)?P0\b/i.test(i) || /越权/.test(i)))) alert({ run, step, reason: '审查有严重风险线索，须回看原件' });
       }
@@ -108,13 +110,14 @@ function inspect(rows, nodes, alert) {
   } };
 }
 
-function scopeOf(u, rows, nodes) {
+function scopeOf(u, rows, nodes, nights) {
   const root = rows.get(u.root), input = nodes.get(u.root).run.input;
   const host = input.night ? 'night' : u.changes.some(c => c.action === '交出') ? 'mixed'
     : input.autoloop === true ? 'host' : input.autoloop === false ? 'on' : 'unknown';
   // 显示名不足以认定同一方法。用实际派出参数和附加验收要求分组，不暴露正文。
   const version = labelOf(input.id);
-  const task = input.task.split('\n\n常浩睡前答复：\n')[0];
+  const { task } = originalRequest(nodes.get(u.root).run, root.kind, nights.get(root.parent));
+  if (typeof task !== 'string') return null;
   const acceptance = version && task.includes(FOOTER) ? hash(task.slice(task.indexOf(FOOTER))) : null;
   const child = u.runs.map(id => rows.get(id)).filter(r => r.parent === u.root);
   return { project: u.project, kind: root.kind, engine: root.version, host,
@@ -152,6 +155,7 @@ function cardsOf(samples) {
 
 export function candidateReport(view, snapshot) {
   const nodes = new Map([...snapshot.nodes, ...(snapshot.reviews ?? [])].map(n => [n.run.runId, n]));
+  const nights = new Map(snapshot.nights.map(n => [n.runId, n]));
   const units = new Map(view.units.map(u => [u.id, u]));
   const rows = new Map(view.rows.map(r => [r.id, r]));
   const samples = [], gaps = [], exceptions = [];
@@ -175,9 +179,9 @@ export function candidateReport(view, snapshot) {
       gap('目标或证据待核对');
       continue;
     }
-    const scopes = members.map(u => scopeOf(u, rows, nodes));
+    const scopes = members.map(u => scopeOf(u, rows, nodes, nights));
     const scope = scopes[0];
-    if (scopes.some(s => s.host === 'unknown' || hash(s) !== hash(scope)) ||
+    if (scopes.some(s => !s || s.host === 'unknown' || hash(s) !== hash(scope)) ||
         family.some(r => !Number.isSafeInteger(r.version) || r.version < 1 || r.bucket === 'shared')) {
       gap('执行范围不一致或缺少模式、版本');
       continue;

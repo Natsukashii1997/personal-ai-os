@@ -44,6 +44,21 @@ const costStep = s => {
 
 const RUN_COLS = 'run_id, workflow, version, idempotency_key, title, status, detail, result_json, input_json, started_at, updated_at, ended_at, parent_run_id, parent_wait';
 
+// 同一批原件还原日报视图。顶层和夜班按开工时间倒序，子运行正序，同毫秒按原落盘顺序。
+function dailyTrees({ nodes, nights }, order) {
+  const compare = (a, b) => a.startedAt === b.startedAt ? order.get(a.runId) - order.get(b.runId)
+    : a.startedAt > b.startedAt ? -1 : 1;
+  const shifts = nights.map(({ steps, ...n }) => n).sort(compare);
+  const byId = new Map(shifts.map(n => [n.runId, n]));
+  const children = Map.groupBy(nodes, n => n.run.parentRunId);
+  const trees = nodes.filter(n => n.run.parentRunId == null || byId.has(n.run.parentRunId))
+    .sort((a, b) => compare(a.run, b.run))
+    .map(n => ({ ...n, night: byId.get(n.run.parentRunId) ?? null,
+      children: (children.get(n.run.runId) ?? []).sort((a, b) => a.run.startedAt === b.run.startedAt
+        ? compare(a.run, b.run) : -compare(a.run, b.run)) }));
+  return { trees, nights: shifts };
+}
+
 // 打开一次、读一批、关掉：fn 拿到读接口，返回值原样带回
 export function readT3(dbPath, fn) {
   if (!fs.existsSync(dbPath)) throw new T3DbError(`没找到 T3 的运行记录：${dbPath}`);
@@ -108,17 +123,39 @@ function reader(db) {
     dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(WORK_WORKFLOWS)})`).all(...WORK_WORKFLOWS).map(toRun),
     works: () => trees(topRuns()),
     // 复盘的班次、父子运行、步骤和引用须属于同一个只读快照。
-    results() {
+    results(cycle) {
+      if (cycle) {
+        try {
+          const order = new Map();
+          const snapshot = this.costs({ forGoals: true, order });
+          const report = dailyTrees(snapshot, order);
+          cycle.snapshot = snapshot;
+          return report;
+        } catch {
+          // 新增来源异常时，仅救回原日报。本轮候选不能把旧视图当作完整原件。
+          cycle.failed = true;
+        }
+      }
       db.exec('BEGIN');
       try { return { trees: this.works(), nights: this.nights() }; }
       finally { db.exec('ROLLBACK'); }
     },
     // A1 仅按需读取。按工程全表取步骤，缺失父运行的孤儿仍进对账。保留同毫秒落盘顺序。
-    costs({ forGoals = false } = {}) {
+    costs({ forGoals = false, order } = {}) {
       db.exec('BEGIN');
       try {
-        const all = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs
-          WHERE workflow IN ('paios-dev','paios-task','paios-night','paios-handoff') ORDER BY started_at, run_id`).all().map(costRun);
+        const rows = db.prepare(`SELECT ${RUN_COLS}${order ? ', rowid AS position' : ''} FROM workflow_runs
+          WHERE workflow IN ('paios-dev','paios-task','paios-night','paios-handoff')
+          ${order ? `OR (parent_run_id IS NOT NULL AND EXISTS (SELECT 1 FROM workflow_runs p
+            WHERE p.run_id = workflow_runs.parent_run_id AND p.workflow IN ('paios-dev','paios-task')))` : ''} ORDER BY started_at, run_id`).all();
+        if (order) {
+          const work = new Set(rows.filter(r => WORK_WORKFLOWS.includes(r.workflow)).map(r => r.run_id));
+          for (const r of rows) {
+            if (!WORK_WORKFLOWS.includes(r.workflow) && work.has(r.parent_run_id)) throw Error('需按原日报核对子运行');
+            order.set(r.run_id, r.position);
+          }
+        }
+        const all = rows.map(costRun);
         const runs = all.filter(r => WORK_WORKFLOWS.includes(r.workflow));
         const nights = all.filter(r => r.workflow === 'paios-night');
         const reviews = forGoals ? db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs

@@ -196,3 +196,14 @@ test('同版号却不同验收要求不合并，未覆盖的非执行步骤故�
   assert.ok(r.gaps.some(g => g.goal === 'c' && g.failures[0].kind === 'step'));
   assert.doesNotMatch(JSON.stringify(r), /不能复制/);
 });
+
+test('个人版任务内的睡前答复字样不能截去后面的验收条件，也不能让不同方法混在一起', () => {
+  const { add, get } = sample();
+  for (const letter of ['a','b']) {
+    const {node} = add('std-1-' + letter.repeat(32), { fixes: 2 });
+    node.run.input.task += '\n\n常浩睡前答复：\n原文引用\n\n【本版验收要求】\n' + letter;
+  }
+  const cards = get().cards;
+  assert.equal(cards.length, 2);
+  assert.notEqual(cards[0].scope.acceptance, cards[1].scope.acceptance);
+});

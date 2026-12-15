@@ -6,7 +6,7 @@ const period = days => days === 7 || days === 30;
 const same = (a, b) => a.key === b.key && a.id === b.id;
 
 // 复盘只写本机日志，依赖中没有派发、改版本、改托管或发通知的入口。
-export function createResults({ dir, now, HttpError, readDb, thinking }) {
+export function createResults({ dir, now, HttpError, readDb, thinking, candidates }) {
   const fail = (code, status, message) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('RESULTS_DAMAGED', 500, '复盘日志不完整，请核对原记录');
   const stale = () => fail('RESULTS_CHANGED', 409, '复盘依据或观察已变化，请刷新后再核对');
@@ -34,24 +34,33 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
     },
   });
 
-  async function collect(since, at) {
+  async function collect(since, at, cycle) {
     let data;
     try {
-      const snapshot = readDb(db => db.results());
+      if (cycle) cycle.attempted = true;
+      const snapshot = readDb(db => db.results(cycle));
+      if (cycle) cycle.asOf = now().getTime();
       // 取基准时间后、建立快照前也可能开工。仅用读取结束时间校验是否来自未来。
       data = facts(snapshot, at, now().getTime());
     } catch { fail('RESULTS_UNAVAILABLE', 503, '运行记录读不全，本次未能复盘'); }
+    if (cycle && !cycle.failed) {
+      try {
+        cycle.notes = await thinking.results(0, at);
+        data.thinking = cycle.notes.filter(t => t.start >= since);
+        return data;
+      } catch { cycle.failed = true; }
+    }
     try { data.thinking = await thinking.results(since, at); }
     catch { data.thinking = null; }
     return data;
   }
 
-  async function load(c, days) {
+  async function load(c, days, cycle) {
     if (!period(days)) fail('RESULTS_PERIOD', 400, '请选择近 7 天或 30 天');
     const at = now().getTime();
     const since = c.watches.filter(x => !x.until && x.card.kind === 'thinking')
       .reduce((start, w) => Math.min(start, w.from), windowStart(at, days));
-    const data = await collect(since, at);
+    const data = await collect(since, at, cycle);
     const report = recap(data, at, days);
     const watches = c.watches.map(w => {
       if (w.until) return w;
@@ -88,13 +97,13 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
 
   // 共用正式工作台的分钟检查。每天首个成功周期一次，重启查重，失败只在既有周期内延后重试。
   let lastDay, lastError = '', retryAt = 0;
-  async function daily() {
+  async function daily(cycle) {
     const at = now().getTime(), day = formatBeijingDate(at);
     if (lastDay === day || at < retryAt) return;
     try {
       const c = await log.read();
       if (!c.daily.some(x => x.day === day)) {
-        const { from, totals, suggestions, watches, at: asOf } = await load(c, 7);
+        const { from, totals, suggestions, watches, at: asOf } = await load(c, 7, cycle);
         if (!totals.thinking || formatBeijingDate(asOf) !== day || formatBeijingDate(now()) !== day) throw new Error();
         const active = watches.filter(w => !w.until).map(({ key, result }) =>
           ({ key, status: result.status, next: result.next, excluded: result.excluded }));
@@ -120,6 +129,10 @@ export function createResults({ dir, now, HttpError, readDb, thinking }) {
   return {
     list: (days = 7) => serial(async () => load(await log.read(), days)),
     change: body => serial(() => change(body)),
-    daily: () => serial(daily),
+    daily: () => serial(async () => {
+      const cycle = candidates ? {} : undefined;
+      await daily(cycle);
+      await candidates?.daily(cycle);
+    }),
   };
 }

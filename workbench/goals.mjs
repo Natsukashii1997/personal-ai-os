@@ -141,14 +141,19 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
     } catch { if (data) missed.add(data.request); }
   }
 
-  async function load(c) {
+  async function load(c, cycle) {
     const [saved, notes] = await Promise.all([marks.read().catch(() => null),
-      thinking.results(0, now().getTime()).catch(() => null)]);
+      cycle?.notes ?? thinking.results(0, now().getTime()).catch(() => null)]);
+    if (cycle && (!saved?.works || !Array.isArray(notes))) fail('GOALS_UNAVAILABLE', 503, '签收或评审记录未能读全');
     let facts, sources;
     try {
-      const snapshot = readDb(db => db.costs({ forGoals: true }));
+      const snapshot = cycle?.snapshot ?? readDb(db => db.costs({ forGoals: true }));
+      if (cycle) {
+        cycle.snapshot = snapshot;
+        cycle.asOf ??= now().getTime();
+      }
       sources = requestSources(c.receipts, snapshot.queue ?? []);
-      facts = goalFacts(snapshot, now().getTime(), sources);
+      facts = goalFacts(snapshot, cycle?.asOf ?? now().getTime(), sources);
     } catch { fail('GOALS_UNAVAILABLE', 503, '未能核实运行记录，目标核准暂停'); }
     const roots = new Map(facts.units.map(u => [u.root, u]));
     // 历史记录没有工作台回执时，已冻结的运行也不能换一个请求编号冒充新目标。
@@ -210,5 +215,7 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
     const { index, ...result } = view;
     return { ...result, revision: saved.revision, history: saved.history, goals: assemble(saved, view.units, invalid).goals };
   }
-  return { list, change, remember };
+  // 只在服务内部向候选核对提供原快照，不经目标接口返回原文。
+  const forCandidates = async cycle => load(await log.read(), cycle);
+  return { list, change, remember, forCandidates };
 }
