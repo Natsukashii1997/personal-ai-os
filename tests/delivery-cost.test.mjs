@@ -260,13 +260,18 @@ test('拆解和确认约束全部子任务，上一条等待没有匹配的子�
   }
 });
 
-test('试跑子运行没有 PR 仍保留核实过的来源，不靠编号后缀或错误派出继承', () => {
+function trialSplit() {
   const [p, c] = split();
   const trial = 'try-2-' + 'a'.repeat(32);
   p.run.input.id = trial;
   p.run.key = 'task/' + trial + '/';
   c.run.input.id = trial + '-s1';
   c.run.key = 'dev/' + c.run.input.id + '/';
+  return [p, c];
+}
+
+test('试跑子运行没有 PR 仍保留核实过的来源，不靠编号后缀或错误派出继承', () => {
+  const [p, c] = trialSplit();
   c.refs = [];
   c.steps = [step('impl-0', 'agent', 11, 12, { blocked: '未开改动' })];
   delete p.run.result.steps[0].prUrl;
@@ -440,5 +445,24 @@ test('历史第 1、2 版的 impl 与 impl-fallback 均为实现，失败与接�
     assert.equal(r.total.failed, 1);
     assert.equal(r.buckets.unassigned.knownMs, 300000);
     assert.equal(r.rows[0].url, pr);
+  }
+});
+
+test('核实的试跑来源不因父侧 PR 冲突或成本时间异常而丢失，反向派发冲突独立阻断', () => {
+  for (const mode of ['time', 'pr', 'reverse', 'both']) {
+    const [p, c] = trialSplit();
+    if (mode === 'pr') p.run.result.steps[0].prUrl = pr + '0';
+    if (mode === 'time' || mode === 'both') c.steps.at(-1).endedAt = null;
+    const badLink = mode === 'reverse' || mode === 'both';
+    if (badLink) p.steps.push(step('step-2/start', 'step', 22, 23, c.run.runId));
+    const r = report(p, c);
+    const child = r.rows[1];
+    assert.equal(child.source, badLink ? 'first' : 'trial', mode);
+    assert.equal(child.bucket, 'unassigned', mode);
+    assert.equal(child.root, null);
+    assert.equal(r.total.agents, 4);
+    assert.equal(r.pulls.length, 0);
+    if (mode === 'pr') assert.equal(child.reason, '父子改动地址不一致');
+    if (mode === 'time') assert.equal(child.cost.unknownTime, 1);
   }
 });

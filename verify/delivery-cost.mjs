@@ -190,8 +190,10 @@ function bindRoots(nodes, nights, effective) {
     for (const s of owner.steps) {
       if (!/^(?:step-\d+|item-.+)\/start$/.test(s.name)) continue;
       const kid = parents.get(s.result);
-      if (kid && (kid.run.parentRunId !== owner.runId || s.name !== kid.run.parentWait + '/start'))
+      if (kid && (kid.run.parentRunId !== owner.runId || s.name !== kid.run.parentWait + '/start')) {
+        kid.reverseConflict = true;
         kid.row.reason ||= '反向派出记录不符';
+      }
     }
   }
   for (const node of nodes) {
@@ -220,7 +222,8 @@ function bindRoots(nodes, nights, effective) {
     for (const kid of children) {
       const child = kid.row;
       if (!linked.has(kid)) child.reason ||= row.reason || '缺少派发等待记录';
-      if (!child.reason) child.source = row.source;
+      // 来源只取决于双向派发。PR 冲突、步骤时间缺失仍各自阻止成本归属。
+      else if (!kid.reverseConflict && Number.isFinite(time(kid.run.startedAt))) child.source = row.source;
       child.reason ||= kid.pullIssue;
       if (!child.reason) child.root = row.id;
       child.outcome = summarizeWork({ ...kid, children: [] }, { handoff: null }).outcome;
