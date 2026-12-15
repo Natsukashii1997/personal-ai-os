@@ -6,7 +6,8 @@
 
 - 时间：开工 `2026-12-16 00:42`。B1 已验收，16 条候选各只有一个目标，先核对能复算的个案。
 - 改了哪些文件：workbench/comparison*.mjs 与对应测试，接入 results、candidates、standards、server，接口约定 5.16。观察、实施凭据和结论分别核对，支持个案、同版调整和指定版本。原四页和工作流不改。
-- 测试：`node --test tests/comparison*.test.mjs tests/candidate*.test.mjs tests/results*.test.mjs tests/goal*.test.mjs tests/standards.test.mjs` 原样结果 `ℹ pass 97` / `ℹ fail 0`。跨日及凭据读取中断反例由 0/3 到 3/3。全量看对应提交的推送及 CI。
+- 测试：`node --test tests/comparison*.test.mjs tests/candidate*.test.mjs tests/results*.test.mjs tests/goal*.test.mjs tests/standards.test.mjs` 原样结果 `ℹ pass 97` / `ℹ fail 0`。跨日及凭据读取中断反例由 0/3 到 3/3。首审提交 ba58aea 本机 676/676，远端 675 通过、1 项非 macOS 跳过。
+- 首轮返修：超期从 8 天增至 20 天、最慢相同但其余超期或按期变慢、未交齐、主指标上升、无关待办、核准试跑、全程成本展示。6 项失败转通过，补同一队列互斥与两种宽度批次明细。上述定向组合复跑 `ℹ pass 105` / `ℹ fail 0`。
 - 验证环境：真实 T3 50 次运行与 GitHub 检查只读，隔离日志和真实 Chrome。临时 SQLite 覆盖批次、版本及反例。37 份报告、目标、版本、候选、7/30 天复盘保持一致。未在正式目录登记，无长期效果证据。
 - 外部前提与实测：本机 evidence/b2-comparisons-20261216-0042/isolated.json、base.json。#112 四次查询 4304 毫秒，等待 3713824 毫秒，GitHub 同提交检查 178 秒。3 次未知均发生在作业结束之后，不能推断等待原因或节省量。
 - 截图：上述目录 local-1440-first.png、local-1280-first.png 和展开、重开图。

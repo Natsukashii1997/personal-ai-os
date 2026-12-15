@@ -2,7 +2,7 @@
 // 是否失败、发生续办、换家或交接都不决定能否进入分母。
 import { mainDecision } from '../scripts/paios-lib.mjs';
 import { hash } from './journal.mjs';
-import { originalRequest } from './goal-evidence.mjs';
+import { originalRequest, receipt } from './goal-evidence.mjs';
 import { originalTask, FOOTER, labelOf } from './public/standard-plan.js';
 import { checkedMainCommit, mainCheck, mainState } from './execution.mjs';
 
@@ -28,6 +28,19 @@ function versionAt(flow, task, p, engine, start, source) {
       engine !== version.engine || version.implementer !== p.implementer ||
       task !== originalTask({id:p.id,task}) + append) return null;
   return version.key;
+}
+
+// 未开工回执只有脱敏范围。保留相同项目和原文下的派出偏离，不把异项目或异正文算进来。
+function hasPending(p, kind, task, pending) {
+  if (task == null || !pending.length) return false;
+  const project = hash(p.project);
+  const candidates = pending.filter(r => r.project === project);
+  return candidates.length > 0 && supported.some(implementer => {
+    const input = {...p, task, implementer};
+    const direct = receipt(input,kind,'start').scope;
+    const queue = receipt(input,kind,null).scope;
+    return candidates.some(r => r.scope === direct || r.scope === queue);
+  });
 }
 
 export function attributes(view, snapshot, report, catalog, only) {
@@ -77,6 +90,7 @@ export function attributes(view, snapshot, report, catalog, only) {
     const end = runs.every(r=>Number.isFinite(time(r.endedAt))) ? Math.max(...runs.map(r=>time(r.endedAt))) : null;
     const stamp = hash([g.stamp,g.paused,g.withdrawn,revisions.get(g.id),version,flags]);
     const factsFor = { id:g.id, root:root.runId, start, end, stamp, kind, match, scope, version,
+      pending:hasPending(p,kind,task,view.pending),
       engine:root.version, child, provider:p.implementer, actors, executedAt, trial:members.some(u=>u.mode==='trial'),
       state:g.engineering, valid, cost:g.cost, handoffs:members.flatMap(u=>u.changes).length,
       answers:members.reduce((n,u)=>n+u.answers,0), problems:flags.length, critical,

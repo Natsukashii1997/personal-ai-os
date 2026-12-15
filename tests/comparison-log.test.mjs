@@ -138,7 +138,7 @@ test('并发登记最多一笔，日检共享一次快照，重启与同日不�
 });
 
 test('同版调整先积累旧法，再登记改后组。偏离、缺证和未达复查期不能认改善',async t=>{
-  const {open,add,clock,put}=await fixture(t,1);
+  const {open,add,clock,put,base,runs}=await fixture(t,1);
   const api=open().comparisons;
   let v=await api.change(begin(await api.list(),'practice'));
   const id=v.trials[0].id;
@@ -163,6 +163,15 @@ test('同版调整先积累旧法，再登记改后组。偏离、缺证和未�
   v=await open().comparisons.list();
   assert.equal(v.trials[0].result.outcome,'limited');
   assert.equal(v.trials[0].result.difference,1);
+  const send=await series(join(base,'goals'));
+  const pending=async (n,patch)=>{
+    const data=receipt({...runs[0].input,id:'queued-'+n,...patch},'dev',null);
+    await send({v:1,at:str(clock.at),type:'receipt',data,id:goalId(data)});
+    return (await api.list()).trials[0].result.outcome;
+  };
+  assert.equal(await pending(1,{project:'another'}),'limited');
+  assert.equal(await pending(2,{task:'不同目标'}),'limited');
+  assert.equal(await pending(3,{}),'insufficient');
 });
 
 test('基准不足到点退出，晚到的新目标不会回填',async t=>{
@@ -334,3 +343,71 @@ test('跨午夜时同轮旧日报发布后不再用昨日的快照追加今天�
   await api.results.daily();
   assert.equal((await api.comparisons.list()).days.length,1);
 });
+
+test('同一项目和原文不同预算仍共享入组队列，撤回后才可换一项',async t=>{
+  const {open,clock,add}=await fixture(t);
+  const second=run(2,clock.at-DAY);
+  second.input.fixes=2;
+  await add(second);
+  const api=open().comparisons;
+  let v=await api.change(begin(await api.list()));
+  const other=()=>({...begin(v,'case',1),request:'different-budget'});
+  await assert.rejects(api.change(other()),{status:409});
+  v=await api.change(request(v,'withdraw',{id:v.trials[0].id}));
+  assert.equal((await api.change(other())).trials.length,2);
+});
+
+test('版本核准试跑虽早于登记也单列实际投入，缺原件不能按零成本',async t=>{
+  const {open,base,add,clock}=await fixture(t,1);
+  const save=await series(join(base,'standards'));
+  const write=data=>save({workflow:'dev',at:str(clock.at-100),...data});
+  const trial=run(2,clock.at-DAY,true);
+  trial.input.id='try-1-'+'b'.repeat(32);
+  trial.key='dev/'+trial.input.id+'/';
+  trial.id='verified-root';
+  delete trial.input.handoff;
+  trial.steps=trial.steps.filter(s=>!s[0].startsWith('relay-'));
+  const p=trial.input;
+  const key=await write({type:'save',engine:8,dev:8,name:'新方案',note:'只换执行方',acceptance:'',implementer:'codex'});
+  await write({type:'trial',key,id:p.id,digest:hash([p.id,p.project,p.task,p.implementer,p.merge,p.autoloop])});
+  await write({type:'verify',id:p.id,runId:trial.id,key});
+  const api=open().comparisons;
+  const view=await api.list(),opt=view.options[0];
+  const op=request(view,'start',{mode:'versions',metric:'fixes',card:opt.card,goal:opt.goal,next:key});
+  const current=x=>x.trials[0].result;
+  const unknown=current(await api.change(op));
+  assert.equal(unknown.setup.missing,1);
+  assert.equal(unknown.setup.cost,null);
+  const wrong=structuredClone(trial);
+  wrong.id='another-root';
+  await add(wrong);
+  assert.equal(current(await api.list()).setup.missing,1);
+  Object.assign(wrong,trial);
+  await add();
+  const valid=current(await api.list());
+  assert.equal(valid.setup.missing,0);
+  assert.equal(valid.setup.cost.agents,trial.steps.filter(([,kind])=>kind==='agent').length);
+  assert.equal(valid.setup.cost.reviews,2);
+  assert.equal(valid.setup.cost.fixes,1);
+  assert.equal(valid.before.n,1);
+});
+
+for (const [width,height] of [[1440,900],[1280,800]]) {
+  test('对照报告 '+width+' 展开批次核算，逐项展示失败、重试和超期情况',
+    {skip:CHROME || process.env.CI ? false : '本机没有 Chrome'},async t=>{
+    const {options}=await fixture(t,5);
+    const server=createWorkbenchServer(options);
+    const api=server.api.comparisons;
+    await api.change(begin(await api.list(),'practice'));
+    await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    t.after(()=>server.close());
+    const page=await openPage(t,{width,height});
+    await page.go('http://127.0.0.1:'+server.address().port+'/comparisons',"!!document.querySelector('article summary')");
+    await page.run('document.fonts.ready.then(()=>true)');
+    await page.click('article summary');
+    const body=await page.text('main');
+    for (const label of ['超期完成','未交齐','总步骤','审查退回','重试未知','耗时未知','已知耗时','本人答复'])
+      assert.ok(body.includes(label),label);
+    assert.ok(await page.run('document.documentElement.scrollWidth<=innerWidth'));
+  });
+}

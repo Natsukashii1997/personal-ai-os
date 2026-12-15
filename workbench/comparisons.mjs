@@ -71,7 +71,7 @@ export function createComparisons({dir,receipts,now,HttpError,candidates,catalog
     // 个案只重验其原始目标，同版和异版对照才遍历完整批次。
     const only=active?.every(i=>i.plan.mode==='case') ? new Set(active.map(i=>i.plan.goal)) : null;
     const data={...attributes(view,snapshot,report,versions,only),at,report,catalog:versions,
-      unresolved:view.pending.length>0,readSource:sha=>readSource(sha,!!active)};
+      readSource:sha=>readSource(sha,!!active)};
     data.byId=new Map(data.facts.map(f=>[f.id,f]));
     if (active) return data;
     data.options=choices(data);

@@ -1,11 +1,12 @@
 // 先冻结可比条件，再看实际改变。对照阶段只接受有核验器的单一变量。
 import { hash } from './journal.mjs';
+import { trialProof } from './standards.mjs';
 import { sum } from '../verify/delivery-cost.mjs';
 import { compare, batch, SIZE, WINDOW, DUE, FOLLOW } from './comparison.mjs';
 import { timingSource, checkTiming } from './comparison-facts.mjs';
 
 const order = (a,b) => a.start-b.start || a.id.localeCompare(b.id);
-const policy = hash([1,SIZE,WINDOW,DUE,FOLLOW,'job-time-v1','implementer-v1']);
+const policy = hash([2,SIZE,WINDOW,DUE,FOLLOW,'job-time-v1','implementer-v1']);
 const mark = x => ({id:x.id,start:x.start,stamp:x.stamp});
 const same = (x,s) => x?.start===s.start && (s.stamp===null || x.stamp===s.stamp);
 const siblings = (plan,data) => data.facts.filter(x => x.match===plan.match && !x.trial).sort(order);
@@ -26,6 +27,28 @@ export function choices(data) {
       timing:src ? src.sha : null,base:x.version,alternatives:alternatives.map(option)});
   }
   return out;
+}
+
+// 推广目标版本的前置试跑独立列账。不能按试验登记日截掉，也不能算入日常交付件数。
+function preparation(p,data) {
+  if (p.mode!=='versions' || p.next==='builtin') return null;
+  const v=data.catalog[p.kind].versions.find(x=>x.key===p.next);
+  if (!v?.verified || !v.trials.length) return {missing:1,cost:null};
+  const trials=data.facts.filter(x=>x.trial && x.kind===p.kind);
+  const found=[];
+  for (const t of v.trials) {
+    const rows=trials.filter(x=>data.nodes.get(x.root).run.input.id===t.id);
+    if (rows.length!==1) continue;
+    const x=rows[0], r=data.nodes.get(x.root).run;
+    if (x.engine!==v.engine || x.state==='unverified' || !x.end || x.end>p.at ||
+        trialProof(r.input)!==t.digest || x.cost.unknownTime || x.cost.attemptsUnknown ||
+        (t.id===v.verified.id && (x.root!==v.verified.runId || x.state!=='done' ||
+          !(x.end<=Date.parse(v.verified.at) && Date.parse(v.verified.at)<=p.at)))) continue;
+    found.push(x);
+  }
+  const missing=v.trials.length-found.length;
+  return {count:v.trials.length,missing,verified:hash(v.verified),members:found.map(mark),
+    cost:missing?null:sum(found)};
 }
 
 export function start(input,data,stale) {
@@ -116,8 +139,9 @@ export async function evaluate(item,data) {
       s.start!==members[i].start || last.phase==='closed' && s.stamp!==members[i].stamp))
     return paused('已有组员消失、顺序变化或封账后出现更正');
   const until=a?.until ?? p.deadline;
-  const setup=data.facts.filter(x=>x.trial && x.kind===p.kind && x.start>=p.at && x.start<until);
-  const meta={members,activated:!!a,setup:sum(setup),until};
+  const setup=preparation(p,data);
+  if (last?.setup?.cost && hash(last.setup)!==hash(setup)) return paused('核准试跑原件发生变化');
+  const meta={members,activated:!!a,setup,until};
   const changed=x=>({...x,valid:x.valid && x.scope===p.scope && x.child===p.child &&
     (p.mode==='versions'||x.version===p.base && x.provider===p.from &&
       x.actors.length===1 && x.actors[0]===p.from),proof:measures.get(x.id)?.proof});
@@ -129,8 +153,16 @@ export async function evaluate(item,data) {
     return {...meta,...result,phase:data.at>=until?'closed':ready?'ready':'baseline',
       reason:data.at>=until?'基准期结束，未开启改后组':ready?'已具备基准，待登记下一批':'积累同范围的成熟旧法基准'};
   }
-  if (result.outcome==='limited' && (setup.length || data.unresolved))
-    Object.assign(result,{outcome:'insufficient',reason:'另有试跑成本或来源缺口，不能支持保留'});
+  if (result.outcome==='limited') {
+    const {before:old,after:next}=result;
+    let reason;
+    if (data.byId.get(p.goal).pending) reason='同范围还有待核对的请求';
+    else if (setup?.missing) reason='前置试跑成本未知';
+    else if (setup && Object.keys(setup.cost).some(k=>
+      (next.cost[k]+setup.cost[k])*old.delivered>old.cost[k]*next.delivered))
+      reason='计入前置试跑后，推广投入仍未抵平';
+    if (reason) Object.assign(result,{outcome:'insufficient',reason});
+  }
   const sealed=after.length===SIZE || data.at>=until;
   return {...meta,...result,phase:sealed && !result.after.immature?'closed':'observing',
     executions:after.filter(x=>p.mode==='practice'?measures.has(x.id):x.version===p.next &&

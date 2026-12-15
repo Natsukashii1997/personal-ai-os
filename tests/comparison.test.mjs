@@ -77,3 +77,50 @@ test('主干执行只认同仓同提交的正式检查，不把等待、查询�
   for(const patch of [{event:'pull_request'},{repo:'other/test'},{head_sha:'0'.repeat(40)}])
     assert.equal(checkTiming(src,{job,run:{...run,...patch}}),null);
 });
+
+test('按期都交齐四件，超期从八天拖到二十天，不能给有限支持',()=>{
+  const a=old.map((x,i)=>({...x,end:(i===4?8:2)*DAY}));
+  const b=fresh().map((x,i)=>({...x,end:(i===4?20:2)*DAY}));
+  const r=result(b,a,35*DAY);
+  assert.deepEqual([r.before.delivered,r.after.delivered],[4,4]);
+  assert.equal(r.outcome,'worse');
+  assert.equal(r.after.slowestMs,20*DAY);
+  assert.equal(r.after.value,5/4);
+  b[4].state='incomplete';
+  const stopped=result(b,a,35*DAY);
+  assert.equal(stopped.outcome,'worse');
+  assert.equal(stopped.after.incomplete,1);
+  assert.equal(stopped.after.oldestOpenMs,35*DAY);
+});
+
+test('超期最长都为二十天，其余超期变慢也要发现，保持按期组原来的时长约束',()=>{
+  const set=(rows,days)=>rows.map((x,i)=>({...x,end:days[i]*DAY}));
+  const a=set(old,[1,1,2,8,20]);
+  for(const days of [[1,1,2,10,20],[1,1,3,8,20]]) {
+    assert.equal(result(set(fresh(),days),a,35*DAY).outcome,'worse');
+  }
+  assert.equal(result(set(fresh(),[1,1,2,8,20]),a,35*DAY).outcome,'limited');
+});
+
+test('同版补核后仍缺依据的查询增加算恶化，未变和微降才算无改善',()=>{
+  const p={mode:'practice',metric:'unresolved',minimum:1};
+  const a=old.map(x=>({...x,unknown:2}));
+  const b=a.map(x=>({...x,id:'new-'+x.id,unknown:3,proof:{explained:1}}));
+  const run=()=>compare(p,a,b,18*DAY).outcome;
+  assert.equal(run(),'flat');
+  b[2].unknown++;
+  assert.equal(run(),'worse');
+  b[2].unknown-=2;
+  assert.equal(run(),'flat');
+});
+
+import { comparisonHtml } from '../workbench/comparison-report.mjs';
+test('报告展示全程步骤拆解和单件增幅，含总步数未变时的审查转移',()=>{
+  const b=fresh().map(x=>({...x,cost:{...x.cost,fixes:1,reviews:3}}));
+  const r=result(b);
+  const html=comparisonHtml({trials:[{id:'case',plan:{...plan,at:0,deadline:DAY},history:[],
+    result:{...r,phase:'closed'}}],options:[],days:[]});
+  for(const word of ['实现','审查','返修','审查退回','其他','失败','重试','已知耗时','续办','未交齐','超期完成'])
+    assert.ok(html.includes(word),word);
+  assert.match(html,/审查[^<]*<.{0,100}10.{0,90}15.{0,120}每件增加/);
+});
