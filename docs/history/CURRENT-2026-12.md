@@ -2,6 +2,36 @@
 
 从 CURRENT.md 原样挪来的旧交接，新的在上；只增不改。
 
+## #107 模版截图就绪与截帧（2026-12-14，Antigravity，已确认；PR #112 返修）
+
+- 时间：开工 `2026-12-14 18:19`，返修 `18:38`；改 `tests/decided-ui.test.mjs`。
+- 测试：`decided-ui` 11/0、`delay` 1/0、`missing` 0/1 报缺图；全量 `ℹ pass 559`/`ℹ fail 0`。
+- 验证环境：替身（本机 Chrome+fakeWorkbench）；未在真实环境验证：CI Ubuntu。
+- 外部前提与实测：#109/#111 及本机 Chrome；证据见 `evidence/107-live-before-164541/`、`107-live-after-20261214/`、PR #112。
+- 本轮新坑：无。
+
+## #110 截帧第三轮返修（2026-12-14，Claude，按 PR #111 第三次审查意见返修；已提交、未合并、无需发布）
+
+- 时间：开工 `2026-12-14 17:42`（写交接时记，开工时没记）。审查指出一条：截帧路径上就绪探针在截止后才送回「加载失败」时仍去取证，后面的取证核对不回应，要再等一次页面调用的余量才报超时（审查方替身实测期限 100 毫秒、探针 171 毫秒返回，393 毫秒才报）。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 截帧路径上，加载失败那张的取证里每次等待（就绪探针、请求记录、取证核对）返回后先看截止时间，到点就不再取证或核对，直接报「超时」，写明第几张、脱敏地址；丢过帧的照旧补上丢帧原因。不截帧的路径未改。`tests/image-ready-capture.test.mjs` 新增 2 条（无丢帧、丢帧后两种情况下探针迟到加取证核对不回应，测实际耗时上界），共 21 条；原 19 条和 `tests/image-ready.test.mjs` 83 条未改。CURRENT.md 篇幅超上限，最旧一节原样挪到 docs/history/CURRENT-2026-12.md。
+- 测试：新 2 条配改前辅助模块（`a4a207a`）`ℹ pass 0` / `ℹ fail 2`（报的是「页面没有回应就绪检查」，多等了核对余量）；改后 `ℹ pass 2` / `ℹ fail 0`；`node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 5 次均 `ℹ pass 104` / `ℹ fail 0`；`node --test tests/*.test.mjs` 原样结果 `ℹ tests 558` / `ℹ pass 558` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/20261214-110-s1-review-fix3/`（before.txt、after.txt、repeat-1..5.txt、full.txt）。
+- 验证环境：替身（chrome-headless-shell 加本机夹具；探针迟到、核对不回应用测试里包一层的页面对象演）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
+- 外部前提与实测：无新增外部前提；耗时在本机实测：探针约 170 毫秒送回，改后断言 160～320 毫秒内报出并通过；丢帧那条探针约 870 毫秒送回，断言 1020 毫秒内报出并通过。
+- 审查：受审 `67908bf`。`change-review.mjs review` 交 Codex 审 3 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改，`:187`、`:192` 观察器里两句提前返回被识别成缩小测试范围），结论均「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T095759-9205-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已刷新 PR 正文的改动清单，结论「可以合并」（本地分支名和远端不同，用临时包装给 `gh pr view` 补上 PR 号才定位到）。
+- 遗留：不截帧的路径有同样的余量（探针迟到时取证核对最多再等约 200 毫秒），按本步约束未改。
+- 本轮新坑：无。
+
+## #110 截帧第二轮返修（2026-12-14，Claude，按 PR #111 第二次审查意见返修；已提交、未合并、无需发布）
+
+- 时间：开工 `2026-12-14 17:38`（写交接时记，开工时没记）。审查指出两条：截图时临时加进一张匹配的图、截完又移走，前后两次查到的节点一样，含未核验图的帧被采用；丢帧后核验的失败结论越过截止时间才得出，仍报「缺失」。
+- 改了哪些文件：`tests/helpers/image-ready.mjs` 就绪那一刻（和指纹同一次页面调用）开一个观察器，每次文档里节点或属性变化后按选择器重查，匹配节点或次序和就绪时有一次不同就记下，截完核对时一并看、记过就丢这一帧，观察器在核对里断开、同时最多留 8 个；截帧路径上缺失、解码失败的结论在截止时间之后才得出的，不采用，按「超时」报。不截帧的路径未改。`tests/image-ready-capture.test.mjs` 新增 3 条（临时加图又移走、无关图进出不丢帧、迟到的缺失结论），共 19 条；原 16 条和 `tests/image-ready.test.mjs` 83 条未改。CURRENT.md 篇幅超上限，最旧一节原样挪到 docs/history/CURRENT-2026-12.md。
+- 测试：新 3 条配改前辅助模块（`804fec4`）`ℹ pass 1` / `ℹ fail 2`（过的那条是「无关图不丢帧」，改前本来就该过）；改后 `ℹ pass 3` / `ℹ fail 0`；`node --test tests/image-ready-capture.test.mjs tests/image-ready.test.mjs` 连跑 5 次均 `ℹ pass 102` / `ℹ fail 0`；`node --test tests/*.test.mjs` 原样结果 `ℹ tests 556` / `ℹ pass 556` / `ℹ fail 0` / `ℹ skipped 0`。原始输出在 `~/Library/Application Support/personal-ai-os/evidence/20261214-110-s1-review-fix2/`（before.txt、after.txt、repeat-1..5.txt、full.txt）。
+- 验证环境：替身（chrome-headless-shell 加本机夹具；迟到那条用测试里包一层延时的页面对象演）。未在真实环境验证：没在 CI 的 Ubuntu 上跑；没接定稿页和真页面，留给 #107。
+- 外部前提与实测：依赖浏览器在一个任务结束、画下一帧之前先跑完变化观察器的回调（HTML 事件循环规定的次序），同一任务里加了又删的不会画出来，也就不记；本轮「临时加图」那条在真实 Chrome 里实测记到了。
+- 审查：受审 `6865e15`。`change-review.mjs review` 交 Codex 审 3 项（`tests/helpers/image-ready.mjs:70` 原有测试内容被删改，`:186`、`:191` 观察器里两句提前返回被识别成缩小测试范围），结论均「通过」，原文在 `~/Library/Application Support/agent-kit/change-guard/reviews/20261214T094041-37210-Natsukashii1997_personal-ai-os.md`；`change-review.mjs pr` 已刷新 PR 正文的改动清单。
+- 遗留：观察器看整个文档的节点和属性变化，页面在截图期间别处频繁改动时每次都要按选择器重查一遍，只在截图窗口里开着。
+- 本轮新坑：无。
+
 ## #110 截帧首轮返修（2026-12-14，Claude，按 PR #111 审查意见返修；已提交、未合并、无需发布）
 
 - 时间：开工 `2026-12-14 17:40`。审查指出三条：核验结果在截止后才送回仍去截图并采用；等别的图解码期间某张图同址重载，沿用上一次加载的解码结果；交接缺推送后改动清单两项结果。
