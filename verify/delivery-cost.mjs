@@ -64,7 +64,7 @@ function countSteps({ run, steps }, at) {
   return cost;
 }
 
-function sum(rows) {
+export function sum(rows) {
   const total = emptyCost();
   for (const { cost } of rows) for (const key of Object.keys(total)) total[key] += cost[key];
   return total;
@@ -181,7 +181,7 @@ function nightIssue(run, night) {
     ? '' : '夜班派出或等待待核对';
 }
 
-function bindRoots(nodes, nights, effective) {
+function bindRoots(nodes, nights, effective, childRoots) {
   const parents = new Map(nodes.map(n => [n.run.runId, n]));
   const shifts = new Map(nights.map(n => [n.runId, n]));
   const groups = Map.groupBy(nodes, n => n.run.parentRunId);
@@ -224,6 +224,8 @@ function bindRoots(nodes, nights, effective) {
       if (!linked.has(kid)) child.reason ||= row.reason || '缺少派发等待记录';
       // 来源只取决于双向派发。PR 冲突、步骤时间缺失仍各自阻止成本归属。
       else if (!kid.reverseConflict && Number.isFinite(time(kid.run.startedAt))) child.source = row.source;
+      // A2 目标层可保留有确切派出证据但未开 PR 的投入。A1 的 PR 归属仍需单独核实。
+      if (!child.reason && kid.pullIssue === '没有可核对的 PR') childRoots?.set(child.id, row.id);
       child.reason ||= kid.pullIssue;
       if (!child.reason) child.root = row.id;
       child.outcome = summarizeWork({ ...kid, children: [] }, { handoff: null }).outcome;
@@ -277,7 +279,7 @@ function requestsOf(commands, nodes, effective, at) {
   });
 }
 
-export function deliveryCost({ nodes, nights, commands = [] }, at) {
+export function deliveryCost({ nodes, nights, commands = [] }, at, childRoots = null) {
   if (!Number.isFinite(at)) throw Error('缺少核对时刻');
   const all = indexNodes(nodes);
   const ids = new Map(all.map(n => [n.run.runId, n]));
@@ -299,7 +301,7 @@ export function deliveryCost({ nodes, nights, commands = [] }, at) {
   commands = unique(commands);
   for (const n of all) n.row = measure(n, at);
   const effective = new Map();
-  bindRoots(all, nights, effective);
+  bindRoots(all, nights, effective, childRoots);
   bindResumes(all);
   const rows = all.map(n => n.row);
   for (const r of rows) {

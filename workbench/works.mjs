@@ -184,8 +184,33 @@ function askEvents(s, { node, q, rec }, put, spans) {
 
 // ───── 分步推进 ─────
 
+// 还原工作流在总任务后追加的本人答复与重拆说明。这里不能拿子任务自身的文字当证据。
+export function dispatchedText(tree) {
+  let total = tree.run.input.task, questions = [], titles = [];
+  for (const s of tree.steps) {
+    if (/^step-\d+\/start$/.test(s.name)) break;
+    if (s.status !== 'completed') continue;
+    const v = s.result;
+    if (s.kind === 'agent' && /^plan/.test(s.name)) {
+      const plan = validateSteps(v?.steps);
+      questions = v?.questions ?? [];
+      titles = plan.ok ? applyPlanQuestions(plan.steps, questions).steps.map(x => x.n + '. ' + x.title) : [];
+    } else if (s.kind === 'ask' && /^ask-plan-\d+$/.test(s.name)) {
+      const q = questions[Number(s.name.slice(9))], why = String(v?.reason ?? '').trim();
+      if (!q || (v?.choice !== '按推荐' && !why)) return null;
+      total += `\n\n常浩的答复（问：${q.q}）：` + (v.choice === '按推荐'
+        ? `按推荐：${q.recommendation}${why ? '；补充：' + why : ''}` : `换个做法：${why}`);
+    } else if (s.kind === 'ask' && /^ask-plan-ok-/.test(s.name) && v?.choice === '再拆一次') {
+      const why = String(v.reason ?? '').trim();
+      if (!why || !titles.length) return null;
+      total += `\n\n常浩看过上一次的拆法，要求重拆：${why}\n上一次拆成：${titles.join('；')}`;
+    }
+  }
+  return total;
+}
+
 // 各步当前状态：做完的运行以返回值为准；在跑的照工作流同一套规则（scripts/paios-lib.mjs）从头推一遍
-export function taskSteps(run, steps, children, beforeStep = null) {
+export function taskSteps(run, steps, children, beforeStep = null, onProgress = null) {
   if (!beforeStep && run.result?.steps) return list(run.result.steps);
   const plan = steps.findLast(s => /^plan/.test(s.name) && s.kind === 'agent' && s.status === 'completed' && s.result?.steps);
   if (!plan) return [];
@@ -200,10 +225,14 @@ export function taskSteps(run, steps, children, beforeStep = null) {
     if (n && s.endedAt && s.result) {
       const kid = children.find(c => stepNo(c.run) === n);
       beforeStep?.(cur, n, kid);
-      cur = nextStep(stepResult(cur, n, s.result, kid?.refs.at(-1)?.url ?? '', [])).steps;
+      // v2 起，停下后的后续派发正文取父步骤当时按分支回读的记录。页面旧展示仍按原引用。
+      const own = onProgress && run.version >= 2 && s.result.outcome !== 'completed'
+        ? steps.find(t => t.name === 'pr-' + n && t.kind === 'step' && t.status === 'completed')?.result : null;
+      cur = nextStep(stepResult(cur, n, s.result, own?.pr ?? kid?.refs.at(-1)?.url ?? '', own?.pending ?? [])).steps;
       last = n;
     } else if (/^prog-\d+-\d+$/.test(s.name) && s.status === 'completed' && s.result) {
       const ap = applyProgress(cur, s.result, adjusts, last);
+      onProgress?.(s, cur, ap);
       cur = ap.steps;
       adjusts = ap.adjusts;
     }

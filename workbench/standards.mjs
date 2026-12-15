@@ -1,8 +1,8 @@
 // 只在查看设置、使用模版或核对试跑时访问。每次变更独占一个序号，跨进程也不能覆盖已有记录。
 import { hash, journal } from './journal.mjs';
 import { ENGINE, FOOTER, labelOf } from './public/standard-plan.js';
-import { applyPlanQuestions, composeStepTask, fixBudget, nextStep, validateSteps } from '../scripts/paios-lib.mjs';
-import { buildWork, taskSteps } from './works.mjs';
+import { composeStepTask, fixBudget, nextStep } from '../scripts/paios-lib.mjs';
+import { buildWork, dispatchedText, taskSteps } from './works.mjs';
 import { IMPLEMENTERS } from './public/workflows.js';
 
 const builtIn = () => ({ number: 0, key: 'builtin', name: '内置版', implementer: 'claude', acceptance: '', note: '沿用工作台原有设置', trials: [] });
@@ -108,35 +108,10 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     const { task, project, workflow, implementer, preview } = await prepare(body, true);
     return { task, project, workflow, implementer, preview };
   }
-  // 还原工作流在总任务后追加的本人答复与重拆说明。这里不能拿子任务自身的文字当证据。
-  function trialText(tree) {
-    let total = tree.run.input.task, questions = [], titles = [];
-    for (const s of tree.steps) {
-      if (/^step-\d+\/start$/.test(s.name)) break;
-      if (s.status !== 'completed') continue;
-      const v = s.result;
-      if (s.kind === 'agent' && /^plan/.test(s.name)) {
-        const plan = validateSteps(v?.steps);
-        questions = v?.questions ?? [];
-        titles = plan.ok ? applyPlanQuestions(plan.steps, questions).steps.map(x => x.n + '. ' + x.title) : [];
-      } else if (s.kind === 'ask' && /^ask-plan-\d+$/.test(s.name)) {
-        const q = questions[Number(s.name.slice(9))], why = String(v?.reason ?? '').trim();
-        if (!q || (v?.choice !== '按推荐' && !why)) return null;
-        total += `\n\n常浩的答复（问：${q.q}）：` + (v.choice === '按推荐'
-          ? `按推荐：${q.recommendation}${why ? '；补充：' + why : ''}` : `换个做法：${why}`);
-      } else if (s.kind === 'ask' && /^ask-plan-ok-/.test(s.name) && v?.choice === '再拆一次') {
-        const why = String(v.reason ?? '').trim();
-        if (!why || !titles.length) return null;
-        total += `\n\n常浩看过上一次的拆法，要求重拆：${why}\n上一次拆成：${titles.join('；')}`;
-      }
-    }
-    return total;
-  }
-
   // 用派出当时的依赖和剩余步骤计算预算，不能倒用最终结果。执行时仍允许按原规则换家。
   function checkChildren(tree, v) {
     const mismatch = () => fail('分步试跑的子任务正文、返修预算或执行设置不符', 'TRIAL_MISMATCH', 409);
-    const text = trialText(tree);
+    const text = dispatchedText(tree);
     if (!text) mismatch();
     let checked = 0;
     const plan = taskSteps(tree.run, tree.steps, tree.children, (steps, n, kid) => {
