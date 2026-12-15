@@ -100,6 +100,10 @@ test('A2 两版独立审查允许有依据的返修，核实指定执行方和�
     return facts([], [{ run, steps }]).reviews[0].engineering;
   };
   assert.equal(review({ version: 2 }), 'done');
+  for (const version of [2, 3]) {
+    assert.equal(review({ version, extra: { verdict: 'pass', issues: [] } }), 'done');
+    assert.equal(review({ version, extra: { verdict: 'pass', issues: ['P1：未修复'] } }), 'unverified');
+  }
   assert.equal(review({ extra: { hardList: false } }), 'done');
   assert.equal(review({ reviewer: 'claude', reviewers: ['codex', 'claude'] }), 'done');
   for (const bad of [{ reviewer: 'claude' }, { reviewer: 'other', reviewers: ['other'] }, { twice: true },
@@ -117,9 +121,41 @@ test('A2 只审不合，补核硬清单不能代替完整审查或更换最终�
   const read = step('head-1-b', 'step', '0:32', '0:33', steps.at(-2).result);
   steps.push(step('review-1-ev-0', 'agent', '0:30', '0:31', review.result, 'antigravity'), read);
   assert.equal(delivery([c]), 'done');
+  review.result.issues = ['P1：仍有阻断'];
+  assert.notEqual(delivery([c]), 'done');
+  review.result.issues = [];
   run.result.reviewer = 'antigravity';
   assert.notEqual(delivery([c]), 'done');
   run.result.reviewer = 'codex';
   review.result = { verdict: 'pass' };
   assert.notEqual(delivery([c]), 'done');
+});
+
+test('A2 子任务与另一个目标共用 PR 时两边都留引用、暂停核准，投入只在共享项计一次', () => {
+  const [parent, child] = task();
+  const other = structuredClone(child);
+  Object.assign(other.run, { parentRunId: null, parentWait: null, runId: 'second', key: 'dev/second/' });
+  other.run.input.id = 'second';
+  const r = facts([parent, child, other]);
+  assert.equal(r.units.length, 2);
+  for (const u of r.units) {
+    assert.equal(u.engineering, 'unverified');
+    assert.equal(u.items[0].url, PR(7));
+    assert.equal(u.items[0].done, false);
+  }
+  assert.equal(r.shared.agents, 8);
+  assert.equal(r.units[0].cost.agents, 1);
+  assert.equal(r.units[1].cost.agents, 0);
+  assert.equal(r.total.agents, 9);
+});
+
+test('A2 最后审查说通过但仍列问题，保留分步原报告和成本，不能核准交付', () => {
+  const nodes = task();
+  const before = facts(nodes);
+  nodes[1].steps.find(s => s.name === 'review-1-0').result.issues = ['P1：实际未解决'];
+  const after = facts(nodes), [unit] = after.units;
+  assert.equal(unit.original, 'done');
+  assert.equal(unit.engineering, 'unverified');
+  assert.equal(unit.items[0].done, false);
+  assert.deepEqual(before.total, after.total);
 });

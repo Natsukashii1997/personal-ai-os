@@ -1390,7 +1390,8 @@ export function createWorkbenchApi(options = {}) {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
     thinking, results,
-    goals: { list: goals.list, change: body => withQueueLock(() => goals.change(body)) },
+    // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
+    goals: { list: () => withQueueLock(goals.list), change: body => withQueueLock(() => goals.change(body)) },
     standards: {
       read: standards.read, preview: standards.preview,
       save: body => withQueueLock(() => standards.save(body)),

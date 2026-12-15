@@ -21,24 +21,44 @@ export function receipt(p, kind, runId, origin = null) {
 }
 export const goalId = r => hash(['goal', r.request]);
 
-function match(run, kind, pending, byRun, byTicket) {
+// 指派模式的实际原件在同班 apick-N，预检和入队时都还可能没有睡前答复。
+// 取活、整段派发正文和入队回执分别核对，不能见到分隔行就忽略后面的文字。
+function queueText(run, kind, input, night) {
+  const picks = night?.steps.filter(s => s.name.startsWith('apick-')) ?? [];
+  if (!picks.length) return input.task.includes(answerMarker) ? null : input.task;
+  const matches = picks.filter(s => s.result?.item?.id === 'q-' + input.id);
+  const [pick] = matches, it = pick?.result?.item;
+  const start = night.steps.find(s => s.name === run.parentWait + '/start');
+  if (matches.length !== 1 || !/^apick-\d+$/.test(pick.name) || pick.kind !== 'step' || !done(pick) ||
+      !(Date.parse(night.startedAt) <= Date.parse(pick.startedAt)) || !before(pick, start) ||
+      start.result !== run.runId || pick.result.why !== '' || input.autoloop !== true || (kind === 'dev' && input.merge !== true) ||
+      it.source !== 'queue' || it.project !== input.project || it.wf !== kind ||
+      it.implementer !== input.implementer || (it.handoff ?? false) !== (input.handoff ?? false) ||
+      typeof it.task !== 'string' || (it.answers !== undefined && typeof it.answers !== 'string')) return null;
+  const text = it.answers ? it.task + answerMarker + it.answers : it.task;
+  return text === input.task ? it.task : null;
+}
+
+function match(run, kind, pending, byRun, byTicket, night) {
   const p = run.input;
   const queued = p.night && p.id?.startsWith('night-' + p.night + '-q-');
   const input = queued ? { ...p, id: p.id.slice(('night-' + p.night + '-q-').length) } : p;
-  const actual = receipt(input, kind, queued ? null : run.runId);
+  const task = queued ? queueText(run, kind, input, night) : p.task;
+  const actual = receipt({ ...input, task: task ?? p.task }, kind, queued ? null : run.runId);
   const saved = byRun.get(run.runId) ?? pending.get(actual.request) ?? byTicket.get(actual.ticket);
-  if (!saved) return { id: goalId(actual), request: actual.request, source: 'snapshot' };
-  if (queued && p.task.slice(saved.length).startsWith(answerMarker)) {
-    actual.scope = receipt({ ...input, task: p.task.slice(0, saved.length) }, kind, null).scope;
-  }
-  const ok = saved.request === actual.request && saved.runId === actual.runId && saved.scope === actual.scope && (!queued ||
-    (p.autoloop === true && run.parentWait === 'item-q-' + input.id && (kind !== 'dev' || p.merge === true)));
-  return { id: goalId(saved), request: saved.request, source: ok ? 'receipt' : 'conflict', origin: saved.origin };
+  if (!saved) return { id: goalId(actual), request: actual.request, source: task === null ? 'conflict' : 'snapshot' };
+  const ok = task !== null && saved.request === actual.request && saved.runId === actual.runId &&
+    saved.scope === actual.scope && (!queued || (p.autoloop === true && run.parentWait === 'item-q-' + input.id &&
+      (kind !== 'dev' || p.merge === true)));
+  return { id: goalId(saved), request: saved.request, source: ok ? (saved.source ?? 'receipt') : 'conflict', origin: saved.origin };
 }
+
+const finalReview = steps => steps.findLast(s => s.kind === 'agent' && /^review-\d+-\d+$/.test(s.name));
+const passWithIssues = v => v?.verdict === 'pass' && Array.isArray(v.issues) && v.issues.length > 0;
 
 function reviewOnly({ run, steps }) {
   // 补核硬清单的 review-R-ev-N 不能代替独立审查，也不改变原审查人。
-  const review = steps.findLast(s => s.kind === 'agent' && /^review-\d+-\d+$/.test(s.name));
+  const review = finalReview(steps);
   if (!done(review) || !validReview(review.result) || review.result.verdict !== 'pass' || run.result?.reviewer !== review.who ||
       !knownAgent(review.who) || run.input.merge !== false) return false;
   const authors = steps.filter(s => s.kind === 'agent' && /^(impl|fix)-/.test(s.name));
@@ -55,7 +75,7 @@ function reviewOnly({ run, steps }) {
 const knownAgent = who => ['codex', 'claude', 'antigravity'].includes(who);
 const present = value => typeof value === 'string' && value.trim().length > 0;
 const validReview = v => ['pass', 'fix'].includes(v?.verdict) && typeof v.summary === 'string' &&
-  Array.isArray(v.issues) && v.issues.every(s => typeof s === 'string');
+  Array.isArray(v.issues) && v.issues.every(s => typeof s === 'string') && !passWithIssues(v);
 
 // 独立只读审查的交付物是有原件的结论。换家允许前面失败，但只认指定名单里最后一次成功的原件。
 function standalone({ run, steps }, at) {
@@ -182,17 +202,22 @@ function unit(tree, row, rows, byId, receiptInfo) {
   const { run } = tree, split = row.kind === 'task';
   const { versions, plan, valid, approval } = split ? scope(tree) :
     { versions: [], plan: [{ n: 1, key: 1, goal: run.input.task }], valid: true, approval: null };
+  // A1 的原运行结论和成本不动。最终审查自相矛盾时暂停目标核准，不牵连先前的正常返修。
+  let contradictory = false;
   const items = plan.map(s => {
     const initial = split ? rows.find(r => r.parent === row.id && r.parentWait === 'step-' + s.n) : row;
     const attempts = initial ? [initial, ...rows.filter(r => r.resumedFrom === initial.id)] : [];
     const end = attempts.at(-1);
     const review = !split && run.input.merge === false;
-    const done = !!end && end.bucket === 'assigned' && !!end.url && !s.dropped && !s.notNeeded &&
+    const disputed = end && passWithIssues(finalReview(byId.get(end.id).steps)?.result);
+    if (disputed) contradictory = true;
+    const done = !!end && !disputed && end.bucket === 'assigned' && !!end.url && !s.dropped && !s.notNeeded &&
       (review ? end.outcome === 'review' && reviewOnly(byId.get(end.id)) : end.outcome === 'done');
     return { ...spec(s), review, attempts: attempts.map(r => r.id), url: end?.url ?? null, done };
   });
   const urls = items.map(x => x.url).filter(Boolean);
-  const conflict = !valid || receiptInfo.source === 'conflict' || new Set(urls).size !== urls.length ||
+  const conflict = !valid || contradictory || tree.children.some(c => !rows.some(r => r.id === c.run.runId)) ||
+    receiptInfo.source === 'conflict' || new Set(urls).size !== urls.length ||
     rows.some(r => r.bucket !== 'assigned' && r.reason !== '没有可核对的 PR' || r.outcome === 'unverified');
   const complete = items.length && items.every(x => x.done) &&
     (!split || row.outcome === 'done' || items.some(x => x.attempts.length > 1));
@@ -205,12 +230,13 @@ function unit(tree, row, rows, byId, receiptInfo) {
     autonomy: resumed ? 'resumed-unknown' : answers ? 'owner' : engineering === 'done' ? 'direct' : 'unknown',
     adoption: 'unknown', acceptance: 'unknown', quality: 'unknown',
     evidence: hash([rows.map(r => [r, byId.get(r.id)]), tree.night?.runId, tree.night?.steps.filter(s =>
-      s.name === run.parentWait || s.name === run.parentWait + '/start')]) };
+      s.name === run.parentWait || s.name === run.parentWait + '/start' ||
+      (s.name.startsWith('apick-') && 'item-' + s.result?.item?.id === run.parentWait))]) };
 }
 
 export function goalFacts(snapshot, at, pending = new Map()) {
-  const childRoots = new Map();
-  const { rows, total, buckets, requests } = deliveryCost(snapshot, at, childRoots);
+  const goalRoots = new Map();
+  const { rows, total, buckets, requests } = deliveryCost(snapshot, at, goalRoots);
   const receipts = [...pending.values()];
   const byRun = new Map(receipts.filter(r => r.runId).map(r => [r.runId, r]));
   const byTicket = new Map(receipts.map(r => [r.ticket, r]));
@@ -218,7 +244,7 @@ export function goalFacts(snapshot, at, pending = new Map()) {
     refs: (n.refs ?? []).toSorted((a, b) => String(a.url).localeCompare(String(b.url)) || String(a.at).localeCompare(String(b.at))) }]));
   const nights = new Map(snapshot.nights.map(n => [n.runId, n]));
   const children = Map.groupBy([...byId.values()], n => n.run.parentRunId);
-  const groups = Map.groupBy(rows, r => r.root ?? childRoots.get(r.id));
+  const groups = Map.groupBy(rows, r => r.root ?? goalRoots.get(r.id));
   const doubtful = new Set(rows.filter(r => r.reason && r.url).map(r => r.url));
   const unresolved = new Set(rows.filter(r => r.source === 'resume' && !r.resumedFrom).map(r => {
     const p = byId.get(r.id).run.input;
@@ -229,7 +255,7 @@ export function goalFacts(snapshot, at, pending = new Map()) {
     const node = byId.get(row.id), { run } = node, p = run.input;
     if (row.source === 'resume' || (row.parent && !nights.has(row.parent)) ||
         !p?.id || !p.project || typeof p.task !== 'string' || run.key !== row.kind + '/' + p.id + '/') continue;
-    const info = match(run, row.kind, pending, byRun, byTicket);
+    const info = match(run, row.kind, pending, byRun, byTicket, nights.get(row.parent));
     const family = groups.get(row.id) ?? [row];
     if (!family.includes(row)) family.unshift(row);
     const tree = { ...node, children: children.get(row.id) ?? [], night: nights.get(row.parent) };

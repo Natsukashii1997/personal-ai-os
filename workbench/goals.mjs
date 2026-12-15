@@ -77,6 +77,26 @@ function revise(c, view, op, stale) {
   return { before, after };
 }
 
+// 入队和本机回执不能跨库一起提交。利用同一只读快照里的原始队列补出尚未开工的目标，
+// 不把它写成工作台回执。取活后队列键可能还在，按请求去重，原件冲突则保留待核对。
+function requestSources(receipts, queue) {
+  const sources = new Map(receipts);
+  const tickets = new Map([...receipts.values()].map(r => [r.ticket, r]));
+  for (const { key, value: p } of queue) {
+    if (![p?.id, p?.project, p?.task].every(s => typeof s === 'string' && s.trim()) ||
+        key !== 'paios/queue/' + p.id || !['dev', 'task'].includes(p.workflow ?? 'dev'))
+      throw Error('队列条目无法核实');
+    const q = receipt(p, p.workflow ?? 'dev', null);
+    const prior = tickets.get(q.ticket);
+    if (!prior) sources.set(q.request, { ...q, source: 'snapshot' });
+    else if (prior.request !== q.request || prior.scope !== q.scope) {
+      sources.set(prior.request, { ...prior, source: 'conflict' });
+      if (prior.request !== q.request) sources.set(q.request, { ...q, source: 'conflict' });
+    }
+  }
+  return sources;
+}
+
 export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
   const fail = (code, status, message) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('GOALS_DAMAGED', 500, '目标记录不完整，请核对本机原件');
@@ -124,10 +144,11 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
   async function load(c) {
     const [saved, notes] = await Promise.all([marks.read().catch(() => null),
       thinking.results(0, now().getTime()).catch(() => null)]);
-    let facts;
+    let facts, sources;
     try {
-      const snapshot = readDb(db => db.costs({ includeReviews: true }));
-      facts = goalFacts(snapshot, now().getTime(), c.receipts);
+      const snapshot = readDb(db => db.costs({ forGoals: true }));
+      sources = requestSources(c.receipts, snapshot.queue ?? []);
+      facts = goalFacts(snapshot, now().getTime(), sources);
     } catch { fail('GOALS_UNAVAILABLE', 503, '未能核实运行记录，目标核准暂停'); }
     const roots = new Map(facts.units.map(u => [u.root, u]));
     // 历史记录没有工作台回执时，已冻结的运行也不能换一个请求编号冒充新目标。
@@ -151,8 +172,9 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
       }
     }
     const found = new Set(facts.units.map(u => u.request));
-    const pending = [...c.receipts.values()].filter(r => !found.has(r.request)).map(r =>
-      ({ id: goalId(r), request: r.request, project: r.project, runId: r.runId }));
+    const pending = [...sources.values()].filter(r => !found.has(r.request)).map(r =>
+      ({ id: goalId(r), request: r.request, project: r.project, runId: r.runId, scope: r.scope,
+        source: r.source ?? 'receipt', engineering: 'unverified' }));
     const evidence = hash([facts, pending]);
     return { ...facts, pending, evidence, revision: c.revision, history: c.history, thinking: notes,
       ...assemble(c, facts.units, invalid) };
@@ -182,9 +204,11 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
     const op = { action, id, member, undoOf, request, basis };
     const delta = revise(c, view, op, stale);
     await log.append(c, { v: 1, type: 'change', ...op, fingerprint, evidence, ...delta });
-    const result = await list();
-    if (!result.history.some(x => x.fingerprint === fingerprint)) stale();
-    return result;
+    // 只重读本机校验链。返回核准当时的同一份事实，下一次 GET 再发现新的运行或变化。
+    const saved = await log.read();
+    if (saved.revision !== c.revision || saved.history.at(-1)?.fingerprint !== fingerprint) stale();
+    const { index, ...result } = view;
+    return { ...result, revision: saved.revision, history: saved.history, goals: assemble(saved, view.units, invalid).goals };
   }
   return { list, change, remember };
 }

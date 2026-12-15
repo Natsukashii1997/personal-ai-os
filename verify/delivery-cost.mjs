@@ -181,7 +181,7 @@ function nightIssue(run, night) {
     ? '' : '夜班派出或等待待核对';
 }
 
-function bindRoots(nodes, nights, effective, childRoots) {
+function bindRoots(nodes, nights, effective, goalRoots) {
   const parents = new Map(nodes.map(n => [n.run.runId, n]));
   const shifts = new Map(nights.map(n => [n.runId, n]));
   const groups = Map.groupBy(nodes, n => n.run.parentRunId);
@@ -225,7 +225,7 @@ function bindRoots(nodes, nights, effective, childRoots) {
       // 来源只取决于双向派发。PR 冲突、步骤时间缺失仍各自阻止成本归属。
       else if (!kid.reverseConflict && Number.isFinite(time(kid.run.startedAt))) child.source = row.source;
       // A2 目标层可保留有确切派出证据但未开 PR 的投入。A1 的 PR 归属仍需单独核实。
-      if (!child.reason && kid.pullIssue === '没有可核对的 PR') childRoots?.set(child.id, row.id);
+      if (!child.reason && kid.pullIssue === '没有可核对的 PR') goalRoots?.set(child.id, row.id);
       child.reason ||= kid.pullIssue;
       if (!child.reason) child.root = row.id;
       child.outcome = summarizeWork({ ...kid, children: [] }, { handoff: null }).outcome;
@@ -279,7 +279,7 @@ function requestsOf(commands, nodes, effective, at) {
   });
 }
 
-export function deliveryCost({ nodes, nights, commands = [] }, at, childRoots = null) {
+export function deliveryCost({ nodes, nights, commands = [] }, at, goalRoots = null) {
   if (!Number.isFinite(at)) throw Error('缺少核对时刻');
   const all = indexNodes(nodes);
   const ids = new Map(all.map(n => [n.run.runId, n]));
@@ -301,7 +301,7 @@ export function deliveryCost({ nodes, nights, commands = [] }, at, childRoots = 
   commands = unique(commands);
   for (const n of all) n.row = measure(n, at);
   const effective = new Map();
-  bindRoots(all, nights, effective, childRoots);
+  bindRoots(all, nights, effective, goalRoots);
   bindResumes(all);
   const rows = all.map(n => n.row);
   for (const r of rows) {
@@ -313,6 +313,8 @@ export function deliveryCost({ nodes, nights, commands = [] }, at, childRoots = 
   for (const [url, group] of Map.groupBy(rows.filter(r => r.url && !r.reason), r => r.url)) {
     const roots = [...new Set(group.map(r => r.root))];
     if (roots.length > 1) for (const row of group) {
+      // 保留各自经核实的发起关系，供目标两边展示引用并暂停比较。成本仍只进共享项。
+      goalRoots?.set(row.id, row.root);
       row.bucket = 'shared';
       row.reason = '同一 PR 关联多个根运行';
       row.root = null;

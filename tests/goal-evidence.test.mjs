@@ -116,10 +116,13 @@ test('A2 夜班映射还原原编号与睡前答复边界，必须有真实派�
   const date = '2026-12-08', id = 'night-' + date + '-q-x';
   const a = development(id), p = a.run.input;
   const rec = receipt({ ...p, id: 'x' }, 'dev', null);
+  const item = { id: 'q-x', source: 'queue', issue: '', project: p.project, task: p.task,
+    implementer: p.implementer, wf: 'dev', answers: '照旧' };
   Object.assign(p, { night: date, autoloop: true, task: p.task + '\n\n常浩睡前答复：\n照旧' });
   Object.assign(a.run, { parentRunId: 'shift', parentWait: 'item-q-x' });
   const shift = { runId: 'shift', input: { date }, workflow: 'paios-night', startedAt: at('-1:00'), endedAt: at('3:00'),
-    steps: [step('item-q-x/start', 'step', '-1:59', '0:00', id), step('item-q-x', 'wait', '0:00', '0:42', { outcome: 'completed' })] };
+    steps: [step('apick-0', 'step', '-1:01', '-1:02', { item, why: '' }),
+      step('item-q-x/start', 'step', '-1:59', '0:00', id), step('item-q-x', 'wait', '0:00', '0:42', { outcome: 'completed' })] };
   const check = () => goalFacts({ nodes: [a], nights: [shift] }, now, new Map([[rec.request, rec]])).units[0];
   assert.equal(check().source, 'receipt');
   assert.equal(check().id, goalId(rec));
@@ -127,6 +130,47 @@ test('A2 夜班映射还原原编号与睡前答复边界，必须有真实派�
   p.task = p.task.replace('答复', '随笔');
   assert.equal(check().source, 'conflict');
   p.task = p.task.replace('随笔', '答复');
+  const history = () => goalFacts({ nodes: [a], nights: [shift] }, now).units[0];
+  assert.equal(history().engineering, 'done');
+  const original = p.task;
+  for (const text of [original.replace('照旧', '改动'), original + '追加', item.task]) {
+    p.task = text;
+    assert.equal(check().source, 'conflict');
+    assert.equal(check().engineering, 'unverified');
+    assert.equal(history().engineering, 'unverified');
+  }
+  p.task = original;
+  const picked = shift.steps[0];
+  for (const change of [{ id: 'q-y' }, { answers: '不是这个答复' }, { task: '任务被替换' }, { wf: 'task' },
+    { project: '/other' }, { source: 'issue' }, { implementer: 'codex' }, { handoff: true }]) {
+    picked.result.item = { ...item, ...change };
+    assert.equal(check().source, 'conflict');
+    assert.equal(history().engineering, 'unverified');
+  }
+  picked.result.item = item;
+  p.autoloop = false;
+  assert.equal(history().engineering, 'unverified');
+  p.autoloop = true;
+  picked.result.why = '已停班';
+  assert.equal(check().source, 'conflict');
+  picked.result.why = '';
+  shift.steps.push({ ...picked, name: 'apick-1' });
+  assert.equal(check().engineering, 'unverified');
+  shift.steps.pop();
+  const ok = check();
+  picked.endedAt = at('0:05');
+  assert.equal(check().engineering, 'unverified');
+  picked.endedAt = at('-1:03');
+  assert.equal(check().engineering, 'done');
+  assert.notEqual(check().evidence, ok.evidence);
+  assert.ok(!JSON.stringify(check()).includes(item.answers));
+  shift.steps.shift();
+  assert.equal(check().engineering, 'unverified');
+  assert.equal(history().engineering, 'unverified');
+  // 没有睡前答复的旧任务，仍依原文与实际派发核对。
+  p.task = item.task;
+  assert.equal(check().source, 'receipt');
+  assert.equal(history().engineering, 'done');
   shift.steps.shift();
   assert.equal(check().engineering, 'unverified');
 });

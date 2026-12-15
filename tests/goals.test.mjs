@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import fs from 'node:fs/promises';
+import { readT3 } from '../workbench/t3-db.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkbenchApi } from '../workbench/server.mjs';
@@ -162,4 +164,94 @@ test('A2 纠错核准后仍可撤回，不能撤掉已经被后续改组替代�
   assert.equal(reverted.goals.length, 3);
   assert.equal(reverted.goals.filter(g => g.paused).length, 2);
   await assert.rejects(api.change(command(reverted, 'undo', 'four', { undoOf: 'one' })), { code: 'GOALS_CHANGED' });
+});
+
+test('A2 队列成功而日志写失败，重开仍能从同一份 SQLite 快照找回待核对目标', async t => {
+  const { dir, file, reopen } = await fixture(t, []);
+  const dataDir = join(dir, '../..'), project = '/repo/demo';
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const input = { project, task: '不向日志写入的原文', workflow: 'task', id: 'retry-7' };
+  const calls = [];
+  const api = createWorkbenchApi({ dataDir, t3DbPath: file, homeDir: dataDir, personalAiOsPath: project,
+    runT3: async args => {
+      const [, cmd, op, key, value] = args;
+      assert.equal(cmd, 'store');
+      calls.push(op);
+      if (op === 'list') return { stdout: JSON.stringify(readT3(file, q => q.store(key))) };
+      assert.equal(op, 'set');
+      db.prepare('INSERT INTO workflow_store VALUES (?,?)').run(key, value);
+      return { stdout: '{}' };
+    } });
+  const failed = t.mock.method(fs, 'link', async () => { throw Error('模拟本机回执无法落盘'); });
+  assert.equal((await api.enqueueTask(input)).deduplicated, false);
+  assert.equal(failed.mock.callCount(), 1);
+  failed.mock.restore();
+  const lost = await api.goals.list();
+  assert.equal(lost.pending.length, 1);
+  assert.equal(lost.pending[0].source, 'snapshot');
+  assert.equal(lost.pending[0].engineering, 'unverified');
+  assert.equal(lost.revision, 'initial');
+  assert.equal(JSON.stringify(lost).includes(input.task), false);
+  assert.deepEqual(await reopen().list(), lost);
+  assert.equal((await api.enqueueTask(input)).deduplicated, true);
+  const back = await reopen().list();
+  assert.equal(back.pending.length, 1);
+  assert.equal(back.pending[0].id, lost.pending[0].id);
+  assert.equal(back.pending[0].source, 'receipt');
+  assert.notEqual(back.revision, 'initial');
+  assert.deepEqual(calls, ['list', 'set', 'list']);
+  db.exec("UPDATE workflow_store SET value_json=json_set(value_json,'$.task','换了正文')");
+  assert.equal((await reopen().list()).pending[0].source, 'conflict');
+  db.exec('DELETE FROM workflow_store');
+  assert.deepEqual((await reopen().list()).pending, back.pending);
+});
+
+test('A2 修订只读一份运行快照，落盘后核对日志，下一次读取才换新证据', async t => {
+  const { dir, file } = await fixture(t);
+  let reads = 0;
+  const api = createWorkbenchApi({ dataDir: join(dir, '../..'), readDb: fn => {
+    reads++;
+    return readT3(file, fn);
+  }, now: () => new Date(at('5:00')) }).goals;
+  const v = await api.list();
+  assert.equal(reads, 1);
+  const rename = fs.rename;
+  const changed = t.mock.method(fs, 'rename', async (...args) => {
+    await rename(...args);
+    const db = new DatabaseSync(file);
+    try { db.exec("DELETE FROM workflow_runs WHERE run_id='a'"); } finally { db.close(); }
+  });
+  const post = await api.change(command(v, 'verify', 'once'));
+  changed.mock.restore();
+  assert.equal(reads, 2);
+  assert.equal(post.history.length, 1);
+  assert.equal(post.evidence, v.evidence);
+  assert.equal(post.history[0].evidence, v.evidence);
+  assert.equal(post.goals.find(g => g.id === v.units[0].id).paused, false);
+  const next = await api.list();
+  assert.equal(reads, 3);
+  assert.notEqual(next.evidence, v.evidence);
+  assert.equal(next.goals.find(g => g.id === v.units[0].id).paused, true);
+});
+
+test('A2 同服务读取与日志发布交错，读取等到最新记录和头文件一起可见', async t => {
+  const { api, dir } = await fixture(t);
+  const v = await api.list();
+  let concurrent, during = false, partial = false;
+  const rename = fs.rename, readdir = fs.readdir;
+  t.mock.method(fs, 'readdir', (...args) => {
+    if (during && args[0] === dir) partial = true;
+    return readdir(...args);
+  });
+  t.mock.method(fs, 'rename', async (...args) => {
+    during = true;
+    concurrent = api.list().catch(err => ({ error: err.code }));
+    await new Promise(resolve => setImmediate(resolve));
+    await rename(...args);
+    during = false;
+  });
+  const posted = await api.change(command(v, 'reopen', 'concurrent'));
+  assert.equal((await concurrent).revision, posted.revision);
+  assert.equal(partial, false);
 });
