@@ -114,24 +114,28 @@ function reader(db) {
       finally { db.exec('ROLLBACK'); }
     },
     // A1 仅按需读取。按工程全表取步骤，缺失父运行的孤儿仍进对账。保留同毫秒落盘顺序。
-    costs() {
+    costs({ forGoals = false } = {}) {
       db.exec('BEGIN');
       try {
         const all = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs
           WHERE workflow IN ('paios-dev','paios-task','paios-night','paios-handoff') ORDER BY started_at, run_id`).all().map(costRun);
         const runs = all.filter(r => WORK_WORKFLOWS.includes(r.workflow));
         const nights = all.filter(r => r.workflow === 'paios-night');
+        const reviews = forGoals ? db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs
+          WHERE workflow='paios-review' ORDER BY started_at, run_id`).all().map(costRun) : [];
         const commands = all.filter(r => r.workflow === 'paios-handoff');
         const ids = runs.map(r => r.runId);
         const attempts = db.prepare('PRAGMA table_info(workflow_steps)').all().some(c => c.name === 'attempts');
         const extra = ', s.rowid AS ordinal, ' + (attempts ? 's.attempts' : 'NULL') + ' AS attempts';
-        const steps = group(stepsOf(ids.concat(commands.map(c => c.runId)), extra), 'runId');
+        const steps = group(stepsOf(ids.concat([...commands, ...reviews].map(c => c.runId)), extra), 'runId');
         const refs = group(refsOf(ids), 'runId');
         const nodes = runs.map(run => ({ run, steps: steps.get(run.runId) ?? [], refs: refs.get(run.runId) ?? [] }));
         const items = group(db.prepare(`SELECT run_id, name, kind, status, started_at, ended_at, result_json
-          FROM workflow_steps WHERE name GLOB 'item-*' AND run_id IN
+          FROM workflow_steps WHERE (name GLOB 'item-*' ${forGoals ? "OR name GLOB 'apick-*' OR name = 'mode'" : ''}) AND run_id IN
           (SELECT run_id FROM workflow_runs WHERE workflow='paios-night')`).all().map(costStep), 'runId');
-        return { nodes, nights: nights.map(n => ({ ...n, steps: items.get(n.runId) ?? [] })),
+        return { nodes, ...(forGoals && { queue: this.store('paios/queue/'),
+          reviews: reviews.map(run => ({ run, steps: steps.get(run.runId) ?? [] })) }),
+          nights: nights.map(n => ({ ...n, steps: items.get(n.runId) ?? [] })),
           commands: commands.map(c => ({ ...c, steps: steps.get(c.runId) ?? [] })) };
       } finally { db.exec('ROLLBACK'); }
     },
