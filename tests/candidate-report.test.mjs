@@ -53,13 +53,15 @@ for (const [width, height] of [[1440,900],[1280,800]]) {
 test('本机报告区分工作流版本、个人版本、首选与实际执行方',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'candidate-role-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
-  const run=devRun({id:'r',key:'dev/r/',input:{...devRun().input,id:'r',implementer:'claude'},status:'stopped',result:{},prs:[],
+  const id='std-2-'+'a'.repeat(32);
+  const run=devRun({id,key:'dev/'+id+'/',input:{...devRun().input,id,implementer:'claude'},status:'stopped',result:{},prs:[],
     steps:[['impl-0','agent',at('0:00'),at('0:10'),{blocked:'额度不足'},{who:'codex'}]]});
   const file=makeT3Db(join(dir,'db'),{runs:[run]});
   const s=createWorkbenchServer({homeDir:dir,dataDir:dir,t3DbPath:file,now:()=>new Date(at('8:00'))});
   const report=await s.api.candidates.list();
   const {describeCandidates}=await import('../workbench/candidate-report.mjs');
   for(const text of [candidateHtml(report),describeCandidates(report)]) {
+    assert.match(text,/个人版本第 2 版/);
     assert.match(text,/工作流版本 \d/);
     assert.doesNotMatch(text,/引擎 \d/);
     assert.match(text,/首选 Claude/);

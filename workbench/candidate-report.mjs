@@ -6,7 +6,8 @@ const workflow = { dev: '一次做完', task: '分步推进', thinking: '思维�
 const mode = { mixed: '中途交接', night: '夜班', host: '托管', on: '在场' };
 const provider = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', unknown: '待核对' };
 function scopeLabel(s) {
-  return [workflow[s.kind], s.version, '工作流版本 ' + s.engine, mode[s.host],
+  const version = /^第 [1-9]\d* 版$/.test(s.version) ? '个人版本' + s.version : s.version;
+  return [workflow[s.kind], version, '工作流版本 ' + s.engine, mode[s.host],
     s.childEngines?.length ? '子工作流版本 ' + s.childEngines.join('、') : '',
     s.preferred && '首选 ' + provider[s.preferred], s.project?.slice(0, 10)].filter(Boolean).join(' · ');
 }
