@@ -12,6 +12,8 @@ import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
 import { createGoals } from './goals.mjs';
 import { candidateHtml } from './candidate-report.mjs';
+import { comparisonHtml } from './comparison-report.mjs';
+import { createComparisons } from './comparisons.mjs';
 import { createCandidates } from './candidates.mjs';
 import { createResults } from './results.mjs';
 import { createStandards } from './standards.mjs';
@@ -372,7 +374,10 @@ export function createWorkbenchApi(options = {}) {
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
   const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks, withQueueLock });
   const candidates = createCandidates({ dir: path.join(dataDir, 'workbench/candidates'), now, HttpError, goals });
-  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking, candidates });
+  const comparisons = createComparisons({ dir: path.join(dataDir,'workbench/comparisons'),
+    receipts: path.join(dataDir,'evidence/comparison-checks'), now, HttpError, candidates,
+    catalog: () => withQueueLock(standards.forComparisons) });
+  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking, candidates, comparisons });
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
   // 串行协调今晚队列的写入（入队、调顺序、开班写答复），避免并发改 order 互相覆盖
@@ -1392,7 +1397,7 @@ export function createWorkbenchApi(options = {}) {
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
-    thinking, results, candidates: { list: candidates.list },
+    thinking, results, comparisons: { list: comparisons.list, change: comparisons.change }, candidates: { list: candidates.list },
     // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
     goals: { list: () => withQueueLock(goals.list), change: body => withQueueLock(() => goals.change(body)) },
     standards: {
@@ -1422,6 +1427,8 @@ export function createWorkbenchServer(options = {}) {
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
     if (is('GET', '/api/goals')) return api.goals.list();
     if (is('POST', '/api/goals')) return api.goals.change(await json());
+    if (is('GET', '/api/comparisons')) return api.comparisons.list();
+    if (is('POST', '/api/comparisons')) return api.comparisons.change(await json());
     if (is('GET', '/api/candidates')) return api.candidates.list();
     if (is('GET', '/api/results')) return api.results.list(Number(query.get('days') ?? 7));
     if (is('POST', '/api/results')) return api.results.change(await json());
@@ -1451,11 +1458,12 @@ export function createWorkbenchServer(options = {}) {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       checkRequestOrigin(req, url.pathname === '/api/files' ? 'application/octet-stream' : 'application/json');
-      if (url.pathname === '/candidates' && req.method === 'GET') {
+      if (['/candidates','/comparisons'].includes(url.pathname) && req.method === 'GET') {
         const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" };
         try {
-          const html = candidateHtml(await api.candidates.list());
+          const html = url.pathname === '/comparisons' ? comparisonHtml(await api.comparisons.list())
+            : candidateHtml(await api.candidates.list());
           return res.writeHead(200, headers).end(html);
         } catch (err) {
           const status = err instanceof HttpError ? err.status : 500;

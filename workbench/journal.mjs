@@ -1,4 +1,4 @@
-// 本机追加日志。各账独立校验。仅候选日检可以完成有同源临时文件的中断写入。
+// 本机追加日志。各账独立校验。仅候选和对照日检可以完成有同源临时文件的中断写入。
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
