@@ -2,6 +2,17 @@
 
 更新：2026-12-16。原五阶段和 A1、A2、B1 已验收。B2（#121）施工中。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## B2 关联改法实际实施并验证（2026-12-16，Codex，常浩确认独立记录、只读报告和 #112 个案，#121，已提交，未发布）
+
+- 时间：开工 `2026-12-16 00:42`。B1 已验收，16 条候选各只有一个目标，先核对能复算的个案。
+- 改了哪些文件：workbench/comparison*.mjs 与对应测试，接入 results、candidates、standards、server，接口约定 5.16。观察、实施凭据和结论分别核对，支持个案、同版调整和指定版本。原四页和工作流不改。
+- 测试：`node --test tests/comparison*.test.mjs tests/candidate*.test.mjs tests/results*.test.mjs tests/goal*.test.mjs tests/standards.test.mjs` 原样结果 `ℹ pass 97` / `ℹ fail 0`。跨日及凭据读取中断反例由 0/3 到 3/3。全量看对应提交的推送及 CI。
+- 验证环境：真实 T3 50 次运行与 GitHub 检查只读，隔离日志和真实 Chrome。临时 SQLite 覆盖批次、版本及反例。37 份报告、目标、版本、候选、7/30 天复盘保持一致。未在正式目录登记，无长期效果证据。
+- 外部前提与实测：本机 evidence/b2-comparisons-20261216-0042/isolated.json、base.json。#112 四次查询 4304 毫秒，等待 3713824 毫秒，GitHub 同提交检查 178 秒。3 次未知均发生在作业结束之后，不能推断等待原因或节省量。
+- 截图：上述目录 local-1440-first.png、local-1280-first.png 和展开、重开图。
+- 发布与回读：未发布。独立审查和 CI 通过后合并，备份切换，正式只登记这一个案例，保留原账。
+- 本轮新坑：无。
+
 ## B1 验收与 B2 开工（2026-12-16，Codex，常浩验收 B1 并要求按方案开始 B2，#121，无需发布）
 
 - 时间：开工 `2026-12-16 00:42`。从主目录和远端 main 的 `90b995c` 核对。
