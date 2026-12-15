@@ -11,6 +11,8 @@ import { createGithub } from './github.mjs';
 import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
 import { createGoals } from './goals.mjs';
+import { candidateHtml } from './candidate-report.mjs';
+import { createCandidates } from './candidates.mjs';
 import { createResults } from './results.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
@@ -367,9 +369,10 @@ export function createWorkbenchApi(options = {}) {
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
   const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, github });
   const thinking = createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError });
-  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
-  const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks });
+  const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks, withQueueLock });
+  const candidates = createCandidates({ dir: path.join(dataDir, 'workbench/candidates'), now, HttpError, goals });
+  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking, candidates });
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
   // 串行协调今晚队列的写入（入队、调顺序、开班写答复），避免并发改 order 互相覆盖
@@ -1389,7 +1392,7 @@ export function createWorkbenchApi(options = {}) {
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
-    thinking, results,
+    thinking, results, candidates: { list: candidates.list },
     // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
     goals: { list: () => withQueueLock(goals.list), change: body => withQueueLock(() => goals.change(body)) },
     standards: {
@@ -1419,6 +1422,7 @@ export function createWorkbenchServer(options = {}) {
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
     if (is('GET', '/api/goals')) return api.goals.list();
     if (is('POST', '/api/goals')) return api.goals.change(await json());
+    if (is('GET', '/api/candidates')) return api.candidates.list();
     if (is('GET', '/api/results')) return api.results.list(Number(query.get('days') ?? 7));
     if (is('POST', '/api/results')) return api.results.change(await json());
     if (is('GET', '/api/thinking')) return api.thinking.list();
@@ -1447,6 +1451,19 @@ export function createWorkbenchServer(options = {}) {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       checkRequestOrigin(req, url.pathname === '/api/files' ? 'application/octet-stream' : 'application/json');
+      if (url.pathname === '/candidates' && req.method === 'GET') {
+        const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" };
+        try {
+          const html = candidateHtml(await api.candidates.list());
+          return res.writeHead(200, headers).end(html);
+        } catch (err) {
+          const status = err instanceof HttpError ? err.status : 500;
+          return res.writeHead(status, headers).end('<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
+            '<title>工作方法复盘</title><main role="alert"><h1>暂时无法核对工作方法</h1>' +
+            '<p>本机记录未能读全。原任务不受影响。请稍后刷新，若仍无法读取，请保留原记录以便核对。</p></main></html>');
+        }
+      }
       if (url.pathname.startsWith('/api/')) {
         const data = await route(req, url.pathname, url.searchParams);
         // 真的新派、新排了一件是 201；同编号重试认出来的和其余都是 200

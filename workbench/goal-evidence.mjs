@@ -50,11 +50,17 @@ function queueText(run, kind, input, night) {
   return text === input.task ? it.task : null;
 }
 
-function match(run, kind, pending, byRun, byTicket, night) {
+export function originalRequest(run, kind, night) {
   const p = run.input;
   const queued = p.night && p.id?.startsWith('night-' + p.night + '-q-');
   const input = queued ? { ...p, id: p.id.slice(('night-' + p.night + '-q-').length) } : p;
   const task = queued ? queueText(run, kind, input, night) : p.task;
+  return { input, queued, task };
+}
+
+function match(run, kind, pending, byRun, byTicket, night) {
+  const p = run.input;
+  const { input, queued, task } = originalRequest(run, kind, night);
   const actual = receipt({ ...input, task: task ?? p.task }, kind, queued ? null : run.runId);
   const saved = byRun.get(run.runId) ?? pending.get(actual.request) ?? byTicket.get(actual.ticket);
   if (!saved) return { id: goalId(actual), request: actual.request, source: task === null ? 'conflict' : 'snapshot' };

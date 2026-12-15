@@ -110,6 +110,11 @@ const rules = [
 const hosted = r => ['mixed', 'night', 'host'].includes(r.host);
 const eligible = (r, rule) => r.source === 'first' && known(r) && r.host !== 'unknown' &&
   (rule.track !== 'host' || hosted(r)) && (rule.id === 'thinking' ? r.kind === 'thinking' : r.kind !== 'thinking');
+// 日报以首发运行为单位。候选以目标为单位，沿用相同的五个触发条件。
+export function matchedRules(row) {
+  return rules.filter(rule => eligible(row, rule) && rule.test(row))
+    .map(({ id, track, measure }) => ({ rule: id, track, failure: measure }));
+}
 const versionKey = r => [r.kind, r.engine, r.version, r.host, ...(r.kind === 'task' ? [r.childEngines] : [])].join('/');
 
 // 先排除能确定属于别组的首发。模式、子版本缺失或分步尚未派完时，不能把它静默丢出分母。
