@@ -85,8 +85,8 @@ export function compare(plan, a, b, at, setup=null) {
   if (before.value - after.value < plan.minimum) return result('flat','未达到事前约定的最小改善');
   if (setup) {
     if (setup.missing || !setup.cost) return unknown('前置试跑投入未知');
-    if (setup.critical || increased(before,after,setup.cost))
-      return unknown('计入前置试跑后，推广投入或风险还未抵平');
+    if (setup.critical) return unknown('前置试跑出现严重质量、退回或权限线索，停止推荐并查原件');
+    if (increased(before,after,setup.cost)) return unknown('计入前置试跑后，推广投入还未抵平');
     const net = before.value - after.value - setup.cost[plan.metric]/after.delivered;
     if (!(net >= plan.minimum)) return unknown('计入前置试跑后，净改善未达到约定门槛');
   }

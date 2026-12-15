@@ -8,7 +8,7 @@ import { createWorkbenchApi } from '../workbench/server.mjs';
 import { hash } from '../workbench/journal.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { at, devRun, makeT3Db, PR } from './helpers/t3-db.mjs';
-import { DAY } from '../workbench/comparison.mjs';
+import { compare, DAY } from '../workbench/comparison.mjs';
 const t0=Date.parse(at('0:00'));
 const str=n=>new Date(n).toISOString();
 const sha=n=>n.toString(16).padStart(40,'0');
@@ -42,14 +42,20 @@ function run(n,from,version=false) {
     return v;
   }));
 }
-async function fixture(t,amount=1) {
+// 首轮直接通过的对照，不带默认样例的两条 P1 和返修投入。
+function firstPass(d) {
+  d.steps=d.steps.filter(([name])=>!['review-0-0','fix-0-0','head-1'].includes(name));
+  for (const s of d.steps) s[0]=s[0].replace(/^(review|checks|pre-merge)-1/, '$1-0');
+  return d;
+}
+async function fixture(t,amount=1,makeRun=run) {
   const dir=await fs.mkdtemp(join(tmpdir(),'compare-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const base=join(dir,'workbench'), log=join(base,'comparisons'), file=join(dir,'db');
   const checks=join(dir,'evidence/comparison-checks');
   await fs.mkdir(checks,{recursive:true});
   const clock={at:t0+16*DAY,reads:0};
-  const runs=Array.from({length:amount},(_,i)=>run(i+1,t0+i*3600000));
+  const runs=Array.from({length:amount},(_,i)=>makeRun(i+1,t0+i*3600000));
   function rebuild() {
     makeT3Db(file,{runs});
     const db=new DatabaseSync(file);
@@ -149,7 +155,7 @@ test('同版调整先积累旧法，再登记改后组。偏离、缺证和未�
   v=await api.list();
   assert.equal(v.trials[0].result.phase,'ready');
   v=await api.change(request(v,'activate',{id}));
-  await add(...Array.from({length:6},(_,i)=>run(6+i,clock.at+i*3600000)));
+  await add(...Array.from({length:6},(_,i)=>firstPass(run(6+i,clock.at+i*3600000))));
   clock.at+=DAY;
   v=await api.list();
   assert.equal(v.trials[0].assigned.length,5);
@@ -201,7 +207,7 @@ async function series(dir) {
   };
 }
 test('实际指定版本对照必须有版本键、选用、回执和真实执行方，证据变化保留旧结论',async t=>{
-  const {open,clock,add,base}=await fixture(t,5);
+  const {open,clock,add,base}=await fixture(t,5,(n,at)=>firstPass(run(n,at)));
   const version=await series(join(base,'standards')), send=await series(join(base,'goals'));
   const write=data=>version({workflow:'dev',at:str(clock.at-100),...data});
   const key=await write({type:'save',engine:8,dev:8,name:'新方案',note:'只换执行方',acceptance:'',implementer:'codex'});
@@ -221,7 +227,7 @@ test('实际指定版本对照必须有版本键、选用、回执和真实执�
   await write({type:'select',key});
   v=await api.list();
   assert.equal(v.trials[0].result.after.executed,0);
-  const more=Array.from({length:5},(_,i)=>run(6+i,clock.at+i*3600000,true));
+  const more=Array.from({length:5},(_,i)=>firstPass(run(6+i,clock.at+i*3600000,true)));
   await add(...more);
   clock.at+=15*DAY;
   v=await api.list();
@@ -367,6 +373,7 @@ test('版本核准试跑虽早于登记也单列实际投入，缺原件不能�
   trial.id='verified-root';
   delete trial.input.handoff;
   trial.steps=trial.steps.filter(s=>!s[0].startsWith('relay-'));
+  trial.steps.find(s=>s[0]==='review-0-0')[4].issues=['P1：交付数据不全'];
   trial.steps.push(['ask-impl-0','ask',trial.from,trial.from,{choice:'按推荐'}]);
   const p=trial.input;
   const key=await write({type:'save',engine:8,dev:8,name:'新方案',note:'只换执行方',acceptance:'',implementer:'codex'});
@@ -393,6 +400,21 @@ test('版本核准试跑虽早于登记也单列实际投入，缺原件不能�
   assert.equal(valid.setup.cost.answers,1);
   assert.ok(valid.setup.cost.problems>0);
   assert.equal(valid.setup.cost.resume,0);
+  // 改前一条 P1，改后为零，前置试跑一条。其余投入全部抵平且净收益达标。
+  const row={start:0,end:1,valid:true,state:'done',child:'none',handoffs:0,resume:0,
+    cost:valid.setup.cost,answers:1,problems:0,version:'new',provider:'codex',actors:['codex']};
+  const b=Array.from({length:5},(_,id)=>({...row,id}));
+  const a=b.map((x,i)=>({...x,id:i+5,version:'old',provider:'claude',actors:['claude'],
+    answers:3,problems:i===0?1:0,critical:i===0,
+    cost:i?x.cost:Object.fromEntries(Object.entries(x.cost).map(([k,v])=>[k,2*v]))}));
+  const plan={mode:'versions',metric:'answers',base:'old',next:'new',from:'claude',to:'codex',minimum:1};
+  const check=setup=>compare(plan,a,b,16*DAY,setup);
+  assert.equal(check(null).outcome,'limited');
+  assert.equal(valid.setup.cost.problems,1);
+  assert.equal(check({...valid.setup,critical:false}).outcome,'limited');
+  assert.equal(check(valid.setup).outcome,'insufficient');
+  assert.match(check(valid.setup).reason,/前置试跑.*质量/);
+  assert.equal(valid.setup.critical,true);
   const {comparisonHtml}=await import('../workbench/comparison-report.mjs');
   const html=comparisonHtml(await api.list());
   assert.match(html,/候选版本前置试跑 1 次[^<]*续办 0[^<]*本人答复 1[^<]*风险线索 [1-9]/);
@@ -418,3 +440,27 @@ for (const [width,height] of [[1440,900],[1280,800]]) {
     assert.ok(await page.run('document.documentElement.scrollWidth<=innerWidth'));
   });
 }
+
+test('正式改后批次的一条 P1 不能被旧批次的一条 P1 抵消',async t=>{
+  const {open,add,clock,put}=await fixture(t);
+  const clean=(n,at)=>firstPass(run(n,at));
+  await add(...Array.from({length:4},(_,i)=>clean(2+i,t0+(i+1)*3600000)));
+  const api=open().comparisons;
+  let v=await api.change(begin(await api.list(),'practice'));
+  const id=v.trials[0].id;
+  await api.change(request(v,'activate',{id}));
+  const flagged=run(6,clock.at);
+  flagged.steps.find(s=>s[0]==='review-0-0')[4].issues=['[P1] 缺少验收项'];
+  await add(flagged,...Array.from({length:4},(_,i)=>clean(7+i,clock.at+(i+1)*3600000)));
+  clock.at+=DAY;
+  v=await api.list();
+  for (const [i,goal] of v.trials[0].assigned.entries()) {
+    await put(i+6);
+    v=await api.change(request(v,'measure',{id,goal},'risk-'+i));
+  }
+  clock.at+=15*DAY;
+  const r=(await open().comparisons.list()).trials[0].result;
+  assert.deepEqual([r.before.problems,r.after.problems,r.difference],[1,1,1]);
+  assert.equal(r.outcome,'worse');
+  assert.match(r.reason,/质量/);
+});

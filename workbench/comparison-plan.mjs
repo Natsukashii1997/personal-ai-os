@@ -5,7 +5,7 @@ import { compare, investment, batch, SIZE, WINDOW, DUE, FOLLOW } from './compari
 import { timingSource, checkTiming } from './comparison-facts.mjs';
 
 const order = (a,b) => a.start-b.start || a.id.localeCompare(b.id);
-const policy = hash([3,SIZE,WINDOW,DUE,FOLLOW,'job-time-v1','implementer-v1']);
+const policy = hash([4,SIZE,WINDOW,DUE,FOLLOW,'job-time-v1','implementer-v1']);
 const mark = x => ({id:x.id,start:x.start,stamp:x.stamp});
 const same = (x,s) => x?.start===s.start && (s.stamp===null || x.stamp===s.stamp);
 const siblings = (plan,data) => data.facts.filter(x => x.match===plan.match && !x.trial).sort(order);

@@ -80,7 +80,9 @@ export function attributes(view, snapshot, report, catalog, only) {
     const first = dev.flatMap(r=>nodes.get(r.id).steps.filter(s=>s.kind==='agent' &&
       /^impl-/.test(s.name) && s.threadId && s.status==='completed' && s.result && !s.result.blocked));
     const executedAt = first.length ? Math.min(...first.map(s=>time(s.startedAt))) : null;
-    const critical = flags.some(e=>e.permission || e.levels?.includes('P0') || e.reason==='本人退回') ||
+    // B1 留下的是历史线索，没有逐项销项凭据。其他件少报一条不能替这条解除风险。
+    const critical = flags.some(e=>e.permission || e.levels?.some(level=>level==='P0' || level==='P1') ||
+      e.reason==='本人退回') ||
       steps.some(s=>s.name==='revert-confirm' || /^main-check-/.test(s.name) && mainState(s)==='failing');
     const valid = (!actors.length || Number.isFinite(executedAt)) && !g.paused && !g.withdrawn && members.length === 1 && members.length === g.members.length &&
       !!version && typeof p.autoloop==='boolean' && (kind!=='dev'||typeof p.merge==='boolean') &&
