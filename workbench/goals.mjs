@@ -144,9 +144,9 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
   async function load(c) {
     const [saved, notes] = await Promise.all([marks.read().catch(() => null),
       thinking.results(0, now().getTime()).catch(() => null)]);
-    let facts, sources;
+    let facts, sources, snapshot;
     try {
-      const snapshot = readDb(db => db.costs({ forGoals: true }));
+      snapshot = readDb(db => db.costs({ forGoals: true }));
       sources = requestSources(c.receipts, snapshot.queue ?? []);
       facts = goalFacts(snapshot, now().getTime(), sources);
     } catch { fail('GOALS_UNAVAILABLE', 503, '未能核实运行记录，目标核准暂停'); }
@@ -176,11 +176,14 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
       ({ id: goalId(r), request: r.request, project: r.project, runId: r.runId, scope: r.scope,
         source: r.source ?? 'receipt', engineering: 'unverified' }));
     const evidence = hash([facts, pending]);
-    return { ...facts, pending, evidence, revision: c.revision, history: c.history, thinking: notes,
+    const view = { ...facts, pending, evidence, revision: c.revision, history: c.history, thinking: notes,
       ...assemble(c, facts.units, invalid) };
+    return { view, snapshot };
   }
+  // 仅内部只读核对使用。运行原件和索引都不能进入目标接口。
+  const readEvidence = async () => load(await log.read());
   async function list() {
-    const { index, ...view } = await load(await log.read());
+    const { index, ...view } = (await readEvidence()).view;
     return view;
   }
   async function change(input) {
@@ -199,7 +202,7 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
       return list();
     }
     if (revision !== c.revision) stale();
-    const view = await load(c);
+    const { view } = await load(c);
     if (evidence !== view.evidence) stale();
     const op = { action, id, member, undoOf, request, basis };
     const delta = revise(c, view, op, stale);
@@ -210,5 +213,5 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
     const { index, ...result } = view;
     return { ...result, revision: saved.revision, history: saved.history, goals: assemble(saved, view.units, invalid).goals };
   }
-  return { list, change, remember };
+  return { list, change, remember, readEvidence };
 }
