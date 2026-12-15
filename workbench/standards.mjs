@@ -27,6 +27,7 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
   }
 
   // 记录带上前一条校验值。序号缺失、文件损坏或读不到都不能默认降回内置版。
+  const selectedAt = new WeakMap();
   function apply(c, record) {
     const { event, checksum } = record;
     if (hash([c.revision, event]) !== checksum || !Object.hasOwn(ENGINE, event.workflow)) invalid();
@@ -46,6 +47,8 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
       case 'select':
         if (!v || (v.number && !v.verified)) invalid();
         flow.selected = v.number;
+        if (!selectedAt.has(flow)) selectedAt.set(flow, []);
+        selectedAt.get(flow).push({ key: v.key, at: Date.parse(event.at) });
         break;
       default: invalid();
     }
@@ -151,5 +154,11 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
       fail(work.issues?.[0] || '试跑尚未完成或没通过，请查看工程报告', 'TRIAL_INCOMPLETE', 409);
     return append(catalog, { type: 'verify', workflow, key: v.key, id: trial.id, runId: r.runId });
   }
-  return { read, save, select, prepare, preview, verify };
+  // 只向本机对照提供选用历史。原版本接口和日志不增加字段。
+  async function forComparisons() {
+    const c = await read();
+    for (const f of [c.dev, c.task]) f.selections = selectedAt.get(f) ?? [];
+    return c;
+  }
+  return { read, save, select, prepare, preview, verify, forComparisons };
 }

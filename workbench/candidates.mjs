@@ -54,8 +54,9 @@ export function createCandidates({ dir, now, HttpError, goals }) {
   let lastDay, error = '', retryAt = 0;
   async function compute(cycle) {
     if (cycle.failed || (cycle.attempted && !cycle.snapshot)) fail('CANDIDATES_UNAVAILABLE', 503, '本次快照不完整');
-    const view = await goals.forCandidates(cycle);
-    return candidateReport(view, cycle.snapshot);
+    cycle.view = await goals.forCandidates(cycle);
+    cycle.report = candidateReport(cycle.view, cycle.snapshot);
+    return cycle.report;
   }
   async function list() {
     const c = await log.read();
@@ -89,5 +90,9 @@ export function createCandidates({ dir, now, HttpError, goals }) {
     queue = next.catch(() => {});
     return next;
   }
-  return { list: () => serial(list), daily: cycle => serial(() => daily(cycle)) };
+  return { list: () => serial(list), daily: cycle => serial(() => daily(cycle)),
+    forComparisons: async cycle => {
+      if (!cycle.report) await compute(cycle);
+      return cycle;
+    } };
 }

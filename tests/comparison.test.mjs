@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compare, batch, DAY } from '../workbench/comparison.mjs';
+
+const make = (id, edits={}) => ({
+  id, start:0, end:200, state:'done', stamp:'original', provider:'claude', actors:['claude'],
+  version:'A', handoffs:0, answers:2, problems:0, critical:false, child:'8', valid:true,
+  cost:{agents:5, fixes:2, impl:1, reviews:2, returned:2, other:0, failed:0, retried:0,
+    attemptsUnknown:0, knownMs:400, unknownTime:0}, resume:0, ...edits,
+});
+const plan={mode:'versions', metric:'answers',minimum:1,base:'A',next:'B',from:'claude',to:'codex'};
+const old=Array.from({length:5},(_,i)=>make('a'+i));
+const fresh=(n=5)=>Array.from({length:n},(_,i)=>make('b'+i,{provider:'codex',version:'B',actors:['codex'],answers:1}));
+const result=(b,a=old,at=16*DAY)=>compare(plan,a,b,at);
+
+test('小基准不能靠百次后续成功补足，同人执行、改名和未实施都不能给支持',()=>{
+  assert.equal(result(fresh(100),old.slice(0,1)).outcome,'insufficient');
+  const b=fresh();
+  assert.equal(result(b).outcome,'limited');
+  b[0].actors=['claude'];
+  assert.equal(result(b).outcome,'insufficient');
+  assert.equal(result(b).after.n,5);
+  assert.equal(result(b).after.executed,4);
+  b[0].actors=[];
+  assert.equal(result(b).outcome,'insufficient');
+  assert.equal(compare({...plan,to:'claude'},old,fresh(),16*DAY).outcome,'insufficient');
+  assert.equal(result(fresh().map(x=>({...x,answers:2}))).outcome,'flat');
+});
+test('首发每件少一次，续办每件多两次，全程 10 到 15，阻止推荐',()=>{
+  const b=fresh().map(x=>({...x,resume:2,cost:{...x.cost,fixes:3}}));
+  const r=result(b);
+  assert.equal(r.before.cost.fixes,10);
+  assert.equal(r.after.cost.fixes,15);
+  assert.equal(r.after.resume,10);
+  assert.equal(r.outcome,'worse');
+});
+test('未到期、超期、未交齐、零分母、证据缺失、权限和交接不能静默剔除',()=>{
+  assert.equal(result(fresh(),old,3*DAY).outcome,'insufficient');
+  const b=fresh();
+  b[0].end=8*DAY;
+  assert.equal(result(b).after.delivered,4);
+  assert.equal(result(b).outcome,'worse');
+  for (const patch of [{valid:false},{child:'7'},{handoffs:1},{version:'A'},{state:'unverified'}]) {
+    const r=result(fresh().map(x=>({...x,...patch})));
+    assert.equal(r.outcome,'insufficient');
+    assert.equal(r.after.n,5);
+  }
+  assert.equal(result(fresh().map(x=>({...x,critical:true}))).outcome,'worse');
+  const none=result(fresh().map(x=>({...x,state:'incomplete'})));
+  assert.equal(none.after.value,null);
+  assert.equal(none.outcome,'worse');
+});
+test('连续批次冻结同毫秒已有编号，未交齐和换家留在首五，跨截止不补样本',()=>{
+  const data=fresh(8).map((x,i)=>({...x,start:i<3?10:i+10}));
+  data[2].state='incomplete';
+  const b=batch(data,10,['b0'],30*DAY);
+  assert.deepEqual(b.map(x=>x.id),['b1','b2','b3','b4','b5']);
+  assert.equal(b[1].state,'incomplete');
+  assert.deepEqual(batch(data,10,['b0'],11).map(x=>x.id),['b1','b2']);
+});
+
+import { checkTiming } from '../workbench/comparison-facts.mjs';
+test('主干执行只认同仓同提交的正式检查，不把等待、查询、休眠相加',()=>{
+  const src={repo:'me/test',sha:'1'.repeat(40),queries:[
+    {start:6000,end:6050,state:'unknown'},{start:9000,end:9010,state:'passing'}],waits:[100,200]};
+  const run={id:15,name:'ci',repo:'Me/test',html_url:'https://github.com/Me/test/actions/runs/15',run_attempt:1,
+    head_sha:src.sha,status:'completed',conclusion:'success',event:'push',head_branch:'main',
+    run_started_at:new Date(0).toISOString(),updated_at:new Date(5000).toISOString()};
+  const job={...run,run_id:run.id,workflow_name:'ci',id:6,html_url:run.html_url+'/job/6',name:'check',
+    started_at:new Date(1000).toISOString(),completed_at:new Date(5000).toISOString()};
+  const result=checkTiming(src,{run,job});
+  assert.deepEqual([result.queryMs,result.waitMs,result.sleepMs,result.jobMs,result.lagMs,result.explained],
+    [60,300,null,4000,4010,1]);
+  for(const patch of [{run_id:8},{name:'lint'},{head_sha:'2'.repeat(40)},{head_branch:'topic'},
+    {run_attempt:2},{status:'pending'},{conclusion:'failure'},{completed_at:'broken'},{html_url:'https://other'}])
+    assert.equal(checkTiming(src,{run,job:{...job,...patch}}),null);
+  for(const patch of [{event:'pull_request'},{repo:'other/test'},{head_sha:'0'.repeat(40)}])
+    assert.equal(checkTiming(src,{job,run:{...run,...patch}}),null);
+});
