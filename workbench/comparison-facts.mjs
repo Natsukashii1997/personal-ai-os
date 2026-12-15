@@ -1,5 +1,6 @@
 // 同一个 A2 快照既给候选归因，也给试验分组。范围只用派出时可见的条件。
 // 是否失败、发生续办、换家或交接都不决定能否进入分母。
+import { mainDecision } from '../scripts/paios-lib.mjs';
 import { hash } from './journal.mjs';
 import { originalRequest } from './goal-evidence.mjs';
 import { originalTask, FOOTER, labelOf } from './public/standard-plan.js';
@@ -15,8 +16,12 @@ function versionAt(flow, task, p, engine, start, source) {
   const tag = labelOf(p.id);
   const version = tag ? flow?.versions.find(v => tag === '第 ' + v.number + ' 版') : flow?.versions[0];
   if (!version || task == null) return null;
-  if (!tag) return p.handoff === true ? 'builtin' : 'legacy';
   const selected = flow.selections.filter(e=>e.at <= start).at(-1);
+  if (!tag) {
+    if (!p.handoff) return 'legacy';
+    if (selected && selected.key!=='builtin') return null;
+    return 'builtin';
+  }
   const append = version.acceptance ? FOOTER + version.acceptance : '';
   if (source !== 'receipt' || p.handoff !== true || !digest(version.key) || !version.verified ||
       !(time(version.verified.at) <= selected?.at) || selected.key !== version.key ||
@@ -25,7 +30,7 @@ function versionAt(flow, task, p, engine, start, source) {
   return version.key;
 }
 
-export function attributes(view, snapshot, report, catalog) {
+export function attributes(view, snapshot, report, catalog, only) {
   const nodes = new Map(snapshot.nodes.map(n=>[n.run.runId,n]));
   const nights = new Map(snapshot.nights.map(n=>[n.runId,n]));
   const rows = new Map(view.rows.map(r=>[r.id,r]));
@@ -35,6 +40,7 @@ export function attributes(view, snapshot, report, catalog) {
   const signals = Map.groupBy(report.exceptions,x=>x.goal);
   const facts = [];
   for (const g of view.goals) {
+    if (only && !only.has(g.id)) continue;
     const members = g.members.map(id=>units.get(id)).filter(Boolean);
     if (!members.length) continue;
     const runs = unique(members.flatMap(u=>u.runs)).map(k=>rows.get(k));
@@ -46,28 +52,32 @@ export function attributes(view, snapshot, report, catalog) {
     // 正文相同是保守的规模与风险代理。缺少更细的预分组时不从标题猜测任务类型。
     const text = task == null ? null : originalTask({id:p.id,task});
     const match = hash([members[0].project,kind,text]);
-    const budget = p.until ?? p.handoffUntil ?? p.softUntil;
+    const limits = [p.until, p.handoffUntil, p.softUntil].map(t=>t ? time(t)-start : null);
     const scope = hash([match, root.version, p.merge, p.autoloop, p.handoff ?? false, p.fixes,
       !!p.night, !!queued, task == null ? null : p.task.slice(task.length),
-      budget ? time(budget)-start : null, task?.slice(text?.length)]);
+      limits, task?.slice(text?.length)]);
     const dev = runs.filter(r=>r.kind==='dev' && r.source !== 'resume');
     const actors = unique(dev.flatMap(r=>{
       const impl = nodes.get(r.id).steps.filter(s=>s.kind==='agent' && /^impl-\d/.test(s.name));
-      return impl.length ? impl.map(s=>s.who || 'unknown') : ['unknown'];
+      return impl.some(s=>s.status==='completed' && s.threadId && s.result && !s.result.blocked)
+        ? impl.map(s=>s.who || 'unknown') : ['unknown'];
     }));
     const child = kind === 'task' ? unique(dev.map(r=>r.version)).join('+') || null : 'none';
     const flags = signals.get(g.id) ?? [];
+    const first = dev.flatMap(r=>nodes.get(r.id).steps.filter(s=>s.kind==='agent' &&
+      /^impl-/.test(s.name) && s.threadId && s.status==='completed' && s.result && !s.result.blocked));
+    const executedAt = first.length ? Math.min(...first.map(s=>time(s.startedAt))) : null;
     const critical = flags.some(e=>e.permission || e.levels?.includes('P0') || e.reason==='本人退回') ||
       steps.some(s=>s.name==='revert-confirm' || /^main-check-/.test(s.name) && mainState(s)==='failing');
-    const valid = !g.paused && !g.withdrawn && members.length === 1 && members.length === g.members.length &&
+    const valid = (!actors.length || Number.isFinite(executedAt)) && !g.paused && !g.withdrawn && members.length === 1 && members.length === g.members.length &&
       !!version && typeof p.autoloop==='boolean' && (kind!=='dev'||typeof p.merge==='boolean') &&
-      supported.includes(p.implementer) && (!budget || time(budget)>=start) &&
+      !members.some(u=>u.quality==='follow-up') && supported.includes(p.implementer) && limits.every(t=>t==null || t>=0) &&
       runs.every(r=>r.bucket!=='shared' && r.version>=1 && (r.source!=='resume' ||
         r.version === dev[0]?.version)) && actors.every(x=>supported.includes(x));
     const end = runs.every(r=>Number.isFinite(time(r.endedAt))) ? Math.max(...runs.map(r=>time(r.endedAt))) : null;
     const stamp = hash([g.stamp,g.paused,g.withdrawn,revisions.get(g.id),version,flags]);
     const factsFor = { id:g.id, root:root.runId, start, end, stamp, kind, match, scope, version,
-      engine:root.version, child, provider:p.implementer, actors, trial:members.some(u=>u.mode==='trial'),
+      engine:root.version, child, provider:p.implementer, actors, executedAt, trial:members.some(u=>u.mode==='trial'),
       state:g.engineering, valid, cost:g.cost, handoffs:members.flatMap(u=>u.changes).length,
       answers:members.reduce((n,u)=>n+u.answers,0), problems:flags.length, critical,
       unknown:steps.filter(s=>/^main-check-\d+$/.test(s.name) && mainState(s)==='unknown').length,
@@ -88,18 +98,24 @@ export function timingSource(fact, data) {
       steps.some(s=>s.name==='revert-confirm')) return null;
   const phases = steps.filter(s=>/^main-(?:check|wait)-\d+$/.test(s.name));
   const queries = [], waits = [];
-  let previous = time(final.endedAt);
+  let previous = time(steps.findLast(s=>/^main-sha-\d+$/.test(s.name))?.endedAt);
   for (const step of phases) {
+    const index=queries.length;
+    const expected=waits.length===index?'main-wait-':'main-check-';
+    if (index>=8 || step.name!==expected+index) return null;
     const start = time(step.startedAt), end = time(step.endedAt);
     if (!(previous<=start && start<=end && end<=fact.end) || step.status!=='completed') return null;
     if (step.kind==='sleep' && step.name.startsWith('main-wait-')) waits.push(end-start);
-    else if (step.kind==='step' && step.name.startsWith('main-check-'))
-      queries.push({start,end,state:mainState(step)});
-    else return null;
+    else if (step.kind==='step' && step.name.startsWith('main-check-')) {
+      const state=mainState(step);
+      if (!['none','pending','cancelled','unknown','passing'].includes(state) ||
+          mainDecision(state,index)!==(step===last?'green':'continue')) return null;
+      queries.push({start,end,state});
+    } else return null;
     previous = end;
   }
   if (!queries.length || !waits.length || queries.at(-1).state!=='passing') return null;
-  return {repo,sha:final.result.mergeSha,queries,waits};
+  return {repo,pr:Number(pr.split('/').at(-1)),sha:final.result.mergeSha,queries,waits};
 }
 
 export function checkTiming(src, receipt) {
@@ -114,7 +130,7 @@ export function checkTiming(src, receipt) {
   const from = time(job.started_at), to = time(job.completed_at), seen = src.queries.at(-1).end;
   if (!(time(run.run_started_at)<=from && from<to && to<=time(run.updated_at) && to<=seen)) return null;
   const unknown = src.queries.filter(q=>q.state==='unknown');
-  return { source:hash(receipt), sha:src.sha, run:run.id, job:job.id, from, to,
+  return { source:hash(receipt), pr:src.pr, sha:src.sha, run:run.id, job:job.id, from, to,
     jobMs:to-from, queryMs:src.queries.reduce((v,q)=>v+q.end-q.start,0),
     waitMs:src.waits.reduce((a,b)=>a+b,0), sleepMs:null, lagMs:seen-to,
     unknown:unknown.length, explained:unknown.filter(q=>q.start>=to+1000).length };

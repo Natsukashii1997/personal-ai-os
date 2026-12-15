@@ -52,7 +52,12 @@ export function createCandidates({ dir, now, HttpError, goals }) {
   });
 
   let lastDay, error = '', retryAt = 0;
-  async function compute(cycle) {
+  function compute(cycle) {
+    cycle.computing ??= fromSnapshot(cycle);
+    return cycle.computing;
+  }
+  async function fromSnapshot(cycle) {
+    await cycle.ready;
     if (cycle.failed || (cycle.attempted && !cycle.snapshot)) fail('CANDIDATES_UNAVAILABLE', 503, '本次快照不完整');
     cycle.view = await goals.forCandidates(cycle);
     cycle.report = candidateReport(cycle.view, cycle.snapshot);
@@ -71,6 +76,7 @@ export function createCandidates({ dir, now, HttpError, goals }) {
       const c = await log.read({ finishPending: true });
       if (!c.days.has(day)) {
         const report = await compute(cycle);
+        await cycle.published;
         if (formatBeijingDate(cycle.asOf) !== day || formatBeijingDate(now()) !== day) stale();
         await log.append(c, freeze(report, c.known, day, cycle.asOf));
         const saved = await log.read();

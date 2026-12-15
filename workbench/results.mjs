@@ -6,7 +6,7 @@ const period = days => days === 7 || days === 30;
 const same = (a, b) => a.key === b.key && a.id === b.id;
 
 // 复盘只写本机日志，依赖中没有派发、改版本、改托管或发通知的入口。
-export function createResults({ dir, now, HttpError, readDb, thinking, candidates }) {
+export function createResults({ dir, now, HttpError, readDb, thinking, candidates, comparisons }) {
   const fail = (code, status, message) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('RESULTS_DAMAGED', 500, '复盘日志不完整，请核对原记录');
   const stale = () => fail('RESULTS_CHANGED', 409, '复盘依据或观察已变化，请刷新后再核对');
@@ -97,13 +97,14 @@ export function createResults({ dir, now, HttpError, readDb, thinking, candidate
 
   // 共用正式工作台的分钟检查。每天首个成功周期一次，重启查重，失败只在既有周期内延后重试。
   let lastDay, lastError = '', retryAt = 0;
-  async function daily(cycle) {
+  async function daily(cycle, release) {
     const at = now().getTime(), day = formatBeijingDate(at);
     if (lastDay === day || at < retryAt) return;
     try {
       const c = await log.read();
       if (!c.daily.some(x => x.day === day)) {
         const { from, totals, suggestions, watches, at: asOf } = await load(c, 7, cycle);
+        release?.();
         if (!totals.thinking || formatBeijingDate(asOf) !== day || formatBeijingDate(now()) !== day) throw new Error();
         const active = watches.filter(w => !w.until).map(({ key, result }) =>
           ({ key, status: result.status, next: result.next, excluded: result.excluded }));
@@ -130,9 +131,12 @@ export function createResults({ dir, now, HttpError, readDb, thinking, candidate
     list: (days = 7) => serial(async () => load(await log.read(), days)),
     change: body => serial(() => change(body)),
     daily: () => serial(async () => {
-      const cycle = candidates ? {} : undefined;
-      await daily(cycle);
-      await candidates?.daily(cycle);
+      if (!candidates) return daily();
+      // 快照就绪即可并行算候选和对照，原日报完成后才核对日界和发布，不能跨午夜沿用。
+      const { promise, resolve } = Promise.withResolvers();
+      const cycle = { ready: promise };
+      cycle.published = daily(cycle, resolve).finally(resolve);
+      await Promise.all([cycle.published, candidates.daily(cycle), comparisons?.daily(cycle)]);
     }),
   };
 }
