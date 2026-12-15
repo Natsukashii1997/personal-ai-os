@@ -4,6 +4,17 @@ const esc = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;'
 const trackName = { flow: '工作流', host: '托管' };
 const workflow = { dev: '一次做完', task: '分步推进', thinking: '思维评审' };
 const mode = { mixed: '中途交接', night: '夜班', host: '托管', on: '在场' };
+const provider = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', unknown: '待核对' };
+function scopeLabel(s) {
+  return [workflow[s.kind], s.version, '工作流版本 ' + s.engine, mode[s.host],
+    s.childEngines?.length ? '子工作流版本 ' + s.childEngines.join('、') : '',
+    s.preferred && '首选 ' + provider[s.preferred], s.project?.slice(0, 10)].filter(Boolean).join(' · ');
+}
+function actual(x) {
+  if (!x.items) return '';
+  const names = x.implementers.map(key => provider[key]).join('、');
+  return names ? '，实际执行方 ' + names : '，未见执行方启动记录';
+}
 const refs = c => c.items?.filter(i => i.pr).map(i => '#' + i.pr).join('、') || c.goal.slice(0, 12);
 function observation(c, x) {
   if (c.rule === 'stop') {
@@ -47,13 +58,13 @@ export function describeCandidates(report) {
     if (!c) { lines.push('## ' + name + '暂缺可核对的触发证据', ''); continue; }
     const s = c.scope;
     lines.push('## ' + name + ' · ' + c.failure, '',
-      [workflow[s.kind], s.version, '引擎 ' + s.engine, mode[s.host], s.project?.slice(0, 10)].filter(Boolean).join(' · '),
+      scopeLabel(s),
       '受影响 ' + c.count + ' 件，同范围另有 ' + c.other.length + ' 件未触发。', '');
     for (const x of c.cases) {
       const text = x.items ? '交齐 ' + x.items.filter(i => i.done).length + '/' + x.items.length +
         ' 项，退回 ' + x.cost.returned + ' 次，返修 ' + x.cost.fixes + ' 步，续办投入 ' + x.resume.agents + ' 步'
         : '评审 ' + x.rounds + ' 轮，' + x.points + ' 条意见';
-      lines.push('- ' + refs(x) + ' · ' + text + '。' + observation(c, x));
+      lines.push('- ' + refs(x) + ' · ' + text + actual(x) + '。' + observation(c, x));
     }
     lines.push('', '**只改一项**　' + c.change, '', '**另一种解释**　' + c.alternative,
       '', '**预期收益**　' + c.benefit, '', '**怎样验证**　' + c.verify + c.until,
@@ -73,19 +84,17 @@ export function describeCandidates(report) {
 // 独立的本机报告，和终端共用同一份证据。不加载脚本、外部字体或工作台交互。
 function details(card, primary) {
   const s = card.scope;
-  const scope = [workflow[s.kind], s.version, '引擎 ' + s.engine, mode[s.host],
-    s.childEngines?.length ? '子引擎 ' + s.childEngines.join('、') : '', s.project?.slice(0, 10)].filter(Boolean);
   const cases = card.cases.map(x => {
     const location = x.items ? x.items.filter(i => i.done).length + '/' + x.items.length + ' 项交齐，' +
       x.cost.returned + ' 次退回，' + x.cost.fixes + ' 步返修，续办消耗 ' + x.resume.agents + ' 步'
       : x.rounds + ' 轮，' + x.points + ' 条意见';
-    return '<li><b>' + esc(refs(x)) + '</b>　' + esc(location) + '。' + esc(observation(card,x)) + '</li>';
+    return '<li><b>' + esc(refs(x)) + '</b>　' + esc(location + actual(x)) + '。' + esc(observation(card,x)) + '</li>';
   }).join('');
   const fields = [['另一种解释', card.alternative], ['预期收益', card.benefit], ['怎样验证', card.verify + card.until],
     ['停止条件', card.counter], ['怎样恢复', card.restore]];
   const title = '<span>' + esc(trackName[card.track]) + '</span>　' + esc(card.failure) + ' · ' + card.count + ' 件';
   const evidence = card.cases.map(x => [refs(x), ...(x.runs ?? [x.goal])].map(esc).join(' · ')).join('<br>');
-  const body = '<p class="muted">' + esc(scope.join(' · ')) + '　同范围另有 ' + card.other.length + ' 件未触发。</p>' +
+  const body = '<p class="muted">' + esc(scopeLabel(s)) + '　同范围另有 ' + card.other.length + ' 件未触发。</p>' +
     '<strong>' + esc(card.change) + '</strong><ul>' + cases + '</ul><dl>' +
     fields.map(([k,v]) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>').join('') + '</dl>' +
     '<details><summary>原件编号与证据指纹</summary><code>' + evidence + '<br>' + esc(card.evidence) + '</code></details>';
@@ -110,8 +119,9 @@ export function candidateHtml({ cards, primary, coverage, total, affected, gaps,
     '<p class="muted">' + (latest ? '最近日检 ' + esc(latest.day) + ' · 当天新增 ' + latest.added.length +
       ' 条 · 当前另有 ' + unseen.length + ' 条未登记' : '尚无成功日检') + '　刷新只读原件。</p>'];
   if (error) lines.push('<aside>' + esc(error) + '</aside>');
-  if (exceptions.length) lines.push('<aside>优先核对质量与权限线索<ul>' + exceptions.map(e =>
-    '<li>' + [e.reason,e.run,e.step].filter(Boolean).map(esc).join(' · ') + '</li>').join('') + '</ul></aside>');
+  if (exceptions.length) lines.push('<aside><details><summary>优先核对质量与权限线索 · ' + exceptions.length +
+    ' 条历史记录，是否仍未解决需回看原件</summary><ul>' + exceptions.map(e =>
+    '<li>' + [e.reason,e.run,e.step].filter(Boolean).map(esc).join(' · ') + '</li>').join('') + '</ul></details></aside>');
   for (const [track, name] of Object.entries(trackName)) {
     const card = cards.find(c => c.key === primary[track]);
     lines.push(card ? details(card, true) : '<article><h2>' + name + '暂缺可核对的触发证据</h2></article>');

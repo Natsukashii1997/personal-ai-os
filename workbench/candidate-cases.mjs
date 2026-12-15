@@ -1,6 +1,6 @@
 // 候选只提出可推翻的改法。完整目标计一次，续办保留原始结果和增量投入，禁止把各卡成本相加。
 import { hash } from './journal.mjs';
-import { originalRequest } from './goal-evidence.mjs';
+import { originalRequest, receipt } from './goal-evidence.mjs';
 import { mainState } from './execution.mjs';
 import { matchedRules } from './retrospect.mjs';
 import { FOOTER, labelOf } from './public/standard-plan.js';
@@ -74,6 +74,17 @@ function checkTime(steps) {
   return ms;
 }
 
+// 逐份回信核对 issues，保留级别和权限两种信息。summary 可能只是在复述审查规则。
+function reviewRisk(value) {
+  if (!Array.isArray(value?.issues)) return null;
+  const issues = value.issues.filter(i => typeof i === 'string');
+  const levels = distinct(issues.map(i => /^\s*(?:\[\s*)?(P[01])\b/i.exec(i)?.[1]?.toUpperCase()).filter(Boolean));
+  const permission = issues.some(i => /越权/.test(i));
+  if (!levels.length && !permission) return null;
+  const reason = [levels.length && levels.join('、') + ' 质量线索', permission && '权限线索'].filter(Boolean).join('和');
+  return { levels, permission, reason, evidence: hash(value) };
+}
+
 function inspect(rows, nodes, alert) {
   const returns = [], blocks = [], waits = [], queries = [], refs = [], failures = [];
   for (const row of rows) {
@@ -91,8 +102,8 @@ function inspect(rows, nodes, alert) {
         const text = [...(Array.isArray(value?.issues) ? value.issues : []), value?.summary].filter(x => typeof x === 'string').join('\n');
         if (value?.verdict === 'fix') returns.push({ run, step, resumed: row.source === 'resume',
           clue: clue(text), evidence: hash(value) });
-        if (Array.isArray(value?.issues) && value.issues.some(i => typeof i === 'string' &&
-          (/^\s*(?:\[\s*)?P0\b/i.test(i) || /越权/.test(i)))) alert({ run, step, reason: '审查有严重风险线索，须回看原件' });
+        const risk = reviewRisk(value);
+        if (risk) alert({ run, step, ...risk });
       }
       if (s.kind === 'agent' && typeof value?.blocked === 'string' && value.blocked.trim())
         blocks.push({ run, step, clue: /额度|usage limit|session limit/i.test(value.blocked) ? 'quota' : 'unknown' });
@@ -116,11 +127,14 @@ function scopeOf(u, rows, nodes, nights) {
     : input.autoloop === true ? 'host' : input.autoloop === false ? 'on' : 'unknown';
   // 显示名不足以认定同一方法。用实际派出参数和附加验收要求分组，不暴露正文。
   const version = labelOf(input.id);
-  const { task } = originalRequest(nodes.get(u.root).run, root.kind, nights.get(root.parent));
+  const { task, queued, input: original } = originalRequest(nodes.get(u.root).run, root.kind, nights.get(root.parent));
   if (typeof task !== 'string') return null;
+  // 同模板不等于同任务。按 A2 的原始请求和实际派出正文分组，夜班补答不同也不能互作反例。
+  const request = receipt({ ...original, task }, root.kind, queued ? null : u.root);
+  const dispatch = hash([request.scope, input.task, input.autoloop ?? null, input.handoff ?? false]);
   const acceptance = version && task.includes(FOOTER) ? hash(task.slice(task.indexOf(FOOTER))) : null;
   const child = u.runs.map(id => rows.get(id)).filter(r => r.parent === u.root);
-  return { project: u.project, kind: root.kind, engine: root.version, host,
+  return { project: u.project, dispatch, kind: root.kind, engine: root.version, host,
     preferred: ['codex','claude','antigravity'].includes(input.implementer) ? input.implementer : null,
     merge: typeof input.merge === 'boolean' ? input.merge : null,
     acceptance, version: version || (input.handoff === true ? '内置版' : '无版本标记'),
@@ -186,7 +200,10 @@ export function candidateReport(view, snapshot) {
       gap('执行范围不一致或缺少模式、版本');
       continue;
     }
-    const record = { goal, runs, evidence: g.stamp, cost: g.cost, ...signals,
+    const implementers = distinct(runs.flatMap(id => nodes.get(id).steps
+      .filter(s => s.kind === 'agent' && /^(impl|fix)-\d/.test(s.name) && s.startedAt)
+      .map(s => ['claude','codex','antigravity'].includes(s.who) ? s.who : 'unknown')));
+    const record = { goal, runs, implementers, evidence: g.stamp, cost: g.cost, ...signals,
       items: members.flatMap(u => u.items.map(i => ({ done: i.done, pr: i.url?.split('/').at(-1) ?? null }))),
       original: members.map(u => ({ run: u.root, outcome: u.original })), engineering: g.engineering,
       resume: sum(family.filter(r => r.source === 'resume')), development: sum(family.filter(r => r.kind === 'dev')),

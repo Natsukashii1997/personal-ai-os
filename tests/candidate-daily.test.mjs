@@ -254,3 +254,97 @@ test('跨午夜时不能把上一天的快照记作今天的日检', async t => 
   await a.results.daily();
   assert.equal((await f.entry(1)).day,'2026-12-10');
 });
+
+test('候选首条与续写在 link 后中断，GET 不修复，日检核对同一原件后可恢复且不重复', async t => {
+  const f=await fixture(t);
+  const rename=fs.rename;
+  let interrupt=true;
+  t.mock.method(fs,'rename',async (from,to)=>{
+    if (to===f.log+'.head' && interrupt) { interrupt=false;throw Error('头文件发布中断'); }
+    return rename(from,to);
+  });
+  for(const n of [1,2]) {
+    interrupt=true;
+    f.clock.time=at(n===1?'7:00':'31:00');
+    const a=f.create();
+    await a.results.daily();
+    const original=await f.entry(n);
+    const prev=await fs.readFile(f.log+'.head','utf8').catch(()=>null);
+    await assert.rejects(a.candidates.list(),{code:'CANDIDATES_DAMAGED'});
+    assert.equal(await fs.readFile(f.log+'.head','utf8').catch(()=>null),prev);
+    const reads=f.clock.reads;
+    f.clock.time=at(n===1?'7:16':'31:16');
+    const b=n===1?f.create():a;
+    await b.results.daily();
+    assert.equal(f.clock.reads,reads);
+    assert.deepEqual((await b.candidates.list()).daily[0],original);
+    assert.equal((await fs.readdir(f.log)).length,n);
+    assert.equal((await fs.stat(f.log+'.head')).ino,(await fs.stat(join(f.log,n+'.json'))).ino);
+  }
+});
+
+test('候选读取与自动日检都等目标头发布后再读取，避免误判为损坏',async t=>{
+  const f=await fixture(t);
+  const a=f.create(), v=await a.goals.list();
+  const rename=fs.rename, readdir=fs.readdir;
+  let reading,tick,during=false,overlap=false;
+  t.mock.method(fs,'readdir',async (dir,...args)=>{
+    if(during && dir===join(f.base,'goals'))overlap=true;
+    return readdir(dir,...args);
+  });
+  t.mock.method(fs,'rename',async (src,to)=>{
+    if(to===join(f.base,'goals.head')){
+      during=true;
+      reading=a.candidates.list().catch(err=>({error:err.code}));
+      tick=a.results.daily();
+      await new Promise(resolve=>setTimeout(resolve,30));
+      await rename(src,to);
+      during=false;
+      return;
+    }
+    return rename(src,to);
+  });
+  await a.goals.change({action:'reopen',request:'check',id:v.units[0].id,revision:v.revision,
+    evidence:v.evidence,basis:'issue-119'});
+  await tick;
+  assert.equal(overlap,false);
+  assert.equal((await reading).error,'');
+  assert.equal((await reading).cards.length,0);
+  assert.deepEqual((await f.entry(1)).keys,[]);
+});
+
+test('中断写入缺同源临时名、链损坏、旧头不符或歧义硬链时，禁止凭尾号重建', async t=>{
+  const rename=fs.rename;
+  let interrupted;
+  t.mock.method(fs,'rename',async (from,to)=>{
+    if(to===interrupted)throw Error('中断');
+    return rename(from,to);
+  });
+  for (const fault of ['copy','tamper','extra','wrong-head']) {
+    const f=await fixture(t);
+    const a=f.create();
+    await a.results.daily();
+    const head=f.log+'.head';
+    interrupted=head;
+    f.clock.time=at('31:00');
+    await a.results.daily();
+    const temp=join(f.log,(await fs.readdir(f.log)).find(x=>x.endsWith('.tmp')));
+    const tail=join(f.log,'2.json');
+    if(fault==='copy') { await fs.unlink(temp); await fs.copyFile(tail,temp); }
+    if(fault==='tamper') {
+      const r=JSON.parse(await fs.readFile(temp,'utf8'));
+      r.event.agents++;
+      await fs.writeFile(temp,JSON.stringify(r));
+    }
+    if(fault==='extra') await fs.link(tail,join(f.log,'extra.tmp'));
+    if(fault==='wrong-head'){ await fs.unlink(head); await fs.writeFile(head,'{}'); }
+    interrupted=null;
+    const snapshot=async()=>[await fs.readFile(head,'utf8'),await fs.readFile(tail,'utf8'),(await fs.readdir(f.log)).sort()];
+    const before=await snapshot();
+    const next=f.create();
+    await next.results.daily();
+    await assert.rejects(next.candidates.list(),{code:'CANDIDATES_DAMAGED'});
+    assert.deepEqual(await snapshot(),before);
+    assert.equal((await next.results.list()).daily.length,2);
+  }
+});

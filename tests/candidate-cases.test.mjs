@@ -207,3 +207,38 @@ test('个人版任务内的睡前答复字样不能截去后面的验收条件�
   assert.equal(cards.length, 2);
   assert.notEqual(cards[0].scope.acceptance, cards[1].scope.acceptance);
 });
+
+test('同模板只在原任务正文、启用接力与实际模式相同时计入反例', () => {
+  for (const suffix of ['', '\n\n【本版验收要求】\n都要验收']) {
+    const { add, get } = sample();
+    const make = (id, text, handoff, fixes = 0) => {
+      const { node } = add(id, { fixes });
+      Object.assign(node.run.input, { id: 'std-1-' + id.repeat(32), handoff, task: text + suffix });
+    };
+    make('a','不能复制原件甲',true,2);
+    const initial = get().primary.flow;
+    make('b','不能复制原件乙',true);
+    make('c','不能复制原件甲',false);
+    assert.equal(get().primary.flow, initial);
+    make('d','不能复制原件甲',true);
+    assert.deepEqual(get().cards[0].other, ['d']);
+    assert.doesNotMatch(JSON.stringify(get()),/不能复制/);
+  }
+});
+
+test('普通 P1 质量异常和权限线索分别定位，保留原件指纹，不输出正文', () => {
+  const {add, get} = sample();
+  const { node }=add('important');
+  node.steps.push(review(0,'P1：交付数据完整性存在问题，不能复制'),review(1,'[P1] 越权'),
+    review(2,'P10 说明'),review(3,'[P0] 发布不一致'),review(4,'越权操作'));
+  const risks=get().exceptions;
+  assert.equal(risks.length,4);
+  const byStep = n => risks.find(e=>e.step==='review-'+n+'-0');
+  assert.deepEqual(byStep(0).levels,['P1']);
+  assert.equal(byStep(0).permission,false);
+  assert.equal(byStep(0).evidence,hash(node.steps[0].result));
+  assert.equal(byStep(1).permission,true);
+  assert.deepEqual(byStep(3).levels,['P0']);
+  assert.deepEqual(byStep(4).levels,[]);
+  assert.doesNotMatch(JSON.stringify(risks), /不能复制|交付数据/);
+});

@@ -370,7 +370,7 @@ export function createWorkbenchApi(options = {}) {
   const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, github });
   const thinking = createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
-  const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks });
+  const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks, withQueueLock });
   const candidates = createCandidates({ dir: path.join(dataDir, 'workbench/candidates'), now, HttpError, goals });
   const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking, candidates });
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));

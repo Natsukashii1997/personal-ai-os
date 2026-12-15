@@ -97,7 +97,7 @@ function requestSources(receipts, queue) {
   return sources;
 }
 
-export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
+export function createGoals({ dir, now, HttpError, readDb, thinking, marks, withQueueLock = read => read() }) {
   const fail = (code, status, message) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('GOALS_DAMAGED', 500, '目标记录不完整，请核对本机原件');
   const stale = () => fail('GOALS_CHANGED', 409, '目标、依据或修订不符，请重新核对');
@@ -216,6 +216,7 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks }) {
     return { ...result, revision: saved.revision, history: saved.history, goals: assemble(saved, view.units, invalid).goals };
   }
   // 只在服务内部向候选核对提供原快照，不经目标接口返回原文。
-  const forCandidates = async cycle => load(await log.read(), cycle);
+  // 只在取得目标账时与发布互斥，随后的原件核对不占用派单锁。
+  const forCandidates = async cycle => load(await withQueueLock(log.read), cycle);
   return { list, change, remember, forCandidates };
 }

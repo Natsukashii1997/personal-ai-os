@@ -20,7 +20,7 @@ export function createCandidates({ dir, now, HttpError, goals }) {
   const fail = (code, status, message) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('CANDIDATES_DAMAGED', 500, '候选记录不完整，请核对本机原件');
   const stale = () => fail('CANDIDATES_CHANGED', 409, '候选记录有变化，请重新核对');
-  const log = journal({ dir, now, invalid, stale,
+  const log = journal({ dir, now, invalid, stale, recoverable: true,
     writeError: () => fail('CANDIDATES_WRITE', 500, '本机未能完整保存候选记录'),
     initial: () => ({ days: new Map(), known: new Map() }),
     apply(c, { event: e, checksum }) {
@@ -67,7 +67,7 @@ export function createCandidates({ dir, now, HttpError, goals }) {
     const at = now().getTime(), day = formatBeijingDate(at);
     if (lastDay === day || at < retryAt) return;
     try {
-      const c = await log.read();
+      const c = await log.read({ finishPending: true });
       if (!c.days.has(day)) {
         const report = await compute(cycle);
         if (formatBeijingDate(cycle.asOf) !== day || formatBeijingDate(now()) !== day) stale();
