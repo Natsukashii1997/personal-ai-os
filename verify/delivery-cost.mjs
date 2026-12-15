@@ -96,38 +96,49 @@ function pullIdentity(node, row) {
   return '';
 }
 
-// 父任务即便中途停下也核实已派出的子运行。等待步骤可晚于子运行开始。
-function checkChildren(tree, plan, handoff) {
+// 拆解、确认和父任务身份约束整件工程。每个等待点单独核实，缺一份不能抹掉其他派发。
+function checkChildren(tree, plan, handoff, linked) {
   const { run, steps, children } = tree;
   const version = { 1: 6, 2: 7, 3: 8 }[run.version];
-  if (!version || children.some(c => c.run.version !== version)) return '分步与子运行版本不符';
+  if (!version) return '分步与子运行版本不符';
   const split = steps.findLast(s => s.kind === 'agent' && /^plan/.test(s.name) && finished(s) && s.result?.steps?.length);
   const confirm = handoff ? handoff.confirm?.host === false : run.version >= 3 && run.input?.autoloop === false;
   const answer = steps.findLast(s => s.kind === 'ask' && /^ask-plan-ok-/.test(s.name));
   const approved = finished(answer) && answer.result?.choice === '按这个拆' && time(split?.endedAt) <= time(answer.startedAt);
   if (children.length && (!split || (confirm && !approved))) return '缺少派发前的拆解或确认';
   const waits = steps.filter(s => /^step-\d+$/.test(s.name));
-  if (waits.length !== children.length || steps.filter(s => /^step-\d+\/start$/.test(s.name)).length !== children.length)
-    return '派发与子运行数量不符';
-  let previous = confirm ? answer : split;
-  for (const wait of waits) {
+  const starts = steps.filter(s => /^step-\d+\/start$/.test(s.name));
+  const byWait = Map.groupBy(children, c => c.run.parentWait);
+  const boundary = confirm ? answer : split;
+  let issue = waits.length !== children.length || starts.length !== children.length ? '派发与子运行数量不符' : '';
+  for (const [i, wait] of waits.entries()) {
     const n = Number(wait.name.slice(5));
-    const kids = children.filter(c => c.run.parentWait === wait.name);
+    const kids = byWait.get(wait.name) ?? [];
     const items = plan.filter(p => p.n === n);
-    const start = steps.find(s => s.name === wait.name + '/start');
-    if (start?.kind !== 'step' || wait.kind !== 'wait' || !n || kids.length !== 1 || items.length !== 1 || !finished(wait)) return '子任务与计划不唯一';
+    const start = starts.find(s => s.name === wait.name + '/start');
+    // 即使上一步的子运行脱落，下一步也必须在其等待结束及拆解确认后派出。
+    const previous = waits[i - 1] ?? boundary;
     const [kid] = kids;
-    const why = childIssue(tree, kid.run, n, previous, wait);
-    if (why) return why;
-    if (kid.run.workflow !== 'paios-dev' || kid.run.input?.resume != null ||
-        !Number.isFinite(time(kid.run.endedAt)) || wait.result?.outcome !== kid.run.status) return '子任务结束记录不符';
+    let why = '';
+    if (start?.kind !== 'step' || wait.kind !== 'wait' || !n || wait.name !== 'step-' + n || kids.length !== 1 || items.length !== 1 || !finished(wait))
+      why = '子任务与计划不唯一';
+    else if (kid.run.version !== version) why = '分步与子运行版本不符';
+    else if ((i && previous.kind !== 'wait') || !finished(previous) || !(time(boundary?.endedAt) <= time(start.startedAt))) why = '启动或结束顺序不符';
+    else if (kid.run.workflow !== 'paios-dev' || kid.run.input?.resume != null ||
+        !Number.isFinite(time(kid.run.endedAt)) || wait.result?.outcome !== kid.run.status) why = '子任务结束记录不符';
+    else why = childIssue(tree, kid.run, n, previous, wait);
+    if (why) {
+      issue ||= why;
+      for (const child of kids) child.row.reason ||= why;
+      continue;
+    }
+    linked.add(kid);
     // 停下时父任务会单独按分支查 PR。缺少子证据不能靠它认领，也不牵连其他有效子运行。
     const recovered = steps.find(s => s.name === 'pr-' + n)?.result?.pr;
     const links = [items[0].prUrl, wait.result?.value?.prUrl, recovered].filter(Boolean);
     if (kid.row.url && links.some(u => urlOf(u) !== kid.row.url)) kid.row.reason ||= '父子改动地址不一致';
-    previous = wait;
   }
-  return '';
+  return issue;
 }
 
 function measure(node, at) {
@@ -143,12 +154,12 @@ function measure(node, at) {
       typeof s.result?.choice === 'string' && s.result.choice.trim()).length,
     blocked: steps.some(s => s.kind === 'agent' && typeof s.result?.blocked === 'string' && s.result.blocked.trim()),
     version: run.version, parentWait: run.parentWait ?? null, changes: [], reason: '' };
-  const pullIssue = task ? '' : pullIdentity(node, row);
+  // 开发来源由派发凭据决定，PR 缺失只影响成本的归属。
+  node.pullIssue = task ? '' : pullIdentity(node, row);
   if (typeof input?.project !== 'string' || !input.project || typeof input.id !== 'string' || !input.id || run.key !== row.kind + '/' + input.id + '/') row.reason = '任务身份待核对';
   else if (!terminal.has(run.status) || !(time(run.startedAt) <= time(run.endedAt) && time(run.endedAt) <= at) || cost.unknownTime ||
       steps.some(s => !(time(run.startedAt) <= time(s.startedAt) && time(s.startedAt) <= time(s.endedAt) && time(s.endedAt) <= time(run.endedAt))))
     row.reason = '在途或时间不完整';
-  else row.reason = pullIssue;
   return row;
 }
 
@@ -188,7 +199,7 @@ function bindRoots(nodes, nights, effective) {
     const parent = parents.get(run.parentRunId);
     if (parent?.run.workflow === 'paios-task') continue;
     const night = shifts.get(run.parentRunId);
-    row.reason ||= nightIssue(run, night);
+    row.reason ||= node.pullIssue || nightIssue(run, night);
     const children = row.kind === 'task' ? groups.get(row.id) ?? [] : [];
     const tree = { ...node, children, night };
     const handoff = handoffEvidence(tree);
@@ -196,7 +207,8 @@ function bindRoots(nodes, nights, effective) {
     const summary = summarizeWork(tree, { plan, handoff });
     row.outcome = summary.outcome;
     row.reason ||= handoff?.issue || '';
-    if (row.kind === 'task') row.reason ||= checkChildren(tree, plan, handoff);
+    const linked = new Set();
+    if (row.kind === 'task') row.reason ||= checkChildren(tree, plan, handoff, linked);
     if (!row.reason) row.root = row.id;
     if (!handoff?.issue && (row.kind !== 'task' || !row.reason)) {
       for (const c of handoff?.changes ?? []) {
@@ -207,9 +219,10 @@ function bindRoots(nodes, nights, effective) {
     }
     for (const kid of children) {
       const child = kid.row;
-      child.reason ||= row.reason;
-      if (!child.reason) child.root = row.id;
+      if (!linked.has(kid)) child.reason ||= row.reason || '缺少派发等待记录';
       if (!child.reason) child.source = row.source;
+      child.reason ||= kid.pullIssue;
+      if (!child.reason) child.root = row.id;
       child.outcome = summarizeWork({ ...kid, children: [] }, { handoff: null }).outcome;
     }
   }

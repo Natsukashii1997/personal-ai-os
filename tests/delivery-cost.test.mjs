@@ -196,13 +196,18 @@ test('真实 SQLite 只读快照，包含孤儿、失败和重试信息，原复
   } finally { damage.close(); }
 });
 
-test('两个子任务各开一份改动，父协调不重复摊给两份改动，反向派出证据不能遗失', () => {
+function pair() {
   const [p, first] = split();
   const second = dev('job-s2', pr + '0', 30);
   Object.assign(second.run, { parentRunId: 'parent', parentWait: 'step-2' });
   p.run.result.steps.push({ n: 2, status: 'parked', prUrl: pr + '0' });
   p.run.endedAt = stamp(45);
   p.steps.push(step('step-2/start', 'step', 29, 31, second.run.runId), step('step-2', 'wait', 32, 42, { outcome: 'stopped' }));
+  return [p, first, second];
+}
+
+test('两个子任务各开一份改动，父协调不重复摊给两份改动，反向派出证据不能遗失', () => {
+  const [p, first, second] = pair();
   const r = report(p, first, second);
   assert.equal(r.pulls.length, 2);
   assert.deepEqual(r.pulls.map(x => x.cost.agents), [3, 3]);
@@ -211,7 +216,68 @@ test('两个子任务各开一份改动，父协调不重复摊给两份改动�
   // 父侧仍然保留派出记录。不能把脱落的子运行当作另一次顶层首发。
   delete first.run.parentRunId;
   delete first.run.parentWait;
-  assert.equal(report(p, first, second).rows[1].bucket, 'unassigned');
+  const after = report(p, first, second);
+  assert.equal(after.rows[1].bucket, 'unassigned');
+  assert.equal(after.rows[2].bucket, 'assigned');
+  assert.equal(after.rows[2].root, 'parent');
+  assert.deepEqual(after.pulls.map(x => [x.url, x.cost.agents, x.cost.knownMs]), [[pr + '0', 3, 420000]]);
+  assert.equal(after.total.agents, 7);
+});
+
+test('分步按各自凭据核算，错版、派出缺失、重复认领或结束冲突不牵连另一份改动', () => {
+  for (const change of [
+    (p, a) => a.run.version = 7,
+    (p, a) => a.run.input.project = 'wrong',
+    p => p.steps.splice(2, 1),
+    p => p.steps[3].result.outcome = 'completed',
+    p => p.steps[2].result = 'wrong',
+    (p, a, b, all) => all.push({ ...structuredClone(a), run: { ...a.run, runId: 'another' } }),
+    (p, a, b, all) => all.splice(1, 1),
+  ]) {
+    const all = pair();
+    change(...all, all);
+    const r = report(...all);
+    assert.deepEqual(r.pulls.map(x => x.url), [pr + '0'], String(change));
+    assert.ok(r.rows.filter(x => x.kind === 'dev' && x.url === pr).every(x => !x.root));
+  }
+  const [p, a, b] = pair();
+  p.steps.pop();
+  const r = report(p, a, b);
+  assert.deepEqual(r.pulls.map(x => x.url), [pr]);
+  assert.equal(r.rows[2].bucket, 'unassigned');
+});
+
+test('拆解和确认约束全部子任务，上一条等待没有匹配的子运行也不能越过时间边界', () => {
+  for (const change of [
+    p => p.steps[1].result = null,
+    p => p.run.key = 'task/other/',
+    p => p.steps[3].endedAt = stamp(30),
+    p => p.steps[1].endedAt = stamp(30),
+  ]) {
+    const [p, , b] = pair();
+    change(p);
+    assert.equal(report(p, b).pulls.length, 0, String(change));
+  }
+});
+
+test('试跑子运行没有 PR 仍保留核实过的来源，不靠编号后缀或错误派出继承', () => {
+  const [p, c] = split();
+  const trial = 'try-2-' + 'a'.repeat(32);
+  p.run.input.id = trial;
+  p.run.key = 'task/' + trial + '/';
+  c.run.input.id = trial + '-s1';
+  c.run.key = 'dev/' + c.run.input.id + '/';
+  c.refs = [];
+  c.steps = [step('impl-0', 'agent', 11, 12, { blocked: '未开改动' })];
+  delete p.run.result.steps[0].prUrl;
+  const r = report(p, c);
+  assert.equal(r.rows[1].bucket, 'unassigned');
+  assert.equal(r.rows[1].source, 'trial');
+  assert.equal(r.rows[1].root, null);
+  assert.equal(r.pulls.length, 0);
+  assert.equal(r.total.agents, 2);
+  p.steps[2].result = 'other';
+  assert.notEqual(report(p, c).rows[1].source, 'trial');
 });
 
 test('时间与交接异常不冒充本人答复，合法的失败步骤仍保留，不把未知尝试次数当作一次', () => {
