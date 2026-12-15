@@ -120,7 +120,7 @@ test('A2 夜班映射还原原编号与睡前答复边界，必须有真实派�
     implementer: p.implementer, wf: 'dev', answers: '照旧' };
   Object.assign(p, { night: date, autoloop: true, task: p.task + '\n\n常浩睡前答复：\n照旧' });
   Object.assign(a.run, { parentRunId: 'shift', parentWait: 'item-q-x' });
-  const shift = { runId: 'shift', input: { date }, workflow: 'paios-night', startedAt: at('-1:00'), endedAt: at('3:00'),
+  const shift = { runId: 'shift', input: { date }, version: 5, workflow: 'paios-night', startedAt: at('-1:00'), endedAt: at('3:00'),
     steps: [step('apick-0', 'step', '-1:01', '-1:02', { item, why: '' }),
       step('item-q-x/start', 'step', '-1:59', '0:00', id), step('item-q-x', 'wait', '0:00', '0:42', { outcome: 'completed' })] };
   const check = () => goalFacts({ nodes: [a], nights: [shift] }, now, new Map([[rec.request, rec]])).units[0];
@@ -167,12 +167,52 @@ test('A2 夜班映射还原原编号与睡前答复边界，必须有真实派�
   shift.steps.shift();
   assert.equal(check().engineering, 'unverified');
   assert.equal(history().engineering, 'unverified');
-  // 没有睡前答复的旧任务，仍依原文与实际派发核对。
+  // 指派即使没有答复也要核对取活原件，不能把运行正文当作原件。
   p.task = item.task;
+  for (const version of [4, 5]) {
+    shift.version = version;
+    assert.equal(check().source, 'conflict');
+    assert.equal(history().engineering, 'unverified');
+  }
+  picked.result.item = { ...item, answers: '' };
+  shift.steps.unshift(picked);
   assert.equal(check().source, 'receipt');
   assert.equal(history().engineering, 'done');
-  shift.steps.shift();
+  const mode = step('mode', 'step', '-1:00', '-1:01', 'backlog');
+  shift.steps.unshift(mode);
   assert.equal(check().engineering, 'unverified');
+  mode.result = 'assigned';
+  assert.equal(check().engineering, 'done');
+  shift.steps.splice(2, 1);
+  assert.equal(check().engineering, 'unverified');
+});
+
+test('A2 旧夜班和测试模式沿用原派发，指派模式、丢失模式或来源矛盾不走旧版兼容', async () => {
+  const { goalFacts } = await import('../workbench/goal-evidence.mjs');
+  const date = '2026-12-08', id = 'night-' + date + '-q-x';
+  const a = development(id);
+  Object.assign(a.run, { version: 5, parentRunId: 'shift', parentWait: 'item-q-x' });
+  a.run.input.night = date;
+  delete a.run.input.autoloop;
+  const shift = { runId: 'shift', version: 3, workflow: 'paios-night', input: { date },
+    startedAt: at('-1:00'), endedAt: at('3:00'), steps: [
+      step('item-q-x/start', 'step', '-1:59', '0:00', id), step('item-q-x', 'wait', '0:00', '0:42', { outcome: 'completed' })] };
+  const check = () => goalFacts({ nodes: [a], nights: [shift] }, now).units[0];
+  assert.equal(check().engineering, 'done');
+  const mode = step('mode', 'step', '-1:01', '-1:02', 'backlog');
+  for (const version of [4, 5]) {
+    shift.version = version;
+    assert.equal(check().engineering, 'unverified');
+    shift.steps.unshift(mode);
+    assert.equal(check().engineering, 'done');
+    a.run.input.autoloop = true;
+    assert.equal(check().engineering, 'unverified');
+    delete a.run.input.autoloop;
+    mode.result = 'assigned';
+    assert.equal(check().engineering, 'unverified');
+    mode.result = 'backlog';
+    shift.steps.shift();
+  }
 });
 
 test('A2 对应 PR 出现身份不明的续办时，不把旧交付继续算成可核准', async () => {

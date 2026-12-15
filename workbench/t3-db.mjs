@@ -131,7 +131,7 @@ function reader(db) {
         const refs = group(refsOf(ids), 'runId');
         const nodes = runs.map(run => ({ run, steps: steps.get(run.runId) ?? [], refs: refs.get(run.runId) ?? [] }));
         const items = group(db.prepare(`SELECT run_id, name, kind, status, started_at, ended_at, result_json
-          FROM workflow_steps WHERE (name GLOB 'item-*' ${forGoals ? "OR name GLOB 'apick-*'" : ''}) AND run_id IN
+          FROM workflow_steps WHERE (name GLOB 'item-*' ${forGoals ? "OR name GLOB 'apick-*' OR name = 'mode'" : ''}) AND run_id IN
           (SELECT run_id FROM workflow_runs WHERE workflow='paios-night')`).all().map(costStep), 'runId');
         return { nodes, ...(forGoals && { queue: this.store('paios/queue/'),
           reviews: reviews.map(run => ({ run, steps: steps.get(run.runId) ?? [] })) }),

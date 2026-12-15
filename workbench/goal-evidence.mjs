@@ -24,11 +24,22 @@ export const goalId = r => hash(['goal', r.request]);
 // 指派模式的实际原件在同班 apick-N，预检和入队时都还可能没有睡前答复。
 // 取活、整段派发正文和入队回执分别核对，不能见到分隔行就忽略后面的文字。
 function queueText(run, kind, input, night) {
-  const picks = night?.steps.filter(s => s.name.startsWith('apick-')) ?? [];
-  if (!picks.length) return input.task.includes(answerMarker) ? null : input.task;
+  if (!night) return null;
+  const start = night.steps.find(s => s.name === run.parentWait + '/start');
+  const picks = night.steps.filter(s => s.name.startsWith('apick-'));
+  const modes = night.steps.filter(s => s.name === 'mode');
+  const [mode] = modes;
+  if (mode && (modes.length !== 1 || mode.kind !== 'step' || !done(mode) ||
+      !(Date.parse(night.startedAt) <= Date.parse(mode.startedAt)) || !before(mode, start))) return null;
+  if (!picks.length) {
+    // 旧夜班没有指派模式。第 4、5 版仅明确的测试模式仍走旧开发流程，不带托管参数。
+    if (kind !== 'dev' || input.autoloop != null || input.task.includes(answerMarker)) return null;
+    if ([1, 2, 3].includes(night.version) && !mode) return input.task;
+    return [4, 5].includes(night.version) && mode?.result === 'backlog' && run.version === 5 ? input.task : null;
+  }
+  if (mode && mode.result !== 'assigned') return null;
   const matches = picks.filter(s => s.result?.item?.id === 'q-' + input.id);
   const [pick] = matches, it = pick?.result?.item;
-  const start = night.steps.find(s => s.name === run.parentWait + '/start');
   if (matches.length !== 1 || !/^apick-\d+$/.test(pick.name) || pick.kind !== 'step' || !done(pick) ||
       !(Date.parse(night.startedAt) <= Date.parse(pick.startedAt)) || !before(pick, start) ||
       start.result !== run.runId || pick.result.why !== '' || input.autoloop !== true || (kind === 'dev' && input.merge !== true) ||
@@ -229,8 +240,8 @@ function unit(tree, row, rows, byId, receiptInfo) {
     answers, changes: rows.flatMap(r => r.changes), versions, approval, items, engineering,
     autonomy: resumed ? 'resumed-unknown' : answers ? 'owner' : engineering === 'done' ? 'direct' : 'unknown',
     adoption: 'unknown', acceptance: 'unknown', quality: 'unknown',
-    evidence: hash([rows.map(r => [r, byId.get(r.id)]), tree.night?.runId, tree.night?.steps.filter(s =>
-      s.name === run.parentWait || s.name === run.parentWait + '/start' ||
+    evidence: hash([rows.map(r => [r, byId.get(r.id)]), tree.night && [tree.night.runId, tree.night.version], tree.night?.steps.filter(s =>
+      s.name === 'mode' || s.name === run.parentWait || s.name === run.parentWait + '/start' ||
       (s.name.startsWith('apick-') && 'item-' + s.result?.item?.id === run.parentWait))]) };
 }
 
