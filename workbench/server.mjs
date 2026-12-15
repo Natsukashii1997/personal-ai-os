@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createGithub } from './github.mjs';
 import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
+import { createGoals } from './goals.mjs';
 import { createResults } from './results.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
@@ -368,6 +369,7 @@ export function createWorkbenchApi(options = {}) {
   const thinking = createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError });
   const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
+  const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks });
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
   // 串行协调今晚队列的写入（入队、调顺序、开班写答复），避免并发改 order 互相覆盖
@@ -661,10 +663,12 @@ export function createWorkbenchApi(options = {}) {
 
   // 现在做和入队共用同一把锁。先查排队，再查已开工，避免夜班取走任务时漏掉两边。
   // extra 是服务端自己加的（接着哪个 PR 做、要不要合并），不从请求里读。
-  async function dispatchNow(body, extra = {}, trial = false) {
+  async function dispatchNow(body, extra = {}, trial = false, origin = null) {
     return withQueueLock(async () => {
       const input = await standards.prepare(body, trial);
-      return dispatchLocked(input, extra);
+      const result = await dispatchLocked(input, extra);
+      await goals.remember(result.payload, result.workflow, result.run.runId, origin);
+      return result;
     });
   }
   async function dispatchLocked({ task, project, implementer, workflow, id, reserve, handoff }, extra) {
@@ -709,6 +713,7 @@ export function createWorkbenchApi(options = {}) {
           && (ex.workflow || 'dev') === workflow
           && (ex.handoff ?? false) === (handoff ?? false);
         if (same) {
+          await goals.remember(ex, workflow, null);
           return { key, item: ex, deduplicated: true };
         }
         throw new HttpError(409, 'ID_CONFLICT', '该任务编号已被另一条队列任务占用，请刷新后重试');
@@ -740,6 +745,7 @@ export function createWorkbenchApi(options = {}) {
         addedAt: now().toISOString(),
       };
       await setStore(key, item);
+      await goals.remember(item, workflow, null);
       return { key, item, deduplicated: false };
     });
   }
@@ -1275,7 +1281,7 @@ export function createWorkbenchApi(options = {}) {
         extra.resume = { url: open[0].url, id: at, touched: open[0].by };
       }
       const note = all.map(p => (p.state === 'MERGED' ? `PR #${p.num} 已经合并，在最新的 main 上接着改。` : p.state === 'CLOSED' ? `PR #${p.num} 已经关闭、没有合并，它的改动不在 main 上。` : extra.resume ? `PR #${p.num} 还开着：接着它做，不要另开 PR。` : `PR #${p.num} 还开着，里面的改动不要重做。`));
-      const start = () => dispatchNow({ project: work.project, workflow: 'dev', id: own, implementer: work.implementer ?? undefined, task: `${task}${note.length ? `\n\n之前的 PR：\n${note.join('\n')}` : ''}` }, extra);
+      const start = () => dispatchNow({ project: work.project, workflow: 'dev', id: own, implementer: work.implementer ?? undefined, task: `${task}${note.length ? `\n\n之前的 PR：\n${note.join('\n')}` : ''}` }, extra, false, { root: id, action: tag });
       return at ? resumeOn(at, own, open[0].num, task.split('\n')[0].slice(0, 40), start) : start();
     };
     if (body.kind === 'answer') {
@@ -1384,6 +1390,7 @@ export function createWorkbenchApi(options = {}) {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
     thinking, results,
+    goals: { list: goals.list, change: body => withQueueLock(() => goals.change(body)) },
     standards: {
       read: standards.read, preview: standards.preview,
       save: body => withQueueLock(() => standards.save(body)),
@@ -1409,6 +1416,8 @@ export function createWorkbenchServer(options = {}) {
     if (is('GET', '/api/state')) return api.getState();
     if (is('GET', '/api/handoff')) return { rows: api.handoff.list() };
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
+    if (is('GET', '/api/goals')) return api.goals.list();
+    if (is('POST', '/api/goals')) return api.goals.change(await json());
     if (is('GET', '/api/results')) return api.results.list(Number(query.get('days') ?? 7));
     if (is('POST', '/api/results')) return api.results.change(await json());
     if (is('GET', '/api/thinking')) return api.thinking.list();
