@@ -124,3 +124,44 @@ test('报告展示全程步骤拆解和单件增幅，含总步数未变时的�
     assert.ok(html.includes(word),word);
   assert.match(html,/审查[^<]*<.{0,100}10.{0,90}15.{0,120}每件增加/);
 });
+
+test('五件按期时任一顺位变慢都不能支持，原始顺序不同不影响分布',()=>{
+  const a=old.map((x,i)=>({...x,end:(i+1)*DAY}));
+  const b=fresh().map((x,i)=>({...x,end:(i+1)*DAY}));
+  assert.equal(result(b.toReversed(),a).outcome,'limited');
+  for(let k=0;k<5;k++){
+    const r=result(b.map((x,i)=>i===k?{...x,end:x.end+DAY}:x),a);
+    assert.equal(r.outcome,'worse','慢在第 '+(k+1)+' 个顺位');
+    if (k===1) assert.deepEqual([r.after.medianMs,r.after.slowestMs],[3*DAY,5*DAY]);
+  }
+});
+
+test('真实未完件无结束时间，已证实未交齐和来源未知必须分开处理',()=>{
+  const b=fresh();
+  b[0].end=null;
+  b[0].state='incomplete';
+  assert.equal(result(b).outcome,'worse');
+  assert.equal(result(b).after.incomplete,1);
+  assert.equal(result(b,old,5*DAY).outcome,'insufficient');
+  for(const state of ['unverified','done']) {
+    b[0].state=state;
+    assert.equal(result(b).outcome,'insufficient');
+    assert.equal(result(b).after.incomplete,0);
+  }
+});
+
+test('试跑的人力、风险与续办全部计入推广，不能由其他步骤的节省抵消',()=>{
+  const a=old.map(x=>({...x,answers:1,problems:0,cost:{...x.cost,fixes:3,agents:9}}));
+  const b=fresh();
+  const p={...plan,metric:'fixes'};
+  const cost=Object.fromEntries(Object.keys(a[0].cost).map(k=>[k,0]));
+  Object.assign(cost,{answers:0,resume:0,problems:0,agents:1});
+  const check=extra=>compare(p,a,b,16*DAY,{cost:{...cost,...extra},missing:0});
+  assert.equal(check({}).outcome,'limited');
+  for(const key of ['answers','problems','resume','fixes']) {
+    const r=check({[key]:1});
+    assert.equal(r.outcome,'insufficient',key);
+    assert.equal(r.after.n,5);
+    assert.equal(r.after.cost.agents,25);
+  }
+});

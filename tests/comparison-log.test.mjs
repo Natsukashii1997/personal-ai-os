@@ -367,6 +367,7 @@ test('版本核准试跑虽早于登记也单列实际投入，缺原件不能�
   trial.id='verified-root';
   delete trial.input.handoff;
   trial.steps=trial.steps.filter(s=>!s[0].startsWith('relay-'));
+  trial.steps.push(['ask-impl-0','ask',trial.from,trial.from,{choice:'按推荐'}]);
   const p=trial.input;
   const key=await write({type:'save',engine:8,dev:8,name:'新方案',note:'只换执行方',acceptance:'',implementer:'codex'});
   await write({type:'trial',key,id:p.id,digest:hash([p.id,p.project,p.task,p.implementer,p.merge,p.autoloop])});
@@ -389,6 +390,12 @@ test('版本核准试跑虽早于登记也单列实际投入，缺原件不能�
   assert.equal(valid.setup.cost.agents,trial.steps.filter(([,kind])=>kind==='agent').length);
   assert.equal(valid.setup.cost.reviews,2);
   assert.equal(valid.setup.cost.fixes,1);
+  assert.equal(valid.setup.cost.answers,1);
+  assert.ok(valid.setup.cost.problems>0);
+  assert.equal(valid.setup.cost.resume,0);
+  const {comparisonHtml}=await import('../workbench/comparison-report.mjs');
+  const html=comparisonHtml(await api.list());
+  assert.match(html,/候选版本前置试跑 1 次[^<]*续办 0[^<]*本人答复 1[^<]*风险线索 [1-9]/);
   assert.equal(valid.before.n,1);
 });
 

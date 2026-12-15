@@ -1,12 +1,11 @@
 // 先冻结可比条件，再看实际改变。对照阶段只接受有核验器的单一变量。
 import { hash } from './journal.mjs';
 import { trialProof } from './standards.mjs';
-import { sum } from '../verify/delivery-cost.mjs';
-import { compare, batch, SIZE, WINDOW, DUE, FOLLOW } from './comparison.mjs';
+import { compare, investment, batch, SIZE, WINDOW, DUE, FOLLOW } from './comparison.mjs';
 import { timingSource, checkTiming } from './comparison-facts.mjs';
 
 const order = (a,b) => a.start-b.start || a.id.localeCompare(b.id);
-const policy = hash([2,SIZE,WINDOW,DUE,FOLLOW,'job-time-v1','implementer-v1']);
+const policy = hash([3,SIZE,WINDOW,DUE,FOLLOW,'job-time-v1','implementer-v1']);
 const mark = x => ({id:x.id,start:x.start,stamp:x.stamp});
 const same = (x,s) => x?.start===s.start && (s.stamp===null || x.stamp===s.stamp);
 const siblings = (plan,data) => data.facts.filter(x => x.match===plan.match && !x.trial).sort(order);
@@ -48,7 +47,7 @@ function preparation(p,data) {
   }
   const missing=v.trials.length-found.length;
   return {count:v.trials.length,missing,verified:hash(v.verified),members:found.map(mark),
-    cost:missing?null:sum(found)};
+    critical:found.some(x=>x.critical),cost:missing?null:investment(found)};
 }
 
 export function start(input,data,stale) {
@@ -145,7 +144,7 @@ export async function evaluate(item,data) {
   const changed=x=>({...x,valid:x.valid && x.scope===p.scope && x.child===p.child &&
     (p.mode==='versions'||x.version===p.base && x.provider===p.from &&
       x.actors.length===1 && x.actors[0]===p.from),proof:measures.get(x.id)?.proof});
-  const result=compare(p,before.map(changed),after.map(changed),data.at);
+  const result=compare(p,before.map(changed),after.map(changed),data.at,setup);
   if (!a) {
     const ready=before.length===SIZE && !result.before.immature && !result.before.unknown &&
       before.every(x=>changed(x).valid && x.version===p.base && x.provider===p.from &&
@@ -153,16 +152,8 @@ export async function evaluate(item,data) {
     return {...meta,...result,phase:data.at>=until?'closed':ready?'ready':'baseline',
       reason:data.at>=until?'基准期结束，未开启改后组':ready?'已具备基准，待登记下一批':'积累同范围的成熟旧法基准'};
   }
-  if (result.outcome==='limited') {
-    const {before:old,after:next}=result;
-    let reason;
-    if (data.byId.get(p.goal).pending) reason='同范围还有待核对的请求';
-    else if (setup?.missing) reason='前置试跑成本未知';
-    else if (setup && Object.keys(setup.cost).some(k=>
-      (next.cost[k]+setup.cost[k])*old.delivered>old.cost[k]*next.delivered))
-      reason='计入前置试跑后，推广投入仍未抵平';
-    if (reason) Object.assign(result,{outcome:'insufficient',reason});
-  }
+  if (result.outcome==='limited' && data.byId.get(p.goal).pending)
+    Object.assign(result,{outcome:'insufficient',reason:'同范围还有待核对的请求'});
   const sealed=after.length===SIZE || data.at>=until;
   return {...meta,...result,phase:sealed && !result.after.immature?'closed':'observing',
     executions:after.filter(x=>p.mode==='practice'?measures.has(x.id):x.version===p.next &&

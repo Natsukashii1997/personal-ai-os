@@ -31,15 +31,17 @@ function group(x) {
   const open=x.incomplete?'，最久已等 '+duration(x.oldestOpenMs):'';
   return x.delivered+'/'+x.n+' 件按期交齐，超期完成 '+x.late.length+' 件'+delayed+'。未交齐 '+
     x.incomplete+' 件'+open+'。'+x.executed+' 件按原定方法执行，'+x.unknown+' 件待核，'+
-    x.immature+' 件未到复查日。交齐件周期中位 '+duration(x.medianMs)+'，最慢 '+duration(x.slowestMs)+'。';
+    x.immature+' 件未到复查日。交齐件周期中位 '+duration(x.medianMs)+'，最慢 '+duration(x.slowestMs)+'。'+
+    (x.onTimeMs.length?'按期组由慢到快 '+x.onTimeMs.map(duration).join('、')+'。':'');
 }
 
 const costFields = {agents:'总步骤',impl:'实现',reviews:'审查',fixes:'返修',returned:'审查退回',
-  other:'其他',failed:'失败',retried:'重试',attemptsUnknown:'重试未知',unknownTime:'耗时未知',knownMs:'已知耗时'};
+  other:'其他',failed:'失败',retried:'重试',attemptsUnknown:'重试未知',unknownTime:'耗时未知',knownMs:'已知耗时',
+  resume:'续办',answers:'本人答复',problems:'风险线索'};
 function costs(before,after,setup) {
   let html='<h3>全程投入</h3>'+row('分项','总量（改前 → 改后）','按期交齐的每件平均变化');
-  for (const [key,label] of Object.entries({...costFields,resume:'续办',answers:'本人答复',problems:'风险线索'})) {
-    const a=before.cost[key]??before[key], b=after.cost[key]??after[key];
+  for (const [key,label] of Object.entries(costFields)) {
+    const a=before.cost[key], b=after.cost[key];
     const fmt=key==='knownMs'?duration:num;
     let change='无按期分母';
     if (before.delivered && after.delivered) {
