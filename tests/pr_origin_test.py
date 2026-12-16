@@ -85,6 +85,29 @@ class Desktop(unittest.TestCase):
             return care.git(root, *args)
         self.assertFalse(origin.discover(self.root, self.row, self.live, git).get("source"))
 
+    def test_local_amend_survives_but_replacement_does_not(self):
+        # 两次推送之间开 PR，固定模拟时间，只对临时裸库改写分支。
+        self.live["createdAt"] = "2026-02-01T00:00:00Z"
+        initial = self.row["head"]
+        def read():
+            def git(root, *args):
+                if args[0] == "reflog" and args[-1].startswith("refs/remotes/"):
+                    return "\n".join(f"{sha} {args[-1]}@{{{stamp}}} update by push"
+                                     for sha, stamp in [(self.row["head"], 1797406413), (initial, 1767225600)])
+                return care.git(root, *args)
+            return origin.discover(self.root, self.row, self.live, git)
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false",
+                 "commit", "--allow-empty", "--amend", "-qm", "amended")
+        self.git("push", "-q", "--force-with-lease", "origin", "HEAD")
+        self.row["head"] = self.git("rev-parse", "HEAD")
+        self.assertEqual(read()["status"], "matched")
+        self.git("checkout", "-qb", "another")
+        self.commit()
+        self.git("branch", "-f", self.row["branch"], "HEAD")
+        self.git("push", "-q", "origin", self.row["branch"])
+        self.row["head"] = self.git("rev-parse", "HEAD")
+        self.assertEqual(read()["status"], "unverified")
+
     def test_issue_changes_invalidate_evidence(self):
         before = self.lookup()
         first = origin.bind("e"*64, before)

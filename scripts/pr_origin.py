@@ -85,23 +85,35 @@ def desktop(root, row, live, git, branch):
         return missing("issue_revised")
     entry = re.compile(r"([0-9a-f]{40}) " + re.escape(upstream) + r"@\{([0-9]+)\} update by push")
     # 由近及远核对直到开 PR 时本机最后一条记录，不得跳过中间的 fetch 等事件。
-    last = first = None
+    pushes = []
+    first = None
     for line in log.splitlines():
         event = entry.fullmatch(line)
         if not event:
             return missing("local_push")
-        last = last or event
+        pushes.append(event.groups())
         if int(event[2]) <= opened:
             first = event
             break
-    if not first or int(first[2]) < created or last[1] != sha:
+    if not first or int(first[2]) < created or pushes[0][0] != sha:
         return missing("opening_push")
-    # 日志只说明本机当时看到什么，不能证明开 PR 的人或进程。版本断链不推断。
-    if first[1] != sha:
-        git(root, "--no-replace-objects", "merge-base", "--is-ancestor", first[1], sha)
+    # 变基或 amend 会换祖先。在同一本地分支逐次找到这些推送，禁止跨断档、重置或换支。
+    if len(pushes) > 1:
+        history = git(root, "reflog", "show", "-n", "2000", "--format=%H %gs", "refs/heads/" + name)
+        index = 0
+        for line in history.splitlines():
+            commit, _, action = line.partition(" ")
+            if commit == pushes[index][0]:
+                index += 1
+                if index == len(pushes):
+                    break
+            if not action.startswith(("commit:", "commit (amend):", "commit (merge):", "merge ", "rebase (finish):")):
+                return missing("branch_replaced")
+        if index != len(pushes):
+            return missing("push_history")
 
     # 绑定任务版本和本机推送两端。对外只给同仓任务编号和摘要，不抄正文、路径或会话内容。
-    anchor = [row["ref"], live["id"], live["createdAt"], owner, name, sha, first.groups(), last.groups(),
+    anchor = [row["ref"], live["id"], live["createdAt"], owner, name, sha, pushes,
               issue["id"], number, issue["createdAt"], issue["lastEditedAt"], issue["title"], issue["body"]]
     key = hashlib.sha256(json.dumps(anchor).encode()).hexdigest()
     return dict(status="matched", kind="desktop", taskId=provider + "-" + number,
