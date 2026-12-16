@@ -141,7 +141,7 @@ function reader(db) {
       finally { db.exec('ROLLBACK'); }
     },
     // A1 仅按需读取。按工程全表取步骤，缺失父运行的孤儿仍进对账。保留同毫秒落盘顺序。
-    costs({ forGoals = false, order } = {}) {
+    costs({ forGoals = false, order, recovery = false } = {}) {
       db.exec('BEGIN');
       try {
         const rows = db.prepare(`SELECT ${RUN_COLS}${order ? ', rowid AS position' : ''} FROM workflow_runs
@@ -167,8 +167,9 @@ function reader(db) {
         const steps = group(stepsOf(ids.concat([...commands, ...reviews].map(c => c.runId)), extra), 'runId');
         const refs = group(refsOf(ids), 'runId');
         const nodes = runs.map(run => ({ run, steps: steps.get(run.runId) ?? [], refs: refs.get(run.runId) ?? [] }));
-        const items = group(db.prepare(`SELECT run_id, name, kind, status, started_at, ended_at, result_json
-          FROM workflow_steps WHERE (name GLOB 'item-*' ${forGoals ? "OR name GLOB 'apick-*' OR name = 'mode'" : ''}) AND run_id IN
+        const items = group(db.prepare(`SELECT run_id, name, kind, status, started_at, ended_at, result_json${recovery ? ', rowid AS ordinal' : ''}
+          FROM workflow_steps WHERE (name GLOB 'item-*' ${forGoals ? "OR name GLOB 'apick-*' OR name = 'mode'" : ''}
+            ${recovery ? "OR name GLOB 'gate-*' OR name GLOB 'after-*'" : ''}) AND run_id IN
           (SELECT run_id FROM workflow_runs WHERE workflow='paios-night')`).all().map(costStep), 'runId');
         return { nodes, ...(forGoals && { queue: this.store('paios/queue/'),
           reviews: reviews.map(run => ({ run, steps: steps.get(run.runId) ?? [] })) }),
