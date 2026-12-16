@@ -52,6 +52,7 @@ LIVE = """query($repo:String!, $num:Int!) {
    number state updatedAt headRefName baseRefName headRefOid
    headRef { target { oid } } baseRef { target { oid } }
    mergeCommit { oid } mergedAt closedAt
+   reviews(first:100) { totalCount nodes { id state updatedAt commit { oid } } }
    closingIssuesReferences(first:50) {
     totalCount nodes { number state repository { nameWithOwner }
      timelineItems(last:1,itemTypes:[CLOSED_EVENT]) {
@@ -108,10 +109,23 @@ def issues(repo, live):
 def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
+def review_version(reviews):
+    nodes = reviews["nodes"]
+    require(len(nodes) == reviews["totalCount"] and all(x["id"] and x["state"] and x["updatedAt"] for x in nodes))
+    return digest(sorted((x["id"], x["state"], x["updatedAt"], (x.get("commit") or {}).get("oid") or "")
+                         for x in nodes))
 
 
-def on_hold(body):
-    # 只能收紧。正文没有权限让工作流开工、改目标、改执行命令或解除暂停。
+def on_hold(body, block=""):
+    # 正式暂缓及恢复以合并官的正文判定为准，另保留作者的其他明确暂停要求。
+    if block == "正文注明暂缓":
+        return True
+    plain = re.sub(r"(?s)```.*?```", "", body)
+    notice = re.compile(r"^>[^*\n]*\*\*[^*\n]*(?:未送审|合并前还差一步)[^*\n]*\*\*")
+    body = "\n".join(line for line in plain.splitlines()
+                     if not line.lstrip().startswith(">") or notice.match(line.lstrip()))
+    body = body.replace("先不送审、不合并", "")
+    body = re.sub(r"(?m)^原来暂不合并，现已恢复。?$", "", body)
     # 机器清单的未审结论不代表原任务主动暂停。只剔除完整清单末尾这一行，
     # 标记之前、内部及之后的其他暂停语句全部保留。
     body = body.replace("\r\n", "\n")
@@ -119,7 +133,7 @@ def on_hold(body):
     if start and body.count("<!-- change-guard:begin") == body.count("<!-- change-guard:end -->") == 1:
         body = body[:start.end()] + re.sub(
             r"(?m)^结论：不能合并（[0-9]+ 项未审）$(?=\n<!-- change-guard:end -->)", "", body[start.end():])
-    return bool(re.search(r"(?:暂不|暂缓|暂停|禁止|先不|不要|先别|不得|不能)(?:送审|合并)|"
+    return bool(re.search(r"(?:暂不|暂缓|暂停|禁止|先不|(?<!要)不要|先别|不得|不能)(?:送审|合并)|"
                           r"只开\s*PR[，、, ]*不合并|do not merge|\[wip\]", body, re.I))
 
 
@@ -193,8 +207,7 @@ def inspect(ref):
                       capture_output=True, timeout=15, env=dict(os.environ, GIT_NO_LAZY_FETCH="1")).returncode:
         return dict(out, action="unknown", reason="missing_base")
     goal = pd.goal(root, base)
-    held = (goal["kind"] == "暂停" or m["blocked"] == "正文注明暂缓" or
-            on_hold(pr["body"]))
+    held = goal["kind"] == "暂停" or on_hold(pr["body"], m["blocked"])
     conflict = pr["mergeable"] == "CONFLICTING" and pr["mergeStateStatus"] == "DIRTY"
     ok = conflict or (pr["mergeable"] == "MERGEABLE" and pr["mergeStateStatus"] not in ("UNKNOWN", "DIRTY", None))
     f = dict(state="OPEN", draft=pr["isDraft"], target=m["target"], conflict=conflict,
@@ -206,7 +219,8 @@ def inspect(ref):
     action = route(f)
     out.update(action=action, exceptions=f["exceptions"], ci=f["ci"], closed=closed,
                possible=possible, held=held, draft=f["draft"], prior=prior)
-    out["evidence"] = digest([out, f, m["evidence_sha"], pr["headRefName"], digest(pr["body"])])
+    out["evidence"] = digest([out, f, m["evidence_sha"], pr["headRefName"], digest(pr["body"]),
+                              review_version(live["reviews"])])
     return out
 
 

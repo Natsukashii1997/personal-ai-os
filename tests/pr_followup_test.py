@@ -73,9 +73,23 @@ class Versions(unittest.TestCase):
         with self.assertRaises(ValueError):
             care.identity(self.ref, p, dict(p, mergeCommit={"oid": C}))
 
+    def test_review_version_is_not_just_review_decision(self):
+        first = {"id": "1", "state": "CHANGES_REQUESTED", "updatedAt": "a", "commit": {"oid": A}}
+        reviews = {"totalCount": 1, "nodes": [first]}
+        before = care.review_version(reviews)
+        first["updatedAt"] = "b"
+        self.assertNotEqual(care.review_version(reviews), before)
+        reviews["totalCount"] = 2
+        with self.assertRaises(ValueError):
+            care.review_version(reviews)
+
     def test_hold_and_changed_evidence(self):
         self.assertTrue(care.on_hold("**暂不合并**，等验收"))
-        self.assertTrue(care.on_hold("请先不送审、不合并"))
+        self.assertTrue(care.on_hold("先不送审、不合并。尚未恢复送审。", "正文注明暂缓"))
+        self.assertFalse(care.on_hold("先不送审、不合并。现已恢复，请核准。", ""))
+        self.assertFalse(care.on_hold("> 先不送审、不合并。\n现已恢复，请核准。", ""))
+        self.assertFalse(care.on_hold("原来暂不合并，现已恢复。", ""))
+        self.assertTrue(care.on_hold("> **合并前还差一步** 未核实，请不要合并", ""))
         self.assertTrue(care.on_hold("<!-- change-guard:begin -->检查<!-- change-guard:end -->\n暂不合并"))
         guard = "<!-- change-guard:begin head=" + A + " status=blocked -->\n结论：不能合并（4 项未审）\n<!-- change-guard:end -->"
         self.assertFalse(care.on_hold(guard))

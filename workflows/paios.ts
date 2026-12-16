@@ -3015,15 +3015,16 @@ workflow("paios-pr-followup", {
       project, workspace: careWorkspace, model: MODELS[reviewer], runtimeMode: "full-access", timeout: "30 minutes",
       returns: PrCheck, brief: `${scope}\n独立核对本机候选 ${commit}。在自己的工作区只读审查和复测，不提交。核对实际差异、是否保留双方原意、是否漏改或越界，按原任务验收。填完整 commit、实际测试命令与结果、issues。仅独立实测通过才填 passed=true 和 pass，技术返工填 fix，无法核实填 blocked。`,
     });
-    const after = current(yield* read(`after-${n}`, commit, check.outcome === "done" &&
+    const acceptable = check.outcome === "done" &&
       check.value.commit === commit && check.value.verdict === "pass" && check.value.passed &&
-      !check.value.issues.length && !!check.value.tests.trim()));
+      !check.value.issues.length && !!check.value.tests.trim();
+    const after = current(yield* read(`after-${n}`, commit, acceptable));
     if (!after) return yield* stop("放一边：审查期间引用变化、证据不可读或候选保存失败，回原任务核实");
     if (check.outcome !== "done" || check.value.commit !== commit)
       return yield* stop("放一边：缺少本次候选的独立回执，保留原记录");
     previous = commit;
     const rv = check.value;
-    if (rv.verdict === "pass" && rv.passed && rv.issues.length === 0 && rv.tests.trim() && after.bundle === commit + ".bundle")
+    if (acceptable && after.bundle === commit + ".bundle")
       return { status: "candidate", ref, head: row.head, base: row.base, evidence, commit, tests,
         verification: rv.tests, bundle: after.bundle, implementer, reviewer, next: "原任务按原权限核实并提交，再回读原 PR。尚未推送或合并。" };
     if (rv.verdict !== "fix" || !rv.issues.some((s: string) => s.trim())) return yield* stop("放一边：审查待核实，不能认定为已完成");
