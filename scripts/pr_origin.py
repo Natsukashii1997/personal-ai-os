@@ -1,6 +1,7 @@
 """按现有机器记录重建任务交接。只读，不能据此认领、派发或代替本人同意。"""
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -36,11 +37,19 @@ def from_run(db, root, row):
     steps = db.execute("""SELECT name,result_json FROM workflow_steps WHERE run_id=? AND kind='step'
         AND status='completed' AND (name='repo-full' OR name GLOB 'head-[0-9]*') ORDER BY rowid""",
                        (run,)).fetchall()
-    if not (steps and steps[0][0] == "repo-full" and json.loads(steps[0][1]) == repo and
-            re.fullmatch(r"head-[0-9]+", steps[-1][0])):
+    if not steps or steps[0][0] != "repo-full" or json.loads(steps[0][1]) != repo:
         return missing("run_steps")
-    last = json.loads(steps[-1][1])
-    if not (last["ok"] is True and last["state"] == "OPEN" and last["sha"] == row["head"]):
+
+    def same_head(step):
+        value = json.loads(step[1])
+        return value["ok"] is True and value["state"] == "OPEN" and value["sha"] == row["head"]
+    # 只审不合的第二次回读只证明出处，原执行器不接收这类运行，不能组单。
+    if re.fullmatch(r"head-[0-9]+-b", steps[-1][0]):
+        if (original.get("merge") is False and len(steps) >= 3 and steps[-2][0] + "-b" == steps[-1][0]
+                and same_head(steps[-2]) and same_head(steps[-1])):
+            return dict(status="review_only", kind="t3", reason="review_only", taskId=task)
+        return missing("run_recheck")
+    if not re.fullmatch(r"head-[0-9]+", steps[-1][0]) or not same_head(steps[-1]):
         return missing("run_head")
     return dict(status="matched", kind="t3", taskId=task, source=run)
 
@@ -71,15 +80,25 @@ def desktop(root, row, live, git, branch):
                for ref in ("refs/heads/" + name, upstream)):
         return missing("branch_head")
     log = git(root, "reflog", "show", "-n", "1000", "--date=unix", "--format=%H %gD %gs", upstream)
-    entry = re.compile(r"([0-9a-f]{40}) " + re.escape(upstream) + r"@\{([0-9]+)\} update by push")
-    lines = log.splitlines()
-    last = entry.fullmatch(lines[0]) if lines else None
-    if not last or last[1] != sha:
-        return missing("local_push")
     opened, created = epoch(live["createdAt"]), epoch(issue["createdAt"])
-    first = next((m for line in lines if (m := entry.fullmatch(line)) and created <= int(m[2]) <= opened), None)
-    if first is None:
+    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) > opened:
+        return missing("issue_revised")
+    entry = re.compile(r"([0-9a-f]{40}) " + re.escape(upstream) + r"@\{([0-9]+)\} update by push")
+    # 由近及远核对直到开 PR 时本机最后一条记录，不得跳过中间的 fetch 等事件。
+    last = first = None
+    for line in log.splitlines():
+        event = entry.fullmatch(line)
+        if not event:
+            return missing("local_push")
+        last = last or event
+        if int(event[2]) <= opened:
+            first = event
+            break
+    if not first or int(first[2]) < created or last[1] != sha:
         return missing("opening_push")
+    # 日志只说明本机当时看到什么，不能证明开 PR 的人或进程。版本断链不推断。
+    if first[1] != sha:
+        git(root, "--no-replace-objects", "merge-base", "--is-ancestor", first[1], sha)
 
     # 绑定任务版本和本机推送两端。对外只给同仓任务编号和摘要，不抄正文、路径或会话内容。
     anchor = [row["ref"], live["id"], live["createdAt"], owner, name, sha, first.groups(), last.groups(),
@@ -93,7 +112,8 @@ def discover(root, row, live, git):
     """失败仅影响来源。保留原有技术分流，不能把来源缺失当作本人需要决定。"""
     try:
         if TASK.fullmatch(row["branch"]):
-            path = Path.home() / ".t3/userdata/statev2.sqlite"
+            home = Path(os.getenv("T3CODE_HOME") or Path.home() / ".t3")
+            path = home / "userdata/statev2.sqlite"
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
                 db.execute("BEGIN")
                 return from_run(db, root, row)
@@ -103,6 +123,13 @@ def discover(root, row, live, git):
         return missing("branch_format")
     except (KeyError, TypeError, AttributeError, ValueError, OSError, sqlite3.Error, subprocess.SubprocessError):
         return missing("source_unavailable")
+
+
+def bind(evidence, proof):
+    """任务内容和推送记录变化使桌面证据失效。已存在的 T3 票据沿用原口径。"""
+    if proof.get("kind") == "desktop":
+        return hashlib.sha256(json.dumps([evidence, proof["source"]]).encode()).hexdigest()
+    return evidence
 
 
 def matches_remote(row, refs):

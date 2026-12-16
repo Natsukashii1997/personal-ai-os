@@ -245,6 +245,7 @@ def inspect(ref):
     out["evidence"] = digest([out, f, m["evidence_sha"], pr["headRefName"], digest(pr["body"]),
                               review_version(live["reviews"], live["reviewThreads"])])
     out["origin"] = pr_origin.discover(root, out, live, git)
+    out["evidence"] = pr_origin.bind(out["evidence"], out["origin"])
     return out
 
 
@@ -327,6 +328,7 @@ def remote_digest(root, row=None):
     if row is not None and row.get("origin", {}).get("status") == "matched":
         if not pr_origin.matches_remote(row, refs):
             row["origin"] = pr_origin.missing("remote_changed")
+            row.pop("evidence", None)
     return digest(refs)
 
 

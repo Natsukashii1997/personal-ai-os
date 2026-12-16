@@ -1,6 +1,8 @@
 """在本地裸库完成真实推送，GitHub、T3 和时间由夹具提供。"""
 import copy
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import sqlite3
 import sys
@@ -71,6 +73,27 @@ class Desktop(unittest.TestCase):
         proof = self.lookup(dict(self.row, branch="claude/23-demo", head=self.git("rev-parse", "HEAD")))
         self.assertEqual(proof["taskId"], "claude-23")
 
+    def test_intervening_fetch_cannot_be_hidden_by_push(self):
+        # 跟踪分支开 PR 前一条为 fetch，即使后面真实推送也不能追认来源。
+        sha = self.row["head"]
+        upstream = "refs/remotes/origin/" + self.row["branch"]
+        self.live["createdAt"] = "2026-02-01T00:00:00Z"
+        def git(root, *args):
+            if args[0] == "reflog":
+                return "\n".join(f"{sha} {upstream}@{{{time}}} {msg}" for time, msg in [
+                    (1797406413, "update by push"), (1767225600, "fetch origin"), (1767139200, "update by push")])
+            return care.git(root, *args)
+        self.assertFalse(origin.discover(self.root, self.row, self.live, git).get("source"))
+
+    def test_issue_changes_invalidate_evidence(self):
+        before = self.lookup()
+        first = origin.bind("e"*64, before)
+        self.issue["body"] = "new scope"
+        self.assertNotEqual(first, origin.bind("e"*64, self.lookup()))
+        self.assertEqual("e"*64, origin.bind("e"*64, dict(kind="t3")))
+        self.issue["lastEditedAt"] = "2099-02-01T00:00:00Z"
+        self.assertFalse(self.lookup().get("source"))
+
     def test_issue_and_owner_must_agree_not_just_branch_text(self):
         for update in [dict(author={"login": "external"}), dict(baseRefName="other"),
                        dict(createdAt="2025-02-01T00:00:00Z"), dict(closingIssuesReferences=dict(totalCount=0,nodes=[])),
@@ -110,8 +133,23 @@ class T3(unittest.TestCase):
         head("b"*40)
         self.assertFalse(read().get("source"))
         head("a"*40)
+        db.execute("UPDATE workflow_runs SET input_json=?", (json.dumps(dict(project="/work/demo",id="a",merge=False)),))
+        for sha, ok, matches in [("a"*40,True,True), ("b"*40,True,False), ("a"*40,False,False)]:
+            db.execute("INSERT INTO workflow_steps VALUES('run','head-0-b','step','completed',?)",
+                       (json.dumps(dict(ok=ok,state="OPEN",sha=sha)),))
+            proof = read()
+            self.assertEqual(proof.get("status") == "review_only", matches)
+            self.assertNotIn("source", proof)
+            db.execute("DELETE FROM workflow_steps WHERE name='head-0-b'")
         db.execute("INSERT INTO workflow_runs SELECT * FROM workflow_runs")
         self.assertFalse(read().get("source"))
+
+
+    def test_custom_home_does_not_read_default_instance(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, T3CODE_HOME=folder):
+            with patch.object(origin.sqlite3, "connect", side_effect=sqlite3.OperationalError) as connect:
+                self.assertFalse(origin.discover(Path("/work/demo"), dict(branch="paios/t1"), {}, None).get("source"))
+                self.assertEqual(connect.call_args.args[0], Path(folder).as_uri()+"/userdata/statev2.sqlite?mode=ro")
 
 
 class Handoff(unittest.TestCase):
