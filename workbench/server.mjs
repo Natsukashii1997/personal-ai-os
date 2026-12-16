@@ -11,6 +11,8 @@ import { createGithub } from './github.mjs';
 import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
 import { createGoals } from './goals.mjs';
+import { recovery } from './recovery.mjs';
+import { recoveryHtml } from './recovery-report.mjs';
 import { diagnosis } from './diagnosis.mjs';
 import { diagnosisHtml } from './diagnosis-report.mjs';
 import { candidateHtml } from './candidate-report.mjs';
@@ -1401,6 +1403,11 @@ export function createWorkbenchApi(options = {}) {
 
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
+    async recovery() {
+      const cycle = { notes: [], recovery: true };
+      const view = await goals.forCandidates(cycle);
+      return recovery(view, cycle.snapshot, cycle.asOf);
+    },
     async diagnosis() {
       // 只在打开本机报告时借用 A2 的一次快照。不需要读取思维评审或计算候选。
       const cycle = { notes: [] };
@@ -1473,6 +1480,7 @@ export function createWorkbenchServer(options = {}) {
     ['/candidates', async () => candidateHtml(await api.candidates.list())],
     ['/comparisons', async () => comparisonHtml(await api.comparisons.list())],
     ['/methods', async () => methodHtml(await api.methods.list())],
+    ['/recovery', async () => recoveryHtml(await api.recovery())],
     ['/diagnosis', async () => diagnosisHtml(await api.diagnosis())],
   ]);
   const server = http.createServer(async (req, res) => {

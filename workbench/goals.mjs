@@ -147,7 +147,7 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks, with
     if (cycle && (!saved?.works || !Array.isArray(notes))) fail('GOALS_UNAVAILABLE', 503, '签收或评审记录未能读全');
     let facts, sources;
     try {
-      const snapshot = cycle?.snapshot ?? readDb(db => db.costs({ forGoals: true }));
+      const snapshot = cycle?.snapshot ?? readDb(db => db.costs({ forGoals: true, ...(cycle?.recovery && { recovery: true }) }));
       if (cycle) {
         cycle.snapshot = snapshot;
         cycle.asOf ??= now().getTime();

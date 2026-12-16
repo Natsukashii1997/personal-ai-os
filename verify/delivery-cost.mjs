@@ -163,7 +163,7 @@ function measure(node, at) {
   return row;
 }
 
-function nightIssue(run, night) {
+export function nightIssue(run, night) {
   const p = run.input;
   if (run.parentRunId == null) return run.parentWait || p?.night ? '缺少派出记录' : '';
   const date = night?.input?.date, prefix = 'night-' + date + '-';
