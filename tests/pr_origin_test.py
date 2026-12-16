@@ -231,6 +231,38 @@ class Desktop(unittest.TestCase):
         self.git("push", "-q", "origin", "HEAD")
         self.assertFalse(self.lookup(dict(self.row, head=self.git("rev-parse", "HEAD"))).get("source"))
 
+    def test_replay_preserves_count_order_modes_and_binary_bytes(self):
+        def record(path, value):
+            (self.root / path).write_bytes(value)
+            self.git("add", path)
+            self.move("commit", "-qm", "change")
+            return self.git("rev-parse", "HEAD")
+
+        base = self.row["head"]
+        record("a", b"A\0")
+        old = record("b", b"B\n")
+        self.git("checkout", "-qb", "side", base)
+        self.move("commit", "--allow-empty", "-qm", "base")
+        onto = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", self.row["branch"])
+        self.move("rebase", "side")
+        two = self.git("rev-parse", "HEAD")
+        first = self.git("rev-parse", "HEAD^")
+        def same(*entries):
+            return origin.same_replay(self.git, old, onto, entries)
+        self.assertTrue(same((first, two), (onto, first)))
+        self.assertFalse(same((onto, first)))
+        self.assertFalse(same((first, two), (onto, first), (onto, first)))
+        self.assertFalse(same((onto, first), (first, two)))
+        self.git("checkout", "-qb", "alternate", onto)
+        other = record("a", b"A\0 ")
+        self.assertFalse(same((other, record("b", b"B\n")), (onto, other)))
+        self.git("checkout", "-qb", "mode", first)
+        (self.root / "b").write_bytes(b"B\n")
+        self.git("add", "--chmod=+x", "b")
+        self.move("commit", "-qm", "executable")
+        self.assertFalse(same((first, self.git("rev-parse", "HEAD")), (onto, first)))
+
     def test_full_rebase_log_cannot_hide_python_indentation_change(self):
         base = self.row["head"]
         path = self.root / "app.py"

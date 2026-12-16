@@ -135,28 +135,44 @@ def worktree_log(root, git, common, ref):
     return changes(directory, "HEAD", 2000)
 
 
+def same_replay(read, old, onto, picks):
+    """逐项保留顺序、次数、路径、模式和前后对象。相同文件上游已改变时宁可另核。"""
+    def delta(before, after):
+        # 原始树差异以 NUL 分隔路径，完整对象号覆盖缩进、换行和二进制内容。
+        return read("diff-tree", "-r", "--raw", "-z", "--no-abbrev", "--no-commit-id",
+                    "--no-renames", "--no-ext-diff", "--ignore-submodules=none", before, after)
+
+    originals = read("rev-list", "--parents", "--reverse", "--max-count=" + str(len(picks) + 1),
+                     old, "^" + onto).splitlines()
+    if len(originals) != len(picks):
+        return False
+    parent = read("merge-base", "--all", old, onto)
+    for entry, (before, after) in zip(originals, reversed(picks)):
+        fields = entry.split()
+        if len(fields) != 2 or fields[1] != parent or delta(parent, fields[0]) != delta(before, after):
+            return False
+        parent = fields[0]
+    return parent == old
+
+
 def rebased(read, history, ref, old, new, stamp, onto):
     """分支记结束，工作树须有独立的起点、逐次重放和返回本分支的记录。"""
     finish = (new, new, stamp, "rebase (finish): returning to " + ref)
     if finish not in history:
         return False
-    picks = set()
+    picks = []
     for before, after, _, action in history:
         if action.startswith("rebase (start):"):
             if (before, after) != (old, onto):
                 return False
             if not picks:
                 return new == onto and read("merge-base", old, new) == old
-            # 每个新提交都须能解释成原分支已有补丁，原补丁不能凭空消失。
-            forward = read("cherry", old, new, onto).splitlines()
-            reverse = read("cherry", new, old).splitlines()
-            return (set(forward) == {"- " + sha for sha in picks}
-                    and all(line.startswith("- ") for line in reverse))
-        if not action.startswith("rebase (pick):") or after in picks:
+            return same_replay(read, old, onto, picks)
+        if not action.startswith("rebase (pick):"):
             return False
         if read("show", "-s", "--format=%P", after) != before:
             return False
-        picks.add(after)
+        picks.append((before, after))
     return False
 
 
