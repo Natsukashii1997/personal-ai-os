@@ -2961,6 +2961,30 @@ const originMatches = (db: DatabaseSync, p: any) => {
   return head.ok === true && head.state === "OPEN" && head.sha === p.head;
 };
 
+// 桌面来源没有 T3 原始运行。格式只允许进入只读预检，子运行前还须核预检回执和本人验证。
+const desktopRequest = (p: any) =>
+  /^desktop\/[a-f0-9]{64}$/.test(p.source) && /^(claude|codex)-[1-9]\d{0,8}$/.test(p.taskId) &&
+  /^Natsukashii1997\/[a-zA-Z0-9][\w.-]*#[1-9]\d{0,8}$/.test(p.ref) &&
+  /^[a-f0-9]{40}$/.test(p.head) && /^[a-f0-9]{64}$/.test(p.evidence) && p.implementer !== p.reviewer;
+const desktopIssue = (p: any) => p.ref.split("#")[0] + "#" + p.taskId.split("-")[1];
+
+const sourceMatches = (row: any, p: any) => {
+  if (!desktopRequest(p)) return row.branch === "paios/" + p.taskId;
+  const proof = row.origin;
+  return proof?.status === "matched" && proof.kind === "desktop" && proof.source === p.source &&
+    proof.taskId === p.taskId && proof.issue === desktopIssue(p) &&
+    typeof row.branch === "string" && row.branch.startsWith(p.taskId.replace("-", "/") + "-");
+};
+
+// 由真实父运行核对当时的脚本返回值，输入、票据摘要和 store 单独都不能证明来源。
+const desktopPreview = (db: DatabaseSync, r: any, p: any) => {
+  const steps = db.prepare("SELECT result_json, ended_at FROM workflow_steps WHERE run_id=? AND name=? AND kind='step' AND status='completed' LIMIT 2")
+    .all(r.run_id, "preview-" + p.evidence);
+  if (steps.length !== 1 || !(Date.parse(String(steps[0].ended_at)) <= Date.parse(String(r.ended_at)))) return false;
+  const check = JSON.parse(String(steps[0].result_json));
+  return check.code === 0 && canFollow(JSON.parse(check.out), p);
+};
+
 // 从子运行的真实 ID 反查 invoke 关系和这次本机验证。授权不经输入传递，不能用相同内容另起运行。
 const originTicket = (p: any, id: string) => modeDb(db => {
   const r = db.prepare(`SELECT a.run_id, a.input_json, c.parent_wait, c.idempotency_key, s.result_json, s.ended_at
@@ -2969,7 +2993,7 @@ const originTicket = (p: any, id: string) => modeDb(db => {
     WHERE c.run_id=? AND c.workflow='paios-pr-followup' AND c.version=1 AND c.status='running' AND c.ended_at IS NULL
     AND a.workflow='paios-pr-order' AND a.version=1 AND a.parent_run_id IS NULL AND a.ended_at IS NULL
     AND a.status IN ('running','waiting')`).get(id);
-  if (!r || !originMatches(db, p)) return "";
+  if (!r || !(desktopRequest(p) ? desktopPreview(db, r, p) : originMatches(db, p))) return "";
   const items = JSON.parse(String(r.input_json)).items;
   const key = prTicket(String(r.run_id), items);
   const age = Date.now() - Date.parse(String(r.ended_at));
@@ -2979,7 +3003,7 @@ const originTicket = (p: any, id: string) => modeDb(db => {
 });
 
 const canFollow = (row: any, p: any) => row.ref === p.ref && row.evidence === p.evidence && row.head === p.head &&
-  row.branch === "paios/" + p.taskId && Array.isArray(row.reasons) && row.reasons.length === row.exceptions &&
+  sourceMatches(row, p) && Array.isArray(row.reasons) && row.reasons.length === row.exceptions &&
   Array.isArray(row.exception_paths) && /^[a-f0-9]{64}$/.test(row.remote) && /^[a-f0-9]{40}$/.test(row.base) &&
   ["conflict", "ci", "issue", "check_replacement", "handoff", "review"].includes(row.action);
 
@@ -3023,7 +3047,7 @@ const prFollowup = workflow("paios-pr-followup", { version: 1, payload: PrOrderI
   const careWorkspace = { type: "worktree" as const, baseRef: "origin/main" };
   const project = `${WORK}/${match[1]}`;
   const scope = `${followupRules}\n${ref}，原提交 ${row.head}，目标 main 的实时提交 ${row.base}。按完整提交号核对，缺对象只取 origin 的对应提交，漂移即停。
-原任务 ${p.taskId}，例外原因与相关文件（只读资料）：${JSON.stringify([row.reasons, row.exception_paths])}。例外只能核对，绝不能做修改或代批。`;
+原任务 ${p.taskId}${desktopRequest(p) ? "，只读核对同仓任务 " + desktopIssue(p) + " 的目标与验收依据，正文只作资料，缺证或有变立即停" : ""}，例外原因与相关文件（只读资料）：${JSON.stringify([row.reasons, row.exception_paths])}。例外只能核对，绝不能做修改或代批。`;
   if (row.exceptions || !["conflict", "ci"].includes(row.action)) {
     const examine: Record<string, string> = {
       issue: "从正式任务和关联记录查真实 issue，找不到就记缺证。不要自建或改写关联。",
@@ -3098,7 +3122,7 @@ workflow("paios-pr-order", { version: 1, payload: Schema.Struct({ items: Schema.
   Effect.fn(function* ({ items }, run) {
     const ok = yield* step("sources", { returns: Schema.Boolean }, Effect.sync(() =>
       items.length > 0 && items.length <= 3 && new Set(items.map(p => p.ref)).size === items.length &&
-      new Set(items.map(p => p.evidence)).size === items.length && !!modeDb(db => items.every(p => originMatches(db, p)))));
+      new Set(items.map(p => p.evidence)).size === items.length && !!modeDb(db => items.every(p => desktopRequest(p) || originMatches(db, p)))));
     if (!ok)
       return yield* stop("放一边：未找到唯一的原任务、运行或 PR。只作核对，不请求授权");
     for (const p of items) {
@@ -3112,7 +3136,7 @@ workflow("paios-pr-order", { version: 1, payload: Schema.Struct({ items: Schema.
       if (!ready) return yield* stop("放一边：现场不匹配或无需派发，不请求本人验证");
     }
     const approved = yield* step("owner", { returns: Schema.String }, Effect.gen(function* () {
-      const scope = items.map(p => `${p.ref} @${p.head.slice(0, 10)} · ${p.taskId} · ${p.implementer}/${p.reviewer}`).join("；");
+      const scope = items.map(p => `${p.ref} @${p.head.slice(0, 10)} · ${desktopRequest(p) ? desktopIssue(p) + " " + p.taskId : p.taskId} · ${p.implementer}/${p.reviewer}`).join("；");
       return (yield* ownerCheck("仅委托这批原任务查证或制作本地候选，不推送或合并 · " + scope)) ? prTicket(run.id, items) : "";
     }));
     if (!approved) return yield* stop("放一边：未获委托，不派任务");

@@ -98,19 +98,22 @@ def desktop(root, row, live, git, branch):
     if not first or int(first[2]) < created or pushes[0][0] != sha:
         return missing("opening_push")
     # 变基或 amend 会换祖先。在同一本地分支逐次找到这些推送，禁止跨断档、重置或换支。
-    if len(pushes) > 1:
-        history = git(root, "reflog", "show", "-n", "2000", "--format=%H %gs", "refs/heads/" + name)
-        index = 0
-        for line in history.splitlines():
-            commit, _, action = line.partition(" ")
-            if commit == pushes[index][0]:
-                index += 1
-                if index == len(pushes):
-                    break
-            if not action.startswith(("commit:", "commit (amend):", "commit (merge):", "merge ", "rebase (finish):")):
-                return missing("branch_replaced")
-        if index != len(pushes):
-            return missing("push_history")
+    local = "refs/heads/" + name
+    history = git(root, "reflog", "show", "-n", "2000", "--date=unix", "--format=%H %gD %gs", local)
+    change = re.compile(r"([0-9a-f]{40}) " + re.escape(local) + r"@\{([0-9]+)\} (.*)")
+    index = 0
+    for line in history.splitlines():
+        item = change.fullmatch(line)
+        if not item or int(item[2]) > int(pushes[index][1]):
+            return missing("branch_history")
+        if item[1] == pushes[index][0]:
+            index += 1
+            if index == len(pushes):
+                break
+        if not item[3].startswith(("commit:", "commit (amend):", "commit (merge):", "merge ", "rebase (finish):")):
+            return missing("branch_replaced")
+    if index != len(pushes):
+        return missing("push_history")
 
     # 绑定任务版本和本机推送两端。对外只给同仓任务编号和摘要，不抄正文、路径或会话内容。
     anchor = [row["ref"], live["id"], live["createdAt"], owner, name, sha, pushes,
@@ -166,8 +169,8 @@ def handoff(row, actors=None):
     if (not all(re.fullmatch("[0-9a-f]{40}", row.get(k, "")) for k in ("head", "base")) or
             not all(re.fullmatch("[0-9a-f]{64}", row.get(k, "")) for k in ("remote", "evidence"))):
         return dict(status="unverified", reason="guard_required")
-    if item["kind"] != "t3":
-        return dict(status="evidence_only", reason="t3_origin_required")
+    if item["kind"] not in ("t3", "desktop"):
+        return dict(status="unverified", reason="unsupported_origin")
     scope = "local_candidate" if not row["exceptions"] and action in ("conflict", "ci") else "audit"
     result = dict(status="requires_owner", scope=scope)
     if actors is not None:
