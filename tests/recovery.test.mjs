@@ -1,0 +1,300 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createWorkbenchServer } from '../workbench/server.mjs';
+import { readT3 } from '../workbench/t3-db.mjs';
+import { at, devRun, makeT3Db } from './helpers/t3-db.mjs';
+import { openPage } from './helpers/chrome.mjs';
+
+const stopped = (over = {}) => devRun({
+  id: 'root', key: 'dev/job/', version: 8, status: 'stopped',
+  input: { ...devRun().input, id: 'job', task: '私人任务', merge: true, fixes: 2 },
+  result: null, prs: [], steps: [['impl-0', 'agent', at('0:01'), at('0:02'),
+    { summary: '私人概要', blocked: '额度不足，私人回信', prUrl: '' }, { who: 'claude' }]], ...over,
+});
+async function fixture(t, runs) {
+  const dir = await mkdtemp(join(tmpdir(), 'recovery-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = makeT3Db(join(dir, 'db'), { runs });
+  const reads = { count: 0, external: 0 };
+  const reject = () => { reads.external++; assert.fail('不得派出、访问远端或通知'); };
+  const s = createWorkbenchServer({ homeDir: dir, dataDir: dir, now: () => new Date(at('7:00')),
+    readDb(fn) { reads.count++; return readT3(file, fn); },
+    runT3: reject, sendFeishu: reject, github: { prs: reject, issues: reject } });
+  await new Promise(r => s.listen(0, '127.0.0.1', r));
+  t.after(() => { s.close(); assert.equal(reads.external, 0); });
+  return { api: s.api, url: 'http://127.0.0.1:' + s.address().port + '/recovery', file, dir, reads };
+}
+
+const tick = i => at('0:'+i);
+const step = (name,i,value,kind='step',extra={}) => [name,kind,tick(i),tick(i+1),value,extra];
+const choose = (n,i,avail,waitMs=0,stop='') =>
+  step('impl-avail-'+n,i,{avail,who:avail[0]??'',waitMs,stop});
+const call = (n,i,who,failed=false) => step('impl-'+n,i,failed?null:{blocked:'私人回信，额度不足'},'agent',
+  {who,failed:failed?'私人错误':null});
+const first = () => [choose(0,0,['claude','antigravity','codex']),call(0,1,'claude',true),step('impl-0-quota',2,false)];
+const second = () => [choose(1,3,['antigravity','codex']),call(1,4,'antigravity')];
+
+test('失败后按顺序换家，第二家正常交回受阻就停。两次调用不能算恢复交付',async t=>{
+  const {api,reads}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
+  const d=await api.recovery();
+  assert.equal(reads.count,1);
+  assert.deepEqual(d.events.map(e=>[e.expected,e.actual,e.agree]),[['continue','continue',true],['stop','stop',true]]);
+  assert.equal(d.events[0].who,'antigravity');
+  assert.equal(d.events[0].used,1);
+  assert.equal(d.events[1].cause,'blocked');
+  assert.equal(d.total.agents,2);
+});
+test('取值只预测下一步，派出缺失、错家、错时或有额外调用都不报吻合',async t=>{
+  for(const tail of [[second()[0]], [second()[0],call(1,4,'codex')],[second()[0],call(1,3,'antigravity')],
+    [second()[0],call(2,4,'antigravity')],[call(1,4,'antigravity')],[choose(1,3,['claude']),call(1,4,'claude')]]){
+    const {api}=await fixture(t,[stopped({steps:[...first(),...tail]})]);
+    const e=(await api.recovery()).events[0];
+    assert.equal(e.agree,false);
+    if(tail[0][0]==='impl-avail-1' && tail[0][4].who==='antigravity') assert.equal(e.expected,'continue');
+  }
+  const {api}=await fixture(t,[stopped({steps:[choose(0,0,['claude']),call(0,1,'claude'),...second()]})]);
+  assert.equal((await api.recovery()).events[0].agree,false);
+});
+test('只读 GET 并发、重复回读和缺库，绝不重派或补写', async t=>{
+  const {dir,file,url,reads}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
+  const before=await readFile(file), names=await readdir(dir);
+  const requests=await Promise.all([fetch(url),fetch(url)]);
+  assert.equal(requests[0].status,200);
+  assert.equal(requests[0].headers.get('cache-control'),'no-store');
+  const text=await requests[0].text();
+  assert.equal(text,await requests[1].text());
+  assert.match(text,/恢复核对/);
+  assert.doesNotMatch(text,/私人|<script|<form|https?:/);
+  assert.equal(reads.count,2);
+  assert.ok((await fetch(url,{method:'POST'})).status>=400);
+  assert.deepEqual(await readFile(file),before);
+  assert.deepEqual(await readdir(dir),names);
+  await writeFile(file,'私人内容');
+  assert.equal((await fetch(url)).status,503);
+});
+
+test('额度命中可重新选择同一家，需有界睡眠和醒后新取值',async t=>{
+  const steps=first();
+  steps[2][4]=true;
+  steps.push(choose(1,3,[],60000),step('impl-quota-wait-1',4,null,'sleep'),choose(2,5,['claude']),call(2,6,'claude'));
+  const {api}=await fixture(t,[stopped({steps})]);
+  const d=await api.recovery();
+  assert.deepEqual(d.events.map(e=>e.actual),['wait','continue','stop']);
+  assert.deepEqual(d.events.map(e=>e.used),[1,1,2]);
+  assert.equal(d.events[1].who,'claude');
+  for(const mutate of [x=>x.splice(4,1),x=>x[4][3]=tick(4),x=>x[3][4].waitMs=1800001,x=>x[5][4].avail=[],
+    x=>x[5][4].who='codex',x=>x[2][4]=null]){
+    const copy=structuredClone(steps);mutate(copy);
+    const bad=await fixture(t,[stopped({steps:copy})]);
+    assert.ok(!(await bad.api.recovery()).events.some(e=>e.agree&&e.actual==='continue'));
+  }
+});
+
+test('三次同阶段调用后停止，额度命中也不能换到第四次；截止与停班只认对应取值',async t=>{
+  const steps=[];
+  for(let i=0;i<3;i++) steps.push(choose(i,i*3,['claude']),call(i,i*3+1,'claude',true),step('impl-'+i+'-quota',i*3+2,true));
+  steps.push(choose(3,9,['claude']));
+  const {api}=await fixture(t,[stopped({steps})]);
+  const d=await api.recovery();
+  assert.deepEqual(d.events.map(x=>x.actual),['continue','continue','stop']);
+  assert.equal(d.events.at(-1).used,3);
+  const more=await fixture(t,[stopped({steps:[...steps,call(3,10,'claude')]})]);
+  assert.equal((await more.api.recovery()).events[2].agree,false);
+  for(const [until,want] of [[tick(3),true],[tick(4),true],[tick(10),false],[null,false]]){
+    const run=stopped({steps:[...first(),choose(1,3,[],0,'已到当班截止时间')]});
+    run.input.until=until;
+    const stop=await fixture(t,[run]);
+    assert.equal((await stop.api.recovery()).events[0].agree,want);
+  }
+});
+
+test('无候补时跨越截止或等待超过六小时不能确认，原流程停班不能靠原话推断',async t=>{
+  const run=stopped({steps:[choose(0,0,[],60000),step('impl-quota-wait-0',1,null,'sleep')]});
+  run.input.until=at('0:0.5');
+  const {api}=await fixture(t,[run]);
+  assert.ok(!(await api.recovery()).events[0].agree);
+  const waits=[];
+  for(let n=0;n<13;n++) waits.push(choose(n,n*31,[],1800000),['impl-quota-wait-'+n,'sleep',tick(n*31+1),tick(n*31+31),null]);
+  const other=await fixture(t,[stopped({steps:waits,to:tick(410)})]);
+  const v=await other.api.recovery();
+  assert.equal(v.events.filter(e=>e.agree).length,12);
+  assert.equal(v.events[12].agree,false);
+  const only=await fixture(t,[stopped({steps:[choose(0,0,[],0,'夜班已停班')]})]);
+  assert.ok(!(await only.api.recovery()).events[0].agree);
+});
+
+test('审查候补仍排除参与过实现的人，包括历史续办人员',async t=>{
+  for (const [who,want] of [['claude',false],['codex',false],['antigravity',true]]) {
+    const steps=[step('impl-0',0,{},'agent',{who:'claude'}),
+      step('review-0-avail-0',1,{who,avail:[who],waitMs:0,stop:''}),
+      step('review-0-0',2,null,'agent',{who,failed:'失败'}),step('review-0-0-quota',3,false),
+      step('review-0-avail-1',4,{who:'',avail:[],waitMs:0,stop:''})];
+    const r=stopped({steps});r.input.resume={touched:['codex']};
+    const {api}=await fixture(t,[r]);
+    assert.equal((await api.recovery()).events[0].agree,want);
+  }
+});
+
+test('旧版固定实现候补和不认识的版本分开，旧版不套用新版预算',async t=>{
+  for (const [version,who,agree] of [[2,'antigravity',true],[2,'codex',false],[9,'antigravity',false]]) {
+    const r=stopped({version,steps:[step('impl',0,null,'agent',{who:'claude',failed:'失败'}),
+      step('impl-fallback',1,{},'agent',{who})]});
+    const {api}=await fixture(t,[r]);
+    assert.equal((await api.recovery()).events[0].agree,agree);
+  }
+});
+
+for (const [width,height] of [[1440,900],[1280,800]]) test('恢复核对展开、刷新、重开与错态 · '+width,async t=>{
+  const {url,file,reads}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
+  const p=await openPage(t,{width,height});
+  const open=async()=>{
+    await p.go(url,"!!document.querySelector('article summary')");
+    await p.run('document.fonts.ready.then(()=>true)');
+    assert.ok(await p.run('document.documentElement.scrollWidth<=innerWidth'));
+    assert.ok(!await p.has('script,button,input,form'));
+  };
+  await open();await p.click('article summary');
+  assert.ok(await p.has('article details[open]'));
+  assert.match(await p.text('article'),/Antigravity 已接手/);
+  assert.equal(await p.run("document.querySelector('article a').getAttribute('href')"),'/#/root/report');
+  await p.run('location.reload()');
+  await p.until('重读后折叠',()=>p.has('article details:not([open])'));
+  await p.go('about:blank','true');await open();
+  assert.equal(reads.count,3);
+  await writeFile(file,'断线');
+  await p.go(url,"!!document.querySelector('[role=alert]')");
+  assert.match(await p.text('main'),/暂时无法核对/);
+});
+
+// 独立的临时 SQLite。父子关系、取活、门、真实派出、等待和收尾缺一不可。
+function shift(end='队列做完了') {
+  const date='2026-12-08';
+  const night={id:'shift',workflow:'paios-night',version:5,from:tick(0),to:tick(35),input:{date,until:tick(36)},
+    steps:[step('mode',0,'assigned')],result:{date,items:2}};
+  const children=[];
+  for (const [i,n] of [1,13].entries()) {
+    const q='q-job'+i, id='night-'+date+'-'+q;
+    const it={id:q,project:'/repo/demo',task:'私人原文',wf:'dev',source:'queue',implementer:'claude',answers:''};
+    const child=stopped({id:'child'+i,key:'dev/'+id+'/',parent:night.id,wait:'item-'+q,
+      input:{id,night:date,project:it.project,task:it.task,implementer:it.implementer,autoloop:true,merge:true},
+      from:tick(n+3),to:tick(n+8),steps:[choose(0,n+4,['claude']),call(0,n+5,'claude')]});
+    children.push(child);
+    night.steps.push(step('apick-'+i,n,{item:it,why:''}),step('gate-'+q,n+1,{go:true,why:'',at:tick(n+1)}),
+      step(child.wait+'/start',n+2,child.id),[child.wait,'wait',tick(n+3),tick(n+8),{outcome:'stopped',reason:'放一边'}],
+      step('after-'+q,n+8,tick(n+8)));
+  }
+  night.steps.push(step('apick-2',25,{item:null,why:end}));
+  return [night,...children];
+}
+
+test('单件挂起后才能继续下一件，最后取空、停班和截止分开核对',async t=>{
+  for (const [why,state] of [['队列做完了','empty'],['已停班：私人内容','halt'],['到点了','deadline']]) {
+    const list=shift(why);
+    if (state==='deadline') list[0].input.until=tick(24);
+    const {api,url}=await fixture(t,list);
+    const [night]=(await api.recovery()).nights;
+    assert.equal(night.state,state);
+    assert.deepEqual(night.items.map(x=>[x.id,x.parked]),[['child0',true],['child1',true]]);
+    const body=await (await fetch(url)).text();
+    assert.match(body,/单件挂起后有另一件实际派出　1 班/);
+    assert.doesNotMatch(body,/私人/);
+  }
+});
+
+test('错班、错原件、并行偷跑、缺收尾、错门和重复取活无法证明挂起后继续',async t=>{
+  for (const change of [
+    (n,a)=>a.parent='other',(n,a)=>a.input.task+='改动',(n,a,b)=>b.from=tick(4),
+    n=>n.steps.splice(5,1),n=>n.steps[2][4].go=false,n=>n.steps[6][4].item.id='q-job0',
+    n=>n.steps[6][2]=tick(9),n=>n.steps[3][4]='child1',n=>n.result.items=1,
+    n=>n.input.until=tick(14),n=>n.steps.at(-1)[4].why='到点了',
+  ]){
+    const list=shift();change(...list);
+    const {api}=await fixture(t,list);
+    assert.deepEqual((await api.recovery()).nights[0],{start:Date.parse(tick(0)),state:'unknown',items:[]});
+  }
+});
+
+test('班内仅本人提问在途时等待，不虚报挂起或后件推进',async t=>{
+  const [night,a]=shift();
+  night.steps.length=5;
+  night.steps[4].splice(3,2,null,null);
+  night.status='waiting';night.to=night.result=null;
+  a.status='waiting';a.to=null;
+  a.steps[1][4]={question:'本人决定'};
+  a.steps.push(['ask-impl-0','ask',tick(9),null,null]);
+  const {api}=await fixture(t,[night,a]);
+  const d=await api.recovery();
+  assert.equal(d.nights[0].state,'owner');
+  assert.equal(d.events.at(-1).cause,'owner');
+  assert.equal(d.nights[0].items[0].parked,false);
+  night.steps.push(step('apick-1',11,{item:null,why:'队列做完了'}));
+  const broken=await fixture(t,[night,a]);
+  assert.equal((await broken.api.recovery()).nights[0].state,'unknown');
+});
+
+test('分步交出和接回须落在两次真实派出。错子任务、缺第二次派出、授权缺失或到期不能成对',async t=>{
+  const {digest,commandKey}=await import('../workbench/handoff.mjs');
+  const parent={id:'parent',key:'task/job/',workflow:'paios-task',version:3,from:tick(0),to:tick(37),
+    input:{id:'job',project:'/repo/demo',task:'拆两步',autoloop:false,handoff:true},status:'completed',
+    result:{outcome:'parked',steps:[1,2].map(n=>({n,title:'改'+n,status:'parked'}))},steps:[]};
+  const list=[parent];
+  const stamp=(point,i,turn,revision=0,host=false,request='')=>step('relay-'+point,i,{
+    root:'parent',taskId:'job',turn,revision,point,at:tick(i),host,target:host,request,until:host?tick(40):'',limit:''});
+  parent.steps.push(stamp('open',0,1),step('plan-0',1,{steps:[1,2].map(n=>({title:'改'+n,goal:'改'+n,acceptance:'通过',dependsOn:[]})),questions:[]},'agent',{who:'claude'}),
+    stamp('questions',2,2),stamp('confirm',3,3),step('ask-plan-ok-0',4,{choice:'按这个拆'},'ask'));
+  for(const n of [1,2]){
+    const i=n===1?8:22, target=n===1, turn=target?3:5, until=target?tick(40):'', revision=n-1;
+    const request=digest('parent',turn,revision,target,until);
+    const input={root:'parent',taskId:'job',turn,revision,request,target,until,expires:Date.parse(tick(i+1))};
+    list.push({id:'cmd'+n,workflow:'paios-handoff',version:1,input,key:commandKey(input),from:tick(i-3),to:tick(i-1),
+      steps:[step('owner',i-3,parent.input.project),step('change-mode',i-2,true)]});
+    const id='job-s'+n, wait='step-'+n;
+    const kid=stopped({id:'kid'+n,parent:'parent',key:'dev/'+id+'/',wait,from:tick(i+3),to:tick(i+10),
+      input:{id,project:parent.input.project,task:'做一步',autoloop:target,handoffRoot:'parent',merge:true},
+      steps:[choose(0,i+4,['claude']),stamp(id+'-impl-0',i+5,turn+2,n,target,request),call(0,i+6,'claude')]});
+    list.push(kid);
+    parent.steps.push(step('tgate-'+(n-1),i,{go:true,why:''}),stamp(wait,i+1,turn+1,n,target,request),
+      step(wait+'/start',i+2,kid.id),[wait,'wait',tick(i+3),tick(i+10),{outcome:'stopped'}]);
+  }
+  const {api}=await fixture(t,list);
+  const d=await api.recovery();
+  assert.deepEqual(d.relays.map(q=>[q.point,!!q.paired]),[['step-1',false],['step-2',true]]);
+  for(const change of [x=>x[4].input.autoloop=true,x=>x[0].steps.splice(-2,1),x=>x[3].steps[0][4]='别处',
+    x=>x[3].input.expires=Date.parse(tick(19)),x=>x[4].input.handoffRoot='old',x=>x[1].input.root='other']){
+    const c=structuredClone(list);change(c);
+    const other=await fixture(t,c);
+    assert.ok(!(await other.api.recovery()).relays.some(q=>q.paired));
+  }
+});
+
+test('候补核对不能跳过本人提问或另一个阶段，重开后重复读取仍保留冲突',async t=>{
+  const runs=[stopped({steps:[...first(),step('ask-impl-0',3,{choice:'按推荐'},'ask'),
+    choose(1,4,['antigravity']),call(1,5,'antigravity')]})];
+  for(let i=0;i<2;i++){
+    const {api}=await fixture(t,runs);
+    const d=await api.recovery();
+    assert.equal(d.failed,1);assert.equal(d.blocked,1);
+    assert.ok(d.events.every(e=>!e.agree));
+  }
+});
+
+test('重试计数只影响原步骤，不多算一次恢复，空库和旧库的未知各自保留',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {api,file}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
+  const old=await api.recovery();
+  assert.equal(old.total.attemptsUnknown,2);
+  const db=new DatabaseSync(file);
+  db.exec("ALTER TABLE workflow_steps ADD COLUMN attempts INTEGER DEFAULT 1; UPDATE workflow_steps SET attempts=3 WHERE name='impl-0'");
+  db.close();
+  const latest=await api.recovery();
+  assert.equal(latest.total.retried,1);
+  assert.equal(latest.total.attemptsUnknown,0);
+  assert.deepEqual(latest.events,old.events);
+  assert.equal(latest.total.agents,old.total.agents);
+  const other=await fixture(t,[]);
+  assert.deepEqual((await other.api.recovery()).events,[]);
+  assert.match(await (await fetch(other.url)).text(),/未见可列出/);
+});

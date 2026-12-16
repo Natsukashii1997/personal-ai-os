@@ -157,3 +157,19 @@ test('同名判定重复仍由原始成本账拒绝整份快照', async t => {
   steps.push({ ...steps.find(s => s.name === 'impl-0-quota') });
   assert.throws(() => explain(trial), /步骤身份缺失或重复/);
 });
+
+test('恢复核对沿用真实工作流派出顺序，反复读取也不会追加调用',async t=>{
+  const { attemptsOf } = await import('../workbench/recovery-attempts.mjs');
+  for (const [fail,over,expect] of [[true,{},['continue','stop']],[false,{},['stop']],
+    [false,{night:'2026-12-15'},['stop']],[false,{until:'2026-12-14T00:00:00Z'},['stop']]]) {
+    const trial = await replay(t,fail,over);
+    const [run] = explain(trial).runs;
+    const before = structuredClone(trial);
+    for (let i=0;i<2;i++) {
+      const events = attemptsOf(trial.snapshot.nodes[0],run,trial.at);
+      assert.deepEqual(events.map(e=>e.expected),expect);
+      assert.ok(events.every(e=>e.agree));
+    }
+    assert.deepEqual(trial,before);
+  }
+});
