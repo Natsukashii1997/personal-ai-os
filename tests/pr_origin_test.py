@@ -182,6 +182,59 @@ class Desktop(unittest.TestCase):
             with self.subTest(msg=msg):
                 self.assertEqual(lookup(msg)["reason"], "branch_replaced")
 
+    def move(self, *args):
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgSign=false", *args)
+
+    def publish(self):
+        self.git("push", "-q", "--force-with-lease", "origin", "HEAD")
+        self.row["head"] = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.lookup()["status"], "matched")
+
+    def test_return_to_pushed_child_in_one_second(self):
+        # X 的直接父到 X 也是合理的父子关系，必须继续检查同秒更早的回退。
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00Z"):
+            self.commit()
+            self.publish()
+            sha = self.row["head"]
+            self.git("reset", "--soft", "HEAD^")
+            self.git("update-ref", "-m", "commit: forged", "HEAD", sha)
+            self.assertEqual(self.git("rev-parse", "HEAD"), sha)
+            self.assertFalse(self.lookup().get("source"))
+
+    def test_commit_subject_does_not_prove_parent(self):
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00Z"):
+            self.git("checkout", "-qb", "side")
+            self.commit()
+            self.commit()
+            other = self.git("rev-parse", "HEAD")
+            self.git("checkout", "-q", self.row["branch"])
+            self.git("update-ref", "-m", "commit: unrelated", "HEAD", other)
+            self.git("push", "-q", "origin", "HEAD")
+            self.assertFalse(self.lookup(dict(self.row, head=other)).get("source"))
+
+    def test_merge_fast_forward_and_rebase_with_real_pushes(self):
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00Z"):
+            self.git("checkout", "-qb", "side")
+            self.move("commit", "--allow-empty", "-qm", "side1")
+            self.git("checkout", "-q", self.row["branch"])
+            self.move("merge", "--ff-only", "side")
+            self.publish()
+            self.git("checkout", "-q", "side")
+            self.move("commit", "--allow-empty", "-qm", "side2")
+            self.git("checkout", "-q", self.row["branch"])
+            self.commit()
+            self.move("merge", "--no-ff", "-qm", "merge", "side")
+            self.publish()
+            self.git("branch", "-f", "side", "HEAD")
+            self.commit()
+            self.publish()
+            self.git("checkout", "-q", "side")
+            self.move("commit", "--allow-empty", "-qm", "base")
+            self.git("checkout", "-q", self.row["branch"])
+            self.move("rebase", "--keep-empty", "side")
+            self.publish()
+
     def test_task_readiness_is_separate_from_origin(self):
         for text, ready in [("## 目标\n处理重复\n## 验收\n重复输入仅执行一次", True),
                             ("目标：修正同步\n完成标准：重复输入不重发", True),
