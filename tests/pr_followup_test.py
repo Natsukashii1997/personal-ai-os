@@ -77,6 +77,11 @@ class Versions(unittest.TestCase):
         self.assertTrue(care.on_hold("**暂不合并**，等验收"))
         self.assertTrue(care.on_hold("请先不送审、不合并"))
         self.assertTrue(care.on_hold("<!-- change-guard:begin -->检查<!-- change-guard:end -->\n暂不合并"))
+        guard = "<!-- change-guard:begin head=" + A + " status=blocked -->\n结论：不能合并（4 项未审）\n<!-- change-guard:end -->"
+        self.assertFalse(care.on_hold(guard))
+        self.assertTrue(care.on_hold(guard + "\n暂不合并"))
+        self.assertTrue(care.on_hold("先不合并\n" + guard))
+        self.assertTrue(care.on_hold("不能合并"))
         self.assertFalse(care.on_hold("普通 PR，CI 通过"))
         for value in ("base", "head", "evidence", "action"):
             a = dict(base=B, head=A, evidence="pass", action="ci")

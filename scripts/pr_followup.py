@@ -112,6 +112,13 @@ def digest(obj):
 
 def on_hold(body):
     # 只能收紧。正文没有权限让工作流开工、改目标、改执行命令或解除暂停。
+    # 机器清单的未审结论不代表原任务主动暂停。只剔除完整清单末尾这一行，
+    # 标记之前、内部及之后的其他暂停语句全部保留。
+    body = body.replace("\r\n", "\n")
+    start = re.search(r"<!-- change-guard:begin head=[0-9a-f]{40} status=blocked -->", body)
+    if start and body.count("<!-- change-guard:begin") == body.count("<!-- change-guard:end -->") == 1:
+        body = body[:start.end()] + re.sub(
+            r"(?m)^结论：不能合并（[0-9]+ 项未审）$(?=\n<!-- change-guard:end -->)", "", body[start.end():])
     return bool(re.search(r"(?:暂不|暂缓|暂停|禁止|先不|不要|先别|不得|不能)(?:送审|合并)|"
                           r"只开\s*PR[，、, ]*不合并|do not merge|\[wip\]", body, re.I))
 
