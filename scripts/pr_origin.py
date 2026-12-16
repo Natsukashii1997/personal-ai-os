@@ -115,7 +115,7 @@ def desktop(root, row, live, git, branch):
         return missing("branch_head")
     log = git(root, "reflog", "show", "-n", "1000", "--date=unix", "--format=%H %gD %gs", upstream)
     opened, created = epoch(live["createdAt"]), epoch(issue["createdAt"])
-    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) > opened:
+    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) >= opened:
         return missing("issue_revised")
     entry = re.compile(r"([0-9a-f]{40}) " + re.escape(upstream) + r"@\{([0-9]+)\} update by push")
     # 由近及远核对直到开 PR 时本机最后一条记录，不得跳过中间的 fetch 等事件。
@@ -126,13 +126,16 @@ def desktop(root, row, live, git, branch):
         if not event:
             return missing("local_push")
         pushes.append(event.groups())
-        if int(event[2]) <= opened:
+        # 两个系统只有秒级精度。同秒不能判定是开单前还是开单后推送。
+        if int(event[2]) == opened:
+            return missing("opening_order")
+        if int(event[2]) < opened:
             first = event
             break
-    if not first or int(first[2]) < created or pushes[0][0] != sha:
+    if not first or int(first[2]) <= created or pushes[0][0] != sha:
         return missing("opening_push")
     # 开单前最后一次推送时就应有这份任务内容，后补提交不能倒推开单依据。
-    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) > min(int(first[2]), int(pushes[0][1])):
+    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) >= min(int(first[2]), int(pushes[0][1])):
         return missing("issue_after_push")
     # 变基或 amend 会换祖先。在同一本地分支逐次找到这些推送，禁止跨断档、重置或换支。
     local = "refs/heads/" + name
@@ -143,14 +146,16 @@ def desktop(root, row, live, git, branch):
         item = change.fullmatch(line)
         if not item:
             return missing("branch_history")
+        # 先核动作，包括最后命中的那一条，防止同秒、同 SHA 的 reset 或重建冒认推送。
+        if not item[3].startswith(("commit:", "commit (initial):", "commit (amend):", "commit (merge):",
+                                   "merge ", "rebase (finish):")):
+            return missing("branch_replaced")
         if item[1] == pushes[index][0]:
             if int(item[2]) > int(pushes[index][1]):
                 return missing("branch_history")
             index += 1
             if index == len(pushes):
                 break
-        if not item[3].startswith(("commit:", "commit (amend):", "commit (merge):", "merge ", "rebase (finish):")):
-            return missing("branch_replaced")
     if index != len(pushes):
         return missing("push_history")
 
