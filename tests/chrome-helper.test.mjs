@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GUARD, MARK, PREFIX, sweep } from './helpers/chrome.mjs';
+import { GUARD, MARK, PREFIX, launchArgs, sweep } from './helpers/chrome.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const alive = pgid => { try { process.kill(-pgid, 0); return true; } catch { return false; } };
@@ -77,4 +77,11 @@ test('清扫：只删带标记、没人用、10 分钟没动的目录；别人�
   assert.equal(fs.existsSync(mine), false, '本测试留下的旧目录应该删掉');
   assert.ok(fs.existsSync(others), '没有标记的同前缀目录不该碰');
   assert.ok(fs.existsSync(fresh), '刚建的目录不该碰');
+});
+
+test('启动参数：不碰系统钥匙串（完整版 Chromium 在 macOS 上不带这两项会弹钥匙串密码框，#131）', () => {
+  const args = launchArgs({ dir: '/nonexistent' });
+  assert.ok(args.includes('--use-mock-keychain'), '缺 --use-mock-keychain');
+  assert.ok(args.includes('--password-store=basic'), '缺 --password-store=basic');
+  assert.equal(args.at(-1), 'about:blank', '起始页要放在最后');
 });
