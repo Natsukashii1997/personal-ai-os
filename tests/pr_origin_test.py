@@ -219,6 +219,10 @@ class Desktop(unittest.TestCase):
     def test_even_same_tree_cannot_borrow_other_branch_amend(self):
         self.sibling_move(True, same_tree=True)
 
+    def test_message_only_amend_uses_reflog_first_line(self):
+        self.move("commit", "--allow-empty", "--amend", "-qm", "first  line\ttext\nsecond line")
+        self.publish()
+
     def test_changed_tree_amend_needs_separate_verification(self):
         self.commit()
         (self.root / "edit.txt").write_text("edited")
@@ -226,6 +230,34 @@ class Desktop(unittest.TestCase):
         self.move("commit", "--amend", "-qm", "edit")
         self.git("push", "-q", "origin", "HEAD")
         self.assertFalse(self.lookup(dict(self.row, head=self.git("rev-parse", "HEAD"))).get("source"))
+
+    def test_linked_worktree_rebase_needs_actual_replay(self):
+        branch = "claude/23-linked"
+        path = self.root / "linked"
+        self.git("worktree", "add", "-qb", branch, str(path))
+        (path / "feature").write_text("feature")
+        self.git("-C", str(path), "add", "feature")
+        self.move("-C", str(path), "commit", "-qm", "implemented")
+        self.move("-C", str(path), "commit", "--amend", "-qm", "explained")
+        self.git("push", "-q", "origin", branch)
+        row = dict(self.row, branch=branch, head=self.git("rev-parse", branch))
+        self.assertEqual(self.lookup(row)["status"], "matched")
+        self.live["createdAt"] = "2026-02-01T00:00:00Z"
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2026-03-01T00:00:00Z"):
+            (self.root / "base").write_text("base")
+            self.git("add", "base")
+            self.move("commit", "-qm", "base")
+            self.move("-C", str(path), "rebase", self.row["branch"])
+            self.git("push", "-q", "--force-with-lease", "origin", branch)
+        row["head"] = self.git("rev-parse", branch)
+        self.assertEqual(self.lookup(row)["status"], "matched")
+        log = Path(self.git("-C", str(path), "rev-parse", "--absolute-git-dir")) / "logs" / "HEAD"
+        data = log.read_bytes()
+        for marker in (b"rebase (start):", b"rebase (pick):", b"rebase (finish):"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, data)
+                log.write_bytes(data.replace(marker, b"unknown:"))
+                self.assertFalse(self.lookup(row).get("source"))
 
     def test_real_rebase_fast_forward(self):
         self.git("checkout", "-qb", "side")

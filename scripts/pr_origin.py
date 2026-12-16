@@ -120,7 +120,47 @@ def changes(common, ref, limit):
         yield old, new, int(stamp), subject
 
 
-def normal_move(root, git, ref, old, new, subject):
+def worktree_log(root, git, common, ref):
+    """只读取当前检出该分支的工作树。没有独立 HEAD 记录就不推定改写来源。"""
+    paths = []
+    for block in git(root, "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        fields = block.split("\0")
+        if "branch " + ref in fields and fields[0].startswith("worktree "):
+            paths.append(fields[0][9:])
+    if len(paths) != 1:
+        return iter(())
+    directory = Path(git(paths[0], "rev-parse", "--absolute-git-dir")).resolve()
+    if directory != common and directory.parent != common / "worktrees":
+        return iter(())
+    return changes(directory, "HEAD", 2000)
+
+
+def rebased(read, history, ref, old, new, stamp, onto):
+    """分支记结束，工作树须有独立的起点、逐次重放和返回本分支的记录。"""
+    finish = (new, new, stamp, "rebase (finish): returning to " + ref)
+    if finish not in history:
+        return False
+    picks = set()
+    for before, after, _, action in history:
+        if action.startswith("rebase (start):"):
+            if (before, after) != (old, onto):
+                return False
+            if not picks:
+                return new == onto and read("merge-base", old, new) == old
+            # 每个新提交都须能解释成原分支已有补丁，原补丁不能凭空消失。
+            forward = read("cherry", old, new, onto).splitlines()
+            reverse = read("cherry", new, old).splitlines()
+            return (set(forward) == {"- " + sha for sha in picks}
+                    and all(line.startswith("- ") for line in reverse))
+        if not action.startswith("rebase (pick):") or after in picks:
+            return False
+        if read("show", "-s", "--format=%P", after) != before:
+            return False
+        picks.add(after)
+    return False
+
+
+def normal_move(root, git, common, ref, old, new, stamp, subject):
     """动作文字只选择要核实的提交关系，不能单独证明一次提交。"""
     def read(*args):
         return git(root, "--no-replace-objects", *args)
@@ -133,7 +173,22 @@ def normal_move(root, git, ref, old, new, subject):
     if subject.startswith("commit:"):
         return parents(new) == [old]
     if subject.startswith("commit (amend):"):
-        return parents(old) == parents(new)
+        # 同父不能证明修订。只认代码树、原作者与父列表不变的说明修订，改树另核。
+        def identity(sha):
+            return read("show", "-s", "--format=%P%n%T%n%an%n%ae%n%at", sha)
+        if identity(old) != identity(new):
+            return False
+        refs = read("for-each-ref", "--format=%(refname)", "--points-at=" + new, "refs/heads")
+        if set(refs.splitlines()) - {ref}:
+            return False
+        # Git 只记录首行，连续空白压成一个空格。
+        fields = read("show", "-s", "--format=%ct%n%B", new).split("\n", 2)
+        if len(fields) < 2 or fields[0] != str(stamp):
+            return False
+        first = re.sub(r"[ \t\r\v\f]+", " ", fields[1]).strip()
+        if not first or subject != "commit (amend): " + first:
+            return False
+        return (old, new, stamp, subject) in worktree_log(root, git, common, ref)
     if subject.startswith("merge ") and subject.endswith(": Fast-forward"):
         return read("merge-base", old, new) == old
     if subject.startswith(("commit (merge):", "merge ")):
@@ -142,7 +197,10 @@ def normal_move(root, git, ref, old, new, subject):
     finish = re.fullmatch(r"rebase \(finish\): " + re.escape(ref) + r" onto ([0-9a-f]{40})", subject)
     if finish:
         onto = finish[1]
-        return read("merge-base", onto, new) == onto and bool(read("merge-base", old, new))
+        if read("merge-base", onto, new) != onto or not read("merge-base", old, new):
+            return False
+        history = worktree_log(root, git, common, ref)
+        return rebased(read, history, ref, old, new, stamp, onto)
     return False
 
 
@@ -158,7 +216,7 @@ def branch_gap(root, git, common, ref, pushes):
                 return None
             if old == ZERO and new not in seen and subject.startswith("branch: Created from "):
                 return None  # 仅作同秒内的起点，建分支本身不能匹配一次推送。
-        if new in seen or new == old or old in seen or not normal_move(root, git, ref, old, new, subject):
+        if new in seen or new == old or old in seen or not normal_move(root, git, common, ref, old, new, stamp, subject):
             return "branch_replaced"
         seen.add(new)
         if index < len(pushes) and new == pushes[index][0]:
