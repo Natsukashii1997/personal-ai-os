@@ -7,7 +7,7 @@
 - 时间：开工 2026-12-16 15:52。#130 已合入 e2d4a37，T3 两个工作流注册并复核原 43 项。本轮从既有证据重建交接。
 - 改了哪些文件：scripts/pr_origin.py、pr_followup.py、workflows/paios.ts 和测试。已登记 DECIDED.md。
 - 测试：node --test --test-concurrency=2 tests/{pr-origin,pr-desktop,pr-followup,paios-lib,workflow-load,contract}.test.mjs，ℹ pass 105 / ℹ fail 0。页面首轮超时，隔离外部字体重跑通过。
-- 验证环境：真实，43 项中 3 项 T3、14 项桌面任务有来源，4 项暂缓，13 项可提请具名委托（候选 3、只查 10）。未派活。
+- 验证环境：真实，43 项中 3 项 T3、9 项桌面任务有来源，4 项暂缓，8 项可提请具名委托（候选 3、只查 5）。未派活。
 - 外部前提与实测：本机 Git、T3、GitHub，见 evidence/pr-origin-133-20261216/。
 - 截图：无界面改动。
 - 发布与回读：未发布。回退脚本和工作流，重载软链，无新账本。
