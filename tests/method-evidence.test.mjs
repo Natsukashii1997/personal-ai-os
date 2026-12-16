@@ -62,3 +62,55 @@ test('匹配保留夜班与在场的区别，歧义和重复验收尾部不建�
     assert.equal(preview(other,[method],catalog).recommendation,null);
   assert.equal(preview(input,[method,method],catalog).recommendation,null);
 });
+
+test('选回后两件同时启动，一件偏离，编号和读取顺序都不能证明第一件',async()=>{
+  const {verify,data,task,state}=recoveryFixture();
+  data.view.units.push({root:'z',source:'receipt',request:'last'});
+  data.facts.push(task('z',{actors:['codex']}),task('next'));
+  state.checked=await verify();
+  assert.equal(state.checked.status,'ambiguous');
+  data.facts.reverse();
+  assert.deepEqual(await verify(),state.checked);
+  data.facts=data.facts.filter(x=>x.root!=='z');
+  assert.equal((await verify()).status,'changed');
+  delete state.checked;
+  data.facts.push(task('z',{start:101}),task('z2',{start:101}));
+  assert.equal((await verify()).status,'verified');
+});
+
+test('方法准入独立检查全部封账，旧账先封四件再封五件也不能保留',async()=>{
+  const {data,task,state}=recoveryFixture();
+  const plan={...state.plan,mode:'practice',next:'builtin',to:'claude',goal:'0'};
+  const members=Array.from({length:10},(_,i)=>({id:String(i),stamp:hash(i),start:100+i}));
+  data.byId=new Map(members.map(s=>[s.id,task(s.id,{...s,cost:{},end:115})]));
+  data.facts=[];
+  const activation={before:members.slice(0,5)};
+  const result={phase:'closed',activated:true,outcome:'limited',members:members.slice(5),
+    before:{n:5},after:{n:5,cost:{}},executions:members.slice(5)};
+  const history=[{result}];
+  data.trials=[{id:plan.id,plan,result,activation,history}];
+  const list=async()=> (await methodView({items:new Map(),discarded:new Set()},data)).options.length;
+  assert.equal(await list(),1);
+  const prior={...result,outcome:'insufficient',members:result.members.slice(0,4)};
+  history.unshift({result:prior});
+  assert.equal(await list(),0);
+  prior.members=[...result.members].reverse();
+  assert.equal(await list(),0);
+  prior.members=result.members.map((m,i)=>i===0?{...m,stamp:hash('change')}:m);
+  assert.equal(await list(),0);
+});
+
+test('相同方法、不同原目标与对照范围，停荐和个案状态只属于对应卡',async()=>{
+  const {data,task,state}=recoveryFixture();
+  Object.assign(state.plan,{goal:'a',card:'A',method:'same'});
+  data.byId=new Map([['a',task('a')],['b',task('b',{scope:'other'})]]);
+  data.report.cards=['a','b'].map(goal=>({key:goal.toUpperCase(),method:'same',track:'host',scope:{kind:'task'},
+    cases:[{goal}],count:1,other:[]}));
+  const c={items:new Map([[state.plan.id,state]]),discarded:new Set()};
+  const phases=async()=> (await methodView(c,data)).cards.map(x=>x.phase);
+  assert.deepEqual(await phases(),['stopped','candidate']);
+  data.trials.push({plan:{...state.plan,mode:'case',goal:'b',card:'B',scope:'other'}});
+  assert.deepEqual(await phases(),['stopped','case']);
+  data.byId.get('a').match='drift';
+  assert.deepEqual(await phases(),['candidate','case']);
+});

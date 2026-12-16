@@ -497,7 +497,7 @@ function noUnknown(n,at,changed=false){
   d.steps.find(s=>s[0]==='main-check-0')[4].state='pending';
   return d;
 }
-async function methodsFixture(t) {
+async function methodsFixture(t,count=5) {
   // 原版多一次调用失败，抵平新版试跑的实现步骤。正常批次仍须逐项通过 B2。
   const f=await fixture(t,5,(n,at)=>{
     const d=run(n,at), i=d.steps.findIndex(s=>s[0]==='impl-0');
@@ -537,11 +537,11 @@ async function methodsFixture(t) {
   await b.change(request(v,'activate',{id}));
   clock.at+=1000;
   await write({type:'select',key});
-  await append(...Array.from({length:5},(_,i)=>noUnknown(6+i,clock.at+i*3600000,true)));
-  clock.at+=15*DAY;
+  await append(...Array.from({length:count},(_,i)=>noUnknown(6+i,clock.at+i*3600000,true)));
+  clock.at+=(count===5?15:31)*DAY;
   await api.results.daily();
   const r=(await b.list()).trials[0].result;
-  assert.equal(r.outcome,'limited',r.reason);
+  assert.equal(r.outcome,count===5?'limited':'insufficient',r.reason);
   const input=request(await api.methods.list(),'keep',{id,reason:'evidence'});
   const keep=()=>api.methods.change(input);
   return {...f,append,api,id,input,keep,key};
@@ -762,3 +762,22 @@ for(const [width,height] of [[1440,900],[1280,800]]) {
     assert.match(await page.text('main'),/已放弃/);
   });
 }
+
+test('改后四件封账，窗口内启动的第五件迟到只暂停，原封账与方法准入均不被改写',async t=>{
+  const {open,clock,append,id}=await methodsFixture(t,4);
+  const {result,history,activation}= (await open().comparisons.list()).trials[0];
+  assert.deepEqual([result.phase,result.members.length,result.outcome],['closed',4,'insufficient']);
+  assert.deepEqual(history.at(-1).result.members,result.members);
+  const start=activation.at+DAY;
+  assert.ok(start>result.members.at(-1).start && start<activation.until);
+  await append(noUnknown(10,start,true));
+  const api=open(), trial=(await api.comparisons.list()).trials[0], view=await api.methods.list();
+  assert.deepEqual([trial.result.phase,trial.result.outcome,view.options.length],['paused','insufficient',0]);
+  await assert.rejects(api.methods.change(request(view,'keep',{id,reason:'evidence'})),{status:409});
+  clock.at+=DAY;
+  await api.results.daily();
+  const reopened=(await open().comparisons.list()).trials[0];
+  assert.equal(reopened.result.phase,'paused');
+  assert.deepEqual(reopened.history.find(h=>h.result.phase==='closed').result.members,result.members);
+  assert.equal((await open().methods.list()).options.length,0);
+});
