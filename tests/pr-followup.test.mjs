@@ -51,11 +51,11 @@ test("合并官分流、实时版本与本地候选的真实 Git 校验", () => 
   assert.equal(r.status, 0, r.stderr);
 });
 
-test("原任务取得可复核的本地提交，另一个 AI 审查，仍待原会话交出", async () => {
+test("另一个 AI 审查通过仍是待测本地提交，不能当成项目测试已通过", async () => {
   const { wf, calls, agents } = fixture();
   const r = await start(wf);
   assert.equal(r.outcome, "completed");
-  assert.equal(r.value.status, "candidate");
+  assert.equal(r.value.status, "needs_tests");
   assert.equal(r.value.commit, commit);
   assert.equal(r.value.ref, ref);
   assert.equal(r.value.bundle, commit + ".bundle");
@@ -161,9 +161,9 @@ test("领取前读失败可安全再查，证据不同可以重新处理", async
   const { wf, agents } = fixture({ read: n => n === 2 ? {} : { ...proof, evidence } });
   assert.equal((await start(wf)).outcome, "stopped");
   assert.equal(agents.length, 0);
-  assert.equal((await start(wf)).value?.status, "candidate");
+  assert.equal((await start(wf)).value?.status, "needs_tests");
   evidence = "e".repeat(64);
-  assert.equal((await start(wf, { ...args, evidence })).value?.status, "candidate");
+  assert.equal((await start(wf, { ...args, evidence })).value?.status, "needs_tests");
   assert.equal(agents.length, 4);
 });
 

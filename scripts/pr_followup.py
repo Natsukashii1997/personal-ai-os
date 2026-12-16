@@ -254,6 +254,21 @@ def conflict_tree(head, base, run):
     return tree, sorted(set(names))
 
 
+def changed_prior_lines(run, parents, candidate, names):
+    """对照真实父版本。仅净增行可免旧内容检查，二进制或仅元数据变化从严。"""
+    changed = set()
+    for parent in parents:
+        result = run("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                     "--no-renames", "--numstat", "-z", parent, candidate, "--", *names)
+        require(result.returncode == 0)
+        for item in result.stdout.decode().split("\0"):
+            if item:
+                added, removed, path = item.split("\t", 2)
+                if removed != "0" or not added.isdigit() or int(added) == 0:
+                    changed.add(path)
+    return sorted(changed)
+
+
 def trees(root, row, candidate=None, record=None):
     """合并预演的树和冲突对象只写临时对象库。绝不 checkout、改工作区或写分支。"""
     with tempfile.TemporaryDirectory(prefix="paios-pr-") as tmp:
@@ -291,6 +306,7 @@ def trees(root, row, candidate=None, record=None):
         if record is not None:
             log = [hashlib.sha256(data).hexdigest() for data in (result.stdout, result.stderr)]
             record.update(commit=candidate, command=["git", *command], exit=result.returncode, log=log)
+            record["deleting"] = changed_prior_lines(run, parents, candidate, names)
             record["digest"] = digest([head, base, record])
         return sorted(touched)
 
@@ -361,7 +377,7 @@ def main():
                 # 不接受候选额外触碰的受保护路径，不能靠改测试结论抹掉原有例外。
                 import merge_officer as mo
                 require(not row["reasons"] and not mo.exception_reasons(
-                    dict(repo=args.ref.split("#")[0], paths=row["files"], deleting=row["files"],
+                    dict(repo=args.ref.split("#")[0], paths=row["files"], deleting=record["deleting"],
                          labels=[], from_fork=False, files_total=len(row["files"])), mo.load_rules()))
                 row["verification"] = record
         if args.retain:

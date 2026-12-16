@@ -171,6 +171,16 @@ class Candidate(unittest.TestCase):
             self.assertEqual((record["exit"], record["commit"]), (0, sha))
             self.assertIn("--check", record["command"])
             self.assertEqual(len(record["digest"]), 64)
+            # 在双亲各自文本上都只增行；删任一方都要按改动旧内容处理。
+            self.assertEqual(record["deleting"], [])
+            for version in ("main", "pr", "replaced"):
+                (root / "note").write_text(version + "\n")
+                git("add", "note")
+                evidence = {}
+                care.trees(root, dict(head=head, base=base, action="conflict"), candidate(), evidence)
+                self.assertEqual(evidence["deleting"], ["note"])
+            (root / "note").write_text("main\npr\n")
+            git("add", "note")
             with tempfile.TemporaryDirectory() as location:
                 store = Path(location)
                 name = care.retain(root, head, base, sha, store)
