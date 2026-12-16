@@ -125,6 +125,39 @@ class Desktop(unittest.TestCase):
             return out
         self.assertFalse(origin.discover(self.root, self.row, self.live, git).get("source"))
 
+    def test_issue_version_at_push_not_just_opening(self):
+        from datetime import datetime, timezone
+        import re
+        real_log = self.git("reflog", "show", "--date=unix", "--format=%gD", "refs/remotes/origin/" + self.row["branch"])
+        pushed = int(re.search(r"@\{(\d+)\}", real_log)[1])
+        def stamp(t):
+            return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.issue["lastEditedAt"] = stamp(pushed - 1)
+        self.assertEqual(self.lookup()["status"], "matched")
+        self.issue["lastEditedAt"] = stamp(pushed + 1)
+        self.assertEqual(self.lookup()["status"], "unverified")
+        self.commit()
+        self.git("push", "-q", "origin", "HEAD")
+        self.row["head"] = self.git("rev-parse", "HEAD")
+        def git(root, *args):
+            out = care.git(root, *args)
+            if args[0] == "reflog" and args[-1].startswith("refs/remotes/"):
+                return re.sub(r"@\{[0-9]+\}", "@{" + str(pushed + 5) + "}", out, count=1)
+            return out
+        self.assertEqual(origin.discover(self.root, self.row, self.live, git)["status"], "matched")
+
+    def test_task_readiness_is_separate_from_origin(self):
+        for text, ready in [("## 目标\n处理重复\n## 验收\n重复输入仅执行一次", True),
+                            ("目标：修正同步\n完成标准：重复输入不重发", True),
+                            ("只有标题", False), ("## 目标\n处理重复\n## 验收\n待定", False),
+                            ("## 目标\n处理重复\n```\n## 验收\n假的\n```", False)]:
+            self.issue["body"] = text
+            proof = self.lookup()
+            self.assertEqual(proof["status"], "matched")
+            self.assertIs(proof["task_ready"], ready)
+            packet = origin.handoff(dict(self.row, origin=proof, remote="c"*64, exceptions=0))
+            self.assertEqual(packet["scope"], "local_candidate" if ready else "audit")
+
     def test_issue_changes_invalidate_evidence(self):
         before = self.lookup()
         first = origin.bind("e"*64, before)

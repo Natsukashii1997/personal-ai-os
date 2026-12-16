@@ -83,3 +83,11 @@ test("直接启动、取消验证、确认后换单、父预检缺失或被替�
     assert.equal(g.agents.length, 0);
   }
 });
+
+test("任务关联成立但缺目标或验收时，冲突只核查，本人能看到完整版本", async () => {
+  const f = harness({ at: () => ({ ...state, action: "conflict", origin: { ...state.origin, task_ready: false } }) });
+  await f.start();
+  assert.deepEqual(f.agents.map(x => x[0]), ["audit"]);
+  assert.match(f.agents[0][1], /验收/);
+  assert.ok(f.checks[0].includes(input.head));
+});
