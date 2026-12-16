@@ -146,9 +146,15 @@ class Desktop(unittest.TestCase):
             return out
         self.assertEqual(origin.discover(self.root, self.row, self.live, git)["status"], "matched")
 
+        # 同一修订、同一推送序列，若最新补推晚于开 PR，不能倒推成开单时已有该版本。
+        self.live["createdAt"] = stamp(pushed + 3)
+        self.assertEqual(origin.discover(self.root, self.row, self.live, git)["status"], "unverified")
+
     def test_task_readiness_is_separate_from_origin(self):
         for text, ready in [("## 目标\n处理重复\n## 验收\n重复输入仅执行一次", True),
                             ("目标：修正同步\n完成标准：重复输入不重发", True),
+                            ("验收：待确认\n目标：修复重复", False),
+                            ("## 目标\n修正重复\n## 验收\n<!--\n待替换的模板\n-->", False),
                             ("只有标题", False), ("## 目标\n处理重复\n## 验收\n待定", False),
                             ("## 目标\n处理重复\n```\n## 验收\n假的\n```", False)]:
             self.issue["body"] = text
