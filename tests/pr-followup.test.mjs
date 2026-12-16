@@ -9,6 +9,7 @@ const file = fileURLToPath(new URL("../workflows/paios.ts", import.meta.url));
 const ref = "Natsukashii1997/demo#42";
 const args = { ref, source: "dev-run", taskId: "t1", head: "a".repeat(40), evidence: "f".repeat(64), implementer: "claude", reviewer: "codex" };
 const proof = { ref, branch: "paios/t1", exceptions: 0, reasons: [], exception_paths: [], remote: "9".repeat(64), evidence: args.evidence, head: "a".repeat(40), base: "b".repeat(40), action: "conflict" };
+proof.origin = { kind: "t3", status: "matched", taskId: args.taskId, source: args.source };
 const commit = "c".repeat(40);
 const start = async (wf, payload = args) => {
   const receipt = await wf.run("paios-pr-order", { items: [payload] });
@@ -238,4 +239,26 @@ test("无原始证据、非原分支或只剩人工决策时，不触发本人�
     assert.equal((await start(f.wf)).outcome, "stopped");
     assert.ok(!f.wf.log.includes("step owner"));
   }
+});
+
+test("相同原任务幂等键有两条运行，即使预检声称匹配也在本人验证前停", async () => {
+  const f = fixture({ mutate: db => db.exec(
+    "INSERT INTO workflow_runs(run_id,workflow,idempotency_key) VALUES ('other','paios-dev','dev/t1/')") });
+  assert.equal((await start(f.wf)).outcome, "stopped");
+  assert.ok(!f.wf.log.includes("step owner"));
+  assert.equal(f.wf.records.length, 1);
+  assert.equal(f.agents.length, 0);
+});
+
+test("脚本退出成功仍须唯一同源的 T3 回执，确认后变更也不能认领", async () => {
+  for (const origin of [null, { ...proof.origin, status: "unverified" }, { ...proof.origin, kind: "desktop" },
+    { ...proof.origin, source: "other" }, { ...proof.origin, taskId: "other" }]) {
+    const f = fixture({ read: () => ({ ...proof, origin }) });
+    assert.equal((await start(f.wf)).outcome, "stopped");
+    assert.ok(!f.wf.log.includes("step owner"));
+    assert.equal(f.wf.records.length, 1);
+  }
+  const f = fixture({ read: i => i > 0 ? { ...proof, origin: null } : proof });
+  assert.equal((await start(f.wf)).outcome, "stopped");
+  assert.equal(f.agents.length, 0);
 });

@@ -176,6 +176,7 @@ test("每条会派活的工作流、每个登记的版本都真跑到派活：�
   // 续办结果未知时不能换家重派。用已核实的冲突测到隔离工作区第一次派活。
   const live = { ref: "Natsukashii1997/demo#42", branch: "paios/t1", head: "a".repeat(40), base: B, exceptions: 0,
     reasons: [], exception_paths: [], evidence: "d".repeat(64), remote: "9".repeat(64), action: "conflict" };
+  live.origin = { status: "matched", kind: "t3", source: "dev-run", taskId: "t1" };
   const follow = loadWorkflows(FILE, {
     DatabaseSync: originDB(() => follow),
     sh: cmd => ({ code: 0, out: cmd === "swift" ? "approved" : JSON.stringify(live) }),
