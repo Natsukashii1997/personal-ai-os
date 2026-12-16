@@ -260,6 +260,17 @@ class Receipt(unittest.TestCase):
         self.db.execute("UPDATE workflow_runs SET ended_at=? WHERE run_id=?", (delay, ORDER))
         self.assertEqual(self.state(), "needs_tests")
 
+    def test_second_attempt_requires_ordered_recheck(self):
+        self.child()
+        self.db.execute("""INSERT INTO workflow_steps
+            SELECT run_id,replace(name,'-0','-1'),kind,status,result_json,started_at,ended_at
+            FROM workflow_steps WHERE run_id=? AND name IN ('repair-0','check-0','independent-0','after-0')""", (RUN,))
+        self.assertEqual(self.state(), "unknown")
+        self.step(RUN, "before-1", sh(ROW))
+        self.assertEqual(self.state(), "needs_tests")
+        self.db.execute("UPDATE workflow_steps SET started_at='2026-12-15T01:00:00Z' WHERE name='before-1'")
+        self.assertEqual(self.state(), "unknown")
+
     def test_owner_batch_limit(self):
         rows = [dict(ROW, ref=REF+str(i), evidence=str(i)*64) for i in range(4)]
         self.child(rows)

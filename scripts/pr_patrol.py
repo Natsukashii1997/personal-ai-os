@@ -199,6 +199,8 @@ def validations(rows, result, prior):
         check = "needs_tests"
         if row.get("head") == commit and row.get("ci") in ("passed", "waiting", "failed"):
             check = "github_" + row["ci"]
+        elif row["action"] in TERMINAL and row["head"] == commit:
+            check = prior.get(ref, {}).get("state", check)
         out[ref] = dict(commit=commit, state=check)
     return out
 
@@ -209,10 +211,13 @@ def refresh(path, data, patrol):
     pending = data["pending"]
     # 过期回执或重复信号不重新查全仓，但已提交的任务仍需回读。
     current = data.get("patrol")
+    # 认领后可能已经换版。当前证据变化即停用旧委托，但继续跟踪该 PR 直到回读终态。
+    tracked = set(data.get("watch", [])) | set(pending)
+    tracked.update(ref for ref in set(previous) | set(data.get("project", {}))
+                   if not previous.get(ref, {}).get("state", "").startswith("remote_"))
     if patrol and current and current != patrol:
         require(datetime.fromisoformat(current["at"]) < datetime.fromisoformat(patrol["at"]))
     if patrol and (current != patrol or data.get("incomplete_inventory")):
-        tracked = {ref for ref, hit in previous.items() if not hit["state"].startswith("remote_")} | set(pending)
         rows = collect(patrol, tracked)
         require(signal() == patrol)
     else:
@@ -231,7 +236,7 @@ def refresh(path, data, patrol):
         hit = result.get(ref, {})
         # 派出后首次回读前可以换版。按当时保存的证据查旧单，只核销启动，
         # 不把旧单的批准或候选归进后来版本。
-        if request["row"].get("evidence") != live.get(ref, {}).get("evidence"):
+        if "row" in request and request["row"].get("evidence") != live.get(ref, {}).get("evidence"):
             hit = pr_receipts.snapshot([request["row"]]).get(ref, {})
         if (not hit.get("order_id") or hit.get("key") != request["key"]
                 or request.get("id", hit["order_id"]) != hit["order_id"]):
@@ -242,9 +247,19 @@ def refresh(path, data, patrol):
             result[ref] = dict(state="running")
     incomplete = any(row["action"] == "unknown" for row in rows)
     partial = incomplete or any(hit["state"] == "unknown" for hit in result.values())
+    project = validations(rows, result, data.get("project", {}))
+    ended = dict(data.get("ended", {}))
+    tracked.update(result)
+    for ref, row in live.items():
+        if row["action"] in TERMINAL:
+            ended[ref] = dict(action=row["action"], head=row["head"], merge=row.get("merge"),
+                              project=project.pop(ref, None))
+            tracked.discard(ref)
+        elif row["action"] != "unknown":
+            ended.pop(ref, None)
     new = dict(version=1, rows=rows, results=result, pending=remaining, partial=partial,
                patrol=patrol or current, incomplete_inventory=incomplete,
-               project=validations(rows, result, data.get("project", {})),
+               project=project, watch=sorted(tracked), ended=ended,
                queues=queues(rows, result) if patrol else None)
     if patrol:
         require(signal() == patrol)
