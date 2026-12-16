@@ -399,3 +399,65 @@ test('后续再答复不能替代前一次，第二次要求重拆与实现方�
     assert.equal((await api.recovery()).events.find(e=>e.step===next+'-0').expected,missing?'unknown':'continue');
   }
 });
+
+const swapRows=(s,i,j)=>{[s[i],s[j]]=[s[j],s[i]];};
+test('候补、额度写入和调用即使时间递增，落盘逆序也不能算已继续，含仍在途的调用',async t=>{
+  for(const [i,j,open] of [[0,1],[1,2],[2,3],[3,4],[3,4,true]]){
+    const run=stopped({steps:[...first(),...second()]});
+    if(open){run.to=null;run.status='running';run.steps[4].splice(3,2,null,null);}
+    for(const s of run.steps)if(s[3])s[3]=new Date(Date.parse(s[3])-1).toISOString();
+    swapRows(run.steps,i,j);
+    const {api}=await fixture(t,[run]);
+    const events=(await api.recovery()).events;
+    assert.ok(events.length && !events.some(e=>e.agree && e.actual==='continue'),i+'→'+j);
+  }
+});
+
+test('已进入等待也要先选择再睡眠，不能用时间递增覆盖落盘逆序',async t=>{
+  for(const open of [false,true]){
+    const run=stopped({steps:[step('impl-quota-wait-0',1,null,'sleep'),choose(0,0,[],60000)]});
+    run.steps[1][3]=tick(0);
+    if(open){run.to=null;run.status='waiting';run.steps[0][3]=null;}
+    const {api}=await fixture(t,[run]);
+    assert.ok(!(await api.recovery()).events.some(e=>e.agree && e.actual==='wait'));
+  }
+});
+
+function progressCase(){
+  const run=answeredStage('plan-r0');
+  run.input.handoff=true;
+  const mode=(point,i)=>step('relay-'+point,i,{root:run.id,taskId:'job',point,at:tick(i),host:false});
+  const tail=run.steps.slice(3);
+  for(const [j,s] of tail.entries()){
+    s[0]=s[0].replace('plan-r0','prog-0');
+    s[2]=tick(10+j);s[3]=tick(11+j);
+  }
+  run.steps=[...run.steps.slice(0,2),mode('questions',2),mode('confirm',3),
+    step('ask-plan-ok-0',4,{choice:'按这个拆'},'ask'),step('tgate-0',5,{go:true,why:''}),mode('step-1',6),
+    step('step-1/start',7,'kid'),step('step-1',8,{outcome:'stopped'},'wait'),...tail];
+  // 刻意留出时间差，避免只在时间相等时检查原件顺序也能通过。
+  for(const s of run.steps)s[3]=new Date(Date.parse(s[3])-1).toISOString();
+  return run;
+}
+
+for(const [label,change] of [
+  ['先落盘派发再记录本人答复',s=>swapRows(s,4,7)],
+  ['先落盘答复再登记确认模式',s=>swapRows(s,3,4)],
+  ['拆解提问模式晚于确认模式',s=>swapRows(s,2,3)],
+  ['实施模式与派发记录逆序',s=>swapRows(s,6,7)],
+  ['派发类型错误',s=>s[7][1]='wait'],
+  ['派发未成功',s=>s[7][5].failed='失败'],
+  ['派发无子运行编号',s=>s[7][4]=null],
+  ['派发与候补重叠',s=>s[7][3]=tick(11)],
+  ['等待与派发逆序',s=>swapRows(s,7,8)],
+]){
+  test('分步本人确认到进度员取值全程核对实际顺序 · '+label,async t=>{
+    for(const altered of [false,true]){
+      const r=progressCase();
+      if(altered) change(r.steps);
+      const {api}=await fixture(t,[r]);
+      const e=(await api.recovery()).events.find(e=>e.step==='prog-0-0');
+      assert.deepEqual([e.expected,e.agree],altered?['unknown',false]:['continue',true]);
+    }
+  });
+}
