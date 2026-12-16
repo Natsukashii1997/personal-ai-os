@@ -43,6 +43,12 @@ function hasPending(p, kind, task, pending) {
   });
 }
 
+// 同一个派出范围用于历史对照和派单前匹配，正文只进入摘要。
+export function scopeKey(match, engine, p, queued, extra, limits, acceptance) {
+  return hash([match, engine, p.merge, p.autoloop, p.handoff ?? false, p.fixes,
+    !!p.night, !!queued, extra, limits, acceptance]);
+}
+
 export function attributes(view, snapshot, report, catalog, only) {
   const nodes = new Map(snapshot.nodes.map(n=>[n.run.runId,n]));
   const nights = new Map(snapshot.nights.map(n=>[n.runId,n]));
@@ -66,9 +72,8 @@ export function attributes(view, snapshot, report, catalog, only) {
     const text = task == null ? null : originalTask({id:p.id,task});
     const match = hash([members[0].project,kind,text]);
     const limits = [p.until, p.handoffUntil, p.softUntil].map(t=>t ? time(t)-start : null);
-    const scope = hash([match, root.version, p.merge, p.autoloop, p.handoff ?? false, p.fixes,
-      !!p.night, !!queued, task == null ? null : p.task.slice(task.length),
-      limits, task?.slice(text?.length)]);
+    const scope = scopeKey(match,root.version,p,queued,task == null ? null : p.task.slice(task.length),
+      limits,task?.slice(text?.length));
     const dev = runs.filter(r=>r.kind==='dev' && r.source !== 'resume');
     const actors = unique(dev.flatMap(r=>{
       const impl = nodes.get(r.id).steps.filter(s=>s.kind==='agent' && /^impl-\d/.test(s.name));

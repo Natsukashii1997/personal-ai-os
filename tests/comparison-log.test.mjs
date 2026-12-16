@@ -464,3 +464,260 @@ test('正式改后批次的一条 P1 不能被旧批次的一条 P1 抵消',asyn
   assert.equal(r.outcome,'worse');
   assert.match(r.reason,/质量/);
 });
+
+// D1 用上面的真实 B2 登记、冻结和日检，不向方法接口传入任何分数或版本结论。
+test('只有一件的有限支持不能复用。放弃只针对本条依据，重开不重推，原对照不撤回',async t=>{
+  const {open,put,add,clock,base}=await fixture(t);
+  const api=open(), b=api.comparisons;
+  const start=begin(await b.list());
+  let v=await b.change(start);
+  const id=v.trials[0].id;
+  await put();
+  v=await b.change(request(v,'measure',{id,goal:start.goal}));
+  assert.equal(v.trials[0].result.outcome,'limited');
+  const view=await api.methods.list();
+  assert.equal(view.options.length,0);
+  assert.equal(view.cards.find(x=>x.key===start.card).phase,'case');
+  await assert.rejects(api.methods.change(request(view,'keep',{id,reason:'evidence'})),{status:409});
+  const drop=request(view,'discard',{id:start.card,reason:'cost'});
+  const saved=await api.methods.change(drop);
+  assert.equal(saved.cards.find(x=>x.key===start.card).phase,'discarded');
+  assert.equal((await open().methods.change(drop)).revision,saved.revision);
+  await assert.rejects(api.methods.change({...drop,reason:'risk'}),{status:409});
+  assert.deepEqual((await b.list()).trials,v.trials);
+  await add(run(2,clock.at-DAY));
+  const newer=await open().methods.list();
+  assert.ok(newer.cards.some(x=>x.rule==='checks' && x.key!==start.card && x.phase!=='discarded'));
+  assert.equal(newer.history[0].reason,'cost');
+  assert.doesNotMatch(await fs.readFile(join(base,'methods.head'),'utf8'),/私人目标|someone|\/repo\//);
+});
+
+function noUnknown(n,at,changed=false){
+  const d=firstPass(run(n,at,changed));
+  d.steps.find(s=>s[0]==='main-check-0')[4].state='pending';
+  return d;
+}
+async function methodsFixture(t) {
+  // 原版多一次调用失败，抵平新版试跑的实现步骤。正常批次仍须逐项通过 B2。
+  const f=await fixture(t,5,(n,at)=>{
+    const d=run(n,at), i=d.steps.findIndex(s=>s[0]==='impl-0');
+    const retry=structuredClone(d.steps.find(s=>s[0]==='relay-impl-0'));
+    retry[0]='relay-impl-1';
+    Object.assign(retry[4],{point:'impl-1',turn:3});
+    d.steps[i][0]='impl-1';
+    d.steps.splice(i,0,['impl-0','agent',d.from,d.from,null,{who:'claude',failed:'interrupted'}],retry);
+    return d;
+  });
+  const {open,clock,base,add}=f;
+  const trial=noUnknown(99,clock.at-DAY,true);
+  trial.input.id='try-1-'+'d'.repeat(32);
+  trial.key='dev/'+trial.input.id+'/';
+  trial.id='trial-99';
+  delete trial.input.handoff;
+  trial.steps=trial.steps.filter(s=>!s[0].startsWith('relay-'));
+  await add(trial);
+  const version=await series(join(base,'standards')),send=await series(join(base,'goals'));
+  const write=data=>version({workflow:'dev',at:str(clock.at-100),...data});
+  const key=await write({type:'save',engine:8,dev:8,name:'候选',note:'只换首选',acceptance:'',implementer:'codex'});
+  const p=trial.input;
+  await write({type:'trial',key,id:p.id,digest:hash([p.id,p.project,p.task,p.implementer,p.merge,p.autoloop])});
+  await write({type:'verify',id:p.id,runId:trial.id,key});
+  const append=async(...runs)=>{
+    await add(...runs);
+    for(const r of runs){
+      const data=receipt(r.input,'dev',r.id);
+      await send({v:1,at:r.from,type:'receipt',data,id:goalId(data)});
+    }
+  };
+  const api=open(),b=api.comparisons;
+  let v=await b.list();
+  const o=v.options.find(x=>x.rule==='checks');
+  v=await b.change(request(v,'start',{mode:'versions',metric:'fixes',card:o.card,goal:o.goal,next:key}));
+  const id=v.trials[0].id;
+  await b.change(request(v,'activate',{id}));
+  clock.at+=1000;
+  await write({type:'select',key});
+  await append(...Array.from({length:5},(_,i)=>noUnknown(6+i,clock.at+i*3600000,true)));
+  clock.at+=15*DAY;
+  await api.results.daily();
+  const r=(await b.list()).trials[0].result;
+  assert.equal(r.outcome,'limited',r.reason);
+  const input=request(await api.methods.list(),'keep',{id,reason:'evidence'});
+  const keep=()=>api.methods.change(input);
+  return {...f,append,api,id,input,keep,key};
+}
+test('保留不改选用。只匹配同项目完整正文，真实交回后才能报告实施，同因复发停止，复原分两步',async t=>{
+  const {open,clock,api,append,key,keep,input,id,runs,base}=await methodsFixture(t);
+  const original=await api.standards.read();
+  await assert.rejects(api.methods.change({...input,score:5}),{status:400});
+  const v=await keep();
+  assert.equal(v.items[0].status,'available');
+  assert.equal((await open().methods.change(input)).revision,v.revision);
+  const q={workflow:'dev',project:runs[0].input.project,task:'私人目标'};
+  for(const diff of [{project:'unrelated'},{workflow:'task'},{task:'私人目标！'}])
+    assert.equal((await api.methods.match({...q,...diff})).recommendation,null);
+  const hit=await api.methods.match(q);
+  assert.equal(hit.recommendation.next,key);
+  assert.doesNotMatch(JSON.stringify(hit),/私人目标/);
+  assert.deepEqual(await api.standards.read(),original);
+  await append(noUnknown(11,clock.at,true));
+  clock.at+=DAY;
+  clock.reads=0;
+  await api.results.daily();
+  assert.equal(clock.reads,1);
+  assert.equal((await open().methods.list()).items[0].status,'applied');
+  const bad=firstPass(run(12,clock.at,true));
+  await append(bad);
+  clock.at+=DAY;
+  assert.equal((await api.methods.match(q)).recommendation,null);
+  await api.results.daily();
+  const paused=await api.methods.list();
+  assert.equal(paused.items[0].status,'stopped');
+  assert.equal(paused.items[0].stop.reason,'repeat');
+  assert.equal(paused.items[0].stop.root,bad.id);
+  assert.equal(paused.items[0].selected,key);
+  await assert.rejects(api.methods.change(request(paused,'restore',{id,reason:'revert'})),{status:409});
+  const selected=await api.standards.select({revision:original.revision,standard:'builtin',workflow:'dev'});
+  const confirm=request(await api.methods.list(),'restore',{id,reason:'revert'});
+  assert.equal((await api.methods.change(confirm)).items[0].recovery.status,'selected');
+  clock.at+=1000;
+  await append(noUnknown(13,clock.at));
+  clock.at+=DAY;
+  await api.results.daily();
+  const checked=await open().methods.list();
+  assert.equal(checked.items[0].recovery.status,'verified');
+  assert.equal(checked.items[0].recovery.root,'dev-13');
+  assert.equal(checked.items[0].status,'stopped');
+  assert.deepEqual(await api.standards.read(),selected);
+  assert.deepEqual((await api.methods.change(input)).items,checked.items);
+  assert.ok(checked.history.some(e=>e.action==='stop' && e.reason==='repeat'));
+  const dir=join(base,'methods');
+  for(const file of await fs.readdir(dir)) assert.doesNotMatch(await fs.readFile(join(dir,file),'utf8'),/私人目标|someone|\/repo\//);
+  clock.reads=0;
+  await open().results.daily();
+  assert.equal(clock.reads,0);
+});
+
+test('撤回观察、停止推荐和选回分开。原选用不动，第一件偏离后不能跳到成功件',async t=>{
+  const {api,keep,id,key,clock,append,open}=await methodsFixture(t);
+  await keep();
+  await api.comparisons.change(request(await api.comparisons.list(),'withdraw',{id}));
+  const v=await api.methods.list();
+  assert.equal(v.items[0].stop.reason,'withdrawn');
+  assert.equal(v.items[0].selected,key);
+  assert.equal(v.items[0].recorded,false);
+  await api.results.daily();
+  const saved=await open().methods.list();
+  assert.equal(saved.items[0].recorded,true);
+  assert.equal(saved.items[0].recovery,undefined);
+  const s=await api.standards.read();
+  await api.standards.select({workflow:'dev',standard:'builtin',revision:s.revision});
+  const select=request(await api.methods.list(),'restore',{id,reason:'revert'});
+  await api.methods.change(select);
+  await append(noUnknown(11,clock.at,true),noUnknown(12,clock.at+3600000));
+  clock.at+=DAY;
+  await api.results.daily();
+  const result=(await open().methods.list()).items[0];
+  assert.equal(result.recovery.status,'deviated');
+  assert.equal(result.recovery.root.startsWith('std-1-'),true);
+  await assert.rejects(api.methods.change(request(await api.methods.list(),'restore',{id,reason:'revert'},'again')),{status:409});
+});
+
+test('同版实践必须逐件回读同提交作业；没有回执不推断实施，丢失已核实的行为则停止',async t=>{
+  const {open,put,add,clock,base}=await fixture(t,5);
+  const api=open(), b=api.comparisons;
+  const v=await b.change(begin(await b.list(),'practice'));
+  const id=v.trials[0].id;
+  await b.change(request(v,'activate',{id}));
+  const appendReceipt=await series(join(base,'goals'));
+  async function next(n,at) {
+    const d=firstPass(run(n,at));
+    await add(d);
+    const data=receipt(d.input,'dev',d.id);
+    await appendReceipt({v:1,at:d.from,type:'receipt',data,id:goalId(data)});
+  }
+  for(let n=6;n<=10;n++) await next(n,clock.at+n*3600000);
+  clock.at+=DAY;
+  for(const [i,goal] of (await b.list()).trials[0].assigned.entries()) {
+    await put(i+6);
+    await b.change(request(await b.list(),'measure',{id,goal},'proof-'+i));
+  }
+  clock.at+=15*DAY;
+  await api.results.daily();
+  const pending=await api.methods.list();
+  assert.equal(pending.options.length,1);
+  await api.methods.change(request(pending,'keep',{id,reason:'evidence'}));
+  await next(11,clock.at);
+  clock.at+=DAY;
+  assert.equal((await api.methods.list()).items[0].status,'waiting');
+  await put(11);
+  await api.results.daily();
+  const stored=await open().methods.list();
+  assert.equal(stored.items[0].status,'applied');
+  assert.match(stored.items[0].applied[0].behavior,/^[a-f0-9]{64}$/);
+  await put(11,{});
+  clock.at+=DAY;
+  await api.results.daily();
+  await put(11);
+  const checked=await api.methods.list();
+  assert.equal(checked.items[0].status,'stopped');
+  assert.equal(checked.items[0].stop.reason,'changed');
+  assert.equal(checked.items[0].applied.length,1);
+});
+
+test('保留前的新反例、提交中的旧依据及并发决定都要拦住。重新选中同版不能自动续荐',async t=>{
+  const {api,open,input,keep,id,append,key,clock}=await methodsFixture(t);
+  const result=await Promise.allSettled([keep(),open().methods.change({...input,request:'duplicate'})]);
+  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+  const view=await api.methods.list();
+  assert.equal(view.history.length,1);
+  const stop=request(view,'stop',{id,reason:'cost'});
+  const original=await api.standards.read();
+  const previous=await api.standards.select({workflow:'dev',standard:'builtin',revision:original.revision});
+  await api.standards.select({workflow:'dev',standard:key,revision:previous.revision});
+  await assert.rejects(api.methods.change(stop),{status:409});
+  assert.equal((await api.methods.list()).items[0].stop.reason,'selection');
+  await append(noUnknown(11,clock.at,true));
+  clock.at+=DAY;
+  await api.results.daily();
+  assert.equal((await open().methods.list()).items[0].status,'stopped');
+  const other=await methodsFixture(t);
+  await other.append(run(11,other.clock.at,true));
+  other.clock.at+=DAY;
+  await assert.rejects(other.keep(),{status:409});
+  assert.equal((await other.api.methods.list()).options.length,0);
+});
+
+test('日检中断保留上一日，GET 不补写，退避后只恢复方法账，旧报告不受影响', async t=>{
+  const {open,clock,base,api,keep,append}=await methodsFixture(t);
+  await keep();
+  const bad=run(11,clock.at,true);
+  await append(bad);
+  clock.at+=DAY;
+  const head=join(base,'methods.head');
+  const rename=fs.rename;
+  let interrupted=0;
+  fs.rename=async (a,b)=>{
+    if(b===head){interrupted++;throw Error('断写');}
+    return rename(a,b);
+  };
+  try{await api.results.daily();}finally{fs.rename=rename;}
+  assert.equal(interrupted,1);
+  await assert.rejects(open().methods.list(),{code:'METHODS_DAMAGED'});
+  const original=(await api.comparisons.list()).days;
+  assert.equal(original.length,2);
+  clock.reads=0;
+  await api.results.daily();
+  assert.equal(clock.reads,0);
+  clock.at+=901000;
+  await api.results.daily();
+  assert.equal(clock.reads,0);
+  const view=await open().methods.list();
+  assert.equal(view.days.length,1);
+  assert.equal(view.items[0].stop.reason,'risk');
+  assert.equal(view.items[0].stop.root,bad.id);
+  assert.deepEqual((await api.comparisons.list()).days,original);
+  clock.at+=3*DAY;
+  await open().results.daily();
+  assert.equal((await open().methods.list()).days.length,1);
+});
