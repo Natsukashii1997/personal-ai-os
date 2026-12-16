@@ -159,8 +159,23 @@ def on_hold(body, block=""):
                           r"只开\s*PR[，、, ]*不合并|do not merge|\[wip\]", body, re.I))
 
 
+def remote_env():
+    # T3 的服务进程可能没有终端的代理环境。只给这次只读 Git 子进程沿用
+    # macOS 已在使用的本机 HTTP 代理，不改全局环境、Git 配置或已有代理选择。
+    if sys.platform != "darwin" or any(k.lower() in ("https_proxy", "http_proxy", "all_proxy")
+                                       for k in os.environ):
+        return None
+    from urllib.request import getproxies, proxy_bypass
+    proxy = getproxies().get("https", "")
+    hit = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):([1-9][0-9]{0,4})/?", proxy)
+    if hit and int(hit[1]) <= 65535 and not proxy_bypass("github.com"):
+        return dict(os.environ, HTTPS_PROXY=proxy)
+    return None
+
+
 def git(root, *args):
-    return subprocess.check_output(["git", "-C", str(root), *args], timeout=20,
+    env = remote_env() if args[:3] == ("ls-remote", "--refs", "origin") else None
+    return subprocess.check_output(["git", "-C", str(root), *args], timeout=20, env=env,
                                    stderr=subprocess.DEVNULL).decode().strip()
 
 
