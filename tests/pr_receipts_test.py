@@ -456,6 +456,33 @@ class Receipt(unittest.TestCase):
                     temp.close()
                 self.assertEqual(rr.snapshot([ROW], copy, pins=pins)[REF]["state"], "unknown")
 
+    def test_other_owner_and_confirmed_stop_before_claim(self):
+        oid, rid = "3"*32, "4"*32
+        self.child()
+        self.child(oid=oid, rid=rid, status="stopped")
+        self.db.execute("DELETE FROM workflow_store WHERE key=? AND value_json=?",
+                        (rr.CLAIM + ROW["evidence"], json.dumps(rid)))
+        self.db.execute("DELETE FROM workflow_steps WHERE run_id=? AND name='claim'", (rid,))
+
+        def pinned():
+            self.db.commit()
+            return rr.snapshot([ROW], self.path, pins={REF: dict(order_id=oid, run_id=rid)})[REF]["state"]
+
+        failure = json.dumps(dict(code=2, out="{}"))
+        self.db.execute("UPDATE workflow_steps SET result_json=? WHERE run_id=? AND name='before-claim'",
+                        (failure, rid))
+        self.assertEqual(pinned(), "unknown")  # 仍有本单的授权消费记录
+        self.db.execute("DELETE FROM workflow_store WHERE key LIKE 'paios/pr-grant/%' AND value_json=?",
+                        (json.dumps(rid),))
+        self.assertEqual(pinned(), "stopped")
+        self.db.execute("DELETE FROM workflow_steps WHERE run_id=? AND name='before-claim'", (rid,))
+        self.assertEqual(pinned(), "unknown")  # 仅缺少认领步骤，未见失败
+        self.db.execute("UPDATE workflow_steps SET result_json=? WHERE run_id=? AND name='inspect'", (failure, rid))
+        self.assertEqual(pinned(), "stopped")
+        self.assertEqual(self.read()[REF]["run_id"], RUN)
+        self.step(rid, "audit", {}, "agent")
+        self.assertEqual(pinned(), "unknown")
+
     def test_two_receipts_for_one_claim(self):
         self.child()
         self.child(oid="3"*32, rid="4"*32)

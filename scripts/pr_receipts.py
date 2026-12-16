@@ -171,9 +171,23 @@ def classify(db, order, items, index, child, row, store, duplicate_of=None):
     trace = steps(db, rid)
     require(done(trace, "origin") == permit)
     if duplicate_of:
+        require(owner == duplicate_of != rid and child["status"] == "stopped")
+        if "claim" not in trace:
+            # 另一笔已认领，本单可能在任一次只读检查时已停止。必须能核实失败的检查，
+            # 且没有本单授权消费记录或任何后续步骤。不能从缺少 claim 推断已停。
+            last = "before-claim" if "before-claim" in trace else "inspect"
+            require(GRANT + permit not in store and set(trace) == {"origin", "inspect", last})
+            failed = done(trace, last)
+            require(type(failed["code"]) is int and failed["code"] != 0 and isinstance(failed["out"], str))
+            if last == "before-claim":
+                read(trace, "inspect", row, item)
+                require(stamp(trace["inspect"]["ended_at"]) <= stamp(trace[last]["started_at"]))
+            require(stamp(child["started_at"]) <= stamp(trace["origin"]["started_at"]) and
+                    stamp(trace["origin"]["ended_at"]) <= stamp(trace["inspect"]["started_at"]) and
+                    stamp(trace[last]["ended_at"]) <= stamp(child["ended_at"]))
+            return dict(state="stopped")
         # 两单都通过预检，另一单先认领。原单必须确实在认领时停止，不能借用对方的结果。
-        require(owner == duplicate_of != rid and child["status"] == "stopped" and
-                set(trace) == {"origin", "inspect", "before-claim", "claim"} and
+        require(set(trace) == {"origin", "inspect", "before-claim", "claim"} and
                 read(trace, "inspect", row, item)["remote"] == read(trace, "before-claim", row, item)["remote"])
     if owner or "claim" in trace:
         require(owner == (duplicate_of or rid) == done(trace, "claim") and store.get(GRANT + permit) == rid and
