@@ -11,7 +11,7 @@ import { goalFacts } from '../workbench/goal-evidence.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 
 const reason = '额度用完，usage limit，retry in 2 hours';
-async function replay(t, firstFails, over = {}) {
+async function replay(t, firstFails, over = {}, version = 8, failure = reason) {
   let clock = Date.parse('2026-12-15T14:00:00Z');
   const machine = loadWorkflows('workflows/paios.ts', {
     now: () => ++clock,
@@ -21,12 +21,12 @@ async function replay(t, firstFails, over = {}) {
       return { code: 0, out: 'https://github.com/someone/demo.git' };
     },
     agent(name) {
-      if (firstFails && name === 'impl-0') return { outcome: 'failed', reason };
+      if (firstFails && name === 'impl-0') return { outcome: 'failed', reason: failure };
       return { outcome: 'done', value: { summary: '受阻', blocked: reason, prUrl: '' } };
     },
   });
   const input = { id: 'job', project: '/repo/demo', task: '原请求', implementer: 'claude', autoloop: true, fixes: 1, ...over };
-  const result = await machine.run('paios-dev', input, 8, 'dev/job/');
+  const result = await machine.run('paios-dev', input, version, 'dev/job/');
   assert.equal(result.outcome, 'stopped');
   assert.equal(machine.started.length, 0);
   const dir = mkdtempSync(join(tmpdir(), 'c1-replay-'));
@@ -102,4 +102,58 @@ test('同名额度步骤早于失败、晚于下次调用、缺失或类型不�
     mutate(steps.find(s => s.name === 'impl-0-quota'), steps.filter(s => s.kind === 'agent'));
     assert.equal(explain(trial).quota, 0);
   }
+});
+
+test('第 4 版额度写入没有返回值，实际失败与随后正常交回受阻分别计数', async t => {
+  const trial = await replay(t, true, {}, 4);
+  assert.ok(trial.store.has('paios/quota/claude'));
+  const { steps } = trial.snapshot.nodes[0];
+  const q = steps.find(s => s.name === 'impl-0-quota');
+  assert.equal(q.result, null);
+  const d = explain(trial);
+  assert.deepEqual([d.failed,d.quota,d.blocked,d.uncertain], [1,1,1,0]);
+  assert.equal(d.runs[0].incidents[0].quota, true);
+  const previous = structuredClone(trial);
+  previous.snapshot.nodes[0].run.version = 3;
+  assert.equal(explain(previous).quota, 1);
+  for (const change of [
+    s => s.result = true, s => s.status = 'failed', s => s.startedAt = steps[0].startedAt,
+    s => s.endedAt = steps.at(-1).endedAt, s => s.kind = 'sleep', s => s.name = 'impl-1-quota',
+  ]) {
+    const other = structuredClone(trial);
+    change(other.snapshot.nodes[0].steps.find(s => s.name === q.name));
+    const out = explain(other);
+    assert.deepEqual([out.failed,out.quota,out.noQuotaCheck], [1,0,1]);
+  }
+});
+
+test('第 4 版普通失败未见额度写入，直接交回额度文字也不算调用失败', async t => {
+  for (const failed of [true,false]) {
+    const trial = await replay(t, failed, {}, 4, '连接中断');
+    assert.equal(trial.store.has('paios/quota/claude'),false);
+    const d = explain(trial);
+    assert.deepEqual([d.failed,d.noQuotaCheck,d.quota,d.blocked], [+failed,+failed,0,1]);
+    assert.equal(d.runs[0].state,'blocked');
+  }
+});
+
+test('新版空返回或不支持的版本均不采信额度，失败本身仍保留', async t => {
+  const sample = await replay(t, true);
+  for (const change of [
+    (n,q) => q.result = null,
+    n => n.run.version = 99,
+  ]) {
+    const trial = structuredClone(sample);
+    const node = trial.snapshot.nodes[0];
+    change(node,node.steps.find(s => s.name === 'impl-0-quota'));
+    const d = explain(trial);
+    assert.deepEqual([d.failed,d.noQuotaCheck,d.quota], [1,1,0]);
+  }
+});
+
+test('同名判定重复仍由原始成本账拒绝整份快照', async t => {
+  const trial = await replay(t, true);
+  const { steps } = trial.snapshot.nodes[0];
+  steps.push({ ...steps.find(s => s.name === 'impl-0-quota') });
+  assert.throws(() => explain(trial), /步骤身份缺失或重复/);
 });

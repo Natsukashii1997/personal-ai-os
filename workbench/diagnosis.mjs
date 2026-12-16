@@ -11,25 +11,39 @@ const ask = /^ask-(impl|plan|plan-ok)-\d+$/;
 const active = s => ['running', 'waiting'].includes(s.status);
 const recorded = (s, start, end) => start <= time(s.startedAt) && time(s.startedAt) <= time(s.endedAt) && time(s.endedAt) <= end;
 
-// 同名、同次调用，额外要求额度判定确实在失败后、下一次派出前完成。
-function incident(s, next, quota, start, end) {
+// 第 3 版（b980a83）和保留的第 4 版共用同一取值、等待和写入格式。
+const legacyQuota = run => run.workflow === 'paios-dev' && [3,4].includes(run.version);
+const legacyStage = /^(?:impl|review-[0-2]|fix-[01])$/;
+
+// 调用本身和额度结论分开取证。旧版仅在命中时写一条 Void 步骤，不写不能反推未命中。
+function quotaOf(run, call, next, q, end) {
+  if (!q) return null;
+  if (q.kind !== 'step' || q.status !== 'completed' ||
+      !recorded(q, time(call.endedAt), next ? Math.min(end,time(next.startedAt)) : end) ||
+      (time(q.startedAt) === time(call.endedAt) && !(call.ordinal < q.ordinal)) ||
+      (next && time(q.endedAt) === time(next.startedAt) && !(q.ordinal < next.ordinal))) return null;
+  if (legacyQuota(run)) {
+    const stage = call.name.match(/^(.+)-[01]$/)?.[1];
+    return legacyStage.test(stage) && q.result === null ? true : null;
+  }
+  const known = run.workflow === 'paios-dev' ? [5,6,7,8] : [1,2,3];
+  return known.includes(run.version) && typeof q.result === 'boolean' ? q.result : null;
+}
+
+function incident(run, s, next, quota, start, end) {
   const failed = s.status === 'failed';
   const blocked = typeof s.result?.blocked === 'string' && !!s.result.blocked.trim();
   if (!failed && !blocked && !quota) return null;
   const valid = attempt.test(s.name) && recorded(s, start, end) && (!next || time(s.endedAt) <= time(next.startedAt));
-  const matched = quota?.kind === 'step' && quota.status === 'completed' &&
-    typeof quota.result === 'boolean' && recorded(quota, time(s.endedAt), Math.min(end, next ? time(next.startedAt) : end)) &&
-    (time(s.endedAt) < time(quota.startedAt) || s.ordinal < quota.ordinal) &&
-    (!next || time(quota.endedAt) < time(next.startedAt) || quota.ordinal < next.ordinal);
   let kind = 'unknown';
-  if (valid && failed && s.result == null && (!quota || matched)) kind = 'failed';
+  if (valid && failed && s.result == null) kind = 'failed';
   if (valid && !quota && s.status === 'completed' && blocked && edit.test(s.name)) kind = 'blocked';
   const hint = failed ? s.detail : s.result?.blocked;
   return {
     step: attempt.test(s.name) ? s.name : null, kind,
     who: people.has(s.who) ? s.who : null,
     ms: valid ? time(s.endedAt) - time(s.startedAt) : null,
-    quota: kind === 'failed' && matched ? quota.result : null,
+    quota: kind === 'failed' ? quotaOf(run, s, next, quota, end) : null,
     hint: typeof hint === 'string' && parseQuota(hint, start).kind !== 'none',
   };
 }
@@ -50,6 +64,21 @@ function gate(s) {
   if (/^已[到过]当班截止时间$/.test(reason)) return 'deadline';
   if (reason === '等额度恢复已超过上限（6 小时或当班截止时间）') return 'quotaStop';
   return null;
+}
+
+// tryAgentsV4 最多等待三次。只认同一阶段四次均无候补、三次睡眠均结束的完整尾段。
+function legacyQuotaStop(steps) {
+  const stage = steps.at(-1)?.name.match(/^(.+)-avail-3$/)?.[1];
+  if (!legacyStage.test(stage)) return false;
+  const tail = steps.slice(-7);
+  return tail.length === 7 && tail.every((s,i) => {
+    if (s.status !== 'completed' || (i && time(tail[i-1].endedAt) > time(s.startedAt))) return false;
+    if (i % 2) return s.kind === 'sleep' && s.name === stage + '-quota-wait-' + (i-1)/2;
+    const v = s.result;
+    return s.kind === 'step' && s.name === stage + '-avail-' + i/2 &&
+      Array.isArray(v?.avail) && !v.avail.length && Number.isFinite(v.waitMs) && v.waitMs >= 60000 &&
+      !('who' in v) && !('stop' in v);
+  });
 }
 
 function stateOf(run, steps, latest, row, at) {
@@ -74,8 +103,12 @@ function stateOf(run, steps, latest, row, at) {
     if (!latest && !row.reason && (row.outcome === 'done' || row.outcome === 'review')) return 'finished';
   }
   if (run.status === 'stopped' || run.workflow === 'paios-task' && run.status === 'completed') {
-    const stop = gate(last);
-    if (stop) return stop;
+    if (legacyQuota(run)) {
+      if (legacyQuotaStop(steps)) return 'quotaStop';
+    } else {
+      const stop = gate(last);
+      if (stop) return stop;
+    }
     // 可选补证与进度员即使失败，工作流也可能继续。只在确为最后派出时解释停止。
     if (latest && run.status === 'stopped' && latest.step && !/^(prog-)|-ev-/.test(latest.step)) {
       const tail = steps.slice(steps.findLastIndex(s => s.kind === 'agent') + 1);
@@ -96,7 +129,7 @@ export function diagnoseRun(node, row, at) {
   const steps = node.steps.toSorted((a,b) => time(a.startedAt) - time(b.startedAt) || a.ordinal - b.ordinal);
   const calls = steps.filter(s => s.kind === 'agent');
   const checks = new Map(steps.filter(s => s.name.endsWith('-quota')).map(s => [s.name, s]));
-  const issues = calls.map((s, i) => incident(s, calls[i + 1], checks.get(s.name + '-quota'),
+  const issues = calls.map((s, i) => incident(run, s, calls[i + 1], checks.get(s.name + '-quota'),
     time(run.startedAt), run.endedAt ? Math.min(at, time(run.endedAt)) : at));
   const state = stateOf(run, steps, issues.at(-1), row, at);
   return { state, incidents: issues.filter(Boolean) };
@@ -135,7 +168,7 @@ export function diagnosis(view, snapshot, at) {
     const item = unit?.items.find(i => i.attempts.includes(row.id));
     const later = item?.attempts.slice(item.attempts.indexOf(row.id) + 1) ?? [];
     const origin = !run.parentRunId || nights.has(run.parentRunId)
-      ? row.id : unit?.root ?? null;
+      ? row.id : unit?.root ?? row.id;
     const initialHost = typeof input.autoloop === 'boolean' ? input.autoloop : null;
     const changes = row.changes.map(c => c.action);
     const due = input.until;

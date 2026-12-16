@@ -93,7 +93,7 @@ summary,a{color:#5838c2;cursor:pointer}article a{display:inline-block;margin-top
 <h1>托管诊断</h1><p>按每次运行核对，含在场与托管。仅查看，不重派、不恢复、不重置原预算。</p>
 <aside><div><b>${d.runs.length}</b>工程运行（含子任务）</div><div><b>${d.total.agents}</b>执行步骤</div>
 <div><b>${d.failed}</b>调用失败</div><div><b>${d.quota}</b>其中判为额度或限流</div><div><b>${d.blocked}</b>交回受阻</div></aside>
-<div class="meta">含在场、托管和试跑。调用失败中，${d.failed-d.quota-d.noQuotaCheck} 步未判为额度问题，${d.noQuotaCheck} 步缺少判定。另有 ${d.uncertain} 步调用凭据冲突。</div>
+<div class="meta">含在场、托管和试跑。调用失败中，${d.failed-d.quota-d.noQuotaCheck} 步未判为额度问题，${d.noQuotaCheck} 步缺少判定。另有 ${d.uncertain} 步调用证据待核对。</div>
 ${d.runs.length ? '' : '<p>未找到工程运行。</p>'}
 ${section('live','在途与等待')}${section('stopped','已结束 · 按当时记录核对')}${section('done','已有交付记录',true)}
 <footer>交接请求 ${d.requests.length} 条，其中 ${d.requests.filter(q=>q.state==='已生效').length} 条有生效凭据，${requests.get(null)?.length ?? 0} 条未找到原运行。

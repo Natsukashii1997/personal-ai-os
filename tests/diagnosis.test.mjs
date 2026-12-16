@@ -203,3 +203,44 @@ test('在途动作与提问冲突、超时和已结束的问题不能当作当�
     assert.equal((await api.diagnosis()).runs[0].state,want);
   }
 });
+
+test('第 4 版候补全在等额度，必须有连续四次取值和三次等待才认定等到上限', async t => {
+  const steps = [];
+  for (let n=0; n<4; n++) {
+    const stamp = at('0:' + n);
+    steps.push(['impl-avail-'+n,'step',stamp,stamp,{avail:[],waitMs:60000}]);
+    if (n<3) steps.push(['impl-quota-wait-'+n,'sleep',stamp,at('0:'+(n+1)),null]);
+  }
+  const run = stopped({version:4,steps,detail:'放一边：实现失败（三家额度都没恢复）'});
+  const checks = [null, r=>r.version=8, r=>r.steps.splice(1,1), r=>r.steps[2][4].avail=['claude'],
+    r=>r.steps[3][0]='fix-1-quota-wait-1', r=>r.steps[4][4].waitMs=0,
+    r=>r.steps[6][4].stop='已到当班截止时间', r=>r.steps[5][3]=at('0:05')];
+  for (const change of checks) {
+    const copy=structuredClone(run);
+    change?.(copy);
+    const {api}=await fixture(t,[copy]);
+    const d=await api.diagnosis();
+    assert.equal(d.runs[0].state,change?'unknown':'quotaStop');
+    assert.equal(d.total.agents,0);
+  }
+});
+
+test('孤立子运行仍能核对自身原报告，不能因此补认父级目标', async t => {
+  const {api,url,file}=await fixture(t,[stopped({id:'child',parent:'lost',wait:'step-1'})]);
+  const [child]=(await api.diagnosis()).runs;
+  assert.equal(child.doubtful,true);
+  assert.equal(child.origin,'child');
+  assert.equal(readT3(file,db=>db.work(child.origin)).run.runId,'child');
+  const html=await (await fetch(url)).text();
+  assert.match(html,/href="\/#\/child\/report"/);
+  assert.doesNotMatch(html,/href="\/#\/lost/);
+});
+
+test('不完整的调用记录显示待核对，不推断凭据冲突', async t => {
+  const run=stopped();
+  run.steps[0][3]=null;
+  const {url}=await fixture(t,[run]);
+  const html=await (await fetch(url)).text();
+  assert.match(html,/1 步调用证据待核对/);
+  assert.doesNotMatch(html,/调用凭据冲突/);
+});
