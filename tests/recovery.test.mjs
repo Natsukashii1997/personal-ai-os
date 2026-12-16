@@ -557,3 +557,83 @@ test('原分步工作流重放，托管实际调用子任务和零派发救援�
     assert.deepEqual(await progressEvent(t,runs),['continue',true]);
   }
 });
+
+// 同一快照既有已经交回的子运行，也可能有进度员换做法后才派出的子运行。
+function rescueRuns(history=false) {
+  const [r,kid]=autoProgress();
+  const plan=r.steps[1][4];
+  plan.questions=[{q:'待答复',recommendation:'先等',blocksAll:false,steps:[history?2:1]}];
+  if (!history) {
+    r.steps.splice(2,4);
+    Object.assign(plan.steps[1],{dependsOn:[1],needs:'第一步产物'});
+    return [r];
+  }
+  // 1 已交付，2 等本人，3 因依赖 2 跳过，4 原本可做。进度员认为已做完，
+  // 4 变成不需要，局面改变且 3 尚可调整，下一轮 needRescue 成立。
+  plan.steps.push({title:'第三步',acceptance:'核三',dependsOn:[2],needs:'第二步产物'},
+    {title:'第四步',acceptance:'核四',dependsOn:[]});
+  kid.status='completed';
+  kid.result={prUrl:'https://github.com/someone/demo/pull/1',merged:'已合并',pending:[]};
+  r.steps[4][4]={outcome:'completed',value:kid.result};
+  r.steps.splice(5,1);
+  const again=r.steps.slice(5).map(([name,kind,,,v,o],j)=>step(name.replace('prog-0','prog-1'),15+j,v,kind,o));
+  r.steps.at(-1)[4]={summary:'余下不做',finished:true,adjust:false,steps:[],decisions:[]};
+  r.steps.push(...again);
+  return [r,kid];
+}
+async function rescueEvent(t,runs,history) {
+  const {api}=await fixture(t,runs);
+  const e=(await api.recovery()).events.find(e=>e.step===(history?'prog-1-0':'prog-0-0'));
+  assert.ok(e);
+  return [e.expected,e.agree];
+}
+for(const history of [false,true]){
+  const phase=history?'已有一件完整交付':'拆解后尚未开工';
+  test('零派发救援保留合法路径 · '+phase,async t=>{
+    assert.deepEqual(await rescueEvent(t,rescueRuns(history),history),['continue',true]);
+  });
+  for(const [label,wait,when] of [
+    ['只有子运行','step-2',8],['缺等待编号',null,9],['无启动却晚于救援','step-2',22],
+  ]){
+    test('零派发救援遇到无法解释的子运行 · '+phase+' · '+label,async t=>{
+      const runs=rescueRuns(history), extra=progressChild(runs[0]);
+      Object.assign(extra,{id:'extra',wait,from:tick(when),to:tick(when+1),key:'dev/job-s2/'});
+      extra.input.id='job-s2';
+      assert.deepEqual(await rescueEvent(t,[...runs,extra],history),['unknown',false]);
+    });
+  }
+}
+test('零派发救援不认重复、错号或顺序不对的历史交付',async t=>{
+  for(const mutate of [a=>a.push({...a[1],id:'dup'}),a=>a[1].input.id='other-s1',a=>a[1].from=tick(6)]){
+    const runs=rescueRuns(true);
+    mutate(runs);
+    assert.deepEqual(await rescueEvent(t,runs,true),['unknown',false]);
+  }
+});
+function afterRescue(){
+  const [r]=rescueRuns();
+  r.steps.at(-1)[4]={summary:'换做法',finished:false,adjust:true,decisions:[],
+    steps:[{deliverable:2,approach:'先独立核对',dependsOn:[]}]};
+  r.steps.push(step('tgate-1',15,{go:true,why:''}),step('step-3/start',16,'next'),
+    step('step-3',17,{outcome:'stopped'},'wait'),step('pr-3',18,{pr:'',pending:[]}));
+  const kid=progressChild(r);
+  Object.assign(kid,{id:'next',wait:'step-3',key:'dev/job-s3/',from:tick(16),to:tick(17)});
+  kid.input.id='job-s3';
+  return [r,kid];
+}
+test('零派发救援之后换做法才真正派发，不能反过来否认先前的救援',async t=>{
+  assert.deepEqual(await progressEvent(t,afterRescue()),['continue',true]);
+});
+for(const [label,change] of [
+  ['开始过早',a=>a[1].from=tick(14)],
+  ['启动编号错配',a=>a[0].steps.at(-3)[4]='other'],
+  ['重复子运行',a=>a.push({...a[1],id:'duplicate'})],
+  ['错位等待',a=>a[1].wait='step-2'],
+  ['时间对但登记逆序',a=>swapRows(a[0].steps,6,8)],
+]){
+  test('不能用不匹配的后续启动解释救援中的孤立子运行 · '+label,async t=>{
+    const runs=afterRescue();
+    change(runs);
+    assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+  });
+}
