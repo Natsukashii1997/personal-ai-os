@@ -1,12 +1,12 @@
 # 当前状态
 
-更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1 已验收。D1 已完成首轮返修。唯一步骤是定向复审，未合并、未采用。旧交接见 docs/history/CURRENT-2026-12.md。
+更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1 已验收。D1 返修后独立复审通过，未合并、未采用。唯一步骤是合并并核实正式运行。旧交接见 docs/history/CURRENT-2026-12.md。
 
 ## D1 工作流与托管方法复用（2026-12-16，Codex，常浩确认独立记录、本机只读报告和合并后采用，#125，已提交，未发布）
 
 - 时间：开工 2026-12-16 10:34。改前只有候选和对照，改后区分明确保留、实际执行、复发停荐及恢复核对。
 - 改了哪些文件：workbench/method*.mjs、comparisons.mjs、comparison-plan.mjs、comparison-facts.mjs、server.mjs 和 results.mjs，共用原日检快照。测试见 comparison-log 和 method-evidence，接口见 5.18。
-- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 723` / `ℹ fail 0` / `ℹ skipped 0`。隔离的两组各五件按原流程封账，覆盖成本未抵平、偏离、停荐、旧队列、回退、撤回、并发与中断。
+- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 728` / `ℹ fail 0` / `ℹ skipped 0`。受审 e0c17ea 的 CI 49709598794 通过 727、失败 0，Linux 跳过 plutil 1 项。首次本机全量出现一次截图超时文案差异，未改阈值或断言，单跑 3 次和全量重跑均通过。隔离的两组各五件按原流程封账，覆盖成本未抵平、偏离、停荐、旧队列、回退、撤回、并发与中断。
 - 验证环境：真实，本地分支服务、正式历史及 Chrome 两种桌面宽度。9 条工作流和 7 条托管候选各仅 1 件，16 次预匹配均无推荐，#112 仅作个案。正向交付用临时 SQLite 与模拟运行，无正式派发。
 - 外部前提与实测：本机 evidence/d1-reuse-20261216-1034/ 下 source-local.json、recover.log、local-diff.json。8 项旧输出一致，37 份报告不变。对照和方法报告每次只读一份 T3 快照。不证明长期收益。
 - 截图：同目录 local-1440-first.png、local-1280-evidence.png。
