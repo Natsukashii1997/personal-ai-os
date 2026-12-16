@@ -15,6 +15,7 @@ import { diagnosis } from './diagnosis.mjs';
 import { diagnosisHtml } from './diagnosis-report.mjs';
 import { candidateHtml } from './candidate-report.mjs';
 import { comparisonHtml } from './comparison-report.mjs';
+import { methodHtml } from './method-report.mjs';
 import { createMethods } from './methods.mjs';
 import { createComparisons } from './comparisons.mjs';
 import { createCandidates } from './candidates.mjs';
@@ -1471,6 +1472,7 @@ export function createWorkbenchServer(options = {}) {
   const reports = new Map([
     ['/candidates', async () => candidateHtml(await api.candidates.list())],
     ['/comparisons', async () => comparisonHtml(await api.comparisons.list())],
+    ['/methods', async () => methodHtml(await api.methods.list())],
     ['/diagnosis', async () => diagnosisHtml(await api.diagnosis())],
   ]);
   const server = http.createServer(async (req, res) => {

@@ -167,7 +167,7 @@ export async function methodView(c,data) {
     const fact=data.byId.get(cases[0].goal);
     const related=data.trials.filter(t=>!t.withdrawn && t.plan.method===method);
     const item=items.findLast(i=>i.method===method);
-    const prs=[...new Set(cases.flatMap(c=>c.items?.map(i=>i.pr).filter(n=>Number.isSafeInteger(n))??[]))];
+    const prs=[...new Set(cases.flatMap(c=>c.items?.map(i=>Number(i.pr)).filter(n=>Number.isSafeInteger(n) && n>0)??[]))];
     const base=fact?.version && fact.version!=='legacy'?fact.version:null;
     const actor=fact?.provider;
     const draft=track==='flow' && base && fact.valid && !fact.trial && !fact.handoffs && !fact.critical &&
@@ -176,7 +176,7 @@ export async function methodView(c,data) {
       (options.some(p=>p.method===method)?'ready':related.some(t=>t.plan.mode==='case')?'case':'candidate');
     return {key,method,track,rule,count,other:other.length,kind:scope.kind,host:scope.host,version:scope.version,
       base,engine:scope.engine,actor,prs,draft:phase==='candidate'?draft:null,goals:cases.map(x=>x.goal),change,counter,restore,phase,
-      anchor:fact?.root,number:related.find(t=>t.plan.mode==='case')?.result.proof?.pr};
+      anchor:fact?.root,project:scope.project};
   });
   const evidence=hash([data.evidence,data.revision,options,items,cards]);
   return {asOf:data.at,revision:c.revision,evidence,options,items,cards,history:c.history};

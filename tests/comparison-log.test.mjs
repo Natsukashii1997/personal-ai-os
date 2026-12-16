@@ -721,3 +721,44 @@ test('日检中断保留上一日，GET 不补写，退避后只恢复方法账�
   await open().results.daily();
   assert.equal((await open().methods.list()).days.length,1);
 });
+
+for(const [width,height] of [[1440,900],[1280,800]]) {
+  test('方法复用 '+width+' 只读报告、原件、预匹配和登记回读', {skip:CHROME || process.env.CI ? false : '本机没有 Chrome'},async t=>{
+    const {options,clock,base,put,runs}=await fixture(t);
+    const server=createWorkbenchServer(options);
+    await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    t.after(()=>server.close());
+    const host='http://127.0.0.1:'+server.address().port;
+    const post=(url,body)=>fetch(host+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const b=server.api.comparisons, start=begin(await b.list());
+    const {trials:[{id}]}=await b.change(start);
+    await put();
+    await b.change(request(await b.list(),'measure',{id,goal:start.goal}));
+    clock.reads=0;
+    const page=await openPage(t,{width,height});
+    const open=async()=>page.go(host+'/methods',"!!document.querySelector('article summary')");
+    await open();
+    await page.run('document.fonts.ready.then(()=>true)');
+    assert.equal(clock.reads,1);
+    assert.match(await page.text('main'),/仅限个案/);
+    assert.match(await page.text('main'),/#1\b/);
+    await page.click('article summary');
+    assert.ok(await page.has('article details[open]'));
+    assert.equal(await page.run("document.querySelector('article a').getAttribute('href')"),'/#/dev-1/report');
+    assert.ok(await page.run("!document.querySelector('script,button,input,form') && document.documentElement.scrollWidth<=innerWidth"));
+    assert.doesNotMatch(await page.text('main'),/私人目标|someone|\/repo\//);
+    await page.run('location.reload()');
+    await page.until('reload',()=>page.has('article details:not([open])'));
+    await page.go('about:blank','true');
+    await open();
+    const item=await (await fetch(host+'/api/methods')).json();
+    const body={project:runs[0].input.project,task:runs[0].input.task,workflow:'dev'};
+    assert.equal((await (await post('/api/methods/match',body)).json()).recommendation,null);
+    assert.equal((await post('/api/methods/match',{...body,record:true})).status,400);
+    assert.equal((await post('/api/methods',request(item,'keep',{id,reason:'evidence'}))).status,409);
+    await assert.rejects(fs.stat(join(base,'methods')),{code:'ENOENT'});
+    assert.equal((await post('/api/methods',request(item,'discard',{id:start.card,reason:'cost'}))).status,200);
+    await open();
+    assert.match(await page.text('main'),/已放弃/);
+  });
+}
