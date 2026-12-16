@@ -723,7 +723,7 @@ test('日检中断保留上一日，GET 不补写，退避后只恢复方法账�
 });
 
 for(const [width,height] of [[1440,900],[1280,800]]) {
-  test('方法复用 '+width+' 只读报告、原件、预匹配和登记回读', {skip:CHROME || process.env.CI ? false : '本机没有 Chrome'},async t=>{
+  test('方法复用 '+width+' 只读报告、原件、预匹配和登记回读', async t=>{
     const {options,clock,base,put,runs}=await fixture(t);
     const server=createWorkbenchServer(options);
     await new Promise(r=>server.listen(0,'127.0.0.1',r));
