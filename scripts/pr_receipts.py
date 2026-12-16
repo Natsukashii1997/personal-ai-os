@@ -161,7 +161,12 @@ def classify(db, order, items, index, child, row, store):
             stamp(order["ended_at"]))
     wait = done(parent, name, "wait")
     results = json.loads(order["result_json"])
-    require(isinstance(results, list) and len(results) == len(items) and results[index] == wait and
+    require(isinstance(results, list) and len(results) == len(items))
+    # T3 的 wait 把空的可选字段存为 null，父返回值会省略该字段。
+    # 只归一化这个顶层空字段，不忽略停止原因或任何嵌套结果差异。
+    optional = "value" if child["status"] == "stopped" else "reason"
+    require(isinstance(results[index], dict) and isinstance(wait, dict))
+    require({optional: None, **results[index]} == {optional: None, **wait} and
             wait["outcome"] == child["status"] and wait.get("value") == json.loads(child["result_json"] or "null"))
     trace = steps(db, rid)
     require(done(trace, "origin") == permit)
@@ -172,11 +177,25 @@ def classify(db, order, items, index, child, row, store):
     if child["status"] == "stopped":
         return dict(state="stopped")
     require(owner == rid and child["status"] == "completed")
+    order_names = ["origin", "inspect", "before-claim", "claim"]
+    if handoff["scope"] == "audit":
+        order_names.extend(("audit", "after-audit"))
+    else:
+        for suffix in (["0", "1"] if "after-1" in trace else ["0"]):
+            order_names.extend(name + "-" + suffix for name in ("repair", "check", "independent", "after"))
+    end = stamp(child["started_at"])
+    for label in order_names:
+        step = trace[label]
+        require(end <= stamp(step["started_at"]) <= stamp(step["ended_at"]))
+        end = stamp(step["ended_at"])
+    require(end <= stamp(child["ended_at"]))
     return verify_result(wait["value"], trace, row, item, rid, handoff["scope"])
 
 
 def lookup(db, row, orders, children, store):
     ref, head, evidence = row["ref"], row.get("head"), row.get("evidence")
+    if row["action"] in ("merged", "closed"):
+        return dict(state="remote_" + row["action"]) if orders or children else None
     claim = store.get(CLAIM + evidence) if evidence else None
     matching = [(order, batch, i) for order, batch, i in orders if batch[i]["evidence"] == evidence]
     active = [child for child, p in children if p["evidence"] == evidence]

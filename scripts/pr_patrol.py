@@ -126,6 +126,28 @@ def read(path, default):
         return default
 
 
+def check_bundle(repo, archive, commit, row):
+    # verify/list-heads 只校验头部和前提。实际把 PACK 还原到临时库，
+    # 即使原仓还保留候选对象也要证明该包本身携带了候选提交。
+    require(not archive.is_symlink() and archive.is_file())
+    with tempfile.TemporaryDirectory(prefix="pr-verify-") as tmp:
+        obj = follow.git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=obj, GIT_NO_REPLACE_OBJECTS="1",
+                   GIT_NO_LAZY_FETCH="1")
+        def git(*args):
+            return subprocess.check_output(["git", "-C", tmp, *args], env=env, timeout=30,
+                                           stderr=subprocess.DEVNULL).decode().strip()
+        git("init", "--bare", "-q")
+        git("bundle", "verify", str(archive))
+        require(git("bundle", "unbundle", str(archive)) == commit + " refs/heads/candidate")
+        packs = list((Path(tmp) / "objects/pack").glob("*.idx"))
+        require(len(packs) == 1)
+        require(any(line.startswith(commit + " commit ") for line in git("verify-pack", "-v", str(packs[0])).splitlines()))
+        parents = [row["head"], row["base"]] if row["action"] == "conflict" else [row["head"]]
+        require(git("rev-list", "--parents", "-1", commit).split() == [commit, *parents])
+        return git("rev-parse", commit + "^{tree}") != git("rev-parse", row["base"] + "^{tree}")
+
+
 def receipts(rows):
     # 子任务完成后单独核对本地保留件，不能把 AI 报告当作可交付的项目测试。
     result = pr_receipts.snapshot(rows)
@@ -137,17 +159,17 @@ def receipts(rows):
         require(follow.SHA.fullmatch(commit))
         archive = ROOT.parent / "evidence/pr-followup" / (commit + ".bundle")
         repo = follow.WORK / follow.REF.fullmatch(row["ref"])[1]
-        if archive.is_symlink() or not archive.is_file():
+        try:
+            if not check_bundle(repo, archive, commit, row):
+                hit["state"] = "check_replacement"
+        except (ValueError, OSError, subprocess.SubprocessError):
             hit["state"] = "unknown"
-            continue
-        follow.git(repo, "bundle", "verify", str(archive))
-        heads = follow.git(repo, "bundle", "list-heads", str(archive)).splitlines()
-        require(heads == [commit + " refs/heads/candidate"])
     return result
+
 
 def queues(rows, results):
     # 本人决策、具名委托、查证里提到的问题各走一条。AI 提到的问题先由原任务核实。
-    out = dict(decisions=[], requestable=[], check_questions=[], unknown=[])
+    out = dict(decisions=[], requestable=[], check_questions=[], unknown=[], technical=[])
     for row in rows:
         ref = row["ref"]
         result = results.get(ref, {})
@@ -159,6 +181,25 @@ def queues(rows, results):
             out["check_questions"].append(ref)
         elif not result and row.get("handoff", {}).get("status") == "requires_owner":
             out["requestable"].append(ref)
+        elif row["action"] not in (*TERMINAL, "hold", "outside", "executor", "decided"):
+            out["technical"].append(ref)
+    return out
+
+
+def validations(rows, result, prior):
+    """项目检查必须对应候选本身。未推送的候选不可借用旧 PR 的绿灯。"""
+    out = {}
+    for row in rows:
+        ref = row["ref"]
+        hit = result.get(ref, {})
+        commit = (hit["commit"] if hit.get("state") == "needs_tests"
+                  else prior.get(ref, {}).get("commit"))
+        if not commit:
+            continue
+        check = "needs_tests"
+        if row.get("head") == commit and row.get("ci") in ("passed", "waiting", "failed"):
+            check = "github_" + row["ci"]
+        out[ref] = dict(commit=commit, state=check)
     return out
 
 
@@ -170,8 +211,8 @@ def refresh(path, data, patrol):
     current = data.get("patrol")
     if patrol and current and current != patrol:
         require(datetime.fromisoformat(current["at"]) < datetime.fromisoformat(patrol["at"]))
-    if patrol and (current != patrol or data.get("partial")):
-        tracked = set(previous) | set(pending)
+    if patrol and (current != patrol or data.get("incomplete_inventory")):
+        tracked = {ref for ref, hit in previous.items() if not hit["state"].startswith("remote_")} | set(pending)
         rows = collect(patrol, tracked)
         require(signal() == patrol)
     else:
@@ -185,15 +226,26 @@ def refresh(path, data, patrol):
             result = receipts(rows)
     # 启动超时不能解释为没发出。仅由相应的 T3 回执消除本地未决标记。
     remaining = {}
+    live = {x["ref"]: x for x in rows}
     for ref, request in pending.items():
         hit = result.get(ref, {})
+        # 派出后首次回读前可以换版。按当时保存的证据查旧单，只核销启动，
+        # 不把旧单的批准或候选归进后来版本。
+        if request["row"].get("evidence") != live.get(ref, {}).get("evidence"):
+            hit = pr_receipts.snapshot([request["row"]]).get(ref, {})
         if (not hit.get("order_id") or hit.get("key") != request["key"]
                 or request.get("id", hit["order_id"]) != hit["order_id"]):
             remaining[ref] = request
             result[ref] = dict(state="unknown")
-    partial = any(row["action"] == "unknown" for row in rows)
+        elif hit["state"] == "running" and not result.get(ref):
+            remaining[ref] = request
+            result[ref] = dict(state="running")
+    incomplete = any(row["action"] == "unknown" for row in rows)
+    partial = incomplete or any(hit["state"] == "unknown" for hit in result.values())
     new = dict(version=1, rows=rows, results=result, pending=remaining, partial=partial,
-               patrol=patrol or current, queues=queues(rows, result) if patrol else None)
+               patrol=patrol or current, incomplete_inventory=incomplete,
+               project=validations(rows, result, data.get("project", {})),
+               queues=queues(rows, result) if patrol else None)
     if patrol:
         require(signal() == patrol)
     if new != data:
@@ -219,10 +271,14 @@ def submit(path, data, refs, actors, retry):
         row = probe(ref)
         require(row == listed[ref] and row["handoff"]["status"] == "requires_owner")
         items.extend(pr_origin.handoff(row, actors)["order"]["items"])
-    require(data["patrol"] and signal() == data["patrol"] and receipts(data["rows"]) == data["results"])
+    latest = receipts([listed[ref] for ref in refs])
+    require(data["patrol"] and signal() == data["patrol"] and
+            all(latest.get(ref) == data["results"].get(ref) for ref in refs))
     key = "pr-patrol/" + follow.digest([[p["ref"], p["evidence"]] for p in items] + [retry])
     for ref in refs:
-        data["pending"][ref] = {"key": key}
+        data["pending"][ref] = {"key": key, "row": listed[ref]}
+    data["partial"] = True
+    data["queues"] = None
     save(path, data)
     raw = subprocess.check_output(["t3", "workflow", "start", "paios-pr-order", "--key", key,
                                    "--input", json.dumps({"items": items}), "--json"],
@@ -249,7 +305,7 @@ def run(tick=False, refs=None, actors=None, retry=None):
         require(data["version"] == 1 and isinstance(data["rows"], list)
                 and isinstance(data["results"], dict) and isinstance(data["pending"], dict))
         patrol = signal()
-        if tick and patrol and (patrol != data["patrol"] or data.get("partial")):
+        if tick and patrol and (patrol != data["patrol"] or data.get("incomplete_inventory")):
             # 失败不记完成水位。避免网络波动时每分钟对同一轮发起全量查询。
             attempt = ROOT / "attempt.json"
             last = read(attempt, {})

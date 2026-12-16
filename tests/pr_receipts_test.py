@@ -184,6 +184,23 @@ class Receipt(unittest.TestCase):
         self.child(status="stopped")
         self.assertEqual(self.state(), "stopped")
 
+    def test_t3_stopped_parent_omits_null_value_but_reason_must_match(self):
+        self.child(status="stopped")
+        wait = dict(outcome="stopped", reason="中断")
+        self.db.execute("UPDATE workflow_steps SET result_json=? WHERE name='pr-0'",
+                        (json.dumps(dict(wait, value=None)),))
+        self.db.execute("UPDATE workflow_runs SET result_json=? WHERE run_id=?", (json.dumps([wait]), ORDER))
+        self.assertEqual(self.state(), "stopped")
+        wait["reason"] = "另一项"
+        self.db.execute("UPDATE workflow_runs SET result_json=? WHERE run_id=?", (json.dumps([wait]), ORDER))
+        self.assertEqual(self.state(), "unknown")
+
+    def test_closed_or_merged_is_a_remote_fact_not_a_successful_candidate(self):
+        self.child(status="stopped")
+        for status in ("merged", "closed"):
+            self.assertEqual(self.read(dict(ref=REF, head=ROW["head"], action=status))[REF]["state"],
+                             "remote_" + status)
+
     def test_audit_is_not_candidate_and_does_not_return_free_text(self):
         row = dict(ROW, action="review")
         self.child((row,), audit=True)
@@ -211,6 +228,8 @@ class Receipt(unittest.TestCase):
             "DELETE FROM workflow_steps WHERE name='after-0'",
             "DELETE FROM workflow_steps WHERE name='independent-0'",
             "UPDATE workflow_steps SET result_json='{}' WHERE name='repair-0'",
+            "UPDATE workflow_steps SET started_at='2026-12-16T02:02:03Z', ended_at='2026-12-16T02:02:04Z' WHERE name='independent-0'",
+            "UPDATE workflow_steps SET started_at='2026-12-15T02:02:03Z', ended_at='2026-12-15T02:02:04Z' WHERE name='after-0'",
             "DELETE FROM workflow_store WHERE key LIKE 'paios/pr-followup/%'",
             "DELETE FROM workflow_store WHERE key LIKE 'paios/pr-grant/%'",
             "DELETE FROM workflow_runs WHERE parent_run_id IS NOT NULL",
