@@ -58,13 +58,18 @@ if (CHROME) sweep();
 export const GUARD = 'p=$1; shift; own() { [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" = "$p" ]; }; own || exit 0; "$@" & c=$!; while own && kill -0 "$c" 2>/dev/null; do sleep 1; done; kill -9 0';
 export const guarded = (cmd, args) => spawn('/bin/sh', ['-c', GUARD, 'paios-chrome-guard', String(process.pid), cmd, ...args], { stdio: 'ignore', detached: true });
 
+// 启动参数单独导出，测试直接核对。
+// --use-mock-keychain、--password-store=basic：不碰系统钥匙串。用 CHROME_BIN 指定完整版 Chromium（如 Playwright 缓存里的
+// Google Chrome for Testing）时，不带这两项在 macOS 上一启动就弹「Chromium Safe Storage」钥匙串密码框（#131）。Playwright 自己启动时也带前一项。
+export const launchArgs = ({ dir, motion = false }) => [...HEADLESS, '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'];
+
 // imageRecords：图片请求记录的上限（已完成、在途各这么多条），见下文；只有测上限时才调小。
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
 export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [], imageRecords = 500 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));
   fs.writeFileSync(path.join(dir, MARK), '');
-  const proc = guarded(CHROME, [...HEADLESS, '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank']);
+  const proc = guarded(CHROME, launchArgs({ dir, motion }));
   t.after(async () => {
     // Chrome 有一串子进程，只关主进程的话它们还会往临时目录里写：连同看门的 shell 整组一起关，再等目录删得掉
     const gone = proc.exitCode !== null || proc.signalCode !== null ? null : new Promise(r => proc.once('exit', r));
