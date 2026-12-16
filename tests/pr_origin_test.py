@@ -54,6 +54,8 @@ class Desktop(unittest.TestCase):
         self.assertRegex(before["source"], r"^desktop/[a-f0-9]{64}$")
         self.assertNotIn("PRIVATE", json.dumps(before))
         self.assertEqual(before, self.lookup())
+        packet = origin.handoff(dict(self.row, origin=before, remote="c"*64, exceptions=0), ["claude","codex"])
+        self.assertEqual(packet["order"]["items"][0]["source"], before["source"])
         self.issue["body"] += "修订"
         self.assertNotEqual(before["source"], self.lookup()["source"])
         self.commit()
@@ -94,6 +96,11 @@ class Desktop(unittest.TestCase):
                 if args[0] == "reflog" and args[-1].startswith("refs/remotes/"):
                     return "\n".join(f"{sha} {args[-1]}@{{{stamp}}} update by push"
                                      for sha, stamp in [(self.row["head"], 1797406413), (initial, 1767225600)])
+                if args[0] == "reflog":
+                    log = care.git(root, *args)
+                    import re
+                    return "\n".join(re.sub(r"@\{[0-9]+\}", "@{1767225500}" if line.startswith(initial) else
+                                              "@{1797406400}", line) for line in log.splitlines())
                 return care.git(root, *args)
             return origin.discover(self.root, self.row, self.live, git)
         self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false",
@@ -107,6 +114,15 @@ class Desktop(unittest.TestCase):
         self.git("push", "-q", "origin", self.row["branch"])
         self.row["head"] = self.git("rev-parse", "HEAD")
         self.assertEqual(read()["status"], "unverified")
+
+    def test_same_branch_recreated_after_original_push_is_not_continuous(self):
+        import re
+        def git(root, *args):
+            out = care.git(root, *args)
+            if args[0] == "reflog" and args[-1].startswith("refs/heads/"):
+                return re.sub(r"@\{[0-9]+\}", "@{4102444800}", out)
+            return out
+        self.assertFalse(origin.discover(self.root, self.row, self.live, git).get("source"))
 
     def test_issue_changes_invalidate_evidence(self):
         before = self.lookup()
