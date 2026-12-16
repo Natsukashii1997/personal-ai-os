@@ -128,12 +128,15 @@ class Patrol(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             p.run(refs=[REF], actors=ACTORS)
         saved = json.loads(self.state.read_text())
-        self.receipts.return_value = {REF: dict(order_id=RID, key="unrelated", state="running")}
+        unrelated = dict(order_id="8" * 32, key="pr-patrol/" + "9" * 64, state="running")
+        self.receipts.return_value = {REF: unrelated}
         self.assertEqual(p.run(tick=True)["results"][REF]["state"], "unknown")
-        self.receipts.return_value = {REF: dict(order_id=RID, key=saved["pending"][REF]["key"], state="running")}
+        actual = dict(order_id=RID, key=saved["pending"][REF]["key"], state="running")
+        self.receipts.side_effect = lambda rows, pins=None: {REF: unrelated if pins else actual}
         hit = p.run(tick=True)
         self.assertEqual(hit["results"][REF]["state"], "running")
         self.assertFalse(hit["pending"])
+        self.assertEqual(set(hit["inflight"][REF]), {RID, unrelated["order_id"]})
         self.start.assert_called_once()
 
     def test_rejected_or_running_never_automatically_restarts(self):
@@ -224,7 +227,7 @@ class Patrol(unittest.TestCase):
         self.probe.return_value = dict(ROW, evidence="3" * 64)
         self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
         stale = p.run(tick=True)
-        self.assertEqual(stale["inflight"][REF], dict(hit, row=ROW, stale=True))
+        self.assertEqual(stale["inflight"][REF][RID], dict(hit, row=ROW, stale=True))
         hit.update(state="investigated", review_question=True)
         done = p.run(tick=True)
         self.assertEqual(done["finished"][RID][REF], dict(hit, head=ROW["head"], evidence=ROW["evidence"], stale=True))
@@ -245,13 +248,13 @@ class Patrol(unittest.TestCase):
         active = p.run(tick=True)
         self.assertEqual(active["ended"][REF]["action"], "merged")
         self.assertEqual(active["watch"], [REF])
-        self.assertEqual(active["inflight"][REF]["state"], "running")
+        self.assertEqual(active["inflight"][REF][RID]["state"], "running")
         for field in (None, "order_id", "run_id", "key"):
             old = {} if not field else {REF: dict(hit, state="stopped", **{field: "wrong"})}
             unknown = p.run(tick=True)
             self.assertTrue(unknown["partial"])
             self.assertEqual(unknown["watch"], [REF])
-            self.assertEqual(unknown["inflight"][REF]["run_id"], hit["run_id"])
+            self.assertEqual(unknown["inflight"][REF][RID]["run_id"], hit["run_id"])
             self.assertFalse(unknown["finished"])
         old = {REF: dict(hit, state="stopped")}
         done = p.run(tick=True)
@@ -301,6 +304,20 @@ class Patrol(unittest.TestCase):
         self.assertEqual(retired["rows"], [])
         self.assertEqual(retired["ended"], merged["ended"])
         self.assertEqual(self.probe.call_count, 3)
+
+    def test_legacy_pending_requires_matching_order_and_key_to_recover_row(self):
+        data = p.run()
+        key = "pr-patrol/" + "5" * 64
+        data["pending"] = {REF: dict(key=key, id=RID)}
+        p.save(self.state, data)
+        for oid, k in (("4" * 32, key), (RID, "other")):
+            self.receipts.return_value = {REF: dict(order_id=oid, key=k, state="investigated")}
+            self.assertTrue(p.run(tick=True)["pending"])
+        self.receipts.return_value = {REF: dict(order_id=RID, key=key, state="investigated")}
+        recovered = p.run(tick=True)
+        self.assertFalse(recovered["pending"])
+        self.assertEqual(recovered["finished"][RID][REF]["evidence"], ROW["evidence"])
+        self.start.assert_not_called()
 
     def test_unconfirmed_early_format_has_no_row(self):
         path = self.state

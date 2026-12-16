@@ -296,19 +296,33 @@ class Receipt(unittest.TestCase):
         self.db.execute("UPDATE workflow_steps SET started_at='2026-12-15T01:00:00Z' WHERE name='before-1'")
         self.assertEqual(self.state(), "unknown")
 
+    def pause_order(self, row, oid, rid, key=None):
+        # 先只暴露这一单的认领和等待，保存父子结果供后面的巡视回读，不改变同 PR 的其他运行。
+        self.child((row,), oid=oid, rid=rid, audit=row["action"] == "review")
+        self.db.execute("UPDATE workflow_runs SET idempotency_key=? WHERE run_id=?", (key, oid))
+        results = self.db.execute("SELECT result_json,run_id FROM workflow_runs WHERE run_id IN (?,?)",
+                                  (oid, rid)).fetchall()
+        wait = self.db.execute("SELECT result_json FROM workflow_steps WHERE run_id=? AND name='pr-0'",
+                               (oid,)).fetchone()[0]
+        self.db.execute("""UPDATE workflow_runs SET status=CASE WHEN run_id=? THEN 'waiting' ELSE 'running' END,
+                        result_json=NULL,ended_at=NULL WHERE run_id IN (?,?)""", (oid, oid, rid))
+        self.db.execute("""UPDATE workflow_steps SET status='waiting',result_json=NULL,ended_at=NULL
+                        WHERE run_id=? AND name='pr-0'""", (oid,))
+        self.db.commit()
+
+        def finish():
+            self.db.executemany("UPDATE workflow_runs SET status='completed',ended_at=?,result_json=? WHERE run_id=?",
+                                [(T, raw, run_id) for raw, run_id in results])
+            self.db.execute("""UPDATE workflow_steps SET status='completed',ended_at=?,result_json=?
+                            WHERE run_id=? AND name='pr-0'""", (T, wait, oid))
+            self.db.commit()
+        return finish
+
     def inflight_change(self, closed):
-        # 同一轮运行的两个时间点。先让认领可见，待下一轮巡视发现远端变化后才交回父子结果。
         row = dict(ROW, action="review" if closed else "conflict")
         row["handoff"] = pr_origin.handoff(row)
-        self.child((row,), audit=closed)
         key = "pr-patrol/" + "5" * 64
-        self.db.execute("UPDATE workflow_runs SET idempotency_key=? WHERE run_id=?", (key, ORDER))
-        results = self.db.execute("SELECT result_json,run_id FROM workflow_runs").fetchall()
-        wait = self.db.execute("SELECT result_json FROM workflow_steps WHERE name='pr-0'").fetchone()[0]
-        self.db.execute("""UPDATE workflow_runs SET status=CASE WHEN run_id=? THEN 'waiting' ELSE 'running' END,
-                        result_json=NULL,ended_at=NULL""", (ORDER,))
-        self.db.execute("UPDATE workflow_steps SET status='waiting', result_json=NULL, ended_at=NULL WHERE name='pr-0'")
-        self.db.commit()
+        finish = self.pause_order(row, ORDER, RUN, key)
 
         home = self.path.parent.parent
         path = home / "current.json"
@@ -321,23 +335,19 @@ class Receipt(unittest.TestCase):
                 patch.object(p, "collect", return_value=[row]) as collect, \
                 patch.object(p, "probe", return_value=changed), patch.object(p, "check_bundle", return_value=True):
             data = p.refresh(path, data, pulse)
-            self.assertEqual(data["inflight"][REF], dict(row=row, order_id=ORDER, run_id=RUN, key=key,
+            self.assertEqual(data["inflight"][REF][ORDER], dict(row=row, order_id=ORDER, run_id=RUN, key=key,
                                                           state="running", stale=False))
             pulse = signal.return_value = dict(pulse, at="2026-12-16T01:32:03+00:00")
             collect.return_value = [changed]
             data = p.refresh(path, json.loads(path.read_text()), pulse)
             self.assertIn(REF, data["watch"])
-            self.assertEqual(data["inflight"][REF]["row"], row)
-            self.assertIs(data["inflight"][REF]["stale"], True)
+            self.assertEqual(data["inflight"][REF][ORDER]["row"], row)
+            self.assertIs(data["inflight"][REF][ORDER]["stale"], True)
             self.assertNotIn(REF, data["queues"]["requestable"])
             self.assertNotIn(ORDER, data["finished"])
             self.assertNotIn(REF, data["project"])
 
-            self.db.executemany("UPDATE workflow_runs SET status='completed',ended_at=?,result_json=? WHERE run_id=?",
-                                [(T, raw, rid) for raw, rid in results])
-            self.db.execute("UPDATE workflow_steps SET status='completed',ended_at=?,result_json=? WHERE name='pr-0'",
-                            (T, wait))
-            self.db.commit()
+            finish()
             data = p.refresh(path, json.loads(path.read_text()), pulse)
             self.assertNotIn(REF, data["inflight"])
             hit = data["finished"][ORDER][REF]
@@ -357,6 +367,55 @@ class Receipt(unittest.TestCase):
 
     def test_refresh_keeps_closed_pr_until_t3_finishes(self):
         self.inflight_change(closed=True)
+
+    def test_pending_then_external_order_on_same_pr_survive_two_head_changes(self):
+        a, b, c = (dict(ROW, action="review", head=h*40, evidence=h*64) for h in "123")
+        for row in (a, b, c):
+            row["handoff"] = pr_origin.handoff(row)
+        key = "pr-patrol/" + p.follow.digest([[REF, a["evidence"]], None])
+        other, child = "3"*32, "4"*32
+        finish_a = self.pause_order(a, ORDER, RUN, key)
+        home = self.path.parent.parent
+        path = home / "current.json"
+        data = dict(version=1, rows=[a], results={}, patrol=None,
+                    pending={REF: dict(row=a, key=key, id=ORDER)})
+        p.save(path, data)
+        with patch.dict(os.environ, T3CODE_HOME=str(home)), patch.object(p, "ROOT", home), \
+                patch.object(p, "signal") as signal, patch.object(p, "collect") as collect, \
+                patch.object(p, "probe") as probe, patch.object(p.subprocess, "check_output") as start:
+            def tick(row, hour):
+                pulse = signal.return_value = dict(at=f"2026-12-16T{hour:02d}:02:03+00:00", repos=[REF.split("#")[0]])
+                collect.return_value = [row]
+                probe.return_value = row
+                return p.refresh(path, json.loads(path.read_text()), pulse)
+
+            first = tick(a, 1)
+            self.assertEqual(set(first["inflight"][REF]), {ORDER})
+            self.assertNotIn(REF, first["pending"])
+            finish_b = self.pause_order(b, other, child)  # 外部 T3 父运行没有巡视键。
+            both = tick(b, 2)
+            self.assertEqual(set(both["inflight"][REF]), {ORDER, other})
+            self.assertEqual(both["inflight"][REF][other]["run_id"], child)
+            self.assertNotIn("key", both["inflight"][REF][other])
+
+            finish_a()
+            current = tick(c, 3)
+            self.assertEqual(set(current["inflight"][REF]), {other})
+            self.assertEqual(set(current["finished"]), {ORDER})
+            self.assertNotIn(REF, current["queues"]["requestable"])
+            with self.assertRaises(ValueError):
+                p.submit(path, current, [REF], ("claude", "antigravity"), None)
+            start.assert_not_called()
+
+            finish_b()
+            final = tick(c, 3)
+            self.assertNotIn(REF, final["inflight"])
+            self.assertIn(REF, final["queues"]["requestable"])
+            self.assertEqual(set(final["finished"]), {ORDER, other})
+            for oid, rid, row in ((ORDER, RUN, a), (other, child, b)):
+                hit = final["finished"][oid][REF]
+                self.assertEqual((hit["state"], hit["stale"], hit["run_id"]), ("investigated", True, rid))
+                self.assertEqual((hit["head"], hit["evidence"]), (row["head"], row["evidence"]))
 
     def test_owner_batch_limit(self):
         rows = [dict(ROW, ref=REF+str(i), evidence=str(i)*64) for i in range(4)]
