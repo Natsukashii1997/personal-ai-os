@@ -82,8 +82,13 @@ def task_ready(body):
         elif line.startswith("#"):
             section = None
         text = line.strip(" -*[]。")
-        if section and len(text) >= 3 and not text.lower().startswith(("待", "暂无", "未定", "未确认", "稍后", "todo", "tbd", "n/a", "...")):
+        if section and text:
+            # 仅看每节首个实质行。后续备注不能把「待定」补成验收标准。
+            if len(text) < 3 or text.lower().startswith((
+                    "待", "暂无", "未定", "未确认", "稍后", "备注", "附注", "todo", "tbd", "n/a", "...")):
+                return False
             seen.add(section)
+            section = None
     return seen == {"goal", "acceptance"}
 
 
