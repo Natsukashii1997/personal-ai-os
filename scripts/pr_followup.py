@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pr_origin
+
 WORK = Path.home() / "Documents/ChatGPT/个人/work"
 SHA = re.compile("[0-9a-f]{40}")
 REF = re.compile(r"Natsukashii1997/([A-Za-z0-9][\w.-]*)#([1-9][0-9]{0,8})", re.ASCII)
@@ -49,7 +51,7 @@ def route(f):
 LIVE = """query($repo:String!, $num:Int!) {
  repository(owner:"Natsukashii1997", name:$repo) {
   pullRequest(number:$num) {
-   number state updatedAt headRefName baseRefName headRefOid
+   id createdAt author { login } number state updatedAt headRefName baseRefName headRefOid
    headRef { target { oid } } baseRef { target { oid } }
    mergeCommit { oid } mergedAt closedAt
    reviews(first:100) { totalCount nodes { id state updatedAt commit { oid } } }
@@ -59,7 +61,7 @@ LIVE = """query($repo:String!, $num:Int!) {
     }
    }
    closingIssuesReferences(first:50) {
-    totalCount nodes { number state repository { nameWithOwner }
+    totalCount nodes { id title body createdAt lastEditedAt author { login } number state repository { nameWithOwner }
      timelineItems(last:1,itemTypes:[CLOSED_EVENT]) {
       nodes { ... on ClosedEvent { closer { ... on PullRequest { number merged repository { nameWithOwner } } } } }
      }
@@ -242,6 +244,7 @@ def inspect(ref):
                possible=possible, held=held, draft=f["draft"], prior=prior)
     out["evidence"] = digest([out, f, m["evidence_sha"], pr["headRefName"], digest(pr["body"]),
                               review_version(live["reviews"], live["reviewThreads"])])
+    out["origin"] = pr_origin.discover(root, out, live, git)
     return out
 
 
@@ -312,7 +315,7 @@ def trees(root, row, candidate=None, record=None):
 
 
 
-def remote_digest(root):
+def remote_digest(root, row=None):
     # 只比较可见引用。并发变化的归因不明，不能声称一定是某个执行方写的。
     result = git(root, "ls-remote", "--refs", "origin", "refs/heads/*", "refs/tags/*", "refs/pull/*/head")
     refs = dict()
@@ -321,6 +324,9 @@ def remote_digest(root):
         require(SHA.fullmatch(sha) and name not in refs)
         refs[name] = sha
     require("refs/heads/main" in refs)
+    if row is not None and row.get("origin", {}).get("status") == "matched":
+        if not pr_origin.matches_remote(row, refs):
+            row["origin"] = pr_origin.missing("remote_changed")
     return digest(refs)
 
 
@@ -358,14 +364,20 @@ def main():
     parser.add_argument("--probe", action="store_true", help="本机重现冲突，仅读取已有对象")
     parser.add_argument("--guard", action="store_true", help="比对同仓可见远端引用")
     parser.add_argument("--retain", action="store_true", help="仅为已核验的本地候选保存增量")
+    parser.add_argument("--prepare", nargs=2, metavar=("执行", "复测"),
+                        help="只准备具名委托的输入，不启动任务。自动带上 --guard --probe")
     args = parser.parse_args()
+    if args.prepare:
+        if args.candidate or args.retain:
+            parser.error("不能同时准备委托和核对候选")
+        args.guard = args.probe = True
     try:
         if args.retain:
             require(args.candidate and args.evidence and args.guard)
         row = inspect(args.ref)
         root = WORK / REF.fullmatch(args.ref)[1]
         if args.guard:
-            row["remote"] = remote_digest(root)
+            row["remote"] = remote_digest(root, row)
         if args.evidence:
             require(row.get("evidence") == args.evidence)
         if args.candidate is not None or (args.probe and row["action"] == "conflict"):
@@ -385,7 +397,11 @@ def main():
             name = retain(root, row["head"], row["base"], args.candidate, archive)
             confirm_saved(row, inspect(args.ref), remote_digest(root))
             row["bundle"] = name
+        if not args.candidate:
+            row["handoff"] = pr_origin.handoff(row, args.prepare)
         print(json.dumps(row, ensure_ascii=False))
+        if args.prepare and "order" not in row["handoff"]:
+            return 2
     except LookupError as exc:
         print(json.dumps({"action": "unknown", "reason": "missing_head" if str(exc) == "missing_head" else "missing_field"}))
         return 2

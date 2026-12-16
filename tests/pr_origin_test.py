@@ -3,7 +3,6 @@ import copy
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -113,3 +112,39 @@ class T3(unittest.TestCase):
         head("a"*40)
         db.execute("INSERT INTO workflow_runs SELECT * FROM workflow_runs")
         self.assertFalse(read().get("source"))
+
+
+class Handoff(unittest.TestCase):
+    def setUp(self):
+        self.row = dict(ref=REF, head="1"*40, base="2"*40, evidence="3"*64, remote="4"*64,
+                        branch="paios/a", action="conflict", reasons=[], exceptions=0,
+                        origin=dict(kind="t3", status="matched", source="run", taskId="a"))
+
+    def test_prepared_request_matches_order_without_permission(self):
+        packet = origin.handoff(self.row, ["claude", "codex"])
+        self.assertEqual(packet["scope"], "local_candidate")
+        self.assertEqual(packet["status"], "requires_owner")
+        self.assertEqual(packet["order"], dict(items=[dict(
+            ref=REF, head="1"*40, evidence="3"*64, source="run", taskId="a",
+            implementer="claude", reviewer="codex")]))
+        self.assertNotIn("order", origin.handoff(self.row))
+        for change in [dict(action="issue"), dict(exceptions=1,reasons=["例外"]), dict(action="review")]:
+            self.assertEqual(origin.handoff(dict(self.row, **change))["scope"],"audit")
+        with self.assertRaises(ValueError):
+            origin.handoff(self.row, ["codex", "codex"])
+
+    def test_source_is_not_eligibility_and_preparation_never_starts_work(self):
+        for change in [dict(action=x) for x in ["unknown","merged","closed","hold","outside","decision",
+                                                  "decided","checks","verify","executor"]] + [
+                dict(origin=origin.missing("issue_count")), dict(remote=""), dict(head="1234")]:
+            packet = origin.handoff(dict(self.row, **change), ["claude", "codex"])
+            self.assertNotIn("order", packet)
+            self.assertNotEqual(packet["status"], "requires_owner")
+
+    def test_remote_refs_must_match_github_even_if_all_readable(self):
+        refs = {"refs/heads/main": self.row["base"],"refs/heads/paios/a": self.row["head"],
+                "refs/pull/42/head": self.row["head"]}
+        self.assertTrue(origin.matches_remote(self.row, refs))
+        for ref in refs:
+            self.assertFalse(origin.matches_remote(self.row, {**refs,ref:"0"*40}))
+            self.assertFalse(origin.matches_remote(self.row, {k:v for k,v in refs.items() if k!=ref}))
