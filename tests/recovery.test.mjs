@@ -370,3 +370,32 @@ test('报告说明当次候补名单的范围，不能推算剩余额度',async 
   const {url}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
   assert.match(await (await fetch(url)).text(),/候补名单只反映当次记录的可用人选和顺序，无法据此还原历史额度或推算剩余额度/);
 });
+
+test('本人要求重拆不能替代尚未回答的拆解问题，确认采用也不允许重拆',async t=>{
+  for(const change of [
+    s=>s[1][4]={...splitPlan,questions:[{q:'仍须答复'}]},
+    s=>s[2][4]={choice:'按这个拆',reason:'照做'},
+    s=>s[1][4]={steps:[],questions:[]},
+  ]){
+    const run=answeredStage('plan-r0');
+    change(run.steps);
+    const {api}=await fixture(t,[run]);
+    assert.equal((await api.recovery()).events.find(e=>e.step==='plan-r0-0').expected,'unknown');
+  }
+});
+
+test('后续再答复不能替代前一次，第二次要求重拆与实现方第二次提问均独立核对',async t=>{
+  for (const dev of [false,true]) for(const missing of [false,true]){
+    const phase=dev?'impl-q1':'plan-r0', next=dev?'impl-q2':'plan-r1';
+    const run=answeredStage(phase),s=run.steps;
+    for(const x of s.slice(3))x[0]=x[0].replace(phase,next);
+    const extra=structuredClone(s.slice(0,3));
+    for(const x of extra)x[2]=x[3]=tick(3);
+    for(const x of extra.slice(0,2))x[0]=phase+x[0].slice(4);
+    extra[2][0]=dev?'ask-impl-1':'ask-plan-ok-1';
+    s.splice(3,0,...extra);
+    if(missing)s.splice(2,1);
+    const {api}=await fixture(t,[run]);
+    assert.equal((await api.recovery()).events.find(e=>e.step===next+'-0').expected,missing?'unknown':'continue');
+  }
+});
