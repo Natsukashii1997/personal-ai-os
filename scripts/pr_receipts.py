@@ -182,6 +182,10 @@ def classify(db, order, items, index, child, row, store):
         order_names.extend(("audit", "after-audit"))
     else:
         for suffix in (["0", "1"] if "after-1" in trace else ["0"]):
+            if suffix == "1":
+                require(read(trace, "before-1", row, item)["remote"] ==
+                        read(trace, "inspect", row, item)["remote"])
+                order_names.append("before-1")
             order_names.extend(name + "-" + suffix for name in ("repair", "check", "independent", "after"))
     end = stamp(child["started_at"])
     for label in order_names:

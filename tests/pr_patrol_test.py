@@ -211,6 +211,40 @@ class Patrol(unittest.TestCase):
         self.assertEqual(self.probe.call_count, 2)
         self.start.assert_not_called()
 
+    def test_candidate_then_published_then_merged_then_retired(self):
+        commit = "3" * 40
+        self.receipts.return_value = {REF: dict(state="needs_tests", commit=commit)}
+        self.assertEqual(p.run(tick=True)["project"][REF]["state"], "needs_tests")
+        self.receipts.return_value = {}
+        self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
+        self.inventory.return_value = {REF: (commit, ROW["base"], AT)}
+        self.probe.return_value = dict(ROW, head=commit, ci="passed", evidence="f" * 64)
+        pushed = p.run(tick=True)
+        self.assertEqual(pushed["project"][REF]["state"], "github_passed")
+        self.assertEqual(pushed["watch"], [REF])
+        self.signal.return_value = dict(PULSE, at="2026-12-15T13:00:00+08:00")
+        self.inventory.return_value = {}
+        self.probe.return_value = dict(ref=REF, action="merged", head=commit, base="", merge="a" * 40)
+        self.receipts.return_value = {REF: dict(state="remote_merged")}
+        merged = p.run(tick=True)
+        self.assertEqual(merged["ended"][REF]["merge"], "a" * 40)
+        self.assertEqual(merged["ended"][REF]["project"]["state"], "github_passed")
+        self.assertEqual(merged["watch"], [])
+        self.receipts.return_value = {}
+        self.signal.return_value = dict(PULSE, at="2026-12-15T13:30:00+08:00")
+        retired = p.run(tick=True)
+        self.assertEqual(retired["rows"], [])
+        self.assertEqual(retired["ended"], merged["ended"])
+        self.assertEqual(self.probe.call_count, 3)
+
+    def test_unconfirmed_early_format_has_no_row(self):
+        path = self.state
+        data = p.run()
+        data["pending"] = {REF: {"key": "missing"}}
+        p.save(path, data)
+        self.assertTrue(p.run(tick=True)["partial"])
+        self.start.assert_not_called()
+
 class Infrastructure(unittest.TestCase):
     def test_github_incomplete_and_duplicate_read_rejected(self):
         node = dict(number=1, headRefOid=ROW["head"], baseRef={"target": {"oid": ROW["base"]}}, updatedAt=AT)
