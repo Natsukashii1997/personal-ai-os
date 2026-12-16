@@ -58,6 +58,34 @@ def epoch(value):
     return int(datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
 
 
+def task_ready(body):
+    """结构预检，不凭关键词批准修复。执行方还要核对目标与验收语义。"""
+    seen = set()
+    section = None
+    fence = None
+    for raw in body.splitlines():
+        line = raw.strip()
+        if fence:
+            if line.startswith(fence):
+                fence = None
+            continue
+        if line.startswith(("```", "~~~")):
+            fence = line[:3]
+            continue
+        if not line or line.startswith((">", "<")):
+            continue
+        title = re.fullmatch(r"(?:#{1,6}\s+)?(目标|修法|验收|验收标准|完成标准)(?:[：:](.*))?", line.strip("*"))
+        if title:
+            section = "goal" if title[1] in ("目标", "修法") else "acceptance"
+            line = (title[2] or "").strip()
+        elif line.startswith("#"):
+            section = None
+        text = line.strip(" -*[]。")
+        if section and len(text) >= 3 and not text.lower().startswith(("待定", "待补", "暂无", "todo", "tbd", "...")):
+            seen.add(section)
+    return seen == {"goal", "acceptance"}
+
+
 def desktop(root, row, live, git, branch):
     provider, number = branch.groups()
     repo = row["ref"].split("#")[0]
@@ -97,6 +125,9 @@ def desktop(root, row, live, git, branch):
             break
     if not first or int(first[2]) < created or pushes[0][0] != sha:
         return missing("opening_push")
+    # 核准的任务内容在当前提交推送时就必须存在，不能用事后编辑倒推。
+    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) > int(pushes[0][1]):
+        return missing("issue_after_push")
     # 变基或 amend 会换祖先。在同一本地分支逐次找到这些推送，禁止跨断档、重置或换支。
     local = "refs/heads/" + name
     history = git(root, "reflog", "show", "-n", "2000", "--date=unix", "--format=%H %gD %gs", local)
@@ -122,7 +153,7 @@ def desktop(root, row, live, git, branch):
               issue["id"], number, issue["createdAt"], issue["lastEditedAt"], issue["title"], issue["body"]]
     key = hashlib.sha256(json.dumps(anchor).encode()).hexdigest()
     return dict(status="matched", kind="desktop", taskId=provider + "-" + number,
-                issue=repo + "#" + number, source="desktop/" + key)
+                issue=repo + "#" + number, source="desktop/" + key, task_ready=task_ready(issue["body"]))
 
 
 def discover(root, row, live, git):
@@ -173,7 +204,8 @@ def handoff(row, actors=None):
         return dict(status="unverified", reason="guard_required")
     if item["kind"] not in ("t3", "desktop"):
         return dict(status="unverified", reason="unsupported_origin")
-    scope = "local_candidate" if not row["exceptions"] and action in ("conflict", "ci") else "audit"
+    ready = item["kind"] == "t3" or item.get("task_ready") is True
+    scope = "local_candidate" if ready and not row["exceptions"] and action in ("conflict", "ci") else "audit"
     result = dict(status="requires_owner", scope=scope)
     if actors is not None:
         result["order"] = dict(items=[dict(source=item["source"], taskId=item["taskId"], ref=row["ref"],

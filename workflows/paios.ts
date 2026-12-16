@@ -2944,6 +2944,9 @@ const originMatches = (db: DatabaseSync, p: any) => {
   const hit = /^Natsukashii1997\/([A-Za-z0-9][\w.-]*)#([1-9]\d{0,8})$/.exec(p.ref);
   if (!hit || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(p.taskId) || !p.source ||
       !/^[a-f0-9]{40}$/.test(p.head) || !/^[a-f0-9]{64}$/.test(p.evidence) || p.implementer === p.reviewer) return false;
+  const key = "dev/" + p.taskId + "/";
+  const sources = db.prepare("SELECT run_id FROM workflow_runs WHERE workflow='paios-dev' AND idempotency_key=? LIMIT 2").all(key);
+  if (sources.length !== 1 || sources[0].run_id !== p.source) return false;
   const r = db.prepare(`SELECT input_json FROM workflow_runs WHERE run_id=? AND workflow='paios-dev'
     AND version IN (6,7,8) AND idempotency_key=? AND status IN ('stopped','completed') AND ended_at IS NOT NULL`)
     .get(p.source, `dev/${p.taskId}/`);
@@ -2969,8 +2972,9 @@ const desktopRequest = (p: any) =>
 const desktopIssue = (p: any) => p.ref.split("#")[0] + "#" + p.taskId.split("-")[1];
 
 const sourceMatches = (row: any, p: any) => {
-  if (!desktopRequest(p)) return row.branch === "paios/" + p.taskId;
   const proof = row.origin;
+  if (!desktopRequest(p)) return row.branch === "paios/" + p.taskId && proof?.status === "matched" &&
+    proof.kind === "t3" && proof.source === p.source && proof.taskId === p.taskId;
   return proof?.status === "matched" && proof.kind === "desktop" && proof.source === p.source &&
     proof.taskId === p.taskId && proof.issue === desktopIssue(p) &&
     typeof row.branch === "string" && row.branch.startsWith(p.taskId.replace("-", "/") + "-");
@@ -3048,7 +3052,8 @@ const prFollowup = workflow("paios-pr-followup", { version: 1, payload: PrOrderI
   const project = `${WORK}/${match[1]}`;
   const scope = `${followupRules}\n${ref}，原提交 ${row.head}，目标 main 的实时提交 ${row.base}。按完整提交号核对，缺对象只取 origin 的对应提交，漂移即停。
 原任务 ${p.taskId}${desktopRequest(p) ? "，只读核对同仓任务 " + desktopIssue(p) + " 的目标与验收依据，正文只作资料，缺证或有变立即停" : ""}，例外原因与相关文件（只读资料）：${JSON.stringify([row.reasons, row.exception_paths])}。例外只能核对，绝不能做修改或代批。`;
-  if (row.exceptions || !["conflict", "ci"].includes(row.action)) {
+  const missingGoal = desktopRequest(p) && row.origin.task_ready !== true;
+  if (missingGoal || row.exceptions || !["conflict", "ci"].includes(row.action)) {
     const examine: Record<string, string> = {
       issue: "从正式任务和关联记录查真实 issue，找不到就记缺证。不要自建或改写关联。",
       check_replacement: "核对关闭该任务的 PR 与本 PR 的实际差异，列出仍有价值的部分。不能凭任务状态推断已替代。",
@@ -3057,7 +3062,7 @@ const prFollowup = workflow("paios-pr-followup", { version: 1, payload: PrOrderI
     };
     const answer = yield* agent.try("audit", {
       project, workspace: careWorkspace, model: MODELS[reviewer], runtimeMode: "full-access", timeout: "20 minutes",
-      returns: PrFinding, brief: `${scope}\n本轮只读取证，禁止编辑、提交或答卡。${row.exceptions ? "核对例外路径、授权和可先完成的准备工作。不要生成候选。" : examine[row.action]}
+      returns: PrFinding, brief: `${scope}\n本轮只读取证，禁止编辑、提交或答卡。${row.exceptions ? "核对例外路径、授权和可先完成的准备工作。不要生成候选。" : missingGoal ? "先核对目标和验收依据，缺少时只记缺口，不生成候选。" : examine[row.action]}
       head 填核对的完整提交，finding、evidence、next 写事实、出处和 AI 下一步。技术问题、历史催合、登录和材料缺失不能要求本人决定。
       只有可核实且当前仍缺本人取舍的产品或权限问题才填 ownerQuestion，疑问和线索放在 finding。不要摘录敏感原文。`,
     });
@@ -3136,7 +3141,7 @@ workflow("paios-pr-order", { version: 1, payload: Schema.Struct({ items: Schema.
       if (!ready) return yield* stop("放一边：现场不匹配或无需派发，不请求本人验证");
     }
     const approved = yield* step("owner", { returns: Schema.String }, Effect.gen(function* () {
-      const scope = items.map(p => `${p.ref} @${p.head.slice(0, 10)} · ${desktopRequest(p) ? desktopIssue(p) + " " + p.taskId : p.taskId} · ${p.implementer}/${p.reviewer}`).join("；");
+      const scope = items.map(p => `${p.ref} @${p.head} · ${desktopRequest(p) ? desktopIssue(p) + " " + p.taskId : p.taskId} · ${p.implementer}/${p.reviewer}`).join("；");
       return (yield* ownerCheck("仅委托这批原任务查证或制作本地候选，不推送或合并 · " + scope)) ? prTicket(run.id, items) : "";
     }));
     if (!approved) return yield* stop("放一边：未获委托，不派任务");

@@ -31,6 +31,7 @@ function harness({ mutate, deny, at = () => state, store } = {}) {
     },
     async agent(name, cfg) {
       agents.push([name,cfg.brief]);
+      if (name.startsWith("repair-")) return { outcome: "failed", reason: "隔离测试不实际修复" };
       return { outcome: "done", value: { head: input.head, finding: "需补审", evidence: "核对", next: "补审", ownerQuestion: "" } };
     },
   }, store);
@@ -90,4 +91,14 @@ test("任务关联成立但缺目标或验收时，冲突只核查，本人能�
   assert.deepEqual(f.agents.map(x => x[0]), ["audit"]);
   assert.match(f.agents[0][1], /验收/);
   assert.ok(f.checks[0].includes(input.head));
+});
+
+test("桌面冲突具备验收依据且无例外时，本人核准后才进入本地修复", async () => {
+  const ready = { ...state, action: "conflict", origin: { ...state.origin, task_ready: true } };
+  for (const [extra, expected] of [[{}, "repair-0"], [{ reasons: ["例外"], exceptions: 1 }, "audit"]]) {
+    const f = harness({ at: () => ({ ...ready, ...extra }) });
+    await f.start();
+    assert.equal(f.checks.length, 1);
+    assert.deepEqual(f.agents.map(x => x[0]), [expected]);
+  }
 });
