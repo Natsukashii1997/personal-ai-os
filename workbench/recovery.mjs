@@ -8,6 +8,9 @@ import { nightIssue, sum } from '../verify/delivery-cost.mjs';
 const ms = Date.parse;
 const completed = (s, floor, ceiling) => s?.kind==='step' && s.status==='completed' &&
   floor<=ms(s.startedAt) && ms(s.startedAt)<=ms(s.endedAt) && ms(s.endedAt)<=ceiling;
+// 同个夜班的步骤串行写入，时间相等也须有严格递增的落盘顺序。
+const follows = (s,prev) => Number.isSafeInteger(s?.ordinal) && Number.isSafeInteger(prev.ordinal) &&
+  prev.ordinal < s.ordinal && ms(prev.endedAt)<=ms(s.startedAt);
 const inside = (s,time) => ms(s.startedAt)<=ms(time) && ms(time)<=ms(s.endedAt);
 const endReason = (why,now,due) => {
   if (why==='到点了' && now>=due) return 'deadline';
@@ -27,10 +30,10 @@ export function checkNight(night, children, runs, at) {
   if (![4,5].includes(version) || mode?.result!=='assigned' || !completed(mode,start,end) ||
       !Number.isFinite(due) || end>at || !picks.length || picks.length>200) return missing;
   const used = new Set(), items = [];
-  let floor = ms(mode.endedAt), state = null, failures = 0;
+  let prior = mode, state = null, failures = 0;
   for (let i=0;i<picks.length;i++) {
     const pick = byName.get('apick-'+i);
-    if (!completed(pick,floor,end) || !pick.result || state) return missing;
+    if (!follows(pick,prior) || !completed(pick,start,end) || !pick.result || state) return missing;
     const {item,why} = pick.result;
     if (item===null) {
       state = endReason(why,why==='到点了'?ms(pick.endedAt):ms(pick.startedAt),due);
@@ -40,16 +43,16 @@ export function checkNight(night, children, runs, at) {
     if (typeof item?.id!=='string' || !/^q-.+/.test(item.id) || used.has(item.id) || why!=='' || ms(pick.startedAt)>=due || failures>=3) return missing;
     used.add(item.id);
     const gate = byName.get('gate-'+item.id), next = 'item-'+item.id;
-    if (!completed(gate,ms(pick.endedAt),end) || !inside(gate,gate.result?.at)) return missing;
+    if (!follows(gate,pick) || !completed(gate,start,end) || !inside(gate,gate.result?.at)) return missing;
     const go = gate.result.go, when = ms(gate.result.at);
     const dispatch = byName.get(next+'/start'), wait = byName.get(next), after = byName.get('after-'+item.id);
     if (go===false) {
       if (dispatch || wait || after || !(gate.result.why==='已从今晚队列移除' ||
           ['halt','deadline'].includes(endReason(gate.result.why,when,due)))) return missing;
-      floor = ms(gate.endedAt);
+      prior = gate;
       continue;
     }
-    if (go!==true || gate.result.why!=='' || when>due || !completed(dispatch,ms(gate.endedAt),end)) return missing;
+    if (go!==true || gate.result.why!=='' || when>due || !follows(dispatch,gate) || !completed(dispatch,start,end)) return missing;
     const matches = children.filter(n=>n.run.parentWait===next || n.run.runId===dispatch.result);
     if (matches.length!==1) return missing;
     const {run} = matches[0], r = runs.get(run.runId), kind = r?.kind;
@@ -57,7 +60,7 @@ export function checkNight(night, children, runs, at) {
         run.input.night!==input.date || run.input.id!=='night-'+input.date+'-'+item.id ||
         run.key!==kind+'/'+run.input.id+'/' || !inside(dispatch,run.startedAt) ||
         originalRequest(run,kind,night).task==null || (kind==='task' && run.input.until!==input.until) ||
-        wait?.kind!=='wait' || !(ms(dispatch.endedAt)<=ms(wait.startedAt) && ms(wait.startedAt)<=end)) return missing;
+        wait?.kind!=='wait' || !follows(wait,dispatch) || !(ms(wait.startedAt)<=end)) return missing;
     if (r.inProgress) {
       if (night.endedAt || after || wait.endedAt || wait.result!=null || !['running','waiting'].includes(wait.status) ||
           !['running','waiting'].includes(night.status)) return missing;
@@ -67,8 +70,8 @@ export function checkNight(night, children, runs, at) {
           !(ms(run.startedAt)<=ms(run.endedAt)) || (run.workflow==='paios-task' && run.status==='completed' &&
           !['done','waiting-owner','parked'].includes(run.result?.outcome))) return missing;
       if (nightIssue(run,{...night,endedAt:new Date(end).toISOString()}) ||
-          !completed(after,ms(wait.endedAt),end) || !inside(after,after.result)) return missing;
-      floor = ms(after.endedAt);
+          !follows(after,wait) || !completed(after,start,end) || !inside(after,after.result)) return missing;
+      prior = after;
       const ok = run.status==='completed' ? kind==='dev' || ['done','waiting-owner'].includes(run.result?.outcome)
         : run.status==='stopped' && String(wait.result?.reason??'').startsWith('等常浩');
       failures = ok ? 0 : failures+1;

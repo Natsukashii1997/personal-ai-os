@@ -82,7 +82,7 @@ export function recoveryHtml(d) {
   <h1>恢复核对</h1><p>核对原流程在受阻后做了什么。继续调用只说明有人接手，交付结果请看原报告。打开这里不会重派。</p>
   <header>${metrics.map(([k,v])=>'<div>'+k+'<b>'+v+' 次</b></div>').join('')}</header>
   <p>共 ${runs.size} 次工程运行，调用失败 ${d.failed} 次，正常交回受阻 ${d.blocked} 次。上方按核对点计数，等待后再派出分两次记。</p>
-  <h2>逐次核对</h2><p>按运行时间从近到远。展开可查候补顺序、已用次数和原报告。旧版缺少依据时保留待核对。</p>
+  <h2>逐次核对</h2><p>按运行时间从近到远。展开可查候补顺序、已用次数和原报告。候补名单只反映当次记录的可用人选和顺序，无法据此还原历史额度或推算剩余额度。旧版缺少依据时保留待核对。</p>
   ${rows.map(r=>card(r,events.get(r.id)??[],goals.get(r.goal))).join('')||'<section>未见可列出的核对点或续办记录。</section>'}
   <h2>日夜接力</h2><p>同一分步任务交出、接回，且两次都有后续实际派发　${pairs?pairs+' 对':'待自然样本验证'}。登记后没有派发，保留原状态。</p>
   <section>${d.relays.map(q=>'<div>'+(q.root?workflow(q.task):'原工作流待核对')+' · '+(q.action??'交接')+'　'+esc(q.state)+'　'+

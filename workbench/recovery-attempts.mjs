@@ -1,6 +1,6 @@
 // 只重放 tryAgents 内的一轮选择。选谁由此前的调用、额度与本次取值决定，绝不从下一条调用倒推。
 // 阶段内的次数不是整个任务的剩余额度。T3 自身重试、返修、答复后重做和续办都不当作换家。
-import { boundWait, independentReviewers } from '../scripts/paios-lib.mjs';
+import { boundWait, independentReviewers, planProblems, validateSteps, applyPlanQuestions } from '../scripts/paios-lib.mjs';
 
 const people = ['codex','claude','antigravity'];
 const stage = /^(impl(?:-q[1-3])?|review-\d+(?:-ev)?|fix-\d+|plan(?:-2|-r[01])?|prog-\d+)-(?:avail-|quota-wait-)?\d+(?:-quota)?$/;
@@ -60,6 +60,70 @@ const past = (s,prev,end) => s && ms(prev.endedAt)<=ms(s.startedAt) &&
   ms(s.startedAt)<=ms(s.endedAt) && ms(s.endedAt)<=end;
 const closed = r => Number.isFinite(r.ended) && !r.inProgress && ['completed','stopped','failed','cancelled'].includes(r.status);
 const unknown = (step,cause='missing') => ({step,cause,expected:'unknown',actual:'unknown',agree:false});
+
+const present = s => typeof s==='string' && !!s.trim();
+const choice = a => a?.choice==='按推荐' || a?.choice==='换个做法' && present(a.reason);
+const isAsk = s => s.kind==='ask' || s.name.startsWith('ask-');
+
+// 先核对跨阶段的本人取舍，再看这轮第一次取值。不能用后来成功的调用证明当时已答复。
+function entryAllowed(run,phase,gap,prev,entry,end) {
+  const asks = gap.filter(isAsk);
+  let last = prev;
+  for (const s of asks) {
+    if (!last || s.kind!=='ask' || s.status!=='completed' || !past(s,last,end) || !(last.ordinal<s.ordinal)) return false;
+    last = s;
+  }
+  if (asks.length && (!past(entry,last,end) || !(last.ordinal<entry.ordinal))) return false;
+  const p = run.input, task = run.workflow==='paios-task';
+  const question = prev?.result?.question;
+  const answered = prev?.kind==='agent' && prev.status==='completed' && !!prev.threadId &&
+    ms(run.startedAt)<=ms(prev.startedAt) && ms(prev.startedAt)<=ms(prev.endedAt);
+  if (!task) {
+    const relay = run.version===8 && !p.resume && (p.handoff===true || p.handoffRoot);
+    const needsAnswer = present(question) && !prev.result.blocked && (p.autoloop===false || relay);
+    if (!phase.startsWith('impl-q')) return !asks.length && !needsAnswer;
+    const q = Number(phase.at(-1))-1;
+    const preceding = q ? 'impl-q'+q : 'impl';
+    return [7,8].includes(run.version) && answered && needsAnswer && prev.name.match(stage)?.[1]===preceding &&
+      asks.length===1 && asks[0].name==='ask-impl-'+q && choice(asks[0].result);
+  }
+  const plan = prev?.name.match(stage)?.[1];
+  if (!phase.startsWith('plan-') && !(phase.startsWith('prog-') && plan?.startsWith('plan'))) return !asks.length;
+  const qs = prev?.result?.questions;
+  if (!answered || !Array.isArray(qs) || qs.some(q=>!q)) return false;
+  // 首次拆解问答和拆法确认可分属两种模式。重拆后不重新取确认模式。
+  let prior = prev;
+  const mode = point => {
+    if (run.version!==3 || p.handoff!==true) return p.autoloop!==false;
+    const s = gap.find(x=>x.name==='relay-'+point), v = s?.result;
+    if (s?.kind!=='step' || s.status!=='completed' || v?.root!==run.runId || v.taskId!==p.id ||
+        v.point!==point || typeof v.host!=='boolean' || !past(s,prior,end) || !past(asks[0]??entry,s,end)) return null;
+    prior = s;
+    return v.host;
+  };
+  if (plan==='plan') {
+    const host = mode('questions');
+    if (host===null) return false;
+    const count = host ? 0 : Math.min(qs.length,3);
+    if (count) return phase==='plan-2' && asks.length===count &&
+      asks.every((s,i)=>s.name==='ask-plan-'+i && choice(s.result));
+    // 原工作流还允许自动纠正一次不合格的拆解，不能凭缺少提问反推是此路径。
+    if (phase==='plan-2') return !asks.length && run.version>=2 && Array.isArray(prev.result.steps) &&
+      planProblems(prev.result.steps,qs).length>0;
+  } else if (phase==='plan-2') return false;
+  const checked = validateSteps(prev.result.steps);
+  if (!checked.ok || applyPlanQuestions(checked.steps,qs).whole) return false;
+  const host = plan?.startsWith('plan-r') ? false : mode('confirm');
+  if (host===null) return false;
+  const again = phase.startsWith('plan-r');
+  if (host || run.version!==3) return !again && !asks.length;
+  const k = ['plan','plan-2'].includes(plan) ? 0 : plan==='plan-r0' ? 1 : plan==='plan-r1' ? 2 : -1;
+  const a = asks[0]?.result;
+  if (k<0 || asks.length!==1 || asks[0].name!=='ask-plan-ok-'+k) return false;
+  if (again) return phase==='plan-r'+k && a?.choice==='再拆一次' && present(a.reason);
+  const start = gap.find(s=>/^step-\d+\/start$/.test(s.name));
+  return a?.choice==='按这个拆' && !!start && past(start,asks[0],end);
+}
 
 function replay(run, r, phase, entries, previous, incidents, end) {
   const events = [];
@@ -137,16 +201,20 @@ export function attemptsOf({run,steps}, report, at) {
   }
   if (modern && ms(run.startedAt)<=end && end<=at && run.key===r.kind+'/'+run.input.id+'/') {
     const byStage = Map.groupBy(ordered.filter(s=>stage.test(s.name)),s=>s.name.match(stage)[1]);
+    let allowed = true, cursor = 0;
     for (const [phase,entries] of byStage) {
-      if (!entries.some(s=>issues.has(s.name) || s.kind==='sleep' || s.result?.stop)) continue;
       // 不能跨过别的阶段、提问或真实调用，把更晚的同名步骤当作紧接着的恢复。
       const first = ordered.indexOf(entries[0]), last = ordered.indexOf(entries.at(-1));
       const segment = ordered.slice(first,last+1);
-      if (segment.some(s=>!entries.includes(s) && !s.name.startsWith('relay-'))) {
+      const before = ordered.slice(0,first).filter(s=>s.kind==='agent');
+      allowed &&= entryAllowed(run,phase,ordered.slice(cursor,first),before.at(-1),entries[0],end) &&
+        !segment.some(isAsk);
+      cursor = last+1;
+      if (!entries.some(s=>issues.has(s.name) || s.kind==='sleep' || s.result?.stop)) continue;
+      if (!allowed || segment.some(s=>!entries.includes(s) && !s.name.startsWith('relay-'))) {
         if (!entries.some(s=>issues.has(s.name))) events.push(unknown(entries[0].name));
         continue;
       }
-      const before = ordered.slice(0,first).filter(s=>s.kind==='agent');
       const after = ordered.slice(last+1).some(s=>['agent','ask'].includes(s.kind) || s.name.endsWith('/start'));
       events.push(...replay(run,{...r,after},phase,entries,before,issues,end));
     }
