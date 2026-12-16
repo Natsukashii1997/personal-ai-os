@@ -11,6 +11,8 @@ import { createGithub } from './github.mjs';
 import { createHandoff } from './handoff.mjs';
 import { createThinking } from './thinking.mjs';
 import { createGoals } from './goals.mjs';
+import { diagnosis } from './diagnosis.mjs';
+import { diagnosisHtml } from './diagnosis-report.mjs';
 import { candidateHtml } from './candidate-report.mjs';
 import { comparisonHtml } from './comparison-report.mjs';
 import { createComparisons } from './comparisons.mjs';
@@ -1396,6 +1398,12 @@ export function createWorkbenchApi(options = {}) {
 
   return {
     getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
+    async diagnosis() {
+      // 只在打开本机报告时借用 A2 的一次快照。不需要读取思维评审或计算候选。
+      const cycle = { notes: [] };
+      const view = await goals.forCandidates(cycle);
+      return diagnosis(view, cycle.snapshot, cycle.asOf);
+    },
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
     thinking, results, comparisons: { list: comparisons.list, change: comparisons.change }, candidates: { list: candidates.list },
     // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
@@ -1454,16 +1462,20 @@ export function createWorkbenchServer(options = {}) {
     throw new HttpError(404, 'API_NOT_FOUND', '接口不存在');
   }
 
+  const reports = new Map([
+    ['/candidates', async () => candidateHtml(await api.candidates.list())],
+    ['/comparisons', async () => comparisonHtml(await api.comparisons.list())],
+    ['/diagnosis', async () => diagnosisHtml(await api.diagnosis())],
+  ]);
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       checkRequestOrigin(req, url.pathname === '/api/files' ? 'application/octet-stream' : 'application/json');
-      if (['/candidates','/comparisons'].includes(url.pathname) && req.method === 'GET') {
+      if (reports.has(url.pathname) && req.method === 'GET') {
         const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" };
         try {
-          const html = url.pathname === '/comparisons' ? comparisonHtml(await api.comparisons.list())
-            : candidateHtml(await api.candidates.list());
+          const html = await reports.get(url.pathname)();
           return res.writeHead(200, headers).end(html);
         } catch (err) {
           const status = err instanceof HttpError ? err.status : 500;
