@@ -15,6 +15,8 @@ import { diagnosis } from './diagnosis.mjs';
 import { diagnosisHtml } from './diagnosis-report.mjs';
 import { candidateHtml } from './candidate-report.mjs';
 import { comparisonHtml } from './comparison-report.mjs';
+import { methodHtml } from './method-report.mjs';
+import { createMethods } from './methods.mjs';
 import { createComparisons } from './comparisons.mjs';
 import { createCandidates } from './candidates.mjs';
 import { createResults } from './results.mjs';
@@ -379,7 +381,8 @@ export function createWorkbenchApi(options = {}) {
   const comparisons = createComparisons({ dir: path.join(dataDir,'workbench/comparisons'),
     receipts: path.join(dataDir,'evidence/comparison-checks'), now, HttpError, candidates,
     catalog: () => withQueueLock(standards.forComparisons) });
-  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking, candidates, comparisons });
+  const methods = createMethods({ dir: path.join(dataDir,'workbench/methods'), now, HttpError, comparisons });
+  const results = createResults({ dir: path.join(dataDir, 'workbench/results'), now, HttpError, readDb, thinking, candidates, comparisons, methods });
   const randomHex = options.randomHex ?? ((bytes = 3) => crypto.randomBytes(bytes).toString('hex'));
 
   // 串行协调今晚队列的写入（入队、调顺序、开班写答复），避免并发改 order 互相覆盖
@@ -1405,6 +1408,7 @@ export function createWorkbenchApi(options = {}) {
       return diagnosis(view, cycle.snapshot, cycle.asOf);
     },
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
+    methods: { list: methods.list, change: methods.change, match: methods.match },
     thinking, results, comparisons: { list: comparisons.list, change: comparisons.change }, candidates: { list: candidates.list },
     // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
     goals: { list: () => withQueueLock(goals.list), change: body => withQueueLock(() => goals.change(body)) },
@@ -1435,6 +1439,9 @@ export function createWorkbenchServer(options = {}) {
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
     if (is('GET', '/api/goals')) return api.goals.list();
     if (is('POST', '/api/goals')) return api.goals.change(await json());
+    if (is('GET', '/api/methods')) return api.methods.list();
+    if (is('POST', '/api/methods')) return api.methods.change(await json());
+    if (is('POST', '/api/methods/match')) return api.methods.match(await json());
     if (is('GET', '/api/comparisons')) return api.comparisons.list();
     if (is('POST', '/api/comparisons')) return api.comparisons.change(await json());
     if (is('GET', '/api/candidates')) return api.candidates.list();
@@ -1465,6 +1472,7 @@ export function createWorkbenchServer(options = {}) {
   const reports = new Map([
     ['/candidates', async () => candidateHtml(await api.candidates.list())],
     ['/comparisons', async () => comparisonHtml(await api.comparisons.list())],
+    ['/methods', async () => methodHtml(await api.methods.list())],
     ['/diagnosis', async () => diagnosisHtml(await api.diagnosis())],
   ]);
   const server = http.createServer(async (req, res) => {

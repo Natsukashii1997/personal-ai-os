@@ -162,5 +162,15 @@ export function createComparisons({dir,receipts,now,HttpError,candidates,catalog
     queue=job.catch(()=>{});
     return job;
   }
-  return {list:()=>serial(read),change:x=>serial(()=>change(x)),daily:cycle=>serial(()=>daily(cycle))};
+  // 与登记、撤回和日检串行。原始快照只在本机计算中使用，不并入对照接口。
+  function forMethods(cycle, use, needed) {
+    return serial(async()=>{
+      const state=needed && await needed();
+      if (needed && !state) return;
+      const c=await log.read(), data=await load(cycle);
+      const {trials}=await render(c,data);
+      return use({...data, trials, view:cycle.view, revision:c.revision},state);
+    });
+  }
+  return {forMethods,list:()=>serial(read),change:x=>serial(()=>change(x)),daily:cycle=>serial(()=>daily(cycle))};
 }

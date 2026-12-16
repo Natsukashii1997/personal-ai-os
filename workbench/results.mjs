@@ -6,7 +6,7 @@ const period = days => days === 7 || days === 30;
 const same = (a, b) => a.key === b.key && a.id === b.id;
 
 // 复盘只写本机日志，依赖中没有派发、改版本、改托管或发通知的入口。
-export function createResults({ dir, now, HttpError, readDb, thinking, candidates, comparisons }) {
+export function createResults({ dir, now, HttpError, readDb, thinking, candidates, comparisons, methods }) {
   const fail = (code, status, message) => { throw new HttpError(status, code, message); };
   const invalid = () => fail('RESULTS_DAMAGED', 500, '复盘日志不完整，请核对原记录');
   const stale = () => fail('RESULTS_CHANGED', 409, '复盘依据或观察已变化，请刷新后再核对');
@@ -136,7 +136,7 @@ export function createResults({ dir, now, HttpError, readDb, thinking, candidate
       const { promise, resolve } = Promise.withResolvers();
       const cycle = { ready: promise };
       cycle.published = daily(cycle, resolve).finally(resolve);
-      await Promise.all([cycle.published, candidates.daily(cycle), comparisons?.daily(cycle)]);
+      await Promise.all([cycle.published, candidates.daily(cycle), comparisons?.daily(cycle), methods?.daily(cycle)]);
     }),
   };
 }
