@@ -211,47 +211,62 @@ def same_run(job, hit):
 
 
 def reconcile(data, live, result):
-    """PR 的去留和委托的生死分别记账。只有原单可核验的终态才能解除占用。"""
-    jobs = dict(data.get("inflight", {}))
+    """同一 PR 可以先后有多笔在途原单。每笔均有可核验的终态才能解除占用。"""
+    jobs = {}
+    for ref, batch in data.get("inflight", {}).items():
+        if "row" in batch:  # 先前每个 PR 仅保存一笔在途委托
+            batch = {batch["order_id"]: batch}
+        for oid, job in batch.items():
+            require(oid and oid == job["order_id"] and job["row"]["ref"] == ref)
+            jobs[ref, oid] = job
     finished = dict(data.get("finished", {}))
     pending = data["pending"]
     remaining, running = {}, {}
+    for ref, request in pending.items():
+        job = dict(row=request.get("row"), key=request["key"], order_id=request.get("id"))
+        # 老启动记录没有原始行时，仅在原键、父运行号、现场证据均核实后补齐。
+        if (not job["row"] and job["order_id"] and job["key"] and live.get(ref, {}).get("evidence")
+                and same_run(job, result.get(ref, {}))):
+            job["row"] = live[ref]
+        jobs[ref, None] = job
+
     # 兼容只有 results 的旧快照。首次发现的外部在途委托也要保存原始行。
     for rows, hits in ((data["rows"], data["results"]), (live.values(), result)):
         for row in rows:
             ref = row["ref"]
             hit = hits.get(ref, {})
-            if ref not in pending and ref not in jobs and hit.get("state") == "running":
-                jobs[ref] = dict(hit, row=row)
-    for ref, request in pending.items():
-        require(ref not in jobs)
-        jobs[ref] = dict(row=request.get("row"), key=request["key"], order_id=request.get("id"))
+            if hit.get("state") != "running":
+                continue
+            if ref in pending and same_run(jobs[ref, None], hit):
+                continue
+            jobs.setdefault((ref, hit["order_id"]), dict(hit, row=row))
 
     # 现场换版、退场或读取不全，都不能拿现场行代替当时的委托。
-    stale = {ref for ref, job in jobs.items() if job["row"] and any(
-        job["row"].get(k) != live.get(ref, {}).get(k) for k in ("head", "base", "evidence"))}
-    reread = stale | {ref for ref, job in jobs.items()
-                      if job["row"] and not same_run(job, result.get(ref, {}))}
-    original = receipts([jobs[ref]["row"] for ref in sorted(reread)], pins=jobs) if reread else {}
-    for ref, job in jobs.items():
+    unknown = set()
+    for (ref, oid), job in jobs.items():
         row = job["row"]
-        hit = (original if ref in reread else result).get(ref, {})
+        hit = result.get(ref, {})
+        stale = not row or any(row.get(k) != live.get(ref, {}).get(k) for k in ("head", "base", "evidence"))
+        if row and (stale or not same_run(job, hit)):
+            hit = receipts([row], pins={ref: job}).get(ref, {})
         state = hit.get("state")
         matches = row and row["ref"] == ref and same_run(job, hit)
         if not matches or state not in ("running", "investigated", "needs_tests", "check_replacement",
                                         "stopped", "preflight_failed", "not_approved"):
-            if ref in pending:
+            if oid is None:
                 remaining[ref] = pending[ref]
             else:
-                running[ref] = dict(job, stale=ref in stale, state="unknown")
-            result[ref] = dict(state="unknown")
+                running.setdefault(ref, {})[oid] = dict(job, stale=stale, state="unknown")
+            unknown.add(ref)
         elif state == "running":
-            running[ref] = dict(hit, row=row, stale=ref in stale)
+            running.setdefault(ref, {})[hit["order_id"]] = dict(hit, row=row, stale=stale)
         else:
             # 一批最多三项。只归档原单，旧版候选和提问均不写入新版现场。
-            batch = finished.setdefault(hit["order_id"], {}).copy()
-            batch[ref] = dict(hit, head=row["head"], evidence=row["evidence"], stale=ref in stale)
+            batch = finished.get(hit["order_id"], {}).copy()
+            batch[ref] = dict(hit, head=row["head"], evidence=row["evidence"], stale=stale)
             finished[hit["order_id"]] = batch
+    for ref in unknown:
+        result[ref] = dict(state="unknown")
     return remaining, running, finished
 
 
