@@ -155,6 +155,8 @@ class Desktop(unittest.TestCase):
                             ("目标：修正同步\n完成标准：重复输入不重发", True),
                             ("验收：待确认\n目标：修复重复", False),
                             ("## 目标\n修正重复\n## 验收\n<!--\n待替换的模板\n-->", False),
+                            ("目标：修复重复\n## 验收\n待定\n备注：先看一下", False),
+                            ("目标：修复重复\n## 验收\n备注：先看一下", False),
                             ("只有标题", False), ("## 目标\n处理重复\n## 验收\n待定", False),
                             ("## 目标\n处理重复\n```\n## 验收\n假的\n```", False)]:
             self.issue["body"] = text
