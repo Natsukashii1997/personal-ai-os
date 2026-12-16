@@ -223,7 +223,7 @@ export function attemptsOf({run,steps}, report, at, children=[]) {
     // 只用通过核对的前缀。坏记录之后不再认定吻合，之前已知的预期不能被实际结果覆盖。
     const verified = new Set();
     serialSteps({run,steps:ordered},at,verified);
-    const progress = progressCheck({run,steps:ordered},children);
+    const progress = progressCheck({run,steps:ordered},children,verified);
     let allowed = true, cursor = 0;
     for (const [phase,entries] of byStage) {
       // 不能跨过别的阶段、提问或真实调用，把更晚的同名步骤当作紧接着的恢复。

@@ -649,3 +649,10 @@ for (const [label,change] of [
     assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
   });
 }
+test('救援后的首个派发必须是紧接的开工轮次，执行模式也要相符',async t=>{
+  for(const change of [a=>a[0].steps.at(-4)[0]='tgate-2',a=>a[1].input.autoloop=false]){
+    const runs=afterRescue();
+    change(runs);
+    assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+  }
+});

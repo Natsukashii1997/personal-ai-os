@@ -2,6 +2,17 @@
 
 更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1 已验收。D1 已验收。C2 先做只读预测与逐步回放，不重派。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## C2 第四轮返修（2026-12-16，Codex，#127，按常浩授权返修和复审，已提交，未发布）
+
+- 时间：开工 2026-12-16 14:25。补核父记录缺失而子运行仍在的情况。
+- 改了哪些文件：recovery-progress 逐轮登记配对，排除有独立启动依据的后续派发。recovery-attempts 沿用原顺序核对。补充测试与接口约定 5.19。
+- 测试：定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 结果 `ℹ pass 278` / `ℹ fail 0`。新增 20 项，旧版 16 项失败。全量见 PR。
+- 验证环境：真实，既有 50 次运行、26 点对齐，旧报告及 9 项输出一致。新反例用临时 SQLite，不派工程。
+- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 ledger-all-red.log、ledger-all-green.log、target5.log、audit.json、cost.json。各一次快照。
+- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
+- 发布与回读：未发布。双向交接与夜班挂起后继续待自然验证。
+- 本轮新坑：无。
+
 ## C2 第三轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
 
 - 时间：开工 2026-12-16 13:56。自动模式不能凭一条等待记录就认定实际交回。
