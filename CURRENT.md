@@ -4,9 +4,9 @@
 
 ## 既有 PR 技术续办（2026-12-16，Codex，#129、PR #130，授权至开 PR 和独立审查）
 
-- 时间：开工 2026-12-16 12:56。原任务逐条核查或出本地候选。
-- 改了哪些文件：`scripts/pr_followup.py` 查证，`workflows/paios.ts` 认领、复测、有限返工。回归见 tests 下 pr-followup、pr_followup_test 和 workflow-load。
-- 测试：`node --test tests/{pr-followup,paios-lib,workflow-load,contract}.test.mjs` 为 `ℹ pass 91` / `ℹ fail 0`，Python 单跑 8 项通过。截图超时已单测通过，完整结果见 CI。
+- 时间：开工 2026-12-16 12:56。原任务逐条核查或出本地候选。首轮返修增加 T3 原始运行核对和本机限次委托。
+- 改了哪些文件：`scripts/pr_followup.py` 查证，`workflows/paios.ts` 认领、复测、有限返工。测试见 tests 下 pr-followup、pr_followup_test、workflow-load 和 helpers/pr-origin。
+- 测试：`node --test tests/{pr-followup,paios-lib,workflow-load,contract}.test.mjs` 为 `ℹ pass 97` / `ℹ fail 0`，Python 单跑 10 项通过。截图超时已单测通过，完整结果见 CI。
 - 验证环境：真实 GitHub 原 43 项与隔离 Git 试合。T3 派活、复核和返工仅替身通过。
 - 外部前提与实测：本机合并官 #516、名册及 Git 对象。证据见 evidence/pr-followup-129-20261216/。
 - 截图：无界面改动。

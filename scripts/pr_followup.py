@@ -53,6 +53,11 @@ LIVE = """query($repo:String!, $num:Int!) {
    headRef { target { oid } } baseRef { target { oid } }
    mergeCommit { oid } mergedAt closedAt
    reviews(first:100) { totalCount nodes { id state updatedAt commit { oid } } }
+   reviewThreads(first:50) {
+    totalCount nodes { id isResolved isOutdated
+     comments(first:50) { totalCount nodes { id body updatedAt lastEditedAt } }
+    }
+   }
    closingIssuesReferences(first:50) {
     totalCount nodes { number state repository { nameWithOwner }
      timelineItems(last:1,itemTypes:[CLOSED_EVENT]) {
@@ -109,11 +114,26 @@ def issues(repo, live):
 def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
-def review_version(reviews):
-    nodes = reviews["nodes"]
-    require(len(nodes) == reviews["totalCount"] and all(x["id"] and x["state"] and x["updatedAt"] for x in nodes))
-    return digest(sorted((x["id"], x["state"], x["updatedAt"], (x.get("commit") or {}).get("oid") or "")
-                         for x in nodes))
+def review_version(reviews, threads):
+    def complete(page):
+        nodes = page["nodes"]
+        require(len(nodes) == len({x["id"] for x in nodes if x["id"]}) == page["totalCount"])
+        return nodes
+
+    votes = sorted((x["id"], x["state"], x["updatedAt"], (x.get("commit") or {}).get("oid") or "")
+                   for x in complete(reviews))
+    discussion = []
+    for thread in complete(threads):
+        require(type(thread["isResolved"]) is bool and type(thread["isOutdated"]) is bool)
+        messages = sorted((c["id"], digest(c["body"]), c["updatedAt"], c["lastEditedAt"])
+                          for c in complete(thread["comments"]))
+        discussion.append((thread["id"], thread["isResolved"], thread["isOutdated"], messages))
+    return digest([votes, sorted(discussion)])
+
+
+def confirm_saved(before, after, remote):
+    require(before["remote"] == remote and all(before[key] == after[key]
+            for key in ("head", "base", "action", "evidence")))
 
 
 def on_hold(body, block=""):
@@ -217,10 +237,11 @@ def inspect(ref):
              complete=ok, review=pr["reviewDecision"], issue=facts["closes"],
              review_note=m["blocked"] == "核对独立审查回执")
     action = route(f)
-    out.update(action=action, exceptions=f["exceptions"], ci=f["ci"], closed=closed,
+    out.update(action=action, branch=pr["headRefName"], reasons=m["ask"],
+               exception_paths=facts["paths"] if m["ask"] else [], exceptions=f["exceptions"], ci=f["ci"], closed=closed,
                possible=possible, held=held, draft=f["draft"], prior=prior)
     out["evidence"] = digest([out, f, m["evidence_sha"], pr["headRefName"], digest(pr["body"]),
-                              review_version(live["reviews"])])
+                              review_version(live["reviews"], live["reviewThreads"])])
     return out
 
 
@@ -233,7 +254,7 @@ def conflict_tree(head, base, run):
     return tree, sorted(set(names))
 
 
-def trees(root, row, candidate=None):
+def trees(root, row, candidate=None, record=None):
     """合并预演的树和冲突对象只写临时对象库。绝不 checkout、改工作区或写分支。"""
     with tempfile.TemporaryDirectory(prefix="paios-pr-") as tmp:
         objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
@@ -263,8 +284,14 @@ def trees(root, row, candidate=None):
         if names:
             require(set(touched) == set(names))
         # 对比原头而非带冲突标记的临时树，不能把残留标记当成旧内容。
-        require(run("--literal-pathspecs", "diff", "--no-ext-diff", "--check", head, candidate,
-                    "--", *names).returncode == 0)
+        command = ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--check",
+                   head, candidate, "--", *names]
+        result = run(*command)
+        require(result.returncode == 0)
+        if record is not None:
+            log = [hashlib.sha256(data).hexdigest() for data in (result.stdout, result.stderr)]
+            record.update(commit=candidate, command=["git", *command], exit=result.returncode, log=log)
+            record["digest"] = digest([head, base, record])
         return sorted(touched)
 
 
@@ -328,10 +355,20 @@ def main():
         if args.candidate is not None or (args.probe and row["action"] == "conflict"):
             if args.candidate is not None:
                 require(args.evidence and row["action"] in ("conflict", "ci"))
-            row["files"] = trees(root, row, args.candidate)
+            record = {}
+            row["files"] = trees(root, row, args.candidate, record)
+            if args.candidate:
+                # 不接受候选额外触碰的受保护路径，不能靠改测试结论抹掉原有例外。
+                import merge_officer as mo
+                require(not row["reasons"] and not mo.exception_reasons(
+                    dict(repo=args.ref.split("#")[0], paths=row["files"], deleting=row["files"],
+                         labels=[], from_fork=False, files_total=len(row["files"])), mo.load_rules()))
+                row["verification"] = record
         if args.retain:
             archive = Path.home() / "Library/Application Support/personal-ai-os/evidence/pr-followup"
-            row["bundle"] = retain(root, row["head"], row["base"], args.candidate, archive)
+            name = retain(root, row["head"], row["base"], args.candidate, archive)
+            confirm_saved(row, inspect(args.ref), remote_digest(root))
+            row["bundle"] = name
         print(json.dumps(row, ensure_ascii=False))
     except LookupError as exc:
         print(json.dumps({"action": "unknown", "reason": "missing_head" if str(exc) == "missing_head" else "missing_field"}))

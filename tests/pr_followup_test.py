@@ -76,12 +76,42 @@ class Versions(unittest.TestCase):
     def test_review_version_is_not_just_review_decision(self):
         first = {"id": "1", "state": "CHANGES_REQUESTED", "updatedAt": "a", "commit": {"oid": A}}
         reviews = {"totalCount": 1, "nodes": [first]}
-        before = care.review_version(reviews)
+        before = care.review_version(reviews, {"totalCount": 0, "nodes": []})
         first["updatedAt"] = "b"
-        self.assertNotEqual(care.review_version(reviews), before)
+        self.assertNotEqual(care.review_version(reviews, {"totalCount": 0, "nodes": []}), before)
         reviews["totalCount"] = 2
         with self.assertRaises(ValueError):
-            care.review_version(reviews)
+            care.review_version(reviews, {"totalCount": 0, "nodes": []})
+
+    def test_review_threads_and_incomplete_pages(self):
+        c = dict(id="c", body="original", updatedAt="a", lastEditedAt=None)
+        t = dict(id="t", isResolved=False, isOutdated=False, comments=dict(totalCount=1, nodes=[c]))
+        reviews = dict(totalCount=0, nodes=[])
+        threads = dict(totalCount=1, nodes=[t])
+        fingerprint = lambda: care.review_version(reviews, threads)
+        for target, key, value in [(c, "body", "changed"), (c, "updatedAt", "b"),
+                                   (t, "isResolved", True), (t, "isOutdated", True)]:
+            before = fingerprint()
+            target[key] = value
+            self.assertNotEqual(before, fingerprint())
+        t["comments"]["totalCount"] = 2
+        with self.assertRaises(ValueError):
+            fingerprint()
+        t["comments"]["nodes"].append(dict(c, id="reply"))
+        self.assertNotEqual(before, fingerprint())
+        threads["totalCount"] = 2
+        with self.assertRaises(ValueError):
+            fingerprint()
+
+    def test_recheck_after_save(self):
+        row = dict(head=A, base=B, evidence="x", action="conflict")
+        prior = dict(row, remote="stable")
+        care.confirm_saved(prior, row, "stable")
+        for key in row:
+            with self.assertRaises(ValueError):
+                care.confirm_saved(prior, dict(row, **{key: "changed"}), "stable")
+        with self.assertRaises(ValueError):
+            care.confirm_saved(prior, row, "changed")
 
     def test_hold_and_changed_evidence(self):
         self.assertTrue(care.on_hold("**暂不合并**，等验收"))
@@ -136,6 +166,11 @@ class Candidate(unittest.TestCase):
             git("add", "note")
             sha = candidate()
             self.assertEqual(check(sha), ["note"])
+            record = {}
+            care.trees(root, dict(head=head, base=base, action="conflict"), sha, record)
+            self.assertEqual((record["exit"], record["commit"]), (0, sha))
+            self.assertIn("--check", record["command"])
+            self.assertEqual(len(record["digest"]), 64)
             with tempfile.TemporaryDirectory() as location:
                 store = Path(location)
                 name = care.retain(root, head, base, sha, store)

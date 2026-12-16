@@ -2,26 +2,35 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { originDB } from "./helpers/pr-origin.mjs";
 import { loadWorkflows } from "./helpers/fake-t3.mjs";
 
 const file = fileURLToPath(new URL("../workflows/paios.ts", import.meta.url));
 const ref = "Natsukashii1997/demo#42";
-const args = { ref, evidence: "f".repeat(64), implementer: "claude", reviewer: "codex" };
-const proof = { ref, remote: "9".repeat(64), evidence: args.evidence, head: "a".repeat(40), base: "b".repeat(40), action: "conflict" };
+const args = { ref, source: "dev-run", taskId: "t1", head: "a".repeat(40), evidence: "f".repeat(64), implementer: "claude", reviewer: "codex" };
+const proof = { ref, branch: "paios/t1", exceptions: 0, reasons: [], exception_paths: [], remote: "9".repeat(64), evidence: args.evidence, head: "a".repeat(40), base: "b".repeat(40), action: "conflict" };
 const commit = "c".repeat(40);
-const start = (wf, payload = args) => wf.run("paios-pr-followup", payload);
+const start = async (wf, payload = args) => {
+  const receipt = await wf.run("paios-pr-order", { items: [payload] });
+  return receipt.outcome === "completed" ? receipt.value[0] : receipt;
+};
 function fixture(options = {}, store = new Map()) {
   const calls = [], agents = [];
   const wf = loadWorkflows(file, {
+    DatabaseSync: originDB(() => wf, options.mutate),
     sh(cmd, argv) {
+      if (cmd === "swift") return { code: 0, out: options.deny ? "cancel" : "approved" };
+      if (argv[3] === "--guard") return { code: 0, out: JSON.stringify(options.read?.(0, argv) ?? proof) };
       calls.push([cmd, ...argv]);
       assert.equal(cmd, "python3");
       assert.match(argv[1], /scripts\/pr_followup\.py$/);
       assert.equal(argv[2], ref);
       const state = options.read?.(calls.length, argv) ?? proof;
-      if (argv.includes("--retain")) {
-        const sha = argv[argv.indexOf("--candidate") + 1];
-        return { code: 0, out: JSON.stringify({ ...state, bundle: sha + ".bundle" }) };
+      if (argv.includes("--candidate")) {
+        const commit = argv[argv.indexOf("--candidate") + 1];
+        const verification = { command: ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--check", state.head, commit, "--", "file"],
+          exit: 0, commit, log: ["a".repeat(64), "b".repeat(64)], digest: "d".repeat(64), ...options.verify };
+        return { code: 0, out: JSON.stringify({ ...state, verification, ...(argv.includes("--retain") && { bundle: commit + ".bundle" }) }) };
       }
       return { code: 0, out: JSON.stringify(state) };
     },
@@ -162,5 +171,71 @@ test("远端其他引用出现变化即停，不能把并发写当作本次成�
   for (const n of [2, 3, 4]) {
     const { wf } = fixture({ read: i => i === n ? { ...proof, remote: "0".repeat(64) } : proof });
     assert.equal((await start(wf)).outcome, "stopped");
+  }
+});
+
+test("直接点工作流、本人验证未完成、原任务或 PR 对不上都不能开工", async () => {
+  const { wf, agents } = fixture();
+  assert.equal((await wf.run("paios-pr-followup", args)).outcome, "stopped");
+  assert.equal(agents.length, 0);
+  for (const options of [{ deny: true }, ...[
+    "DELETE FROM workflow_run_references",
+    "UPDATE workflow_runs SET idempotency_key='other' WHERE run_id='dev-run'",
+    "UPDATE workflow_run_references SET url='https://github.com/Natsukashii1997/demo/pull/41'",
+    "DELETE FROM workflow_steps WHERE name='head-0'",
+    "UPDATE workflow_steps SET result_json='false' WHERE name='owner'",
+    "UPDATE workflow_runs SET parent_run_id='bogus' WHERE workflow='paios-pr-followup'",
+    "UPDATE workflow_runs SET parent_wait='other' WHERE workflow='paios-pr-followup'",
+    "UPDATE workflow_runs SET idempotency_key='reused' WHERE workflow='paios-pr-followup'",
+    "UPDATE workflow_steps SET ended_at='2020-01-01T00:00:00.000Z' WHERE name='owner'",
+  ].map(sql => ({ mutate: db => db.exec(sql) }))]) {
+    const f = fixture(options);
+    assert.equal((await start(f.wf)).outcome, "stopped");
+    assert.equal(f.agents.length, 0);
+  }
+  for (const change of [{ source: "wrong" }, { taskId: "wrong" }, { ref: "Natsukashii1997/demo#41" }, { head: "c".repeat(40) }])
+    assert.equal((await start(wf, { ...args, ...change })).outcome, "stopped");
+  assert.equal(agents.length, 0);
+});
+
+test("实测进程凭据必须完整且对应当前候选", async () => {
+  for (const verify of [{ exit: 2 }, { command: [] }, { commit: proof.head }, { log: [] }, { digest: "" }]) {
+    const f = fixture({ verify });
+    assert.equal((await start(f.wf)).outcome, "stopped");
+  }
+});
+
+test("有合并例外只读取证，告诉核查方实际理由和路径，不发修复任务", async () => {
+  const { wf, agents } = fixture({ read: () => ({ ...proof, exceptions: 1, reasons: ["敏感路径"], exception_paths: ["gate.py"] }),
+    answer: () => ({ outcome: "done", value: { head: proof.head, finding: "存在例外", evidence: "检查了路径", next: "查已定范围", ownerQuestion: "" } }) });
+  assert.equal((await start(wf)).value?.status, "investigated");
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0][0], "audit");
+  assert.match(agents[0][1].brief, /敏感路径.*gate.py/);
+});
+
+test("受信进程只证明 Git 核验，CI 修复仍须原任务取得实际项目测试", async () => {
+  const { wf } = fixture({ read: () => ({ ...proof, action: "ci" }) });
+  const r = await start(wf);
+  assert.equal(r.value.status, "needs_tests");
+  assert.equal(r.value.process.commit, commit);
+  assert.equal(r.value.process.exit, 0);
+});
+
+test("第六、七版原任务也须核准最后一次完整提交，缺版本和旧分支停办", async () => {
+  for (const version of [5, 6, 7]) {
+    const { wf } = fixture({ mutate: db => db.prepare("UPDATE workflow_runs SET version=? WHERE run_id='dev-run'").run(version) });
+    assert.equal((await start(wf)).outcome, version === 5 ? "stopped" : "completed");
+  }
+  const f = fixture({ read: () => ({ ...proof, branch: "paios/t2" }) });
+  assert.equal((await start(f.wf)).outcome, "stopped");
+  assert.equal(f.agents.length, 0);
+});
+
+test("无原始证据、非原分支或只剩人工决策时，不触发本人验证", async () => {
+  for (const data of [{ branch: "other" }, { action: "decision" }, { head: commit }]) {
+    const f = fixture({ read: () => ({ ...proof, ...data }) });
+    assert.equal((await start(f.wf)).outcome, "stopped");
+    assert.ok(!f.wf.log.includes("step owner"));
   }
 });
