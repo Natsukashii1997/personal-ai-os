@@ -1,0 +1,210 @@
+"""正式调度的边界用隔离文件、假时钟和 T3 请求记录验证。"""
+import copy
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import pr_patrol as p
+
+REPO = "Natsukashii1997/demo"
+REF = REPO + "#1"
+AT = "2026-12-15T12:00:00+08:00"
+START = "2026-12-10T12:00:00+08:00"
+REPORT = dict(at=AT, complete={REPO: AT}, audit={REPO: dict(start=START, through=AT)},
+              notice="checked", status="complete", failed={})
+PULSE = dict(at=AT, start=START, repos=[REPO])
+ROW = dict(ref=REF, action="conflict", evidence="a" * 64, head="b" * 40, base="c" * 40,
+           remote="d" * 64, exceptions=0, reasons=[],
+           origin=dict(status="matched", kind="t3", source="e" * 32, taskId="dev"))
+ROW["handoff"] = p.pr_origin.handoff(ROW)
+ACTORS = ("claude", "antigravity")
+RID = "1" * 32
+RUN = json.dumps({"run": {"runId": RID, "workflow": "paios-pr-order"}})
+OPEN = {REF: (ROW["head"], ROW["base"], AT)}
+
+
+class Patrol(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state = self.root / "current.json"
+        for name, value in (("ROOT", self.root), ("signal", PULSE), ("probe", ROW),
+                            ("inventory", OPEN), ("receipts", {})):
+            value_patch = (patch.object(p, name, value) if name == "ROOT"
+                           else patch.object(p, name, return_value=copy.deepcopy(value)))
+            setattr(self, name, value_patch.start())
+            self.addCleanup(value_patch.stop)
+        start = patch.object(subprocess, "check_output", return_value=RUN)
+        self.start = start.start()
+        self.addCleanup(start.stop)
+
+    def test_signed_complete_only(self):
+        t = datetime.fromisoformat(AT).timestamp()
+        self.assertEqual(p.pulse(REPORT, [REPO], START, t), PULSE)
+        self.assertIsNone(p.pulse(REPORT, [REPO], START, t + p.FRESH))
+        self.assertIsNone(p.pulse(REPORT, [REPO], START, t - 1))
+        self.assertIsNone(p.pulse(REPORT, [REPO], None, t))
+        for bad in [dict(failed={REPO: "ledger"}), dict(complete={}), dict(notice="failed"),
+                    dict(audit={REPO: dict(start=START, through=START)}), dict(status="partial"),
+                    dict(audit={REPO: dict(start=AT, through=AT)})]:
+            self.assertIsNone(p.pulse(dict(REPORT, **bad), [REPO], START, t))
+        with self.assertRaises(ValueError):
+            p.pulse(REPORT, [REPO] * 2, START, t)
+
+    def test_replayed_signal_never_launches_or_writes_again(self):
+        first = p.run(tick=True)
+        before = self.state.stat().st_ino
+        self.assertEqual(p.run(tick=True), first)
+        self.assertEqual(before, self.state.stat().st_ino)
+        self.probe.assert_called_once_with(REF)
+        self.start.assert_not_called()
+
+    def test_overlap_and_torn_file(self):
+        with (self.root / "lock").open("a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.assertIsNone(p.run(tick=True))
+            with self.assertRaises(BlockingIOError):
+                p.run(refs=[REF], actors=ACTORS)
+        self.state.write_text("{")
+        with self.assertRaises(ValueError):
+            p.run(tick=True)
+        self.probe.assert_not_called()
+        self.start.assert_not_called()
+
+    def test_inventory_or_cycle_changed(self):
+        self.inventory.side_effect = [OPEN, {}]
+        with self.assertRaises(ValueError):
+            p.run()
+        self.assertFalse(self.state.exists())
+        self.inventory.side_effect = None
+        self.signal.side_effect = [PULSE, None]
+        with self.assertRaises(ValueError):
+            p.run()
+        self.assertFalse(self.state.exists())
+
+    def test_retry_and_partial_are_not_a_success_watermark(self):
+        self.probe.side_effect = subprocess.TimeoutExpired("probe", 1)
+        self.assertTrue(p.run(tick=True)["partial"])
+        self.probe.side_effect = None
+        self.assertIsNone(p.run(tick=True))
+        self.assertEqual(self.probe.call_count, 1)
+        self.assertFalse(p.run()["partial"])
+        self.assertEqual(self.probe.call_count, 2)
+        self.start.assert_not_called()
+
+    def test_manual_and_only_current_explicit_batch(self):
+        p.run(tick=True)
+        self.assertEqual(p.run(refs=[REF], actors=ACTORS), {"order": RID})
+        command = self.start.call_args[0][0]
+        self.assertEqual(command[:4], ["t3", "workflow", "start", "paios-pr-order"])
+        self.assertEqual(json.loads(command[-2]), p.pr_origin.handoff(ROW, ACTORS)["order"])
+        with self.assertRaises(ValueError):
+            p.run(refs=[REF], actors=ACTORS)
+        self.start.assert_called_once()
+
+    def test_queues_only_route_current_decisions(self):
+        rows = [ROW, dict(ROW, ref="question"), dict(ROW, ref="refused"),
+                dict(ref="decision", action="decision"), dict(ref="gap", action="unknown")]
+        results = {"question": dict(state="investigated", review_question=True),
+                   "refused": dict(state="not_approved")}
+        self.assertEqual(p.queues(rows, results), dict(decisions=["decision"], requestable=[REF],
+                                                       check_questions=["question"], unknown=["gap"]))
+        p.run(tick=True)
+        self.signal.return_value = None
+        self.assertIsNone(p.run()["queues"])
+        self.start.assert_not_called()
+
+    def test_timeout_after_issue_matches_only_same_key(self):
+        self.start.side_effect = subprocess.TimeoutExpired("t3", 35)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            p.run(refs=[REF], actors=ACTORS)
+        saved = json.loads(self.state.read_text())
+        self.receipts.return_value = {REF: dict(order_id=RID, key="unrelated", state="running")}
+        self.assertEqual(p.run(tick=True)["results"][REF]["state"], "unknown")
+        self.receipts.return_value = {REF: dict(order_id=RID, key=saved["pending"][REF]["key"], state="running")}
+        hit = p.run(tick=True)
+        self.assertEqual(hit["results"][REF]["state"], "running")
+        self.assertFalse(hit["pending"])
+        self.start.assert_called_once()
+
+    def test_rejected_or_running_never_automatically_restarts(self):
+        for status in ("stopped", "not_approved", "running", "unknown", "preflight_failed", "investigated", "stale"):
+            self.receipts.return_value = {REF: dict(order_id=RID, state=status)}
+            p.run(tick=True)
+            with self.assertRaises(ValueError):
+                p.run(refs=[REF], actors=ACTORS)
+        self.start.assert_not_called()
+        self.receipts.return_value = {REF: dict(order_id=RID, state="not_approved")}
+        with self.assertRaises(ValueError):
+            p.run(refs=[REF], actors=ACTORS, retry="a" * 32)
+        p.run(refs=[REF], actors=ACTORS, retry=RID)
+        self.start.assert_called_once()
+
+    def test_disallowed_order(self):
+        for refs in ([REF] * 2, [REF, "a", "b", "c"], ["other#2"]):
+            with self.assertRaises(ValueError):
+                p.run(refs=refs, actors=ACTORS)
+        for who in (("claude", "claude"), ("unlisted", "codex")):
+            with self.assertRaises(ValueError):
+                p.run(refs=[REF], actors=who)
+        self.probe.return_value = dict(ROW, evidence="e" * 64)
+        with self.assertRaises(ValueError):
+            p.run(refs=[REF], actors=ACTORS)
+        self.signal.return_value = None
+        with self.assertRaises(ValueError):
+            p.run(refs=[REF], actors=ACTORS)
+        self.start.assert_not_called()
+
+    def test_finished_child_triggers_immediate_live_reread(self):
+        self.receipts.return_value = {REF: dict(order_id=RID, state="running")}
+        p.run(tick=True)
+        self.probe.return_value = dict(ref=REF, action="merged", head=ROW["head"], base="", merge="a" * 40)
+        self.receipts.side_effect = [{REF: dict(order_id=RID, state="stopped")}, {}]
+        data = p.run(tick=True)
+        self.assertEqual(data["rows"][0]["action"], "merged")
+        self.assertEqual(self.probe.call_count, 2)
+        self.start.assert_not_called()
+
+class Infrastructure(unittest.TestCase):
+    def test_github_incomplete_and_duplicate_read_rejected(self):
+        node = dict(number=1, headRefOid=ROW["head"], baseRef={"target": {"oid": ROW["base"]}}, updatedAt=AT)
+
+        def inventory(n, nodes, **more):
+            page = dict(totalCount=n, nodes=nodes)
+            result = dict(data={"r0": {"pullRequests": page}}, **more)
+            with patch("subprocess.check_output", return_value=json.dumps(result)):
+                return p.inventory([REPO])
+        self.assertEqual(inventory(1, [node]), OPEN)
+        with self.assertRaises(ValueError):
+            inventory(2, [node])
+        with self.assertRaises(ValueError):
+            inventory(2, [node, node])
+        with self.assertRaises(ValueError):
+            inventory(1, [node], errors=["partial"])
+
+    def test_terminal_proxy_preserved_and_only_loopback_fallback(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(sys, "platform", "darwin"), \
+                patch("urllib.request.getproxies") as proxies, patch("urllib.request.proxy_bypass", return_value=False):
+            for bad in ("http://other:8888", "http://127.0.0.1:65536", "http://x@localhost:80"):
+                proxies.return_value = {"https": bad}
+                self.assertIsNone(p.follow.remote_env())
+            proxies.return_value = {"https": "http://127.0.0.1:8888"}
+            self.assertEqual(p.follow.remote_env(), {"HTTPS_PROXY": "http://127.0.0.1:8888"})
+            with patch("urllib.request.proxy_bypass", return_value=True):
+                self.assertIsNone(p.follow.remote_env())
+            os.environ["all_proxy"] = "configured"
+            self.assertIsNone(p.follow.remote_env())
+
+    def test_missing_candidate_cannot_be_reported_as_saved(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p, "ROOT", Path(tmp) / "state"), \
+                patch.object(p.pr_receipts, "snapshot", return_value={REF: dict(state="needs_tests", commit="a" * 40)}):
+            self.assertEqual(p.receipts([ROW])[REF]["state"], "unknown")
