@@ -117,7 +117,7 @@ class Patrol(unittest.TestCase):
         results = {"question": dict(state="investigated", review_question=True),
                    "refused": dict(state="not_approved")}
         self.assertEqual(p.queues(rows, results), dict(decisions=["decision"], requestable=[REF],
-                                                       check_questions=["question"], unknown=["gap"]))
+                                                       check_questions=["question"], unknown=["gap"], technical=["refused"]))
         p.run(tick=True)
         self.signal.return_value = None
         self.assertIsNone(p.run()["queues"])
@@ -148,6 +148,43 @@ class Patrol(unittest.TestCase):
             p.run(refs=[REF], actors=ACTORS, retry="a" * 32)
         p.run(refs=[REF], actors=ACTORS, retry=RID)
         self.start.assert_called_once()
+
+    def test_unresolved_a_does_not_block_b(self):
+        other = dict(ROW, ref=REPO + "#2", evidence="6" * 64)
+        self.inventory.return_value[other["ref"]] = OPEN[REF]
+        self.probe.side_effect = lambda ref: dict(ROW if ref == REF else other)
+        self.receipts.side_effect = lambda rows: {}
+        self.start.side_effect = [subprocess.TimeoutExpired("t3", 35), RUN]
+        with self.assertRaises(subprocess.TimeoutExpired):
+            p.run(refs=[REF], actors=ACTORS)
+        data = p.run(tick=True)
+        self.assertTrue(data["partial"])
+        self.assertFalse(data["incomplete_inventory"])
+        self.assertEqual(data["queues"]["requestable"], [other["ref"]])
+        self.assertEqual(p.run(refs=[other["ref"]], actors=ACTORS)["order"], RID)
+
+    def test_order_recorded_before_head_change(self):
+        p.run(refs=[REF], actors=ACTORS)
+        request = json.loads(self.state.read_text())["pending"][REF]
+        new = dict(ROW, head="1" * 40, evidence="3" * 64)
+        self.probe.return_value = new
+        self.inventory.return_value = {REF: (new["head"], new["base"], AT)}
+        self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
+        with patch.object(p.pr_receipts, "snapshot", return_value={
+                REF: dict(state="not_approved", key=request["key"], order_id=RID)}) as previous:
+            new_data = p.run(tick=True)
+        previous.assert_called_once_with([ROW])
+        self.assertEqual(new_data["pending"], {})
+        self.assertEqual(new_data["results"], {})
+        self.assertEqual(new_data["queues"]["requestable"], [REF])
+
+    def test_project_checks_bound_to_candidate(self):
+        candidate = "4" * 40
+        hit = {REF: dict(state="needs_tests", commit=candidate)}
+        waiting = p.validations([dict(ROW, ci="passed")], hit, {})
+        self.assertEqual(waiting[REF]["state"], "needs_tests")
+        reported = p.validations([dict(ROW, head=candidate, ci="passed")], {}, waiting)
+        self.assertEqual(reported[REF]["state"], "github_passed")
 
     def test_disallowed_order(self):
         for refs in ([REF] * 2, [REF, "a", "b", "c"], ["other#2"]):
@@ -208,3 +245,24 @@ class Infrastructure(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(p, "ROOT", Path(tmp) / "state"), \
                 patch.object(p.pr_receipts, "snapshot", return_value={REF: dict(state="needs_tests", commit="a" * 40)}):
             self.assertEqual(p.receipts([ROW])[REF]["state"], "unknown")
+
+    def test_real_bundle_must_restore_its_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def git(*args):
+                return p.follow.git(repo, *args)
+            git("init", "-q")
+            versions = []
+            for text in ("start", "next", "done"):
+                (repo / "note").write_text(text)
+                git("add", "note")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", text)
+                versions.append(git("rev-parse", "HEAD"))
+            base, head, commit = versions
+            row = dict(ROW, head=head, base=base, action="ci")
+            filename = p.follow.retain(repo, head, base, commit, repo / "archive")
+            bundle = repo / "archive" / filename
+            self.assertTrue(p.check_bundle(repo, bundle, commit, row))
+            bundle.write_bytes(bundle.read_bytes().split(b"\n\n", 1)[0] + b"\n\n")
+            with self.assertRaises((subprocess.CalledProcessError, ValueError)):
+                p.check_bundle(repo, bundle, commit, row)
