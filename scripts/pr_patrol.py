@@ -252,8 +252,10 @@ def refresh(path, data, patrol):
     tracked.update(result)
     for ref, row in live.items():
         if row["action"] in TERMINAL:
-            ended[ref] = dict(action=row["action"], head=row["head"], merge=row.get("merge"),
-                              project=project.pop(ref, None))
+            final = dict(action=row["action"], head=row["head"], merge=row.get("merge"))
+            old_end = ended.get(ref, {})
+            same = all(old_end.get(k) == v for k, v in final.items())
+            ended[ref] = dict(final, project=project.pop(ref, old_end.get("project") if same else None))
             tracked.discard(ref)
         elif row["action"] != "unknown":
             ended.pop(ref, None)

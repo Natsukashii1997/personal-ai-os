@@ -230,6 +230,9 @@ class Patrol(unittest.TestCase):
         self.assertEqual(merged["ended"][REF]["merge"], "a" * 40)
         self.assertEqual(merged["ended"][REF]["project"]["state"], "github_passed")
         self.assertEqual(merged["watch"], [])
+        stamp = self.state.stat().st_ino
+        self.assertEqual(p.run(tick=True), merged)
+        self.assertEqual(self.state.stat().st_ino, stamp)
         self.receipts.return_value = {}
         self.signal.return_value = dict(PULSE, at="2026-12-15T13:30:00+08:00")
         retired = p.run(tick=True)
