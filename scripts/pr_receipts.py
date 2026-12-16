@@ -106,7 +106,7 @@ def verify_result(value, trace, row, item, run_id, scope):
     return dict(state="needs_tests", commit=commit)
 
 
-def classify(db, order, items, index, child, row, store):
+def classify(db, order, items, index, child, row, store, duplicate_of=None):
     oid = order["run_id"]
     item = items[index]
     fingerprint = item["evidence"]
@@ -170,8 +170,13 @@ def classify(db, order, items, index, child, row, store):
             wait["outcome"] == child["status"] and wait.get("value") == json.loads(child["result_json"] or "null"))
     trace = steps(db, rid)
     require(done(trace, "origin") == permit)
+    if duplicate_of:
+        # 两单都通过预检，另一单先认领。原单必须确实在认领时停止，不能借用对方的结果。
+        require(owner == duplicate_of != rid and child["status"] == "stopped" and
+                set(trace) == {"origin", "inspect", "before-claim", "claim"} and
+                read(trace, "inspect", row, item)["remote"] == read(trace, "before-claim", row, item)["remote"])
     if owner or "claim" in trace:
-        require(owner == rid == done(trace, "claim") == store.get(GRANT + permit) and
+        require(owner == (duplicate_of or rid) == done(trace, "claim") and store.get(GRANT + permit) == rid and
                 stamp(child["started_at"]) <= stamp(trace["claim"]["ended_at"]) <= stamp(child["ended_at"]) and
                 0 <= stamp(trace["claim"]["ended_at"]) - approved < 12 * 3600)
     if child["status"] == "stopped":
@@ -203,6 +208,7 @@ def lookup(db, row, orders, children, store, pin=None):
     claim = store.get(CLAIM + evidence) if evidence else None
     matching = [(order, batch, i) for order, batch, i in orders if batch[i]["evidence"] == evidence]
     active = [child for child, p in children if p["evidence"] == evidence]
+    duplicate_of = None
     if pin:
         # 同证据可有多次预检。先定位原单，不能让后来的重提遮住已知回执。
         require(pin.get("order_id") or pin.get("key"))
@@ -212,10 +218,16 @@ def lookup(db, row, orders, children, store, pin=None):
         require(len(matching) == 1)
         oid = matching[0][0]["run_id"]
         related = [c for c in active if c["parent_run_id"] == oid]
-        if not related and claim and any(c["run_id"] == claim for c in active):
-            # 另一笔已认领。原单仅可核对未派出的预检或未核准回执。
-            store = dict(store)
-            del store[CLAIM + evidence]
+        if claim and any(c["run_id"] == claim and c["parent_run_id"] != oid for c in active):
+            if related:
+                # 只按原单查询时处理重叠。先按常规入口验证唯一认领方的完整终态。
+                winner = lookup(db, row, orders, children, store)
+                require(winner.get("run_id") == claim and winner["state"] in ("stopped", "investigated", "needs_tests"))
+                duplicate_of = claim
+            else:
+                # 另一笔已认领。原单仅可核对未派出的预检或未核准回执。
+                store = dict(store)
+                del store[CLAIM + evidence]
             claim = None
         active = related
         if pin.get("run_id"):
@@ -252,7 +264,7 @@ def lookup(db, row, orders, children, store, pin=None):
     require(matching)
     candidates = []
     for order, batch, i in matching:
-        answer = classify(db, order, batch, i, child, row, store)
+        answer = classify(db, order, batch, i, child, row, store, duplicate_of)
         answer["order_id"] = order["run_id"]
         key = order["idempotency_key"]
         if isinstance(key, str) and KEY.fullmatch(key):

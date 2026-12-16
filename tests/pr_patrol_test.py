@@ -319,6 +319,20 @@ class Patrol(unittest.TestCase):
         self.assertEqual(recovered["finished"][RID][REF]["evidence"], ROW["evidence"])
         self.start.assert_not_called()
 
+    def test_legacy_pending_uses_original_identity_even_with_a_later_preflight(self):
+        data = p.run()
+        key = "pr-patrol/" + "5" * 64
+        data["pending"] = {REF: dict(key=key, id=RID)}
+        p.save(self.state, data)
+        original = dict(order_id=RID, key=key, state="not_approved")
+        later = dict(order_id="7" * 32, state="not_approved")
+        self.receipts.side_effect = lambda rows, pins=None: {REF: original if pins else later}
+        result = p.run(tick=True)
+        self.assertFalse(result["pending"])
+        self.assertEqual(result["finished"][RID][REF]["key"], key)
+        self.assertEqual(result["results"][REF], later)
+        self.start.assert_not_called()
+
     def test_unconfirmed_early_format_has_no_row(self):
         path = self.state
         data = p.run()
