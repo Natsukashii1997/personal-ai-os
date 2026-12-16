@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 from contextlib import closing
 from datetime import datetime, timezone
@@ -92,6 +93,83 @@ def task_ready(body):
     return seen == {"goal", "acceptance"}
 
 
+ZERO = "0" * 40
+
+
+def changes(common, ref, limit):
+    """原始引用日志才有 old。只支持有完整本机文件日志的仓库，缺证时保留技术分流。"""
+    logs = common / "logs"
+    path = logs / ref
+    if path.resolve(strict=True) != path:
+        raise ValueError("log path")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("log type")
+        data = stream.read(8 * 1024 * 1024 + 1)
+    if len(data) > 8 * 1024 * 1024 or not data.endswith(b"\n"):
+        raise ValueError("incomplete log")
+    newer = None
+    for raw in reversed(data[:-1].split(b"\n")[-limit:]):
+        record = re.fullmatch(rb"([0-9a-f]{40}) ([0-9a-f]{40}) [^\t]+ (\d+) [+-]\d{4}\t(.*)", raw)
+        if not record:
+            raise ValueError("log record")
+        old, new, stamp, subject = (part.decode() for part in record.groups())
+        if newer and (new != newer[0] or int(stamp) > newer[1]):
+            raise ValueError("log gap")
+        newer = old, int(stamp)
+        yield old, new, int(stamp), subject
+
+
+def normal_move(root, git, ref, old, new, subject):
+    """动作文字只选择要核实的提交关系，不能单独证明一次提交。"""
+    def read(*args):
+        return git(root, "--no-replace-objects", *args)
+
+    def parents(sha):
+        return read("show", "-s", "--format=%P", sha).split()
+
+    if old == ZERO:
+        return subject.startswith("commit (initial):") and not parents(new)
+    if subject.startswith("commit:"):
+        return parents(new) == [old]
+    if subject.startswith("commit (amend):"):
+        return parents(old) == parents(new)
+    if subject.startswith("merge ") and subject.endswith(": Fast-forward"):
+        return read("merge-base", old, new) == old
+    if subject.startswith(("commit (merge):", "merge ")):
+        graph = parents(new)
+        return len(graph) >= 2 and graph[0] == old
+    finish = re.fullmatch(r"rebase \(finish\): " + re.escape(ref) + r" onto ([0-9a-f]{40})", subject)
+    if finish:
+        onto = finish[1]
+        return read("merge-base", onto, new) == onto and bool(read("merge-base", old, new))
+    return False
+
+
+def branch_gap(root, git, common, ref, pushes):
+    # 同秒可能还有更早的重置。即便已找到首推，仍须查完该秒，不能把 X → 父 → X 当成新提交。
+    seen = set()
+    index = 0
+    for old, new, stamp, subject in changes(common, ref, 2000):
+        if not seen and new != pushes[0][0]:
+            return "branch_head"
+        if index == len(pushes):
+            if stamp < pushes[-1][1]:
+                return None
+            if old == ZERO and new not in seen and subject.startswith("branch: Created from "):
+                return None  # 仅作同秒内的起点，建分支本身不能匹配一次推送。
+        if new in seen or new == old or old in seen or not normal_move(root, git, ref, old, new, subject):
+            return "branch_replaced"
+        seen.add(new)
+        if index < len(pushes) and new == pushes[index][0]:
+            if stamp > pushes[index][1]:
+                return "branch_history"
+            index += 1
+        if index == len(pushes) and (stamp < pushes[-1][1] or old == ZERO):
+            return None
+    return "push_history"
+
+
 def desktop(root, row, live, git, branch):
     provider, number = branch.groups()
     repo = row["ref"].split("#")[0]
@@ -113,51 +191,28 @@ def desktop(root, row, live, git, branch):
     if not all(git(root, "show-ref", "--verify", "--hash", ref) == sha
                for ref in ("refs/heads/" + name, upstream)):
         return missing("branch_head")
-    log = git(root, "reflog", "show", "-n", "1000", "--date=unix", "--format=%H %gD %gs", upstream)
+    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
     opened, created = epoch(live["createdAt"]), epoch(issue["createdAt"])
     if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) >= opened:
         return missing("issue_revised")
-    entry = re.compile(r"([0-9a-f]{40}) " + re.escape(upstream) + r"@\{([0-9]+)\} update by push")
     # 由近及远核对直到开 PR 时本机最后一条记录，不得跳过中间的 fetch 等事件。
     pushes = []
-    first = None
-    for line in log.splitlines():
-        event = entry.fullmatch(line)
-        if not event:
+    for old, new, stamp, action in changes(common, upstream, 1000):
+        if action != "update by push" or old == new:
             return missing("local_push")
-        pushes.append(event.groups())
-        # 两个系统只有秒级精度。同秒不能判定是开单前还是开单后推送。
-        if int(event[2]) == opened:
+        pushes.append((new, stamp))
+        if stamp == opened:
             return missing("opening_order")
-        if int(event[2]) < opened:
-            first = event
+        if stamp < opened:
             break
-    if not first or int(first[2]) <= created or pushes[0][0] != sha:
+    if not pushes or not created < pushes[-1][1] < opened or pushes[0][0] != sha:
         return missing("opening_push")
-    # 开单前最后一次推送时就应有这份任务内容，后补提交不能倒推开单依据。
-    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) >= min(int(first[2]), int(pushes[0][1])):
+    # 日志时间已核对单调。开单前最后一次推送时就应有这份任务内容。
+    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) >= pushes[-1][1]:
         return missing("issue_after_push")
-    # 变基或 amend 会换祖先。在同一本地分支逐次找到这些推送，禁止跨断档、重置或换支。
-    local = "refs/heads/" + name
-    history = git(root, "reflog", "show", "-n", "2000", "--date=unix", "--format=%H %gD %gs", local)
-    change = re.compile(r"([0-9a-f]{40}) " + re.escape(local) + r"@\{([0-9]+)\} (.*)")
-    index = 0
-    for line in history.splitlines():
-        item = change.fullmatch(line)
-        if not item:
-            return missing("branch_history")
-        # 先核动作，包括最后命中的那一条，防止同秒、同 SHA 的 reset 或重建冒认推送。
-        if not item[3].startswith(("commit:", "commit (initial):", "commit (amend):", "commit (merge):",
-                                   "merge ", "rebase (finish):")):
-            return missing("branch_replaced")
-        if item[1] == pushes[index][0]:
-            if int(item[2]) > int(pushes[index][1]):
-                return missing("branch_history")
-            index += 1
-            if index == len(pushes):
-                break
-    if index != len(pushes):
-        return missing("push_history")
+    gap = branch_gap(root, git, common, "refs/heads/" + name, pushes)
+    if gap:
+        return missing(gap)
 
     # 绑定任务版本和本机推送两端。对外只给同仓任务编号和摘要，不抄正文、路径或会话内容。
     anchor = [row["ref"], live["id"], live["createdAt"], owner, name, sha, pushes,

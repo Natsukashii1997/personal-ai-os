@@ -23,6 +23,10 @@ class Desktop(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        clock = patch.dict(os.environ, GIT_COMMITTER_DATE="2026-01-01T00:00:00Z",
+                           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+        clock.start()
+        self.addCleanup(clock.stop)
         self.git("init", "-q")
         self.git("init", "-q", "--bare", "upstream")
         self.git("remote", "add", "origin", str(self.root / "upstream"))
@@ -76,79 +80,47 @@ class Desktop(unittest.TestCase):
         self.assertEqual(proof["taskId"], "claude-23")
 
     def test_intervening_fetch_cannot_be_hidden_by_push(self):
-        # 跟踪分支开 PR 前一条为 fetch，即使后面真实推送也不能追认来源。
-        sha = self.row["head"]
-        upstream = "refs/remotes/origin/" + self.row["branch"]
+        # 开 PR 前最后一条为 fetch，后续本机补推不能追认。
         self.live["createdAt"] = "2026-02-01T00:00:00Z"
-        def git(root, *args):
-            if args[0] == "reflog":
-                return "\n".join(f"{sha} {upstream}@{{{time}}} {msg}" for time, msg in [
-                    (1797406413, "update by push"), (1767225600, "fetch origin"), (1767139200, "update by push")])
-            return care.git(root, *args)
-        self.assertFalse(origin.discover(self.root, self.row, self.live, git).get("source"))
+        self.commit()
+        self.git("update-ref", "-m", "fetch origin", "refs/remotes/origin/" + self.row["branch"], "HEAD")
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2026-03-01T00:00:00Z"):
+            self.commit()
+            self.git("push", "-q", "origin", "HEAD")
+        proof = self.lookup(dict(self.row, head=self.git("rev-parse", "HEAD")))
+        self.assertEqual(proof["reason"], "local_push")
 
     def test_local_amend_survives_but_replacement_does_not(self):
-        # 两次推送之间开 PR，固定模拟时间，只对临时裸库改写分支。
         self.live["createdAt"] = "2026-02-01T00:00:00Z"
-        initial = self.row["head"]
-        def read():
-            def git(root, *args):
-                if args[0] == "reflog" and args[-1].startswith("refs/remotes/"):
-                    return "\n".join(f"{sha} {args[-1]}@{{{stamp}}} update by push"
-                                     for sha, stamp in [(self.row["head"], 1797406413), (initial, 1767225600)])
-                if args[0] == "reflog":
-                    log = care.git(root, *args)
-                    import re
-                    return "\n".join(re.sub(r"@\{[0-9]+\}", "@{1767225500}" if line.startswith(initial) else
-                                              "@{1797406400}", line) for line in log.splitlines())
-                return care.git(root, *args)
-            return origin.discover(self.root, self.row, self.live, git)
-        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false",
-                 "commit", "--allow-empty", "--amend", "-qm", "amended")
-        self.commit()  # 同一次推送之前允许有多次本地提交
-        self.git("push", "-q", "--force-with-lease", "origin", "HEAD")
-        self.row["head"] = self.git("rev-parse", "HEAD")
-        self.assertEqual(read()["status"], "matched")
-        self.git("checkout", "-qb", "another")
-        self.commit()
-        self.git("branch", "-f", self.row["branch"], "HEAD")
-        self.git("push", "-q", "origin", self.row["branch"])
-        self.row["head"] = self.git("rev-parse", "HEAD")
-        self.assertEqual(read()["status"], "unverified")
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2026-03-01T00:00:00Z"):
+            self.move("commit", "--allow-empty", "--amend", "-qm", "amended")
+            self.commit()  # 同一次推送之前允许有多次本地提交
+            self.publish()
+            self.git("checkout", "-qb", "another")
+            self.commit()
+            self.git("branch", "-f", self.row["branch"], "HEAD")
+            self.git("push", "-q", "origin", self.row["branch"])
+            self.row["head"] = self.git("rev-parse", "HEAD")
+            self.assertEqual(self.lookup()["status"], "unverified")
 
     def test_same_branch_recreated_after_original_push_is_not_continuous(self):
-        import re
-        def git(root, *args):
-            out = care.git(root, *args)
-            if args[0] == "reflog" and args[-1].startswith("refs/heads/"):
-                return re.sub(r"@\{[0-9]+\}", "@{4102444800}", out)
-            return out
-        self.assertFalse(origin.discover(self.root, self.row, self.live, git).get("source"))
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2026-03-01T00:00:00Z"):
+            self.git("checkout", "--detach", "-q")
+            self.git("branch", "-D", self.row["branch"])
+            self.git("checkout", "-qb", self.row["branch"])
+            self.assertFalse(self.lookup().get("source"))
 
     def test_issue_version_at_push_not_just_opening(self):
-        from datetime import datetime, timezone
-        import re
-        real_log = self.git("reflog", "show", "--date=unix", "--format=%gD", "refs/remotes/origin/" + self.row["branch"])
-        pushed = int(re.search(r"@\{(\d+)\}", real_log)[1])
-        def stamp(t):
-            return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.issue["lastEditedAt"] = stamp(pushed - 1)
+        self.issue["lastEditedAt"] = "2025-12-31T23:59:59Z"
         self.assertEqual(self.lookup()["status"], "matched")
-        self.issue["lastEditedAt"] = stamp(pushed + 1)
+        self.issue["lastEditedAt"] = "2026-01-01T00:00:01Z"
         self.assertEqual(self.lookup()["status"], "unverified")
-        self.commit()
-        self.git("push", "-q", "origin", "HEAD")
-        self.row["head"] = self.git("rev-parse", "HEAD")
-        def git(root, *args):
-            out = care.git(root, *args)
-            if args[0] == "reflog" and args[-1].startswith("refs/remotes/"):
-                return re.sub(r"@\{[0-9]+\}", "@{" + str(pushed + 5) + "}", out, count=1)
-            return out
-        self.assertEqual(origin.discover(self.root, self.row, self.live, git)["status"], "matched")
-
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2026-01-01T00:00:05Z"):
+            self.commit()
+            self.publish()
         # 同一修订、同一推送序列，若最新补推晚于开 PR，不能倒推成开单时已有该版本。
-        self.live["createdAt"] = stamp(pushed + 3)
-        self.assertEqual(origin.discover(self.root, self.row, self.live, git)["status"], "unverified")
+        self.live["createdAt"] = "2026-01-01T00:00:03Z"
+        self.assertEqual(self.lookup()["status"], "unverified")
 
     def test_ambiguous_github_seconds_do_not_establish_order(self):
         import re
@@ -166,21 +138,30 @@ class Desktop(unittest.TestCase):
         self.assertFalse(self.lookup(live=dict(self.live, createdAt=stamp(pushed))).get("source"))
 
     def test_same_sha_same_second_cannot_hide_reset_or_branch_creation(self):
-        import re
-        def lookup(action):
-            def git(root, *args):
-                out = care.git(root, *args)
-                if args[0] != "reflog":
-                    return out
-                out = re.sub(r"@\{[0-9]+\}", "@{1797406413}", out)
-                if args[-1].startswith("refs/heads/"):
-                    return out.split("} ", 1)[0] + "} " + action
-                return out
-            return origin.discover(self.root, self.row, self.live, git)
-        self.assertEqual(lookup("commit: normal")["status"], "matched")
-        for msg in ["reset: moving to HEAD", "branch: Created from HEAD", "Branch: renamed"]:
-            with self.subTest(msg=msg):
-                self.assertEqual(lookup(msg)["reason"], "branch_replaced")
+        self.assertEqual(self.lookup()["status"], "matched")
+        self.commit()
+        self.git("reset", "--soft", "HEAD^")
+        self.assertEqual(self.lookup()["reason"], "branch_replaced")
+        self.git("branch", "-m", "replacement")
+        self.git("branch", "-m", self.row["branch"])
+        self.assertEqual(self.lookup()["reason"], "branch_replaced")
+        self.git("checkout", "--detach", "-q")
+        self.git("branch", "-D", self.row["branch"])
+        self.git("checkout", "-qb", self.row["branch"])
+        self.assertEqual(self.lookup()["reason"], "branch_replaced")
+
+    def test_log_gap_clock_reversal_and_truncation_are_unverified(self):
+        self.commit()
+        self.publish()
+        log = self.root / ".git" / "logs" / "refs" / "heads" / self.row["branch"]
+        data = log.read_bytes()
+        first, second = data.splitlines(keepends=True)
+        for broken in (data[:-1], b"a" * 40 + first[40:] + second,
+                       first + b"b" * 40 + second[40:],
+                       first.replace(b"1767225600", b"1767225601") + second):
+            with self.subTest():
+                log.write_bytes(broken)
+                self.assertFalse(self.lookup().get("source"))
 
     def move(self, *args):
         self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
@@ -214,6 +195,7 @@ class Desktop(unittest.TestCase):
             self.assertFalse(self.lookup(dict(self.row, head=other)).get("source"))
 
     def test_merge_fast_forward_and_rebase_with_real_pushes(self):
+        self.live["createdAt"] = "2026-02-01T00:00:00Z"
         with patch.dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00Z"):
             self.git("checkout", "-qb", "side")
             self.move("commit", "--allow-empty", "-qm", "side1")
