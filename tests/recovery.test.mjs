@@ -423,9 +423,14 @@ test('已进入等待也要先选择再睡眠，不能用时间递增覆盖落�
   }
 });
 
+function progressChild(parent) {
+  return stopped({id:'kid',key:'dev/job-s1/',parent:parent.id,wait:'step-1',from:tick(7),to:tick(8),steps:[],
+    input:{...parent.input,id:'job-s1',handoff:false,...(parent.input.handoff?{handoffRoot:parent.id}:{})}});
+}
 function progressCase(){
   const run=answeredStage('plan-r0');
   run.input.handoff=true;
+  run.steps[1][4]={steps:[...splitPlan.steps,{title:'第二步',acceptance:'通过',dependsOn:[]}],questions:[]};
   const mode=(point,i)=>step('relay-'+point,i,{root:run.id,taskId:'job',point,at:tick(i),host:false});
   const tail=run.steps.slice(3);
   for(const [j,s] of tail.entries()){
@@ -434,7 +439,7 @@ function progressCase(){
   }
   run.steps=[...run.steps.slice(0,2),mode('questions',2),mode('confirm',3),
     step('ask-plan-ok-0',4,{choice:'按这个拆'},'ask'),step('tgate-0',5,{go:true,why:''}),mode('step-1',6),
-    step('step-1/start',7,'kid'),step('step-1',8,{outcome:'stopped'},'wait'),...tail];
+    step('step-1/start',7,'kid'),step('step-1',8,{outcome:'stopped'},'wait'),step('pr-1',9,{pr:'',pending:[]}),...tail];
   // 刻意留出时间差，避免只在时间相等时检查原件顺序也能通过。
   for(const s of run.steps)s[3]=new Date(Date.parse(s[3])-1).toISOString();
   return run;
@@ -455,9 +460,68 @@ for(const [label,change] of [
     for(const altered of [false,true]){
       const r=progressCase();
       if(altered) change(r.steps);
-      const {api}=await fixture(t,[r]);
+      const {api}=await fixture(t,[r,progressChild(r)]);
       const e=(await api.recovery()).events.find(e=>e.step==='prog-0-0');
       assert.deepEqual([e.expected,e.agree],altered?['unknown',false]:['continue',true]);
     }
   });
 }
+
+function autoProgress(){
+  const r=progressCase();
+  r.input.autoloop=true;
+  r.input.handoff=false;
+  r.steps=r.steps.filter(([name])=>!/^(relay-|ask-)/.test(name));
+  return [r,progressChild(r)];
+}
+async function progressEvent(t,runs) {
+  const {api}=await fixture(t,runs);
+  const e=(await api.recovery()).events.find(e=>e.step==='prog-0-0');
+  return [e.expected,e.agree];
+}
+// 交换原件的语义角色，同时保持时间和 rowid 皆为递增。
+function swapContent(s,i,j) {
+  for(const k of [0,1,4,5])[s[i][k],s[j][k]]=[s[j][k],s[i][k]];
+}
+for(const [label,change] of [
+  ['等待缺启动',s=>s.splice(3,1)],
+  ['启动缺等待',s=>s.splice(4,1)],
+  ['等待先于启动',s=>swapContent(s,3,4)],
+  ['门晚于派发',s=>swapContent(s,2,3)],
+  ['开工门拒绝',s=>s[2][4].go=false],
+  ['启动编号空白',s=>s[3][4]=' '],
+  ['启动未完成',s=>s[3][5].failed='中断'],
+  ['等待编号错位',s=>s[4][0]='step-2'],
+  ['等待类型不符',s=>s[4][1]='step'],
+  ['等待尚未结束',s=>s[4][3]=null],
+  ['等待失败',s=>s[4][5].failed='失败'],
+  ['交回结果冲突',s=>s[4][4].outcome='completed'],
+  ['启动指向其他子运行',s=>s[3][4]='other'],
+  ['缺少子运行',(_,runs)=>runs.pop()],
+  ['子运行尚未结束',(_,runs)=>runs[1].to=tick(12)],
+  ['整段缺失但原计划可以执行',(s,runs)=>{s.splice(2,4);runs.pop();}],
+]){
+  test('托管进度复核不能越过不完整派发 · '+label,async t=>{
+    const runs=autoProgress();
+    change(runs[0].steps,runs);
+    assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+  });
+}
+test('完整托管派发核对后允许候补，启用接力时开工门先于模式再派发',async t=>{
+  assert.deepEqual(await progressEvent(t,autoProgress()),['continue',true]);
+  for(const [i,j] of [[4,5],[5,6],[6,7]]){
+    const r=progressCase();
+    swapContent(r.steps,i,j);
+    assert.deepEqual(await progressEvent(t,[r,progressChild(r)]),['unknown',false]);
+  }
+});
+test('首步等本人且余步因依赖跳过，原流程可在零派发时请进度员调整',async t=>{
+  const [r]=autoProgress();
+  r.steps.splice(2,4);
+  const plan=r.steps[1][4];
+  Object.assign(plan.steps[1],{dependsOn:[1],needs:'第一步的结果'});
+  plan.questions=[{q:'待答复',recommendation:'按计划',steps:[1]}];
+  assert.deepEqual(await progressEvent(t,[r]),['continue',true]);
+  plan.questions[0].blocksAll=true;
+  assert.deepEqual(await progressEvent(t,[r]),['unknown',false]);
+});
