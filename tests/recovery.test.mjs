@@ -298,3 +298,75 @@ test('重试计数只影响原步骤，不多算一次恢复，空库和旧库�
   assert.deepEqual((await other.api.recovery()).events,[]);
   assert.match(await (await fetch(other.url)).text(),/未见可列出/);
 });
+
+test('同毫秒的夜班收尾与下一次取活按原件顺序核对，逆序不能认领后件',async t=>{
+  for (const reversed of [false,true]) {
+    const runs=shift(), {steps}=runs[0];
+    steps[5].splice(2,3,tick(13),tick(13),tick(13));
+    steps[6][3]=tick(13);
+    if(reversed) [steps[5],steps[6]]=[steps[6],steps[5]];
+    const {api,url}=await fixture(t,runs);
+    const [night]=(await api.recovery()).nights;
+    assert.equal(night.state,reversed?'unknown':'empty');
+    assert.equal(night.items.length,reversed?0:2);
+    assert.equal((await (await fetch(url)).text()).includes('单件挂起后有另一件实际派出　1 班'),!reversed);
+  }
+});
+
+const splitPlan = {steps:[{title:'小改动',acceptance:'对照通过',dependsOn:[]}],questions:[]};
+function answeredStage(phase) {
+  const dev=phase==='impl-q1', retry=phase==='plan-r0';
+  const run=stopped(dev?{}:{workflow:'paios-task',key:'task/job/',version:3});
+  const result=dev?{question:'选哪个？',blocked:''}:retry?splitPlan:{...splitPlan,questions:[{q:'选哪个？'}]};
+  const base=dev?'impl':'plan';
+  const pick=(p,i,n,who)=>step(p+'-avail-'+n,i,{avail:[who],who,waitMs:0,stop:''});
+  run.steps=[pick(base,0,0,'claude'),step(base+'-0',1,result,'agent',{who:'claude'}),
+    step(retry?'ask-plan-ok-0':'ask-'+base+'-0',2,retry?{choice:'再拆一次',reason:'补充对照'}:{choice:'按推荐'},'ask'),
+    pick(phase,3,0,'claude'),step(phase+'-0',4,null,'agent',{who:'claude',failed:'失败'}),
+    step(phase+'-0-quota',5,false),pick(phase,6,1,'codex'),
+    step(phase+'-1',7,dev?{blocked:'到此为止'}:splitPlan,'agent',{who:'codex'})];
+  return run;
+}
+
+for(const phase of ['impl-q1','plan-2','plan-r0']){
+  test('跨阶段 '+phase+' 必须在答复有效后才允许候补，缺答、错选、未答、晚答和倒序均不采信',async t=>{
+    const result=async change=>{
+      const run=answeredStage(phase);
+      change?.(run.steps,run.steps[2]);
+      const {api}=await fixture(t,[run]);
+      const e=(await api.recovery()).events.find(e=>e.step===phase+'-0');
+      return [e.expected,e.agree];
+    };
+    assert.deepEqual(await result(),['continue',true]);
+    const reasons=phase==='plan-r0'?'再拆一次':'换个做法';
+    for(const change of [
+      s=>s.splice(2,1),(_,a)=>a[4]=null,(_,a)=>a[4]={choice:'其他',reason:'理由'},
+      (_,a)=>a[4]={choice:reasons,reason:'  '},(_,a)=>a[3]=null,(_,a)=>a[3]=tick(4),
+      (_,a)=>a[5].failed='中断',(_,a)=>a[0]+='1',(_,a)=>a[2]=tick(1),
+      (s,a)=>{a[2]=tick(3);[s[2],s[3]]=[s[3],a];},
+    ])assert.deepEqual(await result(change),['unknown',false],String(change));
+  });
+}
+
+test('答复按原问题逐个核对，保留无问题但计划不合格时的自动重拆',async t=>{
+  const inspect=async (run,ok)=>{
+    const {api}=await fixture(t,[run]);
+    assert.equal((await api.recovery()).events.find(e=>e.step==='plan-2-0').agree,ok);
+  };
+  const a=answeredStage('plan-2');
+  a.steps[1][4].questions.push({q:'第二项'});
+  await inspect(a,false);
+  a.steps.splice(3,0,['ask-plan-1','ask',tick(3),tick(3),{choice:'换个做法',reason:'换顺序'}]);
+  await inspect(a,true);
+  const b=answeredStage('plan-2');
+  b.steps.splice(2,1);
+  b.steps[1][4]={steps:[],questions:[]};
+  await inspect(b,true);
+  b.steps[1][4]=splitPlan;
+  await inspect(b,false);
+});
+
+test('报告说明当次候补名单的范围，不能推算剩余额度',async t=>{
+  const {url}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
+  assert.match(await (await fetch(url)).text(),/候补名单只反映当次记录的可用人选和顺序，无法据此还原历史额度或推算剩余额度/);
+});
