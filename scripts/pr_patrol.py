@@ -225,8 +225,8 @@ def reconcile(data, live, result):
     for ref, request in pending.items():
         job = dict(row=request.get("row"), key=request["key"], order_id=request.get("id"))
         # 老启动记录没有原始行时，仅在原键、父运行号、现场证据均核实后补齐。
-        if (not job["row"] and job["order_id"] and job["key"] and live.get(ref, {}).get("evidence")
-                and same_run(job, result.get(ref, {}))):
+        if not job["row"] and job["order_id"] and job["key"] and live.get(ref, {}).get("evidence"):
+            # 现场可能已有更晚的同证据预检。下面仍按原单精确比对，不接受其他运行。
             job["row"] = live[ref]
         jobs[ref, None] = job
 

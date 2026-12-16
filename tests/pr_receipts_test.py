@@ -426,6 +426,36 @@ class Receipt(unittest.TestCase):
         self.store(rr.CLAIM + ROW["evidence"], RUN)
         self.assertEqual(self.state(), "unknown")
 
+    def test_duplicate_stopped_only_with_unique_verified_owner_and_own_grant(self):
+        oid, rid = "3"*32, "4"*32
+        self.child()
+        self.child(oid=oid, rid=rid, status="stopped")
+        self.db.execute("DELETE FROM workflow_store WHERE key=? AND value_json=?",
+                        (rr.CLAIM + ROW["evidence"], json.dumps(rid)))
+        self.db.execute("UPDATE workflow_steps SET result_json=? WHERE name='claim' AND run_id=?",
+                        (json.dumps(RUN), rid))
+
+        pins = {REF: dict(order_id=oid, run_id=rid)}
+        self.assertEqual(self.read()[REF]["state"], "needs_tests")
+        self.assertEqual(rr.snapshot([ROW], self.path, pins=pins)[REF], dict(state="stopped", order_id=oid, run_id=rid))
+        for sql, arg in [
+            ("DELETE FROM workflow_store WHERE key LIKE 'paios/pr-grant/%' AND value_json=?", json.dumps(rid)),
+            ("UPDATE workflow_steps SET status='failed' WHERE name='owner' AND run_id=?", ORDER),
+            ("UPDATE workflow_steps SET result_json='null' WHERE name='claim' AND run_id=?", rid),
+            ("UPDATE workflow_steps SET status='failed' WHERE name='before-claim' AND run_id=?", rid),
+            ("UPDATE workflow_runs SET status='completed' WHERE run_id=?", rid),
+        ]:
+            with self.subTest(sql=sql):
+                copy = self.path.with_name("evidence-copy.sqlite")
+                temp = sqlite3.connect(copy)
+                try:
+                    self.db.backup(temp)
+                    temp.execute(sql, (arg,))
+                    temp.commit()
+                finally:
+                    temp.close()
+                self.assertEqual(rr.snapshot([ROW], copy, pins=pins)[REF]["state"], "unknown")
+
     def test_two_receipts_for_one_claim(self):
         self.child()
         self.child(oid="3"*32, rid="4"*32)
