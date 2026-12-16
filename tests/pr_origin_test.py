@@ -231,6 +231,40 @@ class Desktop(unittest.TestCase):
         self.git("push", "-q", "origin", "HEAD")
         self.assertFalse(self.lookup(dict(self.row, head=self.git("rev-parse", "HEAD"))).get("source"))
 
+    def test_full_rebase_log_cannot_hide_python_indentation_change(self):
+        base = self.row["head"]
+        path = self.root / "app.py"
+        original = 'def f(flag):\n    if flag:\n        pass\n        return "AB"\n    return "B"\n'
+        changed = original.replace('        return "AB"', '    return "AB"')
+        path.write_text(original)
+        self.git("add", "app.py")
+        self.move("commit", "-qm", "feature")
+        self.publish()
+        old = self.row["head"]
+        self.live["createdAt"] = "2026-02-01T00:00:00Z"
+        with patch.dict(os.environ, GIT_COMMITTER_DATE="2026-03-01T00:00:00Z"):
+            self.git("checkout", "-qb", "side", base)
+            self.move("commit", "--allow-empty", "-qm", "base")
+            onto = self.git("rev-parse", "HEAD")
+            self.git("checkout", "--detach", "-q")
+            path.write_text(changed)
+            self.git("add", "app.py")
+            self.move("commit", "-qm", "feature")
+            new = self.git("rev-parse", "HEAD")
+            self.assertEqual(self.git("cherry", old, new, onto), "- " + new)
+            self.assertEqual(self.git("cherry", new, old), "- " + old)
+            # 在本测试的临时库构造完整起点、重放、分支更新及返回记录。
+            ref = "refs/heads/" + self.row["branch"]
+            self.git("checkout", "-q", self.row["branch"])
+            self.git("checkout", "-q", "--detach", old)
+            self.git("update-ref", "-m", "rebase (start): checkout side", "HEAD", onto)
+            self.git("update-ref", "-m", "rebase (pick): feature", "HEAD", new)
+            self.git("update-ref", "-m", "rebase (finish): " + ref + " onto " + onto, ref, new, old)
+            self.git("symbolic-ref", "-m", "rebase (finish): returning to " + ref, "HEAD", ref)
+            self.git("push", "-q", "--force-with-lease", "origin", "HEAD")
+            proof = self.lookup(dict(self.row, head=new))
+            self.assertEqual(proof["status"], "unverified")
+
     def test_linked_worktree_rebase_needs_actual_replay(self):
         branch = "claude/23-linked"
         path = self.root / "linked"
