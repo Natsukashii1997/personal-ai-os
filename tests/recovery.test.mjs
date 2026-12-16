@@ -668,7 +668,7 @@ function rescueSequence(){
   r.steps.splice(8,3,step('step-4/start',16,kid.id),step('step-4',17,{outcome:'stopped'},'wait'),
     step('pr-4',18,{pr:'',pending:[]}),
     step('prog-1-avail-0',19,{avail:['claude'],who:'claude',waitMs:0,stop:''}),
-    step('prog-1-0',20,{finished:false,adjust:false,steps:[],decisions:[]},'agent',{who:'claude'}),
+    step('prog-1-0',20,{summary:'接着做',finished:false,adjust:false,steps:[],decisions:[]},'agent',{who:'claude'}),
     step('tgate-2',21,{go:true,why:''}),step('step-5/start',22,next.id),
     step('step-5',23,{outcome:'stopped'},'wait'),step('pr-5',24,{pr:'',pending:[]}));
   return [r,kid,next];
@@ -710,7 +710,7 @@ for(const [label,change] of [
     s[14][0]='step-6/start';s[15][0]='step-6';s[16][0]='pr-6';
     a[2].wait='step-6';a[2].key='dev/job-s6/';a[2].input.id='job-s6';
   }],
-  ['后件已调整改号仍派出旧号',s=>{s[12][4]={adjust:true,steps:[{deliverable:5,dependsOn:[]}]};}],
+  ['后件已调整改号仍派出旧号',s=>{Object.assign(s[12][4],{adjust:true,steps:[{deliverable:5,dependsOn:[]}]});}],
   ['后件子运行错家',(_,a)=>a[2].input.autoloop=false],
 ]){
   test('救援后多次派发不跨过断点 · '+label,async t=>{
@@ -719,3 +719,48 @@ for(const [label,change] of [
     assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
   });
 }
+test('原工作流从无可派步骤救援，改计划后确实串行派出两件',async t=>{
+  const {loadWorkflows}=await import('./helpers/fake-t3.mjs');
+  let clock=Date.parse(tick(0));
+  const deliverable=n=>({title:'步骤'+n,goal:'交付'+n,acceptance:'验证'+n,dependsOn:[]});
+  const machine=loadWorkflows('workflows/paios.ts',{
+    now:()=>++clock,
+    sh(cmd){
+      if(cmd==='git')return {code:0,out:'https://github.com/someone/demo.git'};
+      assert.equal(cmd,'gh');
+      return {code:0,out:'[]'};
+    },
+    agent(name){
+      if(name==='plan-0')return {outcome:'done',value:{
+        steps:[deliverable(1),...[2,3].map(n=>({...deliverable(n),dependsOn:[1],needs:'步骤一的产物'}))],
+        questions:[{q:'等本人选',recommendation:'先等',blocksAll:false,steps:[1]}]}};
+      if(name==='impl-0')return {outcome:'done',value:{summary:'卡住',blocked:'受阻',prUrl:''}};
+      if(name==='prog-0-0')return {outcome:'failed',reason:'中断'};
+      assert.ok(['prog-0-1','prog-1-0'].includes(name),name);
+      const adjust=name==='prog-0-1';
+      return {outcome:'done',value:{summary:'核对',finished:false,decisions:[],adjust,
+        steps:adjust?[2,3].map(n=>({...deliverable(n),deliverable:n,approach:'独立做'})):[]}};
+    }
+  });
+  const {outcome}=await machine.run('paios-task',{id:'job',project:'/repo/demo',task:'三步',
+    implementer:'claude',autoloop:true},3,'task/job/');
+  assert.equal(outcome,'completed');
+  const runs=machine.records.map(r=>({...r,steps:r.steps.map(s=>
+    [s.name,s.kind,s.from,s.to,s.result,{who:s.who,failed:s.failed}])}));
+  assert.deepEqual(runs.slice(1).map(r=>r.wait),['step-4','step-5']);
+  assert.deepEqual(await progressEvent(t,runs),['continue',true]);
+  runs[0].steps=runs[0].steps.filter(([name])=>name!=='step-4');
+  assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+});
+test('后件不能靠缺失、残缺或与取值冲突的中间进度证明合法',async t=>{
+  for(const change of [
+    s=>s[12][4]=null,
+    s=>delete s[12][4].adjust,
+    s=>s[12][5].who='codex',
+    s=>s[12][4].adjust='false',
+  ]){
+    const runs=rescueSequence();
+    change(runs[0].steps);
+    assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+  }
+});

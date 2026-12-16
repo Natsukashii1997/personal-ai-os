@@ -2,6 +2,17 @@
 
 更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1 已验收。D1 已验收。C2 先做只读预测与逐步回放，不重派。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## C2 第五轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
+
+- 时间：开工 2026-12-16 14:44。救援后连续派出多件须核对每一件的交回。
+- 改了哪些文件：recovery-progress 去掉逐件猜测，用同一份计划逐轮配对。recovery-attempts 核对进度员和末件在途。补测试及接口约定 5.19，归档 D1 旧交接。
+- 测试：`node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 结果 `ℹ pass 297` / `ℹ fail 0`。新增 19 项，旧版 16 项失败。全量见 PR。
+- 验证环境：真实，50 次运行、26 点只读对齐。模拟 T3 执行原脚本，救援后连续派发两步通过，删去中间交回后待核对。
+- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 serial-all-red.log、serial-all-green.log、target6.log、audit.json、cost.json。
+- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
+- 发布与回读：未发布。分步双向交接与同夜挂起后派出独立后件仍待自然验证。
+- 本轮新坑：无。
+
 ## C2 第四轮返修（2026-12-16，Codex，#127，按常浩授权返修和复审，已提交，未发布）
 
 - 时间：开工 2026-12-16 14:25。补核父记录缺失而子运行仍在的情况。
@@ -66,30 +77,6 @@
 - 外部前提与实测：evidence/c2-recovery-20261216-1155/before.json。无在途任务，不人为补样本。
 - 截图：无。
 - 发布与回读：未发布。没有新增自动执行授权。
-- 本轮新坑：无。
-
-## D1 正式采用与回读（2026-12-16，Codex，#125、#126，已发布，待本人验收）
-
-- 时间：开工 2026-12-16 10:34。11:45 主干检查通过后切换一次，正式入口 http://127.0.0.1:4317/methods 。
-- 改了哪些文件：本次只登记 CURRENT.md。两轮独立审查，两项 P1 和一项 P2 复核关闭，P3 交接统计单独补改。
-- 测试：合入版 `node --test tests/*.test.mjs` 本机 `ℹ pass 728` / `ℹ fail 0` / `ℹ skipped 0`。主干 49712077019 通过 727，Linux 条件跳过 plutil 1 项。
-- 验证环境：真实，50 次运行、177 个执行步骤、23 个目标，9 条工作流、7 条托管候选各仅 1 件。正式预匹配 16 项均无推荐，#112 仅限个案。两种桌面宽度展开、刷新、重开与原报告跳转通过。保留、复发、停荐和恢复正例只在隔离环境通过，无新工程和长期结论。
-- 外部前提与实测：本机 evidence/d1-reuse-20261216-1034/ 下 source-live.json、after-diff.json、recover-live.log。旧 37 份报告和 8 项旧输出一致。隔离日检与重开读数见 cycle.json，旧正式记录 27 份未变。
-- 截图：同目录 local-1280-original.png、live-1280-evidence.png、live-1440-first.png。
-- 发布与回读：已交 Hermes 合并 856e1fe，主目录拉齐。旧版独立回放通过，撤回按工程流程对 #126 办理并保留原记录。
-- 范围外：PR 补改版首次 CI 的随机端口 40459 触发图片测试整串 404 断言，同提交重跑通过，未改原测试。
-- 本轮新坑：无。
-
-## D1 工作流与托管方法复用（2026-12-16，Codex，常浩确认独立记录、本机只读报告和合并后采用，#125，已提交，未发布）
-
-- 时间：开工 2026-12-16 10:34。改前只有候选和对照，改后区分明确保留、实际执行、复发停荐及恢复核对。
-- 改了哪些文件：workbench/method*.mjs、comparisons.mjs、comparison-plan.mjs、comparison-facts.mjs、server.mjs 和 results.mjs，共用原日检快照。测试见 comparison-log 和 method-evidence，接口见 5.18。
-- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 728` / `ℹ fail 0` / `ℹ skipped 0`。受审 e0c17ea 的 CI 49709598794 通过 727、失败 0，Linux 跳过 plutil 1 项。首次本机全量出现一次截图超时文案差异，未改阈值或断言，单跑 3 次和全量重跑均通过。隔离的两组各五件按原流程封账，覆盖成本未抵平、偏离、停荐、旧队列、回退、撤回、并发与中断。
-- 验证环境：真实，本地分支服务、正式历史及 Chrome 两种桌面宽度。9 条工作流和 7 条托管候选各仅 1 件，16 次预匹配均无推荐，#112 仅作个案。正向交付用临时 SQLite 与模拟运行，无正式派发。
-- 外部前提与实测：本机 evidence/d1-reuse-20261216-1034/ 下 source-local.json、recover.log、local-diff.json。8 项旧输出一致，37 份报告不变。对照和方法报告每次只读一份 T3 快照。不证明长期收益。
-- 截图：同目录 local-1440-first.png、local-1280-evidence.png。
-- 发布与回读：未发布。回退时保留方法记录与原工作流，旧版只读回放已核对。
-- 首轮返修：同毫秒不能靠编号证明派发先后。历次封账要核对完整成员，不能只对已有前缀。首轮 4 项反例由 0/4 到 4/4，含跨范围卡片。详见 review-red.log、review-green.log。
 - 本轮新坑：无。
 
 ## 主线

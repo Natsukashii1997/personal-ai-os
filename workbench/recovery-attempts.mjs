@@ -231,16 +231,28 @@ export function attemptsOf({run,steps}, report, at, children=[]) {
       const segment = ordered.slice(first,last+1);
       const before = ordered.slice(0,first).filter(s=>s.kind==='agent');
       const gap = ordered.slice(cursor,first);
+      const prog = phase.startsWith('prog-');
       allowed &&= verified.has(entries[0]) && entryAllowed(run,phase,gap,before.at(-1),entries[0],end) &&
-        !segment.some(isAsk) && (!phase.startsWith('prog-') || progress(phase,gap,before.at(-1),entries));
+        !segment.some(isAsk) && (!prog || progress.enter(phase,gap,before.at(-1),entries));
       cursor = last+1;
-      if (!entries.some(s=>issues.has(s.name) || s.kind==='sleep' || s.result?.stop)) continue;
+      const reportable = entries.some(s=>issues.has(s.name) || s.kind==='sleep' || s.result?.stop);
+      // 进度员首选直接成功也要核实，才能认定下一轮有推进计划的依据。
+      if (!reportable && !prog) continue;
       if (!allowed || segment.some(s=>!entries.includes(s) && !s.name.startsWith('relay-'))) {
-        if (!entries.some(s=>issues.has(s.name))) events.push(unknown(entries[0].name));
+        if (prog) allowed = false;
+        if (reportable && !entries.some(s=>issues.has(s.name))) events.push(unknown(entries[0].name));
         continue;
       }
       const after = ordered.slice(last+1).some(s=>['agent','ask'].includes(s.kind) || s.name.endsWith('/start'));
-      events.push(...replay(run,{...r,after},phase,entries,before,issues,end,verified));
+      const checked = replay(run,{...r,after},phase,entries,before,issues,end,verified);
+      if (reportable) events.push(...checked);
+      if (prog && after && (!verified.has(entries.at(-1)) || !entries.at(-1).endedAt ||
+          checked.some(e=>!e.agree))) allowed = false;
+    }
+    if (progress.pending.size && (!allowed || !progress.finish(ordered.slice(cursor)))) {
+      for (const [i,event] of events.entries()) {
+        if (progress.pending.has(event.step)) events[i]=unknown(event.step);
+      }
     }
   }
   for (const incident of r.incidents) {
