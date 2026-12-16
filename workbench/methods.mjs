@@ -110,7 +110,7 @@ export function createMethods({dir,now,HttpError,comparisons}) {
       e.known=data.facts.map(x=>x.root);
     } else if (action==='discard') {
       const card=view.cards.find(x=>x.key===id);
-      if (!card || c.discarded.has(id) || view.items.some(x=>x.method===card.method && !x.stop)) stale();
+      if (!card || c.discarded.has(id) || card.active) stale();
       e.method=card.method;
     } else if (action==='stop') {
       if (!row || row.recorded) stale();
@@ -121,7 +121,7 @@ export function createMethods({dir,now,HttpError,comparisons}) {
         delete patch.stop;
       }
     } else {
-      if (!row?.recorded || row.recovery && !['changed','deviated'].includes(row.recovery.status)) stale();
+      if (!row?.recorded || row.recovery && !['changed','deviated','ambiguous'].includes(row.recovery.status)) stale();
       e.check=checkpoint(row,data);
       const old=c.items.get(id).check;
       if (!e.check || old && old.selection===e.check.selection) stale();

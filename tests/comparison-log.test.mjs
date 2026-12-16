@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createWorkbenchApi } from '../workbench/server.mjs';
 import { hash } from '../workbench/journal.mjs';
+import { methodHtml } from '../workbench/method-report.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { at, devRun, makeT3Db, PR } from './helpers/t3-db.mjs';
 import { compare, DAY } from '../workbench/comparison.mjs';
@@ -780,4 +781,23 @@ test('改后四件封账，窗口内启动的第五件迟到只暂停，原封�
   assert.equal(reopened.result.phase,'paused');
   assert.deepEqual(reopened.history.find(h=>h.result.phase==='closed').result.members,result.members);
   assert.equal((await open().methods.list()).options.length,0);
+});
+
+test('同毫秒两件都不能选作恢复凭据，日检与重开后仍提示待核对',async t=>{
+  const {api,keep,id,clock,append,open}=await methodsFixture(t);
+  const kept=await keep();
+  await api.methods.change(request(kept,'stop',{id,reason:'scope'}));
+  const s=await api.standards.read();
+  await api.standards.select({workflow:'dev',standard:'builtin',revision:s.revision});
+  await api.methods.change(request(await api.methods.list(),'restore',{id,reason:'revert'}));
+  await append(noUnknown(11,clock.at,true),noUnknown(12,clock.at));
+  clock.at+=DAY;
+  await api.results.daily();
+  const v=await open().methods.list();
+  assert.equal(v.items[0].recovery.status,'ambiguous');
+  assert.equal(v.items[0].recovery.count,2);
+  assert.equal(v.history.at(-1).status,'ambiguous');
+  assert.match(methodHtml(v),/无法确定第一件/);
+  assert.doesNotMatch(methodHtml(v),/已核实第一件按原版执行/);
+  await assert.rejects(api.methods.change(request(v,'restore',{id,reason:'revert'},'again')),{status:409});
 });

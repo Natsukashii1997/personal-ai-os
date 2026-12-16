@@ -11,6 +11,7 @@ const why={risk:'发现质量、退回或权限风险',scope:'范围或模式变
   execution:'派发或执行与依据不符',delivery:'交付异常或证据不全',repeat:'同一信号再次出现',
   selection:'选用曾变化',changed:'执行凭据已变化',cost:'投入或周期需复查',unneeded:'暂不采用',evidence:'对照依据需复核'};
 const recover={verified:'已核实第一件按原版执行',selected:'已选回，等待下一件自然派发',
+  ambiguous:'多件同时启动，无法确定第一件，恢复待核对',
   sameVersion:'已核对同版执行，无法据此证明已撤销实践',pending:'已派发，等待执行证据',
   deviated:'第一件与原版不符或缺证',changed:'选用或凭据已变化',incompatible:'旧版本不兼容'};
 const metrics={answers:'本人答复',returned:'审查退回',fixes:'返修步骤',unresolved:'缺少依据的查询'};

@@ -110,6 +110,14 @@ function oneCase(p,x,m) {
       '没有新增能明确判定发生在作业完成后的查询',proof:proof ?? null};
 }
 
+// 封账后不能补位。核对每次封账，防止历史上后一次快照掩盖第一次封账的缺件。
+export function sealsMatch(item,activated,members) {
+  const matches=r=>r?.phase!=='closed' || (r.activated===activated &&
+    r.members?.length===members.length && r.members.every((m,i)=>m.id===members[i].id &&
+      m.start===members[i].start && m.stamp===members[i].stamp));
+  return matches(item.last) && (item.history ?? []).every(h=>matches(h.result));
+}
+
 export async function evaluate(item,data) {
   const {plan:p,activation:a,measures,last}=item;
   const paused=reason=>({phase:'paused',outcome:'insufficient',reason});
@@ -134,8 +142,8 @@ export async function evaluate(item,data) {
   // 首次日检锁定已经入组的编号。未成熟的进展可以继续，发布结论后出现迟到成本或新的反例需重审。
   const group=a ? after : before;
   const members=group.map(mark);
-  if (last && last.activated===!!a && last.members?.some((s,i)=>s.id!==members[i]?.id ||
-      s.start!==members[i].start || last.phase==='closed' && s.stamp!==members[i].stamp))
+  if (!sealsMatch(item,!!a,members) || (last?.activated===!!a &&
+      last.members?.some((s,i)=>s.id!==members[i]?.id || s.start!==members[i].start)))
     return paused('已有组员消失、顺序变化或封账后出现更正');
   const until=a?.until ?? p.deadline;
   const setup=preparation(p,data);

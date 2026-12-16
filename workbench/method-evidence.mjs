@@ -1,12 +1,20 @@
 // 只消费 B2 重算的结果。保留、选用、实际执行和恢复是四件事。
 import { hash } from './journal.mjs';
 import { checkTiming, scopeKey, timingSource } from './comparison-facts.mjs';
+import { sealsMatch } from './comparison-plan.mjs';
 import { DUE, SIZE } from './comparison.mjs';
 import { ENGINE, FOOTER } from './public/standard-plan.js';
 
 const order=(a,b)=>a.start-b.start || a.id.localeCompare(b.id);
 const current=(flow)=>flow.versions[flow.selected].key;
-const cardFor=(p,data)=>data.report.cards.find(c=>c.method===p.method && c.cases.some(y=>y.goal===p.goal));
+// B1 的卡片键随新证据变化。仍须找到原目标，并核实 B2 的完整范围。
+function belongs(card,p,data) {
+  if (card.method!==p.method || !card.cases.some(x=>x.goal===p.goal)) return false;
+  const fact=data.byId.get(p.goal);
+  if (!fact || fact.match!==p.match || fact.scope!==p.scope) return false;
+  return card.key===p.card || card.cases.every(x=>data.byId.get(x.goal)?.scope===p.scope);
+}
+const cardFor=(p,data)=>data.report.cards.find(c=>belongs(c,p,data));
 const signatures=rows=>rows.map(x=>[x.id,x.stamp]);
 const issue=(reason,x)=>({reason,...(x && {goal:x.id,root:x.root,stamp:x.stamp})});
 
@@ -37,8 +45,9 @@ export function preview(input, items, catalog) {
 function basis(trial,data) {
   const {id,plan:p,result:r,activation}=trial;
   if (p.mode==='case' || !activation || r.phase!=='closed' || r.outcome!=='limited' ||
-      r.before.n!==SIZE || r.after.n!==SIZE || r.executions.length!==SIZE) return null;
-  const {match,scope,base,next,from,to,card,kind,engine,child,track,rule,mode,method}=p;
+      r.before.n!==SIZE || r.after.n!==SIZE || r.executions.length!==SIZE ||
+      r.members.length!==SIZE || !sealsMatch(trial,true,r.members)) return null;
+  const {match,scope,base,next,from,to,card,goal,kind,engine,child,track,rule,mode,method}=p;
   const flow=data.catalog[kind];
   if (!compatible(p,flow,base,from) || !compatible(p,flow,next,to) || current(flow)!==next) return null;
   const seen=[...activation.before,...r.members].map(m=>data.byId.get(m.id));
@@ -49,7 +58,7 @@ function basis(trial,data) {
   for (const key of ['answers','resume','problems','duration',...Object.keys(r.after.cost)]) {
     limits[key]=Math.max(...costs.map(x=>value(x,key)));
   }
-  return {id,match,scope,base,next,from,to,card,kind,engine,child,track,rule,mode,method,proof,
+  return {id,match,scope,base,next,from,to,card,goal,kind,engine,child,track,rule,mode,method,proof,
     baseNumber:flow.versions.find(v=>v.key===base).number,nextNumber:flow.selected,
     limits,metric:p.metric,difference:r.difference,cut:r.members.at(-1),selection:hash(flow.selections)};
 }
@@ -113,9 +122,15 @@ function recovery(p,c,data) {
   if (!compatible(p,flow,p.base,p.from)) return {status:'incompatible'};
   if (current(flow)!==p.base || hash(flow.selections)!==c.selection) return {status:'changed'};
   const known=new Set(c.known);
-  const x=data.facts.filter(f=>f.match===p.match && !f.trial && f.start>=c.at &&
-    !known.has(f.root) && !known.has(data.units.get(f.root)?.request)).sort(order)[0];
+  const rows=data.facts.filter(f=>f.match===p.match && !f.trial && f.start>=c.at &&
+    !known.has(f.root) && !known.has(data.units.get(f.root)?.request)).sort((a,b)=>a.start-b.start);
+  const x=rows[0];
   if (!x) return {status:'selected'};
+  // 同毫秒只记并列成员，编号只用于稳定指纹，不能决定谁先派出。
+  if (rows[1]?.start===x.start) {
+    const roots=rows.filter(r=>r.start===x.start).map(r=>r.root).sort();
+    return {status:'ambiguous',start:x.start,count:roots.length,group:hash(roots)};
+  }
   const status=!x.end ? 'pending' :
     x.end<=data.at && x.state==='done' && !x.critical && follows(p,x,p.base,p.from,data)
       ? (p.mode==='practice'?'sameVersion':'verified') : 'deviated';
@@ -158,23 +173,24 @@ export async function methodView(c,data) {
     let checked=saved.check && recovery(p,saved.check,data);
     if (saved.checked?.status==='changed') checked=saved.checked;
     if (saved.checked?.root && checked?.root!==saved.checked.root ||
-        saved.checked?.status==='verified' && hash(checked)!==hash(saved.checked))
+        ['verified','ambiguous'].includes(saved.checked?.status) && hash(checked)!==hash(saved.checked))
       checked={status:'changed',root:saved.checked.root};
     items.push({...info,status,applied,stop,recovery:checked,recommend:!stop && !waiting,recorded:!!saved.stop});
   }
   const cards=data.report.cards.map(card=>{
     const {key,method,track,rule,scope,count,other,change,counter,restore,cases}=card;
     const fact=data.byId.get(cases[0].goal);
-    const related=data.trials.filter(t=>!t.withdrawn && t.plan.method===method);
-    const item=items.findLast(i=>i.method===method);
+    const matches=p=>belongs(card,p,data);
+    const related=data.trials.filter(t=>!t.withdrawn && matches(t.plan));
+    const item=items.findLast(i=>!i.stop && matches(i)) ?? items.findLast(matches);
     const prs=[...new Set(cases.flatMap(c=>c.items?.map(i=>Number(i.pr)).filter(n=>Number.isSafeInteger(n) && n>0)??[]))];
     const base=fact?.version && fact.version!=='legacy'?fact.version:null;
     const actor=fact?.provider;
     const draft=track==='flow' && base && fact.valid && !fact.trial && !fact.handoffs && !fact.critical &&
       compatible(fact,data.catalog[fact.kind],base,actor) ? change : null;
     const phase=c.discarded.has(key)?'discarded':item?.status ??
-      (options.some(p=>p.method===method)?'ready':related.some(t=>t.plan.mode==='case')?'case':'candidate');
-    return {key,method,track,rule,count,other:other.length,kind:scope.kind,host:scope.host,version:scope.version,
+      (options.some(matches)?'ready':related.some(t=>t.plan.mode==='case')?'case':'candidate');
+    return {key,method,track,rule,count,active:!!item && !item.stop,other:other.length,kind:scope.kind,host:scope.host,version:scope.version,
       base,engine:scope.engine,actor,prs,draft:phase==='candidate'?draft:null,goals:cases.map(x=>x.goal),change,counter,restore,phase,
       anchor:fact?.root,project:scope.project};
   });
