@@ -153,7 +153,7 @@ class Patrol(unittest.TestCase):
         other = dict(ROW, ref=REPO + "#2", evidence="6" * 64)
         self.inventory.return_value[other["ref"]] = OPEN[REF]
         self.probe.side_effect = lambda ref: dict(ROW if ref == REF else other)
-        self.receipts.side_effect = lambda rows: {}
+        self.receipts.side_effect = lambda rows, **kwargs: {}
         self.start.side_effect = [subprocess.TimeoutExpired("t3", 35), RUN]
         with self.assertRaises(subprocess.TimeoutExpired):
             p.run(refs=[REF], actors=ACTORS)
@@ -170,10 +170,12 @@ class Patrol(unittest.TestCase):
         self.probe.return_value = new
         self.inventory.return_value = {REF: (new["head"], new["base"], AT)}
         self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
-        with patch.object(p.pr_receipts, "snapshot", return_value={
-                REF: dict(state="not_approved", key=request["key"], order_id=RID)}) as previous:
-            new_data = p.run(tick=True)
-        previous.assert_called_once_with([ROW])
+        self.receipts.reset_mock()
+        prior = dict(state="not_approved", key=request["key"], order_id=RID)
+        self.receipts.side_effect = lambda rows, **kwargs: {REF: prior} if rows == [ROW] else {}
+        new_data = p.run(tick=True)
+        self.assertEqual([call.args[0] for call in self.receipts.call_args_list], [[new], [ROW]])
+        self.assertEqual(new_data["finished"][RID][REF]["state"], "not_approved")
         self.assertEqual(new_data["pending"], {})
         self.assertEqual(new_data["results"], {})
         self.assertEqual(new_data["queues"]["requestable"], [REF])
@@ -205,10 +207,70 @@ class Patrol(unittest.TestCase):
         self.receipts.return_value = {REF: dict(order_id=RID, state="running")}
         p.run(tick=True)
         self.probe.return_value = dict(ref=REF, action="merged", head=ROW["head"], base="", merge="a" * 40)
-        self.receipts.side_effect = [{REF: dict(order_id=RID, state="stopped")}, {}]
+        self.receipts.side_effect = lambda rows, **kwargs: {REF: dict(order_id=RID, state="stopped")} if rows == [ROW] else {}
         data = p.run(tick=True)
         self.assertEqual(data["rows"][0]["action"], "merged")
+        self.assertEqual(data["finished"][RID][REF]["state"], "stopped")
         self.assertEqual(self.probe.call_count, 2)
+        self.start.assert_not_called()
+
+    def test_running_same_head_new_evidence_tracks_original_until_finished(self):
+        p.run(refs=[REF], actors=ACTORS)
+        key = json.loads(self.state.read_text())["pending"][REF]["key"]
+        hit = dict(order_id=RID, key=key, state="running")
+        self.receipts.side_effect = lambda rows, **kwargs: ({REF: dict(hit)} if rows == [ROW] else {REF: dict(state="stale")})
+        self.assertFalse(p.run(tick=True)["pending"])
+        hit["run_id"] = "9" * 32
+        self.probe.return_value = dict(ROW, evidence="3" * 64)
+        self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
+        stale = p.run(tick=True)
+        self.assertEqual(stale["inflight"][REF], dict(hit, row=ROW, stale=True))
+        hit.update(state="investigated", review_question=True)
+        done = p.run(tick=True)
+        self.assertEqual(done["finished"][RID][REF], dict(hit, head=ROW["head"], evidence=ROW["evidence"], stale=True))
+        self.assertEqual(done["results"][REF], dict(state="stale"))
+        self.assertFalse(done["queues"]["check_questions"])
+        self.assertFalse(done["inflight"])
+        self.assertEqual(p.run(tick=True), done)
+        self.start.assert_called_once()
+
+    def test_running_then_merged_keeps_identity_on_missing_or_wrong_receipt(self):
+        hit = dict(order_id=RID, key="pr-patrol/" + "4" * 64, run_id="3" * 32, state="running")
+        old = {REF: hit}
+        self.receipts.side_effect = lambda rows, **kwargs: old if rows == [ROW] else {REF: dict(state="remote_merged")}
+        p.run(tick=True)
+        self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
+        self.inventory.return_value = {}
+        self.probe.return_value = dict(ref=REF, action="merged", head=ROW["head"], base="", merge="e" * 40)
+        active = p.run(tick=True)
+        self.assertEqual(active["ended"][REF]["action"], "merged")
+        self.assertEqual(active["watch"], [REF])
+        self.assertEqual(active["inflight"][REF]["state"], "running")
+        for field in (None, "order_id", "run_id", "key"):
+            old = {} if not field else {REF: dict(hit, state="stopped", **{field: "wrong"})}
+            unknown = p.run(tick=True)
+            self.assertTrue(unknown["partial"])
+            self.assertEqual(unknown["watch"], [REF])
+            self.assertEqual(unknown["inflight"][REF]["run_id"], hit["run_id"])
+            self.assertFalse(unknown["finished"])
+        old = {REF: dict(hit, state="stopped")}
+        done = p.run(tick=True)
+        self.assertEqual(done["finished"][RID][REF]["state"], "stopped")
+        self.assertFalse(done["watch"])
+        self.assertFalse(done["partial"])
+        self.assertFalse(done["inflight"])
+        self.start.assert_not_called()
+
+    def test_new_head_cannot_be_reissued_while_original_runs(self):
+        self.receipts.side_effect = lambda rows, **kwargs: {REF: dict(order_id=RID, state="running")} if rows == [ROW] else {}
+        p.run(tick=True)
+        self.signal.return_value = dict(PULSE, at="2026-12-15T12:30:00+08:00")
+        new = dict(ROW, head="1" * 40, evidence="2" * 64)
+        self.inventory.return_value = {REF: (new["head"], new["base"], AT)}
+        self.probe.return_value = new
+        self.assertFalse(p.run(tick=True)["queues"]["requestable"])
+        with self.assertRaises(ValueError):
+            p.run(refs=[REF], actors=ACTORS)
         self.start.assert_not_called()
 
     def test_candidate_then_published_then_merged_then_retired(self):
@@ -249,6 +311,14 @@ class Patrol(unittest.TestCase):
         self.start.assert_not_called()
 
 class Infrastructure(unittest.TestCase):
+    def test_inventory_resolves_gh_like_followup(self):
+        page = dict(totalCount=0, nodes=[])
+        result = json.dumps(dict(data={"r0": {"pullRequests": page}}))
+        for exists, binary in ((False, "gh"), (True, "/opt/homebrew/bin/gh")):
+            with patch.object(Path, "exists", return_value=exists), patch("subprocess.check_output", return_value=result) as gh:
+                self.assertEqual(p.inventory([REPO]), {})
+                self.assertEqual(gh.call_args.args[0][0], binary)
+
     def test_github_incomplete_and_duplicate_read_rejected(self):
         node = dict(number=1, headRefOid=ROW["head"], baseRef={"target": {"oid": ROW["base"]}}, updatedAt=AT)
 

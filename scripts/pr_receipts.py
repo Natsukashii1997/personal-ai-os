@@ -196,13 +196,30 @@ def classify(db, order, items, index, child, row, store):
     return verify_result(wait["value"], trace, row, item, rid, handoff["scope"])
 
 
-def lookup(db, row, orders, children, store):
+def lookup(db, row, orders, children, store, pin=None):
     ref, head, evidence = row["ref"], row.get("head"), row.get("evidence")
     if row["action"] in ("merged", "closed"):
         return dict(state="remote_" + row["action"]) if orders or children else None
     claim = store.get(CLAIM + evidence) if evidence else None
     matching = [(order, batch, i) for order, batch, i in orders if batch[i]["evidence"] == evidence]
     active = [child for child, p in children if p["evidence"] == evidence]
+    if pin:
+        # 同证据可有多次预检。先定位原单，不能让后来的重提遮住已知回执。
+        require(pin.get("order_id") or pin.get("key"))
+        matching = [(o, batch, i) for o, batch, i in matching
+                    if (not pin.get("order_id") or pin["order_id"] == o["run_id"])
+                    and (not pin.get("key") or pin["key"] == o["idempotency_key"])]
+        require(len(matching) == 1)
+        oid = matching[0][0]["run_id"]
+        related = [c for c in active if c["parent_run_id"] == oid]
+        if not related and claim and any(c["run_id"] == claim for c in active):
+            # 另一笔已认领。原单仅可核对未派出的预检或未核准回执。
+            store = dict(store)
+            del store[CLAIM + evidence]
+            claim = None
+        active = related
+        if pin.get("run_id"):
+            require(any(c["run_id"] == pin["run_id"] for c in active))
     if not matching and not active and not claim:
         # 旧预检没有认领，不影响新证据。同一版本已有人接手时绝不能借新证据冒认旧结果。
         if any(p["head"] == head and (CLAIM + p["evidence"] in store or c["status"] in LIVE or
@@ -249,7 +266,7 @@ def lookup(db, row, orders, children, store):
     return max(reversed(candidates), key=lambda x: (x["state"] == "unknown", x["state"] == "running"))
 
 
-def snapshot(rows, path=None):
+def snapshot(rows, path=None, *, pins=None):
     """按本轮现场只返回有历史的 PR。整库读不清则抛错，单项证据不全则 unknown。"""
     if path is None:
         path = Path(os.getenv("T3CODE_HOME") or Path.home() / ".t3") / "userdata/statev2.sqlite"
@@ -291,7 +308,7 @@ def snapshot(rows, path=None):
             require(ref not in refs)
             refs.add(ref)
             try:
-                answer = lookup(db, row, orders[ref], children[ref], store)
+                answer = lookup(db, row, orders[ref], children[ref], store, (pins or {}).get(ref))
             except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError):
                 answer = dict(state="unknown")
             if answer:

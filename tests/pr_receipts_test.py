@@ -1,15 +1,18 @@
 """临时 SQLite 模拟 T3 落盘格式，不连接服务、网络或正式库。"""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import pr_receipts as rr
 import pr_origin
+import pr_patrol as p
 
 
 ORDER, RUN = "1" * 32, "2" * 32
@@ -39,7 +42,8 @@ class Receipt(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "state.sqlite"
+        self.path = Path(tmp.name) / "userdata/statev2.sqlite"
+        self.path.parent.mkdir()
         self.db = sqlite3.connect(self.path)
         self.addCleanup(self.db.close)
         self.db.executescript("""
@@ -146,6 +150,27 @@ class Receipt(unittest.TestCase):
         self.child()
         self.order(oid="5"*32, status="stopped", fail=True)
         self.assertEqual(self.read(), {REF: dict(state="needs_tests", order_id=ORDER, run_id=RUN, commit=COMMIT)})
+
+    def test_original_preflight_not_hidden_by_another_order_for_same_evidence(self):
+        self.order(status="stopped")
+        key = "pr-patrol/" + "d" * 64
+        self.db.execute("UPDATE workflow_runs SET idempotency_key=?", (key,))
+        later = "4" * 32
+        self.order(oid=later, status="stopped")
+        self.assertEqual(self.read()[REF]["order_id"], later)
+
+        def pinned(**identity):
+            return rr.snapshot([ROW], self.path, pins={REF: identity})[REF]
+
+        prior = dict(state="not_approved", order_id=ORDER, key=key)
+        self.assertEqual(pinned(key=key), prior)
+        self.assertEqual(pinned(order_id=ORDER, key=key), prior)
+        self.assertEqual(pinned(order_id=later, key=key)["state"], "unknown")
+        self.child(oid="5" * 32)
+        self.assertEqual(self.read()[REF]["run_id"], RUN)
+        self.assertEqual(pinned(order_id=ORDER), prior)
+        self.assertEqual(pinned(order_id=ORDER, run_id=RUN)["state"], "unknown")
+        self.assertEqual(pinned(order_id="5" * 32, run_id=RUN)["state"], "needs_tests")
 
     def test_only_return_the_exact_parent_key(self):
         self.child()
@@ -270,6 +295,68 @@ class Receipt(unittest.TestCase):
         self.assertEqual(self.state(), "needs_tests")
         self.db.execute("UPDATE workflow_steps SET started_at='2026-12-15T01:00:00Z' WHERE name='before-1'")
         self.assertEqual(self.state(), "unknown")
+
+    def inflight_change(self, closed):
+        # 同一轮运行的两个时间点。先让认领可见，待下一轮巡视发现远端变化后才交回父子结果。
+        row = dict(ROW, action="review" if closed else "conflict")
+        row["handoff"] = pr_origin.handoff(row)
+        self.child((row,), audit=closed)
+        key = "pr-patrol/" + "5" * 64
+        self.db.execute("UPDATE workflow_runs SET idempotency_key=? WHERE run_id=?", (key, ORDER))
+        results = self.db.execute("SELECT result_json,run_id FROM workflow_runs").fetchall()
+        wait = self.db.execute("SELECT result_json FROM workflow_steps WHERE name='pr-0'").fetchone()[0]
+        self.db.execute("""UPDATE workflow_runs SET status=CASE WHEN run_id=? THEN 'waiting' ELSE 'running' END,
+                        result_json=NULL,ended_at=NULL""", (ORDER,))
+        self.db.execute("UPDATE workflow_steps SET status='waiting', result_json=NULL, ended_at=NULL WHERE name='pr-0'")
+        self.db.commit()
+
+        home = self.path.parent.parent
+        path = home / "current.json"
+        pulse = dict(at="2026-12-16T01:02:03+00:00", repos=[REF.split("#")[0]])
+        data = dict(version=1, rows=[], results={}, pending={}, patrol=None)
+        changed = (dict(ref=REF, head=row["head"], base="", action="closed") if closed else
+                   dict(row, head="f"*40, evidence="9"*64, ci="passed"))
+        with patch.dict(os.environ, T3CODE_HOME=str(home)), patch.object(p, "ROOT", home), \
+                patch.object(p, "signal", return_value=pulse) as signal, \
+                patch.object(p, "collect", return_value=[row]) as collect, \
+                patch.object(p, "probe", return_value=changed), patch.object(p, "check_bundle", return_value=True):
+            data = p.refresh(path, data, pulse)
+            self.assertEqual(data["inflight"][REF], dict(row=row, order_id=ORDER, run_id=RUN, key=key,
+                                                          state="running", stale=False))
+            pulse = signal.return_value = dict(pulse, at="2026-12-16T01:32:03+00:00")
+            collect.return_value = [changed]
+            data = p.refresh(path, json.loads(path.read_text()), pulse)
+            self.assertIn(REF, data["watch"])
+            self.assertEqual(data["inflight"][REF]["row"], row)
+            self.assertIs(data["inflight"][REF]["stale"], True)
+            self.assertNotIn(REF, data["queues"]["requestable"])
+            self.assertNotIn(ORDER, data["finished"])
+            self.assertNotIn(REF, data["project"])
+
+            self.db.executemany("UPDATE workflow_runs SET status='completed',ended_at=?,result_json=? WHERE run_id=?",
+                                [(T, raw, rid) for raw, rid in results])
+            self.db.execute("UPDATE workflow_steps SET status='completed',ended_at=?,result_json=? WHERE name='pr-0'",
+                            (T, wait))
+            self.db.commit()
+            data = p.refresh(path, json.loads(path.read_text()), pulse)
+            self.assertNotIn(REF, data["inflight"])
+            hit = data["finished"][ORDER][REF]
+            self.assertEqual(hit["state"], "investigated" if closed else "needs_tests")
+            self.assertIs(hit["stale"], True)
+            self.assertEqual(hit["head"], row["head"])
+            self.assertEqual(hit["evidence"], row["evidence"])
+            self.assertEqual(hit["run_id"], RUN)
+            self.assertNotIn(REF, data["project"])
+            self.assertNotIn(data["results"].get(REF, {}).get("state"), ("needs_tests", "investigated"))
+            if closed:
+                self.assertNotIn(REF, data["watch"])
+                self.assertEqual(data["ended"][REF]["action"], "closed")
+
+    def test_refresh_preserves_receipt_after_pr_changes_head(self):
+        self.inflight_change(closed=False)
+
+    def test_refresh_keeps_closed_pr_until_t3_finishes(self):
+        self.inflight_change(closed=True)
 
     def test_owner_batch_limit(self):
         rows = [dict(ROW, ref=REF+str(i), evidence=str(i)*64) for i in range(4)]
