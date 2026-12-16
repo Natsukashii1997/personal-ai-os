@@ -8,6 +8,7 @@ import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { originDB } from "./helpers/pr-origin.mjs";
 import { loadWorkflows } from "./helpers/fake-t3.mjs";
 
 const DIR = fileURLToPath(new URL("../workflows/", import.meta.url));
@@ -172,6 +173,20 @@ test("每条会派活的工作流、每个登记的版本都真跑到派活：�
   }
   // 登记在册而没在这里跑的只有接力命令、夜班和它的巡视；新登记一条工作流或一个版本，这里会红，提醒把它加进上面的清单
   const ran = new Set(cases.map(([n, v]) => `${n}@${v}`));
+  // 续办结果未知时不能换家重派。用已核实的冲突测到隔离工作区第一次派活。
+  const live = { ref: "Natsukashii1997/demo#42", branch: "paios/t1", head: "a".repeat(40), base: B, exceptions: 0,
+    reasons: [], exception_paths: [], evidence: "d".repeat(64), remote: "9".repeat(64), action: "conflict" };
+  const follow = loadWorkflows(FILE, {
+    DatabaseSync: originDB(() => follow),
+    sh: cmd => ({ code: 0, out: cmd === "swift" ? "approved" : JSON.stringify(live) }),
+    agent: async () => ({ outcome: "failed", reason: "结果不明" }),
+  });
+  const receipt = await follow.run("paios-pr-order", { items: [{ ...live, source: "dev-run", taskId: "t1",
+    implementer: "claude", reviewer: "codex" }] }, 1);
+  assert.equal(receipt.value[0].outcome, "stopped");
+  assert.deepEqual(follow.threads, [{ name: "repair-0", runtimeMode: "full-access", workspace: { type: "worktree", baseRef: "origin/main" } }]);
+  ran.add("paios-pr-followup@1");
+  ran.add("paios-pr-order@1");
   assert.deepEqual(registered.filter((x) => !ran.has(x)).sort(), ["paios-handoff@1", "paios-night-tick@1", "paios-night@3", "paios-night@5"]);
 });
 
