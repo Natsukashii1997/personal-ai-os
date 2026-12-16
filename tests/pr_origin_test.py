@@ -105,6 +105,7 @@ class Desktop(unittest.TestCase):
             return origin.discover(self.root, self.row, self.live, git)
         self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false",
                  "commit", "--allow-empty", "--amend", "-qm", "amended")
+        self.commit()  # 同一次推送之前允许有多次本地提交
         self.git("push", "-q", "--force-with-lease", "origin", "HEAD")
         self.row["head"] = self.git("rev-parse", "HEAD")
         self.assertEqual(read()["status"], "matched")

@@ -104,9 +104,11 @@ def desktop(root, row, live, git, branch):
     index = 0
     for line in history.splitlines():
         item = change.fullmatch(line)
-        if not item or int(item[2]) > int(pushes[index][1]):
+        if not item:
             return missing("branch_history")
         if item[1] == pushes[index][0]:
+            if int(item[2]) > int(pushes[index][1]):
+                return missing("branch_history")
             index += 1
             if index == len(pushes):
                 break
