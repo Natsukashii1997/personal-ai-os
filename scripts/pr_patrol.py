@@ -58,7 +58,7 @@ def inventory(repos):
         'r%d:repository(owner:"%s",name:"%s"){%s}' % (i, *repo.split("/"), fields)
         for i, repo in enumerate(repos)) + "}"
     result = json.loads(subprocess.check_output(
-        ["/opt/homebrew/bin/gh", "api", "graphql", "-f", "query=" + query],
+        [follow.gh_binary(), "api", "graphql", "-f", "query=" + query],
         timeout=55, stderr=subprocess.DEVNULL))
     require(not result.get("errors"))
     out = {}
@@ -148,9 +148,9 @@ def check_bundle(repo, archive, commit, row):
         return git("rev-parse", commit + "^{tree}") != git("rev-parse", row["base"] + "^{tree}")
 
 
-def receipts(rows):
+def receipts(rows, *, pins=None):
     # 子任务完成后单独核对本地保留件，不能把 AI 报告当作可交付的项目测试。
-    result = pr_receipts.snapshot(rows)
+    result = pr_receipts.snapshot(rows, pins=pins)
     for row in rows:
         hit = result.get(row["ref"])
         if not hit or hit["state"] != "needs_tests":
@@ -167,7 +167,7 @@ def receipts(rows):
     return result
 
 
-def queues(rows, results):
+def queues(rows, results, busy=()):
     # 本人决策、具名委托、查证里提到的问题各走一条。AI 提到的问题先由原任务核实。
     out = dict(decisions=[], requestable=[], check_questions=[], unknown=[], technical=[])
     for row in rows:
@@ -179,7 +179,7 @@ def queues(rows, results):
             out["decisions"].append(ref)
         elif result.get("review_question"):
             out["check_questions"].append(ref)
-        elif not result and row.get("handoff", {}).get("status") == "requires_owner":
+        elif not result and ref not in busy and row.get("handoff", {}).get("status") == "requires_owner":
             out["requestable"].append(ref)
         elif row["action"] not in (*TERMINAL, "hold", "outside", "executor", "decided"):
             out["technical"].append(ref)
@@ -205,6 +205,56 @@ def validations(rows, result, prior):
     return out
 
 
+def same_run(job, hit):
+    return hit.get("order_id") and all(not job.get(k) or job[k] == hit.get(k)
+                                       for k in ("key", "order_id", "run_id"))
+
+
+def reconcile(data, live, result):
+    """PR 的去留和委托的生死分别记账。只有原单可核验的终态才能解除占用。"""
+    jobs = dict(data.get("inflight", {}))
+    finished = dict(data.get("finished", {}))
+    pending = data["pending"]
+    remaining, running = {}, {}
+    # 兼容只有 results 的旧快照。首次发现的外部在途委托也要保存原始行。
+    for rows, hits in ((data["rows"], data["results"]), (live.values(), result)):
+        for row in rows:
+            ref = row["ref"]
+            hit = hits.get(ref, {})
+            if ref not in pending and ref not in jobs and hit.get("state") == "running":
+                jobs[ref] = dict(hit, row=row)
+    for ref, request in pending.items():
+        require(ref not in jobs)
+        jobs[ref] = dict(row=request.get("row"), key=request["key"], order_id=request.get("id"))
+
+    # 现场换版、退场或读取不全，都不能拿现场行代替当时的委托。
+    stale = {ref for ref, job in jobs.items() if job["row"] and any(
+        job["row"].get(k) != live.get(ref, {}).get(k) for k in ("head", "base", "evidence"))}
+    reread = stale | {ref for ref, job in jobs.items()
+                      if job["row"] and not same_run(job, result.get(ref, {}))}
+    original = receipts([jobs[ref]["row"] for ref in sorted(reread)], pins=jobs) if reread else {}
+    for ref, job in jobs.items():
+        row = job["row"]
+        hit = (original if ref in reread else result).get(ref, {})
+        state = hit.get("state")
+        matches = row and row["ref"] == ref and same_run(job, hit)
+        if not matches or state not in ("running", "investigated", "needs_tests", "check_replacement",
+                                        "stopped", "preflight_failed", "not_approved"):
+            if ref in pending:
+                remaining[ref] = pending[ref]
+            else:
+                running[ref] = dict(job, stale=ref in stale, state="unknown")
+            result[ref] = dict(state="unknown")
+        elif state == "running":
+            running[ref] = dict(hit, row=row, stale=ref in stale)
+        else:
+            # 一批最多三项。只归档原单，旧版候选和提问均不写入新版现场。
+            batch = finished.setdefault(hit["order_id"], {}).copy()
+            batch[ref] = dict(hit, head=row["head"], evidence=row["evidence"], stale=ref in stale)
+            finished[hit["order_id"]] = batch
+    return remaining, running, finished
+
+
 def refresh(path, data, patrol):
     previous = data["results"]
     old = data["rows"]
@@ -212,7 +262,7 @@ def refresh(path, data, patrol):
     # 过期回执或重复信号不重新查全仓，但已提交的任务仍需回读。
     current = data.get("patrol")
     # 认领后可能已经换版。当前证据变化即停用旧委托，但继续跟踪该 PR 直到回读终态。
-    tracked = set(data.get("watch", [])) | set(pending)
+    tracked = set(data.get("watch", [])) | set(pending) | set(data.get("inflight", {}))
     tracked.update(ref for ref in set(previous) | set(data.get("project", {}))
                    if not previous.get(ref, {}).get("state", "").startswith("remote_"))
     if patrol and current and current != patrol:
@@ -230,21 +280,8 @@ def refresh(path, data, patrol):
             rows = [probe(x["ref"]) if x["ref"] in changed else x for x in rows]
             result = receipts(rows)
     # 启动超时不能解释为没发出。仅由相应的 T3 回执消除本地未决标记。
-    remaining = {}
     live = {x["ref"]: x for x in rows}
-    for ref, request in pending.items():
-        hit = result.get(ref, {})
-        # 派出后首次回读前可以换版。按当时保存的证据查旧单，只核销启动，
-        # 不把旧单的批准或候选归进后来版本。
-        if "row" in request and request["row"].get("evidence") != live.get(ref, {}).get("evidence"):
-            hit = pr_receipts.snapshot([request["row"]]).get(ref, {})
-        if (not hit.get("order_id") or hit.get("key") != request["key"]
-                or request.get("id", hit["order_id"]) != hit["order_id"]):
-            remaining[ref] = request
-            result[ref] = dict(state="unknown")
-        elif hit["state"] == "running" and not result.get(ref):
-            remaining[ref] = request
-            result[ref] = dict(state="running")
+    remaining, running, finished = reconcile(data, live, result)
     incomplete = any(row["action"] == "unknown" for row in rows)
     partial = incomplete or any(hit["state"] == "unknown" for hit in result.values())
     project = validations(rows, result, data.get("project", {}))
@@ -259,10 +296,13 @@ def refresh(path, data, patrol):
             tracked.discard(ref)
         elif row["action"] != "unknown":
             ended.pop(ref, None)
+    tracked.update(running)
+    tracked.update(remaining)
     new = dict(version=1, rows=rows, results=result, pending=remaining, partial=partial,
+               inflight=running, finished=finished,
                patrol=patrol or current, incomplete_inventory=incomplete,
                project=project, watch=sorted(tracked), ended=ended,
-               queues=queues(rows, result) if patrol else None)
+               queues=queues(rows, result, running) if patrol else None)
     if patrol:
         require(signal() == patrol)
     if new != data:
@@ -277,7 +317,7 @@ def submit(path, data, refs, actors, retry):
     listed = {row["ref"]: row for row in data["rows"]}
     items = []
     for ref in sorted(refs):
-        require(ref in listed and ref not in data["pending"])
+        require(ref in listed and ref not in data["pending"] and ref not in data.get("inflight", {}))
         prior = data["results"].get(ref)
         if retry:
             require(prior and prior.get("order_id") == retry and

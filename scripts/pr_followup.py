@@ -192,12 +192,16 @@ def project(ref, mo):
     return root, rows[0].get("write_allowed") is True
 
 
+def gh_binary():
+    binary = "/opt/homebrew/bin/gh"
+    return binary if Path(binary).exists() else "gh"
+
+
 def read(ref, mo):
     match = REF.fullmatch(ref)
     require(match)
     def gh(*args):
-        binary = "/opt/homebrew/bin/gh" if Path("/opt/homebrew/bin/gh").exists() else "gh"
-        return json.loads(subprocess.check_output([binary, *args], timeout=25, stderr=subprocess.DEVNULL))
+        return json.loads(subprocess.check_output([gh_binary(), *args], timeout=25, stderr=subprocess.DEVNULL))
     fields = mo.PR_FIELDS + ",headRefName,baseRefName,mergeStateStatus,updatedAt,mergeCommit,reviewDecision"
     pr = gh("pr", "view", match[2], "-R", ref.split("#")[0], "--json", fields)
     check = gh("api", "graphql", "-f", "query=" + LIVE, "-f", "repo=" + match[1], "-F", "num=" + match[2])
