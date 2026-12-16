@@ -2,16 +2,16 @@
 
 更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1 已验收。D1 已合并并正式采用，唯一步骤是常浩本人验收。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## 既有 PR 的技术续办（2026-12-16，Codex，#129、PR #130，常浩授权至开 PR 和独立审查，未启用）
+## 既有 PR 技术续办（2026-12-16，Codex，#129、PR #130，授权至开 PR 和独立审查）
 
-- 时间：开工 2026-12-16 12:56。承接数字分身 #516，原任务带一条 PR 的真实证据，在独立工作区核对或出本地候选。
-- 改了哪些文件：`scripts/pr_followup.py` 核对实时分支、合并官、Git 和任务状态，`workflows/paios.ts` 增加按证据认领、独立复测和有限返工。测试见 `tests/pr-followup.test.mjs`、`tests/pr_followup_test.py` 和 `tests/workflow-load.test.mjs`。
-- 测试：`node --test tests/{pr-followup,paios-lib,workflow-load,contract}.test.mjs` 为 `ℹ pass 91` / `ℹ fail 0`，其中 Python 回归另跑 8 项均通过。全量推送检查有过一次截图超时，该项单测重跑通过，最终结果见本提交 CI。
-- 验证环境：真实 GitHub 原 43 项回读、本机隔离 Git 试合与候选核验。T3 认领、隔离派活、复核和返工为替身通过，未在正式系统发任务。
-- 外部前提与实测：本机 digital-twin #516、名册、GitHub 及本地 Git 对象。详见本机 evidence/pr-followup-129-20261216/。仅确认本地候选时不能标为远端收口。
+- 时间：开工 2026-12-16 12:56。原任务逐条核查或出本地候选。
+- 改了哪些文件：`scripts/pr_followup.py` 查证，`workflows/paios.ts` 认领、复测、有限返工。回归见 tests 下 pr-followup、pr_followup_test 和 workflow-load。
+- 测试：`node --test tests/{pr-followup,paios-lib,workflow-load,contract}.test.mjs` 为 `ℹ pass 91` / `ℹ fail 0`，Python 单跑 8 项通过。截图超时已单测通过，完整结果见 CI。
+- 验证环境：真实 GitHub 原 43 项与隔离 Git 试合。T3 派活、复核和返工仅替身通过。
+- 外部前提与实测：本机合并官 #516、名册及 Git 对象。证据见 evidence/pr-followup-129-20261216/。
 - 截图：无界面改动。
-- 发布与回读：未发布。仅在明确授权的原任务中使用，结果不明查原运行。回退停止调用，保留运行证据。
-- 范围外：不接管存量分支，不扩合并授权，不改夜班取活和正式工作流装载。
+- 发布与回读：未启用。结果不明查原运行，回退停止调用、保留证据。
+- 范围外：不接管分支，不扩合并授权，不改夜班和正式装载。
 - 本轮新坑：无。
 
 ## D1 正式采用与回读（2026-12-16，Codex，#125、#126，已发布，待本人验收）
