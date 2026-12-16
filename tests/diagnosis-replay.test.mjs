@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadWorkflows } from './helpers/fake-t3.mjs';
 import { makeT3Db } from './helpers/t3-db.mjs';
+import { diagnosis } from '../workbench/diagnosis.mjs';
+import { goalFacts } from '../workbench/goal-evidence.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 
 const reason = '额度用完，usage limit，retry in 2 hours';
@@ -47,4 +49,57 @@ for (const failed of [true, false]) test('原流程同文重放 · ' + (failed ?
   assert.ok(!steps.some(s => s.name === 'open-pr'));
   assert.equal(run.input.fixes, 1);
   if (failed) assert.notEqual(calls[0].who, calls[1].who);
+});
+
+
+function explain({ snapshot, at }) {
+  const view = goalFacts(snapshot, at);
+  view.goals = view.units.map(u => ({ id: u.id, members: [u.id], cost: u.cost, paused: u.engineering === 'unverified' }));
+  const before = structuredClone({ view, snapshot });
+  const first = diagnosis(view, snapshot, at);
+  assert.deepEqual(first, diagnosis(view, snapshot, at));
+  assert.deepEqual({ view, snapshot }, before);
+  assert.equal(JSON.stringify(first).includes('原请求'), false);
+  return first;
+}
+
+test('交回同样的额度描述，只有引擎确认的那次调用失败才计入额度判定', async t => {
+  for (const failed of [false, true]) {
+    const trial = await replay(t, failed);
+    const report = explain(trial), [r] = report.runs;
+    assert.equal(r.progress.kind, 'unknown');
+    assert.equal(r.state, 'blocked');
+    assert.equal(r.incidents.at(-1).hint, true);
+    assert.equal(r.incidents.at(-1).quota, null);
+    assert.equal(report.quota, +failed);
+    assert.equal(report.failed, +failed);
+    assert.equal(report.blocked, 1);
+    assert.equal(report.total.agents, failed ? 2 : 1);
+    assert.equal(JSON.stringify(report).includes('2 hours'), false);
+    if (failed) assert.equal(r.incidents[0].quota, true);
+  }
+});
+
+test('截止和关闭夜班在执行前拦下，不计作调用失败', async t => {
+  for (const [over, state] of [[{ until: '2026-12-14T00:00:00Z' }, 'deadline'], [{ night: '2026-12-15' }, 'halt']]) {
+    const trial = await replay(t, false, over);
+    const r = explain(trial);
+    assert.equal(r.runs[0].state, state);
+    assert.equal(r.total.agents, 0);
+    assert.equal(r.failed, 0);
+  }
+});
+
+test('同名额度步骤早于失败、晚于下次调用、缺失或类型不符都不能确认额度', async t => {
+  const orig = await replay(t, true);
+  for (const mutate of [
+    (q, calls) => q.startedAt = calls[0].startedAt,
+    (q, calls) => q.endedAt = calls[1].endedAt,
+    q => q.result = 'true', q => q.name = 'review-0-0-quota', q => q.status = 'failed',
+  ]) {
+    const trial = structuredClone(orig);
+    const { steps } = trial.snapshot.nodes[0];
+    mutate(steps.find(s => s.name === 'impl-0-quota'), steps.filter(s => s.kind === 'agent'));
+    assert.equal(explain(trial).quota, 0);
+  }
 });
