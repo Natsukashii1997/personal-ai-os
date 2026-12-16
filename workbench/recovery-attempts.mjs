@@ -1,5 +1,6 @@
 // 只重放 tryAgents 内的一轮选择。选谁由此前的调用、额度与本次取值决定，绝不从下一条调用倒推。
 // 阶段内的次数不是整个任务的剩余额度。T3 自身重试、返修、答复后重做和续办都不当作换家。
+import { progressCheck } from './recovery-progress.mjs';
 import { boundWait, independentReviewers, planProblems, validateSteps, applyPlanQuestions } from '../scripts/paios-lib.mjs';
 
 const people = ['codex','claude','antigravity'];
@@ -73,7 +74,7 @@ export function serialSteps({run,steps},at,verified) {
   let prev = {endedAt:run.startedAt,ordinal:0};
   for (const s of steps) {
     const start = /^step-\d+\/start$/.test(s.name), mode = s.name.startsWith('relay-');
-    if (!start && !mode && !isAsk(s) && !stage.test(s.name) && !/^step-\d+$|^tgate-\d+$/.test(s.name)) continue;
+    if (!start && !mode && !isAsk(s) && !stage.test(s.name) && !/^(step|tgate|pr)-\d+$/.test(s.name)) continue;
     if ((mode || start) && (s.kind!=='step' || s.status!=='completed' || !s.endedAt)) return false;
     if (start && (!/^step-[1-9]\d*\/start$/.test(s.name) || !present(s.result))) return false;
     if (s.endedAt ? !past(s,prev,end) :
@@ -140,8 +141,7 @@ function entryAllowed(run,phase,gap,prev,entry,end) {
   const a = asks[0]?.result;
   if (k<0 || asks.length!==1 || asks[0].name!=='ask-plan-ok-'+k) return false;
   if (again) return phase==='plan-r'+k && a?.choice==='再拆一次' && present(a.reason);
-  const start = gap.find(s=>/^step-\d+\/start$/.test(s.name));
-  return a?.choice==='按这个拆' && !!start && past(start,asks[0],end);
+  return a?.choice==='按这个拆'; // 是否应派出、是否已交回，在进入进度员阶段前另核。
 }
 
 function replay(run, r, phase, entries, previous, incidents, end, verified) {
@@ -201,7 +201,7 @@ function replay(run, r, phase, entries, previous, incidents, end, verified) {
   return events;
 }
 
-export function attemptsOf({run,steps}, report, at) {
+export function attemptsOf({run,steps}, report, at, children=[]) {
   const r = {...report,status:run.status};
   const events = [], issues = new Map(r.incidents.map(s=>[s.step,s]));
   const modern = (r.kind==='task'?[1,2,3]:[5,6,7,8]).includes(run.version);
@@ -223,14 +223,16 @@ export function attemptsOf({run,steps}, report, at) {
     // 只用通过核对的前缀。坏记录之后不再认定吻合，之前已知的预期不能被实际结果覆盖。
     const verified = new Set();
     serialSteps({run,steps:ordered},at,verified);
+    const progress = progressCheck({run,steps:ordered},children);
     let allowed = true, cursor = 0;
     for (const [phase,entries] of byStage) {
       // 不能跨过别的阶段、提问或真实调用，把更晚的同名步骤当作紧接着的恢复。
       const first = ordered.indexOf(entries[0]), last = ordered.indexOf(entries.at(-1));
       const segment = ordered.slice(first,last+1);
       const before = ordered.slice(0,first).filter(s=>s.kind==='agent');
-      allowed &&= verified.has(entries[0]) && entryAllowed(run,phase,ordered.slice(cursor,first),before.at(-1),entries[0],end) &&
-        !segment.some(isAsk);
+      const gap = ordered.slice(cursor,first);
+      allowed &&= verified.has(entries[0]) && entryAllowed(run,phase,gap,before.at(-1),entries[0],end) &&
+        !segment.some(isAsk) && (!phase.startsWith('prog-') || progress(phase,gap,before.at(-1),entries));
       cursor = last+1;
       if (!entries.some(s=>issues.has(s.name) || s.kind==='sleep' || s.result?.stop)) continue;
       if (!allowed || segment.some(s=>!entries.includes(s) && !s.name.startsWith('relay-'))) {

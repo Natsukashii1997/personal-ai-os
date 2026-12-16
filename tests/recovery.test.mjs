@@ -525,3 +525,35 @@ test('首步等本人且余步因依赖跳过，原流程可在零派发时请�
   plan.questions[0].blocksAll=true;
   assert.deepEqual(await progressEvent(t,[r]),['unknown',false]);
 });
+
+test('原分步工作流重放，托管实际调用子任务和零派发救援都能核对进度员换家',async t=>{
+  const {loadWorkflows}=await import('./helpers/fake-t3.mjs');
+  for(const rescue of [false,true]){
+    let clock=Date.parse(tick(0));
+    const machine=loadWorkflows('workflows/paios.ts',{
+      now:()=>++clock,
+      sh(cmd){
+        if(cmd==='git')return {code:0,out:'https://github.com/someone/demo.git'};
+        assert.equal(cmd,'gh');
+        return {code:0,out:'[]'};
+      },
+      agent(name){
+        if(name==='plan-0')return {outcome:'done',value:{
+          steps:[{title:'先做',goal:'甲',acceptance:'验甲',dependsOn:[]},
+            {title:'再做',goal:'乙',acceptance:'验乙',needs:'甲的产物',dependsOn:[1]}],
+          questions:rescue?[{q:'选哪项',recommendation:'甲',blocksAll:false,steps:[1]}]:[]}};
+        if(name==='impl-0')return {outcome:'done',value:{summary:'卡住',blocked:'受阻',prUrl:''}};
+        if(name==='prog-0-0')return {outcome:'failed',reason:'中断'};
+        assert.equal(name,'prog-0-1');
+        return {outcome:'done',value:{summary:'暂停',finished:false,adjust:false,steps:[],decisions:[]}};
+      }
+    });
+    const {outcome}=await machine.run('paios-task',{id:'job',project:'/repo/demo',task:'两步',implementer:'claude',
+      autoloop:true},3,'task/job/');
+    assert.equal(outcome,'completed');
+    assert.equal(machine.records.length,rescue?1:2);
+    const runs=machine.records.map(r=>({...r,steps:r.steps.map(s=>
+      [s.name,s.kind,s.from,s.to,s.result,{who:s.who,failed:s.failed}])}));
+    assert.deepEqual(await progressEvent(t,runs),['continue',true]);
+  }
+});

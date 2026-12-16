@@ -139,7 +139,7 @@ export function recovery(view,snapshot,at) {
   const nodes = new Map(snapshot.nodes.map(n=>[n.run.runId,n]));
   const children = Map.groupBy(snapshot.nodes,n=>n.run.parentRunId);
   const runs = new Map(d.runs.map(r=>[r.id,r]));
-  const events = d.runs.flatMap(r=>attemptsOf(nodes.get(r.id),r,at));
+  const events = d.runs.flatMap(r=>attemptsOf(nodes.get(r.id),r,at,children.get(r.id)));
   const nights = snapshot.nights.map(n=>({start:ms(n.startedAt),...checkNight(n,children.get(n.runId)??[],runs,at)}));
   const relays = handovers(d,snapshot,nodes,children);
   const grouped = Map.groupBy(d.runs,r=>r.goal);
