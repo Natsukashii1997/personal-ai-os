@@ -656,3 +656,66 @@ test('救援后的首个派发必须是紧接的开工轮次，执行模式也�
     assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
   }
 });
+
+// 救援后改做两项独立交付，
+// 原计划第 1 步等本人，其余两项依赖它。调整从原计划之后的编号 4、5 开始。
+function rescueSequence(){
+  const [r,kid]=afterRescue();
+  r.steps[1][4].steps.push({title:'另一个交付',acceptance:'验乙',dependsOn:[1],needs:'原步骤结果'});
+  r.steps[6][4].steps.push({deliverable:3,approach:'分开核对',dependsOn:[]});
+  kid.id='kid4'; kid.key='dev/job-s4/'; kid.wait='step-4'; kid.input.id='job-s4';
+  const next={...kid,id:'kid5',key:'dev/job-s5/',wait:'step-5',input:{...kid.input,id:'job-s5'},from:tick(22),to:tick(23)};
+  r.steps.splice(8,3,step('step-4/start',16,kid.id),step('step-4',17,{outcome:'stopped'},'wait'),
+    step('pr-4',18,{pr:'',pending:[]}),
+    step('prog-1-avail-0',19,{avail:['claude'],who:'claude',waitMs:0,stop:''}),
+    step('prog-1-0',20,{finished:false,adjust:false,steps:[],decisions:[]},'agent',{who:'claude'}),
+    step('tgate-2',21,{go:true,why:''}),step('step-5/start',22,next.id),
+    step('step-5',23,{outcome:'stopped'},'wait'),step('pr-5',24,{pr:'',pending:[]}));
+  return [r,kid,next];
+}
+function inFlight(r,kid,wait){
+  Object.assign(r,{status:'waiting',to:null});
+  Object.assign(kid,{status:'running',to:null});
+  const i=r.steps.findIndex(([name])=>name===kid.wait);
+  r.steps.splice(i);
+  if(wait)r.steps.push([kid.wait,'wait',r.steps.at(-1)[3],null,null,{}]);
+}
+test('救援后可以串行派两件，不按子运行数组顺序猜测',async t=>{
+  const [r,a,b]=rescueSequence();
+  assert.deepEqual(await progressEvent(t,[r,b,a]),['continue',true]);
+});
+test('救援后末件确实在途，只有启动或已经开始等都可核对',async t=>{
+  for(const runs of [afterRescue(),rescueSequence()]){
+    for(const wait of [false,true]){
+      const copy=structuredClone(runs);
+      inFlight(copy[0],copy.at(-1),wait);
+      assert.deepEqual(await progressEvent(t,copy),['continue',true]);
+    }
+  }
+});
+for(const [label,change] of [
+  ['前件未结束且无等待',(s,a)=>{s.splice(9,4);a[1].to=null;a[1].status='running';}],
+  ['前件缺等待',s=>s.splice(9,1)],
+  ['前件等待失败',s=>s[9][5].failed='失败'],
+  ['前件等待状态冲突',s=>s[9][4].outcome='completed'],
+  ['前件仍在执行',(_,a)=>{a[1].status='running';a[1].to=null;}],
+  ['前件交回晚于后件启动',(_,a)=>a[1].to=tick(23)],
+  ['缺分支回读',s=>s.splice(10,1)],
+  ['缺中间进度',s=>s.splice(11,2)],
+  ['进度有取值无实际交回',s=>s.splice(12,1)],
+  ['进度只有交回没有取值',s=>s.splice(11,1)],
+  ['跳过开工轮次',s=>s[13][0]='tgate-3'],
+  ['跳过进度轮次',s=>{s[11][0]='prog-2-avail-0';s[12][0]='prog-2-0';}],
+  ['后件未按原计划派出',(s,a)=>{
+    s[14][0]='step-6/start';s[15][0]='step-6';s[16][0]='pr-6';
+    a[2].wait='step-6';a[2].key='dev/job-s6/';a[2].input.id='job-s6';
+  }],
+  ['后件已调整改号仍派出旧号',s=>{s[12][4]={adjust:true,steps:[{deliverable:5,dependsOn:[]}]};}],
+  ['后件子运行错家',(_,a)=>a[2].input.autoloop=false],
+]){
+  test('救援后多次派发不跨过断点 · '+label,async t=>{
+    const runs=rescueSequence();
+    change(runs[0].steps,runs);
+    assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+  });
+}
