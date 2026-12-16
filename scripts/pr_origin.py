@@ -63,6 +63,7 @@ def task_ready(body):
     seen = set()
     section = None
     fence = None
+    body = re.sub(r"(?s)<!--.*?(?:-->|$)", "", body)
     for raw in body.splitlines():
         line = raw.strip()
         if fence:
@@ -81,7 +82,7 @@ def task_ready(body):
         elif line.startswith("#"):
             section = None
         text = line.strip(" -*[]。")
-        if section and len(text) >= 3 and not text.lower().startswith(("待定", "待补", "暂无", "todo", "tbd", "...")):
+        if section and len(text) >= 3 and not text.lower().startswith(("待", "暂无", "未定", "未确认", "稍后", "todo", "tbd", "n/a", "...")):
             seen.add(section)
     return seen == {"goal", "acceptance"}
 
@@ -125,8 +126,8 @@ def desktop(root, row, live, git, branch):
             break
     if not first or int(first[2]) < created or pushes[0][0] != sha:
         return missing("opening_push")
-    # 核准的任务内容在当前提交推送时就必须存在，不能用事后编辑倒推。
-    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) > int(pushes[0][1]):
+    # 开单前最后一次推送时就应有这份任务内容，后补提交不能倒推开单依据。
+    if issue["lastEditedAt"] and epoch(issue["lastEditedAt"]) > min(int(first[2]), int(pushes[0][1])):
         return missing("issue_after_push")
     # 变基或 amend 会换祖先。在同一本地分支逐次找到这些推送，禁止跨断档、重置或换支。
     local = "refs/heads/" + name
