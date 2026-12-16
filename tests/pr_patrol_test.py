@@ -266,14 +266,17 @@ class Infrastructure(unittest.TestCase):
             inventory(1, [node], errors=["partial"])
 
     def test_terminal_proxy_preserved_and_only_loopback_fallback(self):
+        # 先按真实平台加载。Linux 若在伪装 darwin 后首次导入，会尝试加载 macOS 专用库。
+        import urllib.request
+
         with patch.dict(os.environ, {}, clear=True), patch.object(sys, "platform", "darwin"), \
-                patch("urllib.request.getproxies") as proxies, patch("urllib.request.proxy_bypass", return_value=False):
+                patch.object(urllib.request, "getproxies") as proxies, patch.object(urllib.request, "proxy_bypass", return_value=False):
             for bad in ("http://other:8888", "http://127.0.0.1:65536", "http://x@localhost:80"):
                 proxies.return_value = {"https": bad}
                 self.assertIsNone(p.follow.remote_env())
             proxies.return_value = {"https": "http://127.0.0.1:8888"}
             self.assertEqual(p.follow.remote_env(), {"HTTPS_PROXY": "http://127.0.0.1:8888"})
-            with patch("urllib.request.proxy_bypass", return_value=True):
+            with patch.object(urllib.request, "proxy_bypass", return_value=True):
                 self.assertIsNone(p.follow.remote_env())
             os.environ["all_proxy"] = "configured"
             self.assertIsNone(p.follow.remote_env())
