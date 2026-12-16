@@ -2966,7 +2966,7 @@ workflow("paios-pr-followup", {
   })));
   if (owner !== run.id) return yield* stop(`放一边：已有运行 ${owner}，先取原结果，不重复派发`);
 
-  const workspace = { type: "worktree" as const, baseRef: "origin/main" };
+  const careWorkspace = { type: "worktree" as const, baseRef: "origin/main" };
   const project = `${WORK}/${match[1]}`;
   const scope = `${followupRules}\n${ref}，原提交 ${row.head}，目标 main 的实时提交 ${row.base}。按完整提交号核对，缺对象只取 origin 的对应提交，漂移即停。`;
   if (!["conflict", "ci"].includes(row.action)) {
@@ -2977,7 +2977,7 @@ workflow("paios-pr-followup", {
       review: "核对最新审查所指提交、未解决意见及正文是否过期，列出能由原任务处理的缺口。",
     };
     const answer = yield* agent.try("audit", {
-      project, workspace, model: MODELS[reviewer], runtimeMode: "full-access", timeout: "20 minutes",
+      project, workspace: careWorkspace, model: MODELS[reviewer], runtimeMode: "full-access", timeout: "20 minutes",
       returns: PrFinding, brief: `${scope}\n本轮只读取证，禁止编辑、提交或答卡。${examine[row.action]}
       head 填核对的完整提交，finding、evidence、next 写事实、出处和 AI 下一步。技术问题、历史催合、登录和材料缺失不能要求本人决定。
       只有可核实且当前仍缺本人取舍的产品或权限问题才填 ownerQuestion，疑问和线索放在 finding。不要摘录敏感原文。`,
@@ -2994,7 +2994,7 @@ workflow("paios-pr-followup", {
       ? "从原提交 detached HEAD 出发，以 --no-ff --no-commit 引入上述 main 提交，仅处理实际冲突，保留双方有效改动。返回一个双亲依次为原提交和目标提交的本地提交。"
       : "从原提交 detached HEAD 出发，复现并消除该版本 CI 失败，只返回一个以原提交为父的本地提交。";
     const fix = yield* agent.try(`repair-${n}`, {
-      project, workspace, model: MODELS[implementer], runtimeMode: "full-access", timeout: "45 minutes",
+      project, workspace: careWorkspace, model: MODELS[implementer], runtimeMode: "full-access", timeout: "45 minutes",
       returns: PrRepair, brief: `${scope}\n${task}跑相关测试，在 tests 写命令和实测结果。passed 仅在实测全部通过时填 true。commit 填完整 SHA，遇阻写 blocked。\n${feedback}`,
     });
     if (fix.outcome !== "done") return yield* stop("放一边：执行结果不明，回查本次运行，不重派");
@@ -3003,7 +3003,7 @@ workflow("paios-pr-followup", {
       return yield* stop(`放一边：候选待核实：${blocked || "缺少测试或提交"}`);
     if (!current(yield* read(`check-${n}`, commit))) return yield* stop("放一边：远端或本地候选核验失败，不送审");
     const check = yield* agent.try(`independent-${n}`, {
-      project, workspace, model: MODELS[reviewer], runtimeMode: "full-access", timeout: "30 minutes",
+      project, workspace: careWorkspace, model: MODELS[reviewer], runtimeMode: "full-access", timeout: "30 minutes",
       returns: PrCheck, brief: `${scope}\n独立核对本机候选 ${commit}。在自己的工作区只读审查和复测，不提交。核对实际差异、是否保留双方原意、是否漏改或越界，按原任务验收。填完整 commit、实际测试命令与结果、issues。仅独立实测通过才填 passed=true 和 pass，技术返工填 fix，无法核实填 blocked。`,
     });
     if (check.outcome !== "done" || check.value.commit !== commit)
