@@ -2,6 +2,16 @@
 
 更新：2026-12-16。原五阶段、A1、A2、B1、B2 已验收。当前只做 C1（#123）托管受阻诊断。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## C1 核对托管及在场停点（2026-12-16，Codex，常浩确认按需只读和合并后采用，#123，已提交，未发布）
+
+- 时间：开工 2026-12-16 08:47。先用原工作流重放同文不同返回路径，避免把受阻误当作未开工。
+- 改了哪些文件：workbench/diagnosis.mjs、workbench/diagnosis-report.mjs、workbench/server.mjs、对应测试及接口约定 5.17。已登记 DECIDED.md 的 B2 验收和 C1 接入范围。
+- 测试：`node --test tests/diagnosis*.test.mjs tests/goal*.test.mjs tests/delivery-cost.test.mjs tests/handoff*.test.mjs tests/candidate*.test.mjs tests/comparison*.test.mjs tests/results*.test.mjs tests/contract.test.mjs` 原样结果 `ℹ pass 201` / `ℹ fail 0`。原工作流两种路径已在隔离 SQLite 重放。
+- 验证环境：真实 T3 记录只读，独立 SQL 按步骤核对失败、交回受阻和耗时。旧报告、目标、候选、对照及 7/30 天复盘不变。测试用替身提供 T3 引擎、执行方和网络，真实 Chrome 验证两种桌面宽度。
+- 外部前提与实测：本机 evidence/c1-diagnosis-20261216-0847/before.json、candidate-diff.json。未在真实环境验证新的等待或恢复，不开启夜班或工程。
+- 截图：同目录 local-1440-evidence.png、local-1280-first.png。发布与回读：未发布，待独立审查和合并。
+- 本轮新坑：无。
+
 ## B2 验收与 C1 开工（2026-12-16，Codex，常浩验收 B2 并要求开始 C1，#123，无需发布登记）
 
 - 时间：开工 2026-12-16 08:47。按第二条主线第六节先分清两种受阻。
