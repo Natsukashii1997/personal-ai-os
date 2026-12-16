@@ -150,6 +150,38 @@ class Desktop(unittest.TestCase):
         self.live["createdAt"] = stamp(pushed + 3)
         self.assertEqual(origin.discover(self.root, self.row, self.live, git)["status"], "unverified")
 
+    def test_ambiguous_github_seconds_do_not_establish_order(self):
+        import re
+        from datetime import datetime, timezone
+        log = self.git("reflog", "show", "--date=unix", "--format=%gD", "refs/remotes/origin/" + self.row["branch"])
+        pushed = int(re.search(r"@\{(\d+)\}", log)[1])
+        def stamp(seconds):
+            return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for field, when in [("createdAt", pushed), ("lastEditedAt", pushed),
+                            ("lastEditedAt", pushed + 0.9)]:
+            with self.subTest(field=field, when=when):
+                live = copy.deepcopy(self.live)
+                live["closingIssuesReferences"]["nodes"][0][field] = stamp(when)
+                self.assertFalse(self.lookup(live=live).get("source"))
+        self.assertFalse(self.lookup(live=dict(self.live, createdAt=stamp(pushed))).get("source"))
+
+    def test_same_sha_same_second_cannot_hide_reset_or_branch_creation(self):
+        import re
+        def lookup(action):
+            def git(root, *args):
+                out = care.git(root, *args)
+                if args[0] != "reflog":
+                    return out
+                out = re.sub(r"@\{[0-9]+\}", "@{1797406413}", out)
+                if args[-1].startswith("refs/heads/"):
+                    return out.split("} ", 1)[0] + "} " + action
+                return out
+            return origin.discover(self.root, self.row, self.live, git)
+        self.assertEqual(lookup("commit: normal")["status"], "matched")
+        for msg in ["reset: moving to HEAD", "branch: Created from HEAD", "Branch: renamed"]:
+            with self.subTest(msg=msg):
+                self.assertEqual(lookup(msg)["reason"], "branch_replaced")
+
     def test_task_readiness_is_separate_from_origin(self):
         for text, ready in [("## 目标\n处理重复\n## 验收\n重复输入仅执行一次", True),
                             ("目标：修正同步\n完成标准：重复输入不重发", True),
