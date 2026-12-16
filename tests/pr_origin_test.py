@@ -194,6 +194,46 @@ class Desktop(unittest.TestCase):
             self.git("push", "-q", "origin", "HEAD")
             self.assertFalse(self.lookup(dict(self.row, head=other)).get("source"))
 
+    def sibling_move(self, amend, same_tree=False):
+        base = self.row["head"]
+        self.git("checkout", "-qb", "other")
+        if not same_tree:
+            (self.root / "other.txt").write_text("other")
+            self.git("add", "other.txt")
+        self.move("commit", "--allow-empty", "-qm", "other")
+        sibling = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", self.row["branch"])
+        self.commit()
+        subject = ("commit (amend): other" if amend else
+                   "rebase (finish): refs/heads/" + self.row["branch"] + " onto " + base)
+        self.git("update-ref", "-m", subject, "HEAD", sibling)
+        self.git("push", "-q", "origin", "HEAD")
+        self.assertFalse(self.lookup(dict(self.row, head=sibling)).get("source"))
+
+    def test_sibling_is_not_amend(self):
+        self.sibling_move(True)
+
+    def test_sibling_is_not_rebase(self):
+        self.sibling_move(False)
+
+    def test_even_same_tree_cannot_borrow_other_branch_amend(self):
+        self.sibling_move(True, same_tree=True)
+
+    def test_changed_tree_amend_needs_separate_verification(self):
+        self.commit()
+        (self.root / "edit.txt").write_text("edited")
+        self.git("add", "edit.txt")
+        self.move("commit", "--amend", "-qm", "edit")
+        self.git("push", "-q", "origin", "HEAD")
+        self.assertFalse(self.lookup(dict(self.row, head=self.git("rev-parse", "HEAD"))).get("source"))
+
+    def test_real_rebase_fast_forward(self):
+        self.git("checkout", "-qb", "side")
+        self.commit()
+        self.git("checkout", "-q", self.row["branch"])
+        self.move("rebase", "side")
+        self.publish()
+
     def test_merge_fast_forward_and_rebase_with_real_pushes(self):
         self.live["createdAt"] = "2026-02-01T00:00:00Z"
         with patch.dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00Z"):
