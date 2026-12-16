@@ -85,3 +85,11 @@ test('启动参数：不碰系统钥匙串（完整版 Chromium 在 macOS 上不
   assert.ok(args.includes('--password-store=basic'), '缺 --password-store=basic');
   assert.equal(args.at(-1), 'about:blank', '起始页要放在最后');
 });
+
+test('启动参数：motion 两种取值下完整序列固定（除内核相关的 --headless=new）', () => {
+  const fixed = ['--remote-debugging-port=0', '--user-data-dir=/d', '--no-first-run', '--no-sandbox', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars'];
+  const strip = a => a.filter(x => x !== '--headless=new');
+  assert.deepEqual(strip(launchArgs({ dir: '/d' })), [...fixed, '--force-prefers-reduced-motion', 'about:blank'], '默认（motion=false）要减弱动效');
+  assert.deepEqual(strip(launchArgs({ dir: '/d', motion: false })), [...fixed, '--force-prefers-reduced-motion', 'about:blank']);
+  assert.deepEqual(strip(launchArgs({ dir: '/d', motion: true })), [...fixed, 'about:blank'], 'motion=true 不加减弱动效');
+});
