@@ -637,3 +637,15 @@ for(const [label,change] of [
     assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
   });
 }
+for (const [label,change] of [
+  ['救援后未换做法',a=>a[0].steps.at(-5)[4].adjust=false],
+  ['后续门拒绝',a=>a[0].steps.at(-4)[4].go=false],
+  ['子运行版本错位',a=>a[1].version=7],
+  ['后续任务投错项目',a=>a[1].input.project='/repo/other'],
+]) {
+  test('零派发救援不得借无依据的后续启动排除子运行 · '+label,async t=>{
+    const runs=afterRescue();
+    change(runs);
+    assert.deepEqual(await progressEvent(t,runs),['unknown',false]);
+  });
+}
