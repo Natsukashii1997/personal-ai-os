@@ -173,7 +173,7 @@ test("每条会派活的工作流、每个登记的版本都真跑到派活：�
   // 登记在册而没在这里跑的只有接力命令、夜班和它的巡视；新登记一条工作流或一个版本，这里会红，提醒把它加进上面的清单
   const ran = new Set(cases.map(([n, v]) => `${n}@${v}`));
   // 续办结果未知时不能换家重派。用已核实的冲突测到隔离工作区第一次派活。
-  const live = { ref: "Natsukashii1997/demo#1", head: A, base: B, evidence: "d".repeat(64), action: "conflict" };
+  const live = { ref: "Natsukashii1997/demo#1", head: A, base: B, evidence: "d".repeat(64), remote: "9".repeat(64), action: "conflict" };
   const follow = loadWorkflows(FILE, {
     sh: () => ({ code: 0, out: JSON.stringify(live) }),
     agent: async () => ({ outcome: "failed", reason: "结果不明" }),

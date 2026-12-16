@@ -122,6 +122,15 @@ class Candidate(unittest.TestCase):
             git("add", "note")
             sha = candidate()
             self.assertEqual(check(sha), ["note"])
+            with tempfile.TemporaryDirectory() as location:
+                store = Path(location)
+                name = care.retain(root, head, base, sha, store)
+                self.assertEqual(care.retain(root, head, base, sha, store), name)
+                self.assertIn(sha, git("bundle", "list-heads", str(store / name)))
+                git("bundle", "verify", str(store / name))
+                (store / name).write_text("truncated")
+                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                    care.retain(root, head, base, sha, store)
             (root / "unrelated").write_text("no")
             git("add", "unrelated")
             with self.assertRaises(ValueError):

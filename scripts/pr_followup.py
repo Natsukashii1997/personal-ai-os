@@ -249,8 +249,48 @@ def trees(root, row, candidate=None):
         if names:
             require(set(touched) == set(names))
         # 对比原头而非带冲突标记的临时树，不能把残留标记当成旧内容。
-        require(run("diff", "--no-ext-diff", "--check", head, candidate).returncode == 0)
+        require(run("--literal-pathspecs", "diff", "--no-ext-diff", "--check", head, candidate,
+                    "--", *names).returncode == 0)
         return sorted(touched)
+
+
+
+def remote_digest(root):
+    # 只比较可见引用。并发变化的归因不明，不能声称一定是某个执行方写的。
+    result = git(root, "ls-remote", "--refs", "origin", "refs/heads/*", "refs/tags/*", "refs/pull/*/head")
+    refs = dict()
+    for line in result.splitlines():
+        sha, name = line.split("\t")
+        require(SHA.fullmatch(sha) and name not in refs)
+        refs[name] = sha
+    require("refs/heads/main" in refs)
+    return digest(refs)
+
+
+def retain(root, head, base, commit, archive):
+    """把候选的增量保存成 Git bundle。只在临时裸库建引用，不改原仓库。"""
+    require(all(SHA.fullmatch(oid) for oid in (head, base, commit)))
+    archive.mkdir(mode=0o700, exist_ok=True, parents=True)
+    name = commit + ".bundle"
+    dest = archive / name
+    ref = "refs/heads/candidate"
+    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    with tempfile.TemporaryDirectory(dir=archive) as tmp:
+        repo = Path(tmp)
+        git(repo, "init", "--bare", "-q")
+        (repo / "objects/info/alternates").write_text(objects + "\n")
+        git(repo, "update-ref", ref, commit)
+        file = repo / name
+        git(repo, "bundle", "create", str(file), ref, "^" + head, "^" + base)
+        file.chmod(0o600)
+        try:
+            os.link(file, dest)
+        except FileExistsError:
+            require(not dest.is_symlink() and dest.is_file() and dest.read_bytes() == file.read_bytes())
+        git(repo, "bundle", "verify", str(dest))
+        require(git(repo, "bundle", "list-heads", str(dest)) == commit + " " + ref)
+    return name
+
 
 
 def main():
@@ -259,16 +299,25 @@ def main():
     parser.add_argument("--candidate", help="本地候选的完整提交号")
     parser.add_argument("--evidence", help="原任务领到的证据指纹")
     parser.add_argument("--probe", action="store_true", help="本机重现冲突，仅读取已有对象")
+    parser.add_argument("--guard", action="store_true", help="比对同仓可见远端引用")
+    parser.add_argument("--retain", action="store_true", help="仅为已核验的本地候选保存增量")
     args = parser.parse_args()
     try:
+        if args.retain:
+            require(args.candidate and args.evidence and args.guard)
         row = inspect(args.ref)
+        root = WORK / REF.fullmatch(args.ref)[1]
+        if args.guard:
+            row["remote"] = remote_digest(root)
         if args.evidence:
             require(row.get("evidence") == args.evidence)
         if args.candidate is not None or (args.probe and row["action"] == "conflict"):
             if args.candidate is not None:
                 require(args.evidence and row["action"] in ("conflict", "ci"))
-            root = WORK / REF.fullmatch(args.ref)[1]
             row["files"] = trees(root, row, args.candidate)
+        if args.retain:
+            archive = Path.home() / "Library/Application Support/personal-ai-os/evidence/pr-followup"
+            row["bundle"] = retain(root, row["head"], row["base"], args.candidate, archive)
         print(json.dumps(row, ensure_ascii=False))
     except LookupError as exc:
         print(json.dumps({"action": "unknown", "reason": "missing_head" if str(exc) == "missing_head" else "missing_field"}))

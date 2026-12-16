@@ -7,7 +7,7 @@ import { loadWorkflows } from "./helpers/fake-t3.mjs";
 const file = fileURLToPath(new URL("../workflows/paios.ts", import.meta.url));
 const ref = "Natsukashii1997/demo#42";
 const args = { ref, evidence: "f".repeat(64), implementer: "claude", reviewer: "codex" };
-const proof = { ref, evidence: args.evidence, head: "a".repeat(40), base: "b".repeat(40), action: "conflict" };
+const proof = { ref, remote: "9".repeat(64), evidence: args.evidence, head: "a".repeat(40), base: "b".repeat(40), action: "conflict" };
 const commit = "c".repeat(40);
 const start = (wf, payload = args) => wf.run("paios-pr-followup", payload);
 function fixture(options = {}, store = new Map()) {
@@ -19,6 +19,10 @@ function fixture(options = {}, store = new Map()) {
       assert.match(argv[1], /scripts\/pr_followup\.py$/);
       assert.equal(argv[2], ref);
       const state = options.read?.(calls.length, argv) ?? proof;
+      if (argv.includes("--retain")) {
+        const sha = argv[argv.indexOf("--candidate") + 1];
+        return { code: 0, out: JSON.stringify({ ...state, bundle: sha + ".bundle" }) };
+      }
       return { code: 0, out: JSON.stringify(state) };
     },
     async agent(name, cfg) {
@@ -45,6 +49,7 @@ test("原任务取得可复核的本地提交，另一个 AI 审查，仍待原�
   assert.equal(r.value.status, "candidate");
   assert.equal(r.value.commit, commit);
   assert.equal(r.value.ref, ref);
+  assert.equal(r.value.bundle, commit + ".bundle");
   assert.deepEqual(agents.map(x => x[1].model.instanceId), ["claudeAgent", "codex"]);
   assert.match(agents[0][1].brief, /不得推送/);
   assert.ok(agents[1][1].brief.includes(commit));
@@ -151,4 +156,11 @@ test("领取前读失败可安全再查，证据不同可以重新处理", async
   evidence = "e".repeat(64);
   assert.equal((await start(wf, { ...args, evidence })).value?.status, "candidate");
   assert.equal(agents.length, 4);
+});
+
+test("远端其他引用出现变化即停，不能把并发写当作本次成功", async () => {
+  for (const n of [2, 3, 4]) {
+    const { wf } = fixture({ read: i => i === n ? { ...proof, remote: "0".repeat(64) } : proof });
+    assert.equal((await start(wf)).outcome, "stopped");
+  }
 });
