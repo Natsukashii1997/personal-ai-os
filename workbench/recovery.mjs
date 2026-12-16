@@ -1,6 +1,6 @@
 // 与 C1 共用一次快照。逐次选择、实际派出、夜班收尾、目标结算是不同的证据。
 import { diagnosis } from './diagnosis.mjs';
-import { attemptsOf } from './recovery-attempts.mjs';
+import { attemptsOf, follows, serialSteps } from './recovery-attempts.mjs';
 import { originalRequest } from './goal-evidence.mjs';
 import { handoffEvidence } from './handoff-evidence.mjs';
 import { nightIssue, sum } from '../verify/delivery-cost.mjs';
@@ -8,9 +8,6 @@ import { nightIssue, sum } from '../verify/delivery-cost.mjs';
 const ms = Date.parse;
 const completed = (s, floor, ceiling) => s?.kind==='step' && s.status==='completed' &&
   floor<=ms(s.startedAt) && ms(s.startedAt)<=ms(s.endedAt) && ms(s.endedAt)<=ceiling;
-// 同个夜班的步骤串行写入，时间相等也须有严格递增的落盘顺序。
-const follows = (s,prev) => Number.isSafeInteger(s?.ordinal) && Number.isSafeInteger(prev.ordinal) &&
-  prev.ordinal < s.ordinal && ms(prev.endedAt)<=ms(s.startedAt);
 const inside = (s,time) => ms(s.startedAt)<=ms(time) && ms(time)<=ms(s.endedAt);
 const endReason = (why,now,due) => {
   if (why==='到点了' && now>=due) return 'deadline';
@@ -95,7 +92,9 @@ function handovers(d, snapshot, nodes, children) {
   const out = [];
   for (const [id,requests] of Map.groupBy(d.requests,x=>x.root)) {
     const root = nodes.get(id), task = root?.run.workflow==='paios-task';
-    const data = root && handoffEvidence({...root,children:children.get(id)??[],night:shifts.get(root.run.parentRunId)});
+    const kids = children.get(id)??[];
+    const data = root && serialSteps(root,d.at) && kids.every(k=>serialSteps(k,d.at)) &&
+      handoffEvidence({...root,children:kids,night:shifts.get(root.run.parentRunId)});
     let gave = null;
     const receipts = new Map(requests.filter(q=>q.state==='已生效').map(q=>[commands.get(q.id).input.request,q]));
     const joined = new Map();
@@ -107,7 +106,7 @@ function handovers(d, snapshot, nodes, children) {
       const ownerCheck = command.steps.find(s=>s.name==='owner');
       const save = command.steps.find(s=>s.name==='change-mode');
       if (!completed(ownerCheck,ms(root.run.startedAt),ms(change.at)) ||
-          !completed(save,ms(ownerCheck.endedAt),d.at) || !(ms(save.startedAt)<=ms(change.at))) {
+          !follows(save,ownerCheck) || !completed(save,ms(ownerCheck.endedAt),d.at) || !(ms(save.startedAt)<=ms(change.at))) {
         gave=null; continue;
       }
       joined.set(q.id,info);

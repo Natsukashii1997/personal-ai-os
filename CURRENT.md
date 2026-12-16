@@ -2,6 +2,17 @@
 
 更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1 已验收。D1 已验收。C2 先做只读预测与逐步回放，不重派。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## C2 第二轮返修（2026-12-16，Codex，#127，按常浩授权处理复审，已提交，未发布）
+
+- 时间：开工 2026-12-16 13:41。夜班顺序与候补说明已复核通过，继续核对本人答复到实际派发的顺序。
+- 改了哪些文件：recovery-attempts、recovery 统一核对时间和同运行落盘次序，分步启动另核类型、状态和子运行编号。补接口约定 5.19 和 recovery 测试。
+- 测试：新增 11 项在 b1cf7a1 上全部失败，改后通过。定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 原样结果 `ℹ pass 239` / `ℹ fail 0`。全量见 PR 推送记录。
+- 验证环境：真实，分支只读正式记录，26 个异常点、6 条命令与原件一致。错序反例仅在隔离 SQLite，未更改正式记录。
+- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 sort-red.log、sort-green.log、target3.log、audit.json、cost.json、recover.log。旧输出一致，原诊断中位 12.23→12.37 毫秒，新报告 12.97 毫秒，各一份快照。
+- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
+- 发布与回读：未发布，仍待分步双向实际交接及同班挂起后推进独立后件两个自然样本。
+- 本轮新坑：无。
+
 ## C2 首轮返修（2026-12-16，Codex，#127，常浩授权重试、返修复审和通过后采用，已提交，未发布）
 
 - 时间：开工 2026-12-16 13:13。原信中断，同链重试收到两项阻断和两项建议。

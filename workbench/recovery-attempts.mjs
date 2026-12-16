@@ -55,9 +55,10 @@ function predict(sel, ctx) {
   return {expected:'wait',waitMs:v.waitMs};
 }
 
-const past = (s,prev,end) => s && ms(prev.endedAt)<=ms(s.startedAt) &&
-  (ms(prev.endedAt)!==ms(s.startedAt) || prev.ordinal<s.ordinal) &&
-  ms(s.startedAt)<=ms(s.endedAt) && ms(s.endedAt)<=end;
+// 同一运行内，时间和 SQLite 原始写入次序都须成立。0 仅用于运行起点。
+export const follows = (s,prev) => Number.isSafeInteger(s?.ordinal) && Number.isSafeInteger(prev?.ordinal) &&
+  prev.ordinal>=0 && prev.ordinal<s.ordinal && ms(prev.endedAt)<=ms(s.startedAt);
+const past = (s,prev,end) => follows(s,prev) && ms(s.startedAt)<=ms(s.endedAt) && ms(s.endedAt)<=end;
 const closed = r => Number.isFinite(r.ended) && !r.inProgress && ['completed','stopped','failed','cancelled'].includes(r.status);
 const unknown = (step,cause='missing') => ({step,cause,expected:'unknown',actual:'unknown',agree:false});
 
@@ -65,15 +66,33 @@ const present = s => typeof s==='string' && !!s.trim();
 const choice = a => a?.choice==='按推荐' || a?.choice==='换个做法' && present(a.reason);
 const isAsk = s => s.kind==='ask' || s.name.startsWith('ask-');
 
+// 回放只比较同一运行的串行步骤，不把不同运行的序号当作父子凭据。
+// 取值和调用之间还可能夹着模式取值，确认和下一轮取值之间还有派发与等待。
+export function serialSteps({run,steps},at,verified) {
+  const end = run.endedAt ? Math.min(at,ms(run.endedAt)) : at;
+  let prev = {endedAt:run.startedAt,ordinal:0};
+  for (const s of steps) {
+    const start = /^step-\d+\/start$/.test(s.name), mode = s.name.startsWith('relay-');
+    if (!start && !mode && !isAsk(s) && !stage.test(s.name) && !/^step-\d+$|^tgate-\d+$/.test(s.name)) continue;
+    if ((mode || start) && (s.kind!=='step' || s.status!=='completed' || !s.endedAt)) return false;
+    if (start && (!/^step-[1-9]\d*\/start$/.test(s.name) || !present(s.result))) return false;
+    if (s.endedAt ? !past(s,prev,end) :
+        run.endedAt || !['running','waiting'].includes(s.status) || !follows(s,prev) || !(ms(s.startedAt)<=end)) return false;
+    verified?.add(s);
+    prev = s;
+  }
+  return true;
+}
+
 // 先核对跨阶段的本人取舍，再看这轮第一次取值。不能用后来成功的调用证明当时已答复。
 function entryAllowed(run,phase,gap,prev,entry,end) {
   const asks = gap.filter(isAsk);
   let last = prev;
   for (const s of asks) {
-    if (!last || s.kind!=='ask' || s.status!=='completed' || !past(s,last,end) || !(last.ordinal<s.ordinal)) return false;
+    if (!last || s.kind!=='ask' || s.status!=='completed' || !past(s,last,end)) return false;
     last = s;
   }
-  if (asks.length && (!past(entry,last,end) || !(last.ordinal<entry.ordinal))) return false;
+  if (asks.length && !past(entry,last,end)) return false;
   const p = run.input, task = run.workflow==='paios-task';
   const question = prev?.result?.question;
   const answered = prev?.kind==='agent' && prev.status==='completed' && !!prev.threadId &&
@@ -125,10 +144,10 @@ function entryAllowed(run,phase,gap,prev,entry,end) {
   return a?.choice==='按这个拆' && !!start && past(start,asks[0],end);
 }
 
-function replay(run, r, phase, entries, previous, incidents, end) {
+function replay(run, r, phase, entries, previous, incidents, end, verified) {
   const events = [];
   const ctx = {run,order:roster(run,phase,previous),tried:new Set(),used:0,waited:0};
-  let prev = previous.at(-1) ?? {endedAt:run.startedAt,ordinal:-1}, failed;
+  let prev = previous.at(-1) ?? {endedAt:run.startedAt,ordinal:0}, failed;
   let i = 0;
   const stop = (step,cause) => {
     // 可选的进度员或硬清单补证失败后还能继续别的阶段。其余停止不能和后续调用并存。
@@ -140,7 +159,7 @@ function replay(run, r, phase, entries, previous, incidents, end) {
   for (let n=0;n<24;n++) {
     const sel = entries[i++];
     const pick = sel?.name===phase+'-avail-'+n && sel.kind==='step' && sel.status==='completed' &&
-      past(sel,prev,end) && predict(sel,ctx);
+      verified.has(sel) && past(sel,prev,end) && predict(sel,ctx);
     const step = failed ?? phase+'-avail-'+n;
     if (!pick) { events.push(unknown(step)); return events; }
     if (pick.expected==='stop') { stop(step,pick.cause); return events; }
@@ -148,8 +167,8 @@ function replay(run, r, phase, entries, previous, incidents, end) {
     const wait = pick.expected==='wait';
     const name = phase+(wait?'-quota-wait-':'-')+n;
     const open = r.inProgress && next && !next.endedAt && ['running','waiting'].includes(next.status) &&
-      ms(sel.endedAt)<=ms(next.startedAt) && ms(next.startedAt)<=end && i===entries.length && !r.after;
-    const valid = next?.name===name && (open || past(next,sel,end));
+      follows(next,sel) && ms(next.startedAt)<=end && i===entries.length && !r.after;
+    const valid = next?.name===name && verified.has(next) && (open || past(next,sel,end));
     const agree = !!(valid && (wait
       ? next.kind==='sleep' && (open || next.status==='completed' && ms(next.endedAt)-ms(next.startedAt)>=pick.waitMs)
       : next.kind==='agent' && next.threadId && next.who===pick.who &&
@@ -171,7 +190,7 @@ function replay(run, r, phase, entries, previous, incidents, end) {
     }
     const q = entries[i++];
     // 复用 C1 对同名、版本、类型、顺序的核对。不能用返回原话补出额度命中。
-    if (incident?.kind!=='failed' || incident.quota==null || q?.name!==name+'-quota' || !past(q,next,end)) {
+    if (incident?.kind!=='failed' || incident.quota==null || q?.name!==name+'-quota' || !verified.has(q) || !past(q,next,end)) {
       events.push(unknown(name)); return events;
     }
     if (!incident.quota) ctx.tried.add(next.who);
@@ -201,13 +220,16 @@ export function attemptsOf({run,steps}, report, at) {
   }
   if (modern && ms(run.startedAt)<=end && end<=at && run.key===r.kind+'/'+run.input.id+'/') {
     const byStage = Map.groupBy(ordered.filter(s=>stage.test(s.name)),s=>s.name.match(stage)[1]);
+    // 只用通过核对的前缀。坏记录之后不再认定吻合，之前已知的预期不能被实际结果覆盖。
+    const verified = new Set();
+    serialSteps({run,steps:ordered},at,verified);
     let allowed = true, cursor = 0;
     for (const [phase,entries] of byStage) {
       // 不能跨过别的阶段、提问或真实调用，把更晚的同名步骤当作紧接着的恢复。
       const first = ordered.indexOf(entries[0]), last = ordered.indexOf(entries.at(-1));
       const segment = ordered.slice(first,last+1);
       const before = ordered.slice(0,first).filter(s=>s.kind==='agent');
-      allowed &&= entryAllowed(run,phase,ordered.slice(cursor,first),before.at(-1),entries[0],end) &&
+      allowed &&= verified.has(entries[0]) && entryAllowed(run,phase,ordered.slice(cursor,first),before.at(-1),entries[0],end) &&
         !segment.some(isAsk);
       cursor = last+1;
       if (!entries.some(s=>issues.has(s.name) || s.kind==='sleep' || s.result?.stop)) continue;
@@ -216,7 +238,7 @@ export function attemptsOf({run,steps}, report, at) {
         continue;
       }
       const after = ordered.slice(last+1).some(s=>['agent','ask'].includes(s.kind) || s.name.endsWith('/start'));
-      events.push(...replay(run,{...r,after},phase,entries,before,issues,end));
+      events.push(...replay(run,{...r,after},phase,entries,before,issues,end,verified));
     }
   }
   for (const incident of r.incidents) {
