@@ -1,4 +1,10 @@
-// 纯建议。调用者提供同一时点的完整快照，核实来源及权限，不注册执行入口。
+// 只读建议。调用者事先核实原件，传 T02 的 decisions / evidence / asOf 和以下同一截点的输入。
+// complete 只在全批读取完毕时为 true，读失败不复用旧许可。permissions、reviews 按同一
+// goal、criterion、project、chain、object、version 提供 at、seenAt、ref，空数组表示已查且没有。
+// permissions 是每项的独立授权和进度摘要。只有 verified + actual + allow 才能建议工作。
+// ready 表示已核无在途和依赖，check 表示先查结果，其余等待状态需注明 who / what / checkAt。
+// reviews 仅记原件可追溯的复查。suggested 记录上次建议，blocker / method / basis 用于防重复。
+// 本模块没有执行、发通知和写入能力。primary 是一个优先建议，items 保留各项原因及回查线索。
 import { isDeepStrictEqual } from 'node:util';
 import { objectiveReport } from './outcome-evidence.mjs';
 import { instant, named, visible } from './objectives.mjs';
@@ -94,7 +100,7 @@ function reviewHistory(rows, gate) {
     if (row.suggested === 'consider-work') repeated = row;
     latest = row;
   }
-  if (repeated && (![repeated, gate].every(r => named(r?.method) && named(r.blocker) && basis(r)))) return { invalid: true };
+  if (repeated && ![repeated, gate].every(r => named(r?.method) && named(r.blocker) && basis(r))) return { invalid: true };
   const unchanged = repeated && repeated.method === gate.method && repeated.blocker === gate.blocker &&
     isDeepStrictEqual(basis(repeated), basis(gate));
   return { stale: stale.slice(-2), unchanged, failed: failedAt >= (latest?.at ?? 0) };
@@ -109,7 +115,27 @@ function openReceipts(c, rows) {
     v.at >= r.at && v.version === r.version));
 }
 
-function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
+// 同一运行的步骤重试不影响连续性。被标为 retry 的独立终态须额外确认独立归属。
+// 同期重叠、原因不明、来源未核均先回查，不能默认为一次新机会。
+function checkRuns(c, matching, receipts, plan, missing, stop) {
+  const attempts = matching.filter(r => r.trust === 'verified' && r.source === 'development');
+  const runs = recent(attempts.filter(r => r.run.start >= plan.at && r.mode === 'actual'));
+  if (matching.length && !runs.length && !receipts.length) missing.push('check-run');
+  if (runs.at(-1)?.status === 'completed' && c.status === 'missing') missing.push('check-proof');
+  if (attempts.some(r => r.mode !== 'actual' || r.run.start < plan.at)) missing.push('ineligible-run');
+  const uncertain = runs.some(r => (r.independent !== undefined && r.independent !== true) ||
+    (r.reason === 'retry' && r.independent !== true));
+  if (uncertain) missing.push('unknown-run');
+  if (runs.some(r => r.status === 'stopped' && !['fix-limit', 'retry', 'review-failed'].includes(r.reason)))
+    missing.push('unknown-termination');
+  if (runs.length === 2 && !uncertain) {
+    if (runs[0].end > runs[1].start) missing.push('overlapping-runs');
+    else if (runs.every(r => r.status === 'stopped' && r.reason === 'fix-limit')) stop.push('fix-limit');
+  }
+}
+
+function assess(c, rows, gate, reviews, context) {
+  const { cost, limits, asOf, plan } = context;
   const { id: criterion, project, object, chain, version } = c;
   const item = { criterion, project, object, chain, version, refs: refs(rows), pending: c.pending, permission: gate?.ref ?? null };
   const matching = rows.filter(r => matches(c, r));
@@ -124,7 +150,6 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
   if (unresolved) missing.push('pending-counterevidence');
   if (c.dimension !== 'engineering' && c.status !== 'met' && !['owner', 'in-flight', 'dependency'].includes(gate?.state))
     missing.push('check-' + c.dimension);
-  const facts = matching.filter(r => r.trust === 'verified');
   const wrong = rows.some(r => !matches(c, r)) || receipts.some(r =>
     [r.worker?.bundle, r.retest].some(part => part && !matches(c, part)));
   if (wrong) missing.push('version-mismatch');
@@ -132,20 +157,7 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
     r.trust === 'verified' && r.mode === 'actual' && r.order?.status === 'running' && r.worker?.status === 'running' &&
     receipt(r) === 'claimed-no-artifact'));
   missing.push(...new Set(unfinished.map(r => r.trust === 'verified' ? receipt(r) : 'unverified-return').sort()));
-  const attempts = facts.filter(r => r.source === 'development' && c.dimension === 'engineering');
-  const runs = recent(attempts.filter(r => r.run.start >= plan.at && r.mode === 'actual'));
-  if (c.dimension === 'engineering' && matching.length && !runs.length && !receipts.length) missing.push('check-run');
-  if (runs.at(-1)?.status === 'completed' && c.status === 'missing') missing.push('check-proof');
-  if (attempts.some(r => r.mode !== 'actual' || r.run.start < plan.at)) missing.push('ineligible-run');
-  const uncertain = runs.some(r => (r.independent !== undefined && r.independent !== true) ||
-    (r.reason === 'retry' && r.independent !== true));
-  if (uncertain) missing.push('unknown-run');
-  if (runs.some(r => r.status === 'stopped' && !['fix-limit', 'retry', 'review-failed'].includes(r.reason)))
-    missing.push('unknown-termination');
-  if (runs.length === 2 && !uncertain) {
-    if (runs[0].end > runs[1].start) missing.push('overlapping-runs');
-    else if (runs.every(r => r.status === 'stopped' && r.reason === 'fix-limit')) stop.push('fix-limit');
-  }
+  if (c.dimension === 'engineering') checkRuns(c, matching, receipts, plan, missing, stop);
   if (['owner', 'in-flight', 'dependency'].includes(gate?.state)) {
     const w = gate.wait;
     if (named(w?.who) && named(w?.what) && instant(w?.checkAt) && w.checkAt > asOf) {
@@ -165,15 +177,16 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
       item.wait ??= { who: 'reviewer', what: 'new-evidence-or-method', on: 'facts-change' };
     }
   }
+  const change = stop.includes('fix-limit') || stop.includes('no-progress');
   if (stop.length) item.resume = [
     ...(limits.length ? ['confirm-limits'] : []),
-    ...(stop.includes('fix-limit') || stop.includes('no-progress') ? ['reduce-scope', 'change-method', 'abandon'] : [])
+    ...(change ? ['reduce-scope', 'change-method', 'abandon'] : [])
   ];
   item.reasons = [...forbidden, ...missing, ...stop, ...waiting];
   if (missing.length) item.check = wrong ? 'verify-version' : receipts.length ? 'verify-original' : 'verify-result';
   if (forbidden.length) return { ...item, status: 'forbidden', kind: 'no-action' };
   if (missing.length) return { ...item, status: 'missing', kind: item.check };
-  if (stop.length) return { ...item, status: 'stop', kind: stop.includes('fix-limit') || stop.includes('no-progress') ? 'change-approach' : 'check-limits' };
+  if (stop.length) return { ...item, status: 'stop', kind: change ? 'change-approach' : 'check-limits' };
   if (waiting.length) return { ...item, status: 'wait', kind: 'wait' };
   return { ...item, status: 'ready', kind: 'consider-work', reasons: ['within-scope'] };
 }
@@ -209,10 +222,10 @@ export function goalNext(target, snapshot) {
   }
   const { plan, criteria } = report.versions.at(-1);
   const stopped = limits(plan, report.investment, asOf);
+  const context = { plan, cost: report.investment, limits: stopped, asOf };
   const items = criteria.filter(c => c.required).map(c => {
     const scoped = rows.filter(r => c.id === r.criterion && c.project === r.project && c.chain === r.chain && c.object === r.object);
-    return assess(c, scoped, permissionFor(c, permissions), report.investment, stopped, asOf, plan,
-      reviews.filter(r => sameItem(c, r)));
+    return assess(c, scoped, permissionFor(c, permissions), reviews.filter(r => sameItem(c, r)), context);
   }).filter(Boolean);
   if (!items.length && !report.investment.complete) return outcome({
     status: 'missing', kind: 'verify-investment', reasons: ['incomplete-cost'],
