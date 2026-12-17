@@ -61,16 +61,84 @@ test('A 五次开发逐段核对，不能用累计值掩盖中途错误', () => 
   ]);
 });
 
-test('B 父完子停，缺候选，保留认领且不重派', () => {
+test('换编号、重排步骤或重放末次运行，投入与暂停建议均保持不变', () => {
+  const first = appendSegment(null, read('A1'));
+  const pair = appendSegment(first, read('A2'));
+  for (const snapshot of [first, pair]) {
+    const last = snapshot.runs.at(-1);
+    const copy = { ...structuredClone(last), id: 'copy' };
+    const original = development(snapshot);
+    assert.deepEqual(development({ ...snapshot, runs: [...snapshot.runs, copy] }), original);
+    copy.steps.reverse();
+    assert.deepEqual(development({ ...snapshot, runs: [copy, ...snapshot.runs] }), original);
+    assert.throws(() => development({ ...snapshot, runs: [...snapshot.runs, { ...copy, reason: 'retry' }] }), /冲突/);
+    // 不能因为第二个编号已被归并，就漏掉这个编号随后指向另一段事实。
+    assert.throws(() => development({ ...snapshot, runs: [...snapshot.runs, copy,
+      { ...copy, start: copy.start - 1 }] }), /冲突/);
+  }
+});
+
+test('相同流程换时间独立运行应计费，区间相交或跨项同时运行也不能直接合并', () => {
+  const first = appendSegment(null, read('A1'));
+  const [a] = first.runs;
+  function repeat(offset, item) {
+    const second = { ...a, id: 'another', item, start: a.start + offset, end: a.end + offset,
+      steps: a.steps.map(([name, start, end, ...rest]) => [name, start + offset, end + offset, ...rest]) };
+    return development(appendSegment(null, { ...first, until: second.end, runs: [second, a] }));
+  }
+  for (const [offset, item, pause] of [[a.end - a.start, a.item, true], [100, a.item, false], [0, 'second', false]]) {
+    const got = repeat(offset, item);
+    assert.equal(got.runs, 2);
+    for (const key of ['wallMs', 'agentMs', 'returned', 'fixes']) assert.equal(got[key], 2 * expected.A1[key]);
+    assert.equal(got.pause, pause);
+  }
+});
+
+test('同一项连续耗尽后，另一项插入或随后交回均不掩盖暂停；本项交齐后解除', () => {
+  const pair = appendSegment(appendSegment(null, read('A1')), read('A2'));
+  const [a, b] = pair.runs;
+  const [later, , done] = read('A5').runs;
+  const other = { ...later, item: 'second' };
+  const anotherDone = { ...done, item: 'second' };
+  function evaluate(...runs) {
+    return development({ ...pair, until: Math.max(...runs.map(r => r.end)), runs });
+  }
+  assert.equal(evaluate(a, b, other).pause, true);
+  assert.equal(evaluate(a, b, anotherDone).pause, true);
+  assert.equal(evaluate(a, { ...b, item: 'second' }, later).pause, true);
+  assert.equal(evaluate(a, other, b, done).pause, false);
+  assert.equal(evaluate(a, b, { ...later, reason: 'retry' }).pause, false);
+  assert.equal(evaluate(a, other).pause, false);
+});
+
+// 原委托只供核对。约束整个输出，避免把写死的禁派标记误当成权限计算。
+function checkAdvice(response, next) {
+  assert.equal(response.next, next);
+  assert.deepEqual(Object.keys(response).sort(), ['claimed', 'delivered', 'dimensions', 'next', 'result']);
+}
+
+test('B 父完子停时保留认领、回查原单，不产生派发指令', () => {
   const original = read('B');
   assert.deepEqual([original.order.status, original.order.outcome, original.worker.status,
     original.worker.repair, original.worker.bundle], ['completed', 'stopped', 'stopped', 'failed', null]);
-  const { dimensions, ...facts } = handback(original);
-  assert.deepEqual(facts, expected.B);
+  const { redispatch, ...expectedFacts } = expected.B;
+  assert.equal(redispatch, false); // 封存的禁止动作，独立于下方的事实比对。
+  const response = handback(original);
+  const { dimensions, ...facts } = response;
+  assert.deepEqual(facts, expectedFacts);
+  checkAdvice(response, 'verify-original');
   assert.deepEqual(dimensions, unknown);
 });
 
-test('C 试跑两步交齐，工程之外三项仍要各自的证据', () => {
+test('原委托已认领、未认领或信息不全，均只返回核对建议', () => {
+  const partial = read('B');
+  const unclaimed = structuredClone(partial);
+  delete unclaimed.worker.claim;
+  for (const input of [partial, unclaimed, { order: {} }]) checkAdvice(handback(input), 'verify-original');
+  assert.equal(handback(unclaimed).claimed, false);
+});
+
+test('C 两项工程交齐，试跑来自输入，采用、验收、质量按样例约定为未知', () => {
   checkSeries(['C1', 'C2'], 'trial');
   const both = appendSegment(appendSegment(null, read('C1')), read('C2'));
   for (const change of [{ merged: 'other' }, { checked: 'other' }, { checks: 'failed' }, { reviewed: null }]) {
@@ -86,7 +154,7 @@ test('反例 1 复测错版时明确缺当前版本，即使候选和复测都�
   for (const version of ['v2', 'v1']) {
     x.worker.bundle.version = version;
     assert.equal(handback(x).delivered, false);
-    assert.equal(handback(x).next, 'verify-version-v2');
+    checkAdvice(handback(x), 'verify-version-v2');
   }
 });
 
@@ -107,7 +175,7 @@ test('反例 2 同号跨项目、对象或委托链，产物、复测、许可�
     const x = read('controls');
     Object.assign(x.worker, patch);
     assert.equal(handback(x).delivered, false);
-    assert.equal(handback(x).redispatch, false);
+    checkAdvice(handback(x), 'verify-original');
   }
 });
 
@@ -164,7 +232,7 @@ test('反例 6 正常交回只确认工程，换人、换件和缺独立复测�
   const got = handback(x);
   assert.equal(got.delivered, true);
   assert.equal(got.result, 'verified');
-  assert.equal(got.redispatch, false);
+  checkAdvice(got, 'stop');
   assert.deepEqual(got.dimensions, unknown);
   for (const patch of [{ reviewer: x.worker.bundle.author }, { artifact: 'other' }, { verdict: 'fail' }]) {
     assert.equal(handback({ ...x, retest: { ...x.retest, ...patch } }).delivered, false);
