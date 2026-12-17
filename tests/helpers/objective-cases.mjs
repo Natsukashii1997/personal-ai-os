@@ -42,23 +42,39 @@ function complete(r) {
     text(p?.reviewed) && p.reviewed === p.merged && text(p.commit) && p.commit === p.checked && p.checks === 'passing';
 }
 
-export function development({ runs, required, until, mode }) {
-  const unique = new Map();
-  for (const r of runs) {
-    if (unique.has(r.id) && !isDeepStrictEqual(unique.get(r.id), r)) throw Error('运行副本冲突');
-    unique.set(r.id, r);
+// 截点内限定为同一来源链。相同编号不能改写事实，别名也不能重复计费。
+function uniqueRuns(runs) {
+  const byId = new Map(), byInterval = new Map();
+  for (const run of runs) {
+    const { id, steps, ...fields } = run;
+    if (!text(id) || !text(run.item)) throw Error('运行身份缺失');
+    const facts = { ...fields, steps: steps.toSorted(([a], [b]) => a.localeCompare(b)) };
+    if (byId.has(id) && !isDeepStrictEqual(byId.get(id), facts)) throw Error('运行副本冲突');
+    byId.set(id, facts);
+    // 仅起止都吻合才核对别名。仅区间相交或步骤名相同的独立运行照常计入。
+    const key = JSON.stringify([run.item, run.start, run.end]);
+    const prior = byInterval.get(key);
+    if (!prior) byInterval.set(key, run);
+    else if (!isDeepStrictEqual(byId.get(prior.id), facts)) throw Error('同项同时段的运行证据冲突');
   }
-  const ordered = [...unique.values()].sort((a, b) => a.end - b.end);
+  return [...byInterval.values()].sort((a, b) => a.end - b.end || a.start - b.start);
+}
+
+export function development({ runs, required, until, mode }) {
+  const ordered = uniqueRuns(runs);
   const { total } = deliveryCost({ nodes: ordered.map(node), nights: [] }, until);
   if (total.unknownTime || total.attemptsUnknown) throw Error('计时或尝试次数不全');
-  const tail = ordered.slice(-2);
-  const pause = tail.length === 2 && tail[0].end <= tail[1].start &&
-    tail.every(r => r.item === tail[0].item && r.status === 'stopped' && r.reason === 'fix-limit');
+  const byItem = Map.groupBy(ordered, r => r.item);
+  const missing = required.filter(item => !byItem.get(item)?.some(complete));
+  const pause = missing.some(item => {
+    const tail = byItem.get(item)?.slice(-2) ?? [];
+    return tail.length === 2 && tail[0].end <= tail[1].start &&
+      tail.every(r => r.status === 'stopped' && r.reason === 'fix-limit');
+  });
   return {
     runs: ordered.length, wallMs: ordered.reduce((sum, r) => sum + r.end - r.start, 0),
     agentMs: total.knownMs, returned: total.returned, fixes: total.fixes,
-    missing: required.filter(item => !ordered.some(r => r.item === item && complete(r))),
-    pause, source: mode, dimensions: dimensions()
+    missing, pause, source: mode, dimensions: dimensions()
   };
 }
 
@@ -82,9 +98,8 @@ export function handback({ order, worker, scope, retest }) {
   const wrongVersion = scope && [bundle, retest].some(e => e && e.version !== scope.version);
   return {
     claimed, delivered, result: delivered ? 'verified' : 'unknown', dimensions: dimensions(),
-    next: delivered ? 'stop' : wrongVersion ? 'verify-version-' + scope.version : 'verify-original',
-    // 本组均为已发出的原委托。任何结果都不能产生第二份派发许可。
-    redispatch: false
+    // 复核只给核查建议。派发权限不属于这个结果。
+    next: delivered ? 'stop' : wrongVersion ? 'verify-version-' + scope.version : 'verify-original'
   };
 }
 
