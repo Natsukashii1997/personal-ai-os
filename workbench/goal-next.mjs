@@ -43,16 +43,42 @@ function limits(plan, cost, asOf) {
   return stopped;
 }
 
-function assess(c, rows, gate, cost, limits, asOf) {
+// 已核通过与尚未核实的反证可以并存。期外、错版、试跑的线索不推翻实测。
+function pendingFailure(c, row) {
+  if (!c.pending.includes(row.ref) || row.mode !== 'actual' || row.trust !== 'reported') return false;
+  if (c.dimension === 'engineering') return row.source === 'handback' && row.retest?.verdict === 'fail';
+  if (row.verdict !== 'fail') return false;
+  if (c.dimension === 'acceptance') return row.source === 'owner';
+  if (c.dimension === 'adoption') return row.source === 'runtime';
+  if (row.source !== 'followup') return false;
+  const s = row.coverage;
+  if (!instant(s?.from) || !instant(s?.until) || s.from > s.until || s.until > row.at) return true;
+  return s.from <= c.window.until && s.until >= c.window.from;
+}
+
+function assess(c, rows, gate, cost, limits, asOf, plan) {
   const { id: criterion, project, object, chain, version } = c;
-  const item = { criterion, project, object, chain, version, refs: refs(rows), permission: gate?.ref ?? null };
+  const item = { criterion, project, object, chain, version, refs: refs(rows), pending: c.pending, permission: gate?.ref ?? null };
+  const matching = rows.filter(r => matches(c, r));
+  const unresolved = matching.some(r => pendingFailure(c, r));
+  if (c.status === 'met' && !unresolved) return null;
   const forbidden = [], missing = [], stop = [...limits], waiting = [];
   if (gate?.decision !== 'allow') forbidden.push('no-permission');
   if (!cost.complete) missing.push('incomplete-cost');
-  const facts = rows.filter(r => r.trust === 'verified');
-  const receipts = facts.filter(r => r.source === 'handback');
-  missing.push(...new Set(receipts.map(receipt).sort()));
-  const runs = recent(facts.filter(r => r.source === 'development'));
+  if (c.status === 'conflict') missing.push('conflict');
+  if (unresolved) missing.push('pending-counterevidence');
+  if (c.dimension !== 'engineering' && c.status !== 'met' && !['owner', 'in-flight', 'dependency'].includes(gate?.state))
+    missing.push('check-' + c.dimension);
+  const facts = matching.filter(r => r.trust === 'verified');
+  const receipts = matching.filter(r => r.source === 'handback' && c.dimension === 'engineering');
+  const wrong = (!matching.length && rows.length) || receipts.some(r =>
+    [r.worker?.bundle, r.retest].some(part => part && !matches(c, part)));
+  if (wrong) missing.push('version-mismatch');
+  missing.push(...new Set(receipts.map(r => r.trust === 'verified' ? receipt(r) : 'unverified-return').sort()));
+  const attempts = facts.filter(r => r.source === 'development' && c.dimension === 'engineering');
+  const runs = recent(attempts.filter(r => r.run.start >= plan.at && r.mode === 'actual'));
+  if (c.dimension === 'engineering' && matching.length && !runs.length && !receipts.length) missing.push('check-run');
+  if (runs.at(-1)?.status === 'completed' && c.status === 'missing') missing.push('check-proof');
   if (runs.some(r => r.status === 'stopped' && !['fix-limit', 'retry', 'review-failed'].includes(r.reason)))
     missing.push('unknown-termination');
   if (runs.length === 2) {
@@ -69,7 +95,7 @@ function assess(c, rows, gate, cost, limits, asOf) {
 
   item.reasons = [...forbidden, ...missing, ...stop, ...waiting];
   if (forbidden.length) return { ...item, status: 'forbidden', kind: 'no-action' };
-  if (missing.length) return { ...item, status: 'missing', kind: receipts.length ? 'verify-original' : 'verify-result' };
+  if (missing.length) return { ...item, status: 'missing', kind: wrong ? 'verify-version' : receipts.length ? 'verify-original' : 'verify-result' };
   if (stop.length) return { ...item, status: 'stop', kind: stop.includes('fix-limit') ? 'change-approach' : 'check-limits' };
   if (waiting.length) return { ...item, status: 'wait', kind: 'wait' };
   return { ...item, status: 'ready', kind: 'consider-work', reasons: ['within-scope'] };
@@ -104,8 +130,14 @@ export function goalNext(target, snapshot) {
   }
   const { plan, criteria } = report.versions.at(-1);
   const stopped = limits(plan, report.investment, asOf);
-  const items = criteria.filter(c => c.required && c.status !== 'met').map(c =>
-    assess(c, rows.filter(r => sameItem(c, r)), permissionFor(c, permissions), report.investment, stopped, asOf));
+  const items = criteria.filter(c => c.required).map(c => {
+    const scoped = rows.filter(r => c.id === r.criterion && c.project === r.project && c.chain === r.chain && c.object === r.object);
+    return assess(c, scoped, permissionFor(c, permissions), report.investment, stopped, asOf, plan);
+  }).filter(Boolean);
+  if (!items.length && !report.investment.complete) return outcome({
+    status: 'missing', kind: 'verify-investment', reasons: ['incomplete-cost'],
+    refs: [...new Set(report.investment.pending.flatMap(p => p.refs))].sort()
+  }, [], report);
   // 不同项分别判断，禁止一项不能隐藏另一项可独立核对的原件。
   for (const status of ['stop', 'missing', 'ready', 'wait', 'forbidden']) {
     const primary = items.find(i => i.status === status);

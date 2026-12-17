@@ -150,3 +150,61 @@ test('普通重试区分独立终态与步骤尝试。别名、跨项和未知�
   assert.equal(next([a, work('other', 25, 35, 'retry', second), d],
     { decisions: [{ ...plan, criteria: [first, second] }], permissions: [permit(), permit(second)] }).status, 'stop');
 });
+
+function delivered(id, c = first) {
+  const row = work(id, 15, 30, null, c);
+  row.run.status = 'completed';
+  row.run.steps[0][4] = 'pass';
+  row.run.proof = { reviewed: c.version, merged: c.version, commit: 'abc', checked: 'abc', checks: 'passing' };
+  return row;
+}
+
+test('未核的期内故障阻止整单放行。期外与错版线索不阻塞，通过不替代本人验收', () => {
+  const window = { from: 10, until: 40 };
+  const q = { ...item('check'), dimension: 'quality', window };
+  const ok = { ...scope(q), source: 'followup', verdict: 'pass', coverage: window, trust: 'verified',
+    ref: 'weekly', mode: 'actual', at: 70, seenAt: 70 };
+  const hint = { ...ok, ref: 'claim', verdict: 'fail', coverage: { from: 35, until: 37 }, trust: 'reported', seenAt: 90 };
+  const cfg = { decisions: [{ ...plan, criteria: [q] }], permissions: [permit(q)] };
+  assert.equal(next([ok, hint], { ...cfg, asOf: 89 }).primary.kind, 'submit-for-acceptance');
+  const pending = next([hint, ok], cfg);
+  assert.equal(pending.results.quality, 'met');
+  assert.equal(pending.status, 'missing');
+  assert.deepEqual(pending.primary.pending, ['claim']);
+  for (const patch of [{ version: 'wrong' }, { coverage: { from: 45, until: 46 } }, { mode: 'trial' }])
+    assert.equal(next([ok, { ...hint, ...patch }], cfg).status, 'stop');
+  assert.ok(next([ok, { ...hint, trust: 'verified' }], cfg).primary.reasons.includes('conflict'));
+  const owner = { ...item('accept'), dimension: 'acceptance' };
+  const both = { decisions: [{ ...plan, criteria: [first, owner] }], permissions: [permit(), permit(owner)] };
+  assert.equal(next([delivered('ok')], both).primary.kind, 'verify-result');
+  assert.equal(next([delivered('ok')], both).primary.criterion, 'accept');
+  const original = { ...scope(owner), source: 'owner', verdict: 'pass', trust: 'verified',
+    ref: 'signed', mode: 'actual', at: 55, seenAt: 65 };
+  assert.equal(next([delivered('ok'), original, { ...original, ref: 'quoted', trust: 'reported' }], both).status, 'stop');
+});
+
+test('已核小计、错版、确认前开工、缺合入证明都不能放行。有原件补证后能解除', () => {
+  const ok = delivered('ok');
+  const missing = next([ok, { ...d, trust: 'reported' }]);
+  assert.equal(missing.status, 'missing');
+  assert.equal(missing.primary.kind, 'verify-investment');
+  assert.equal(next([ok, { ...d, trust: 'reported' }, { ...d, seenAt: 80 }]).status, 'stop');
+  assert.equal(next([{ ...ok, version: 'old' }]).primary.kind, 'verify-version');
+  assert.equal(next([{ ...ok, run: { ...ok.run, proof: null } }]).status, 'missing');
+  assert.equal(next([ok], { decisions: [{ ...plan, at: 20, seenAt: 20 }],
+    permissions: [permit(first, { at: 21, seenAt: 21 })] }).status, 'missing');
+  assert.equal(next([{ ...a, mode: 'trial' }]).status, 'missing');
+});
+
+test('同一目标按动作独立判断。禁止、核对、等待并存时只优先核原委托，清单保留所有理由', () => {
+  const second = item('other'), third = item('in-flight');
+  const b = { ...scope(second), ...sample('B'), at: 20, seenAt: 30, ref: 'child',
+    source: 'handback', trust: 'verified', mode: 'actual' };
+  const result = next([b], { decisions: [{ ...plan, criteria: [first, second, third] }],
+    permissions: [permit(first, { decision: 'deny' }), permit(second),
+      permit(third, { state: 'owner', wait: { who: 'owner', what: 'scope', checkAt: 120 } })] });
+  assert.equal(result.primary.criterion, 'other');
+  assert.deepEqual(result.items.map(i => i.status), ['forbidden', 'missing', 'wait']);
+  const fixed = { ...b, ...sample('controls'), ...scope(second) };
+  assert.equal(next([fixed], { decisions: [{ ...plan, criteria: [second] }], permissions: [permit(second)] }).primary.kind, 'verify-version');
+});
