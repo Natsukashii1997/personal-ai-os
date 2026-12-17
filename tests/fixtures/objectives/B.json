@@ -1,0 +1,16 @@
+{
+  "order": {
+    "id": "order",
+    "status": "completed",
+    "child": "worker",
+    "outcome": "stopped"
+  },
+  "worker": {
+    "id": "worker",
+    "parent": "order",
+    "status": "stopped",
+    "claim": "worker",
+    "repair": "failed",
+    "bundle": null
+  }
+}

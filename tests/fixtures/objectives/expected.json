@@ -1,0 +1,8 @@
+{
+  "A1": { "runs": 1, "wallMs": 2644801, "agentMs": 2641819, "returned": 3, "fixes": 2, "missing": ["first", "second"], "pause": false },
+  "A2": { "runs": 2, "wallMs": 6734783, "agentMs": 6557036, "returned": 6, "fixes": 4, "missing": ["first", "second"], "pause": true },
+  "A5": { "runs": 5, "wallMs": 18985475, "agentMs": 18455848, "returned": 13, "fixes": 9, "missing": ["second"], "pause": false },
+  "B": { "claimed": true, "delivered": false, "result": "unknown", "next": "verify-original", "redispatch": false },
+  "C1": { "runs": 1, "wallMs": 2834709, "agentMs": 2504713, "returned": 1, "fixes": 1, "missing": ["second"], "pause": false },
+  "C2": { "runs": 2, "wallMs": 4108320, "agentMs": 3440652, "returned": 2, "fixes": 2, "missing": [], "pause": false }
+}

@@ -1,0 +1,16 @@
+{
+  "scope": { "project": "east", "object": "ticket", "chain": "original", "version": "v2" },
+  "order": { "id": "dispatch", "status": "completed", "child": "child", "outcome": "completed" },
+  "worker": {
+    "id": "child", "parent": "dispatch", "claim": "child", "status": "completed",
+    "bundle": { "project": "east", "object": "ticket", "chain": "original", "version": "v2", "artifact": "build", "author": "maker" }
+  },
+  "retest": {
+    "project": "east", "object": "ticket", "chain": "original", "version": "v2",
+    "artifact": "build", "reviewer": "checker", "verdict": "pass"
+  },
+  "decisions": [
+    { "seq": 1, "kind": "allow", "project": "east", "object": "ticket", "chain": "original", "version": "v2" },
+    { "seq": 2, "kind": "withdraw", "project": "east", "object": "ticket", "chain": "original", "version": "v2" }
+  ]
+}
