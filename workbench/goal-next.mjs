@@ -51,7 +51,9 @@ function pendingFailure(c, row) {
   if (c.dimension === 'acceptance') return row.source === 'owner';
   if (c.dimension === 'adoption') return row.source === 'runtime';
   if (row.source !== 'followup') return false;
+  if (!c.window) return true;
   const s = row.coverage;
+  if (s === undefined) return c.window.from <= row.at && row.at <= c.window.until;
   if (!instant(s?.from) || !instant(s?.until) || s.from > s.until || s.until > row.at) return true;
   return s.from <= c.window.until && s.until >= c.window.from;
 }
@@ -64,9 +66,12 @@ const basis = r => Array.isArray(r.basis) && r.basis.every(named) ? [...new Set(
 
 function reviewHistory(rows, gate) {
   const observations = new Map(), byRef = new Map(), seen = new Set();
-  let latest, repeated, stale = [];
+  let latest, repeated, failedAt = -1, stale = [];
   for (const row of rows.filter(r => r.trust === 'verified').sort((a, b) => a.at - b.at || order(a.ref, b.ref))) {
-    if (row.status !== 'checked') continue;
+    if (row.status !== 'checked') {
+      failedAt = row.at;
+      continue;
+    }
     const { ref, observation, at, seenAt, progress, ...data } = row;
     if (!named(ref) || !named(observation) || !Array.isArray(progress) ||
         progress.some(p => !named(p?.ref) || !progressKinds.includes(p.type))) return { invalid: true };
@@ -92,7 +97,16 @@ function reviewHistory(rows, gate) {
   const unchanged = repeated && named(repeated.method) && repeated.method === gate?.method &&
     named(repeated.blocker) && repeated.blocker === gate.blocker && basis(repeated) &&
     isDeepStrictEqual(basis(repeated), basis(gate));
-  return { stale: stale.slice(-2), unchanged, latest };
+  return { stale: stale.slice(-2), unchanged, failed: failedAt >= (latest?.at ?? 0) };
+}
+
+// 一笔通过只消除同一委托同一子运行的旧缺口。引用由 T02 核定，不能靠编号或时间猜测已交回。
+function openReceipts(c, rows) {
+  if (c.dimension !== 'engineering') return [];
+  const receipts = rows.filter(r => r.source === 'handback');
+  const valid = receipts.filter(r => matches(c, r) && r.trust === 'verified' && c.refs.includes(r.ref));
+  return receipts.filter(r => !valid.some(v => v.order.id === r.order?.id && v.worker.id === r.worker?.id &&
+    v.at >= r.at && v.version === r.version));
 }
 
 function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
@@ -100,17 +114,18 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
   const item = { criterion, project, object, chain, version, refs: refs(rows), pending: c.pending, permission: gate?.ref ?? null };
   const matching = rows.filter(r => matches(c, r));
   const unresolved = matching.some(r => pendingFailure(c, r));
-  if (c.status === 'met' && !unresolved) return null;
+  const receipts = openReceipts(c, rows);
+  if (c.status === 'met' && !unresolved && !receipts.length) return null;
   const forbidden = [], missing = [], stop = [...limits], waiting = [];
-  if (gate?.decision !== 'allow') forbidden.push('no-permission');
+  if (gate?.decision !== 'allow' || gate.trust !== 'verified' || gate.mode !== 'actual') forbidden.push('no-permission');
+  if (gate?.validUntil !== undefined && (!instant(gate.validUntil) || asOf >= gate.validUntil)) forbidden.push('expired');
   if (!cost.complete) missing.push('incomplete-cost');
   if (c.status === 'conflict') missing.push('conflict');
   if (unresolved) missing.push('pending-counterevidence');
   if (c.dimension !== 'engineering' && c.status !== 'met' && !['owner', 'in-flight', 'dependency'].includes(gate?.state))
     missing.push('check-' + c.dimension);
   const facts = matching.filter(r => r.trust === 'verified');
-  const receipts = matching.filter(r => r.source === 'handback' && c.dimension === 'engineering');
-  const wrong = (!matching.length && rows.length) || receipts.some(r =>
+  const wrong = rows.some(r => !matches(c, r)) || receipts.some(r =>
     [r.worker?.bundle, r.retest].some(part => part && !matches(c, part)));
   if (wrong) missing.push('version-mismatch');
   missing.push(...new Set(receipts.map(r => r.trust === 'verified' ? receipt(r) : 'unverified-return').sort()));
@@ -118,9 +133,13 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
   const runs = recent(attempts.filter(r => r.run.start >= plan.at && r.mode === 'actual'));
   if (c.dimension === 'engineering' && matching.length && !runs.length && !receipts.length) missing.push('check-run');
   if (runs.at(-1)?.status === 'completed' && c.status === 'missing') missing.push('check-proof');
+  if (attempts.some(r => r.mode !== 'actual' || r.run.start < plan.at)) missing.push('ineligible-run');
+  const uncertain = runs.some(r => (r.independent !== undefined && r.independent !== true) ||
+    (r.reason === 'retry' && r.independent !== true));
+  if (uncertain) missing.push('unknown-run');
   if (runs.some(r => r.status === 'stopped' && !['fix-limit', 'retry', 'review-failed'].includes(r.reason)))
     missing.push('unknown-termination');
-  if (runs.length === 2) {
+  if (runs.length === 2 && !uncertain) {
     if (runs[0].end > runs[1].start) missing.push('overlapping-runs');
     else if (runs.every(r => r.status === 'stopped' && r.reason === 'fix-limit')) stop.push('fix-limit');
   }
@@ -135,6 +154,7 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
   const history = reviewHistory(reviews, gate);
   if (history.invalid) missing.push('review-conflict');
   else {
+    if (history.failed) missing.push('review-unavailable');
     item.reviewRefs = history.stale;
     if (history.stale.length === 2) stop.push('no-progress');
     if (history.unchanged) {
