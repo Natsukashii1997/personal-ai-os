@@ -114,7 +114,7 @@ for (const [parts, versions] of [[['A1', 'A2', 'A5'], { first: 'v5', second: 'pe
       evidence.push(...f.rows(part));
       const result = read(evidence, f.decisions, part.until);
       const { missing, pause, ...spent } = expected[name];
-      assert.deepEqual(result.investment, { ...spent, complete: true });
+      assert.deepEqual(result.investment, { ...spent, complete: true, pending: [] });
       const v = result.versions[0];
       assert.deepEqual(v.criteria.filter(x => x.status !== 'met').map(x => x.id), missing);
       assert.deepEqual(v.results, { engineering: missing.length ? 'missing' : 'met', ...empty });
@@ -140,6 +140,7 @@ test('同一项错版仍计入既有投入，异项目或异链不计。主干�
   assert.equal(result.investment.runs, 1);
   assert.equal(result.versions[0].criteria[0].status, 'missing');
   assert.deepEqual(result.versions[0].criteria[0].pending, [wrong.ref]);
+  assert.equal(result.versions[0].trace[0].reason, 'version-mismatch');
   for (const field of ['project', 'chain', 'object'])
     assert.equal(after([{ ...one, [field]: 'other' }]).investment.runs, 0);
   for (const field of ['merged', 'reviewed', 'checked', 'commit']) {
@@ -191,7 +192,7 @@ test('旧运行跨确认时刻结束保留投入，不追认工程。核对线�
   const v = result.versions[0];
   assert.equal(v.criteria[0].status, 'missing');
   const { goal: original, run, ...trace } = one;
-  assert.deepEqual(v.trace, [trace]);
+  assert.deepEqual(v.trace, [{ ...trace, reason: 'started-before-confirmation' }]);
   const reported = after([{ ...one, trust: 'reported' }]);
   assert.equal(reported.investment.runs, 0);
   assert.equal(reported.investment.complete, false);
@@ -276,7 +277,10 @@ test('已核投入保留小计，未核投入使该版和总计不完整。错�
   assert.deepEqual(before.investment, read([known, other]).investment);
   const changed = { ...plan, ...end, type: 'confirm', goal: { ...goal, version: 'plan-2' } };
   const mixed = read([known, unknown, unknown], [plan, changed]);
-  assert.deepEqual(mixed.investment, { ...before.investment, complete: false });
+  assert.deepEqual(mixed.investment, { ...before.investment, complete: false, pending: [
+    { goalVersion: goal.version, project: c.project, chain: c.chain, object: c.object, version: c.version, refs: ['later'] }
+  ] });
+  assert.deepEqual(mixed.versions[0].investment.pending, mixed.investment.pending);
   assert.deepEqual(mixed.versions.map(v => v.investment.complete), [false, true]);
   assert.deepEqual(mixed.versions[0].criteria[0].pending, ['later']);
   const verified = read([known, { ...unknown, trust: 'verified' }]);
@@ -305,4 +309,73 @@ test('确认前已结束的开发保留线索，不归入该版预算。转述�
   const sign = { ...plan, criteria: [{ ...c, dimension: 'acceptance' }] };
   const quote = { ...base, source: 'owner', verdict: 'pass', trust: 'reported' };
   assert.equal(read([quote], [sign]).versions[0].results.acceptance, 'missing');
+});
+
+test('期满后补报期内故障仍未满足，和全期通过并存时冲突。不能使用未来才可见的报告', () => {
+  const window = { from: 400, until: 700 };
+  const ds = [{ ...plan, criteria: [{ ...c, dimension: 'quality', window }] }];
+  const pass = { ...base, source: 'followup', verdict: 'pass', ref: 'full', at: 701, seenAt: 701, coverage: window };
+  const fail = { ...pass, verdict: 'fail', ref: 'incident', seenAt: 750, coverage: { from: 550, until: 560 } };
+  const check = (evidence, at = 1000) => read(evidence, ds, at).versions[0].criteria[0];
+  assert.equal(check([pass, fail], 749).status, 'met');
+  assert.equal(check([fail], 750).status, 'unmet');
+  assert.equal(check([pass, fail]).status, 'conflict');
+  assert.deepEqual(check([fail, pass, fail]), check([pass, fail]));
+  assert.deepEqual(check([pass, fail]).refs, ['full', 'incident']);
+  for (const [from, until] of [[390, 400], [690, 701], [700, 700], [400, 500]])
+    assert.equal(check([{ ...fail, coverage: { from, until } }]).status, 'unmet');
+  for (const patch of [{ coverage: { from: 200, until: 399 }, at: 440 }, { coverage: { from: 701, until: 701 } },
+    { coverage: undefined }, { mode: 'trial' }, { trust: 'reported' }, { version: 'other' }])
+    assert.equal(check([{ ...fail, ...patch }]).status, 'missing');
+  assert.equal(check([{ ...fail, coverage: undefined, at: 600 }]).status, 'unmet');
+});
+
+test('失败区间损坏或晚于报告时间不能回退为点事件，也不能给全期通过放行', () => {
+  const ds = [{ ...plan, criteria: [{ ...c, dimension: 'quality', window: { from: 10, until: 40 } }] }];
+  const pass = { ...base, ref: 'full', source: 'followup', verdict: 'pass', at: 50, seenAt: 60,
+    coverage: { from: 10, until: 40 } };
+  for (const coverage of [null, { from: 15 }, { from: 18, until: 17 }, { from: 19, until: 25 }]) {
+    const fail = { ...pass, ref: 'unclear', verdict: 'fail', at: 20, coverage };
+    for (const rows of [[fail], [fail, pass]]) assert.equal(read(rows, ds).versions[0].results.quality, 'missing');
+  }
+});
+
+test('同引用、新引用追加核实均只计一次，不倒填首见时点。投入和标准同时解除待核', () => {
+  const a = work('first', 5, 10), b = work('second', 20, 30);
+  const earlier = { ...b, trust: 'reported', seenAt: 35 };
+  for (const ref of [b.ref, 'checked']) {
+    const later = { ...b, ref, seenAt: 55 };
+    const rows = [later, earlier, a, earlier, later];
+    assert.deepEqual(read(rows, [plan], 54), read([a, earlier], [plan], 54));
+    const result = read(rows, [plan], 55), v = result.versions[0];
+    assert.deepEqual(read([...rows].reverse(), [plan], 55), result);
+    assert.deepEqual(result.investment, read([a, b]).investment);
+    assert.deepEqual(v.investment, result.investment);
+    assert.equal(result.investment.runs, 2);
+    assert.equal(result.investment.complete, true);
+    assert.deepEqual(v.criteria[0].pending, []);
+    assert.deepEqual(v.criteria[0].refs, [a.ref, ref].sort());
+    assert.deepEqual(v.trace.map(x => [x.trust, x.seenAt]), [['verified', 10], ['reported', 35], ['verified', 55]]);
+  }
+});
+
+test('补证不得借用同一时段的其他事实。原引用改事实或倒退仍拒收，待核同一运行的多个引用合列', () => {
+  const a = work('origin', 20, 30), earlier = { ...a, trust: 'reported' };
+  const signed = { ...a, seenAt: 40 };
+  const changed = { ...signed, run: { ...a.run, status: 'stopped' } };
+  assert.throws(() => read([earlier, changed]), /冲突/);
+  assert.throws(() => read([signed, { ...earlier, seenAt: 60 }]), /冲突/);
+  for (const patch of [{ project: 'else' }, { chain: 'else' }, { mode: 'trial' }, { version: 'else' },
+    { criterion: 'else' }, { goal: { ...goal, version: 'v2' } }, { run: changed.run },
+    { run: { ...a.run, steps: [['review-0', 20, 30, 1, 'fix']] } }]) {
+    const v = read([earlier, { ...signed, ...patch, ref: 'other' }]);
+    assert.equal(v.investment.complete, false);
+    assert.deepEqual(v.investment.pending[0].refs, ['origin']);
+    assert.ok(v.versions[0].criteria[0].pending.includes('origin'));
+  }
+  const copies = [earlier, { ...earlier, ref: 'another' }];
+  const pending = read(copies).investment.pending;
+  assert.equal(pending.length, 1);
+  assert.deepEqual(pending[0].refs, ['another', 'origin']);
+  assert.deepEqual(read([...copies, signed]).investment.pending, []);
 });

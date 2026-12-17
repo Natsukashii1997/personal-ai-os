@@ -61,3 +61,28 @@ test('隔离追加拒绝半批，重开与一次性计算一致。断尾不发�
   await fs.writeFile(file, raw);
   assert.deepEqual(await sampleLog(dir).read(), complete);
 });
+
+test('日志只追加，保留转述。原引用或新引用补齐开发原件后重开，恢复投入完整性', async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'objective-proof-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const plan = { ...decide, criteria: [{ ...decide.criteria[0], dimension: 'engineering' }] };
+  const known = { ...proof, source: 'development', run: { id: 'one', start: 11, end: proof.at, item: scope.object,
+    status: 'completed', steps: [['review-0', 11, proof.at, 1, 'pass']],
+    proof: { reviewed: scope.version, merged: scope.version, commit: 'one', checked: 'one', checks: 'passing' } } };
+  const earlier = { ...known, trust: 'reported' };
+  for (const ref of ['readback', 'signed']) {
+    const dir = join(root, ref), log = sampleLog(dir);
+    await log.append(await log.read(), batch([plan], [earlier]));
+    const before = await log.read();
+    assert.equal(report(before).investment.complete, false);
+    const later = { ...known, ref, seenAt: 20 };
+    await log.append(structuredClone(before), batch([], [later]));
+    const reopened = await sampleLog(dir).read();
+    assert.deepEqual(reopened.evidence, [earlier, later]);
+    assert.deepEqual(report(reopened), report(batch([plan], [later, earlier])));
+    assert.equal(report(reopened).investment.complete, true);
+    assert.equal(report(reopened).investment.runs, 1);
+    assert.deepEqual(report(reopened).versions[0].criteria[0].pending, []);
+    assert.equal(objectiveReport(target, { ...reopened, asOf: 19 }).investment.complete, false);
+  }
+});
