@@ -13,6 +13,13 @@ export function visible(record, asOf) {
   return true;
 }
 
+// 只合并已经可见、除首次可见时间外完全一致的副本。不得让迟到的副本推迟历史。
+export function rememberFirst(index, key, record, conflict) {
+  const prior = index.get(key);
+  if (prior && !isDeepStrictEqual({ ...prior, seenAt: record.seenAt }, record)) throw Error(conflict);
+  if (!prior || record.seenAt < prior.seenAt) index.set(key, record);
+}
+
 export function belongsTo(target, goal) {
   if (![target?.project, target?.id, goal?.project, goal?.id, goal?.version].every(named))
     throw Error('缺少目标身份或版本');
@@ -30,6 +37,11 @@ function checkPlan({ statement, deadline, at, budget, criteria }) {
     if (![c?.id, c?.description, c?.project, c?.chain, c?.object, c?.version].every(named) ||
         !dimensions.includes(c.dimension) || ids.has(c.id)) throw Error('标准身份、范围或维度无效');
     if (typeof c.required !== 'boolean' || (!c.required && !named(c.reason))) throw Error('范围外须有确认依据');
+    // 观察时段由确认的标准指定，不套用其他试验的天数。旧标准未约定时仍能读，但无法确认质量。
+    if (c.dimension === 'quality' && c.window != null) {
+      const { from, until } = c.window;
+      if (!instant(from) || !instant(until) || from < at || from >= until) throw Error('质量观察时段无效');
+    }
     ids.add(c.id);
   }
 }
@@ -44,9 +56,7 @@ export function objectiveAt(target, decisions, asOf) {
     if (!visible(d, asOf) || !belongsTo(target, d.goal)) continue;
     if (d.actor !== 'owner' || !named(d.ref) || !Number.isSafeInteger(d.seq) || d.seq < 1)
       throw Error('决定缺少本人确认出处或序号');
-    const prior = sequence.get(d.seq);
-    if (prior && !isDeepStrictEqual(prior, d)) throw Error('同序号的决定冲突');
-    sequence.set(d.seq, d);
+    rememberFirst(sequence, d.seq, d, '同序号的决定冲突');
   }
   const versions = new Map();
   let active = null, state = 'unknown', last = 0;
