@@ -56,7 +56,46 @@ function pendingFailure(c, row) {
   return s.from <= c.window.until && s.until >= c.window.from;
 }
 
-function assess(c, rows, gate, cost, limits, asOf, plan) {
+// observation 是本次独立核对的原件标识，ref 是引用。重复引用和换名转述不能增加轮次。
+// progress 仅接收上游已核实的新签收、依赖解除或关键原件标识。重复报同一原件不算进展。
+const progressKinds = ['accepted', 'unblocked', 'evidence'];
+const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const basis = r => Array.isArray(r.basis) && r.basis.every(named) ? [...new Set(r.basis)].sort() : null;
+
+function reviewHistory(rows, gate) {
+  const observations = new Map(), byRef = new Map(), seen = new Set();
+  let latest, repeated, stale = [];
+  for (const row of rows.filter(r => r.trust === 'verified').sort((a, b) => a.at - b.at || order(a.ref, b.ref))) {
+    if (row.status !== 'checked') continue;
+    const { ref, observation, at, seenAt, progress, ...data } = row;
+    if (!named(ref) || !named(observation) || !Array.isArray(progress) ||
+        progress.some(p => !named(p?.ref) || !progressKinds.includes(p.type))) return { invalid: true };
+    const facts = { ...data, basis: basis(row), progress: progress.map(p => [p.type, p.ref]).sort((a, b) =>
+      order(a[0], b[0]) || order(a[1], b[1])) };
+    if (byRef.has(ref) && byRef.get(ref) !== observation) return { invalid: true };
+    byRef.set(ref, observation);
+    if (observations.has(observation)) {
+      if (!isDeepStrictEqual(facts, observations.get(observation))) return { invalid: true };
+      continue;
+    }
+    if (latest?.at === at) return { invalid: true };
+    observations.set(observation, facts);
+    const advanced = progress.some(p => !seen.has(p.ref));
+    for (const p of progress) seen.add(p.ref);
+    if (advanced) {
+      stale = [];
+      repeated = null;
+    } else stale.push(ref);
+    if (row.suggested === 'consider-work') repeated = row;
+    latest = row;
+  }
+  const unchanged = repeated && named(repeated.method) && repeated.method === gate?.method &&
+    named(repeated.blocker) && repeated.blocker === gate.blocker && basis(repeated) &&
+    isDeepStrictEqual(basis(repeated), basis(gate));
+  return { stale: stale.slice(-2), unchanged, latest };
+}
+
+function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
   const { id: criterion, project, object, chain, version } = c;
   const item = { criterion, project, object, chain, version, refs: refs(rows), pending: c.pending, permission: gate?.ref ?? null };
   const matching = rows.filter(r => matches(c, r));
@@ -93,17 +132,32 @@ function assess(c, rows, gate, cost, limits, asOf, plan) {
     } else missing.push('check-wait');
   } else if (gate?.state !== 'ready') missing.push('check-result');
 
+  const history = reviewHistory(reviews, gate);
+  if (history.invalid) missing.push('review-conflict');
+  else {
+    item.reviewRefs = history.stale;
+    if (history.stale.length === 2) stop.push('no-progress');
+    if (history.unchanged) {
+      waiting.push('unchanged');
+      item.wait ??= { who: 'reviewer', what: 'new-evidence-or-method', on: 'facts-change' };
+    }
+  }
+  if (stop.length) item.resume = [
+    ...(limits.length ? ['confirm-limits'] : []),
+    ...(stop.includes('fix-limit') || stop.includes('no-progress') ? ['reduce-scope', 'change-method', 'abandon'] : [])
+  ];
   item.reasons = [...forbidden, ...missing, ...stop, ...waiting];
   if (forbidden.length) return { ...item, status: 'forbidden', kind: 'no-action' };
   if (missing.length) return { ...item, status: 'missing', kind: wrong ? 'verify-version' : receipts.length ? 'verify-original' : 'verify-result' };
-  if (stop.length) return { ...item, status: 'stop', kind: stop.includes('fix-limit') ? 'change-approach' : 'check-limits' };
+  if (stop.length) return { ...item, status: 'stop', kind: stop.includes('fix-limit') || stop.includes('no-progress') ? 'change-approach' : 'check-limits' };
   if (waiting.length) return { ...item, status: 'wait', kind: 'wait' };
   return { ...item, status: 'ready', kind: 'consider-work', reasons: ['within-scope'] };
 }
 
 function outcome(primary, items = [], report) {
   const current = report?.versions.at(-1);
-  return { status: primary.status, primary, items, active: report?.active ?? null,
+  const candidates = primary.status === 'ready' ? items.filter(i => i.status === 'ready').slice(0, 3) : [];
+  return { status: primary.status, primary, candidates, items, active: report?.active ?? null,
     investment: report?.investment ?? null, results: current?.results ?? null };
 }
 
@@ -112,7 +166,7 @@ const unknown = reason => outcome({ status: 'missing', kind: 'verify-input', rea
 export function goalNext(target, snapshot) {
   if (snapshot?.complete !== true || !Array.isArray(snapshot.permissions) || !Array.isArray(snapshot.reviews))
     return unknown('incomplete-input');
-  let report, rows, permissions;
+  let report, rows, permissions, reviews;
   const { asOf } = snapshot;
   try {
     report = objectiveReport(target, snapshot);
@@ -125,6 +179,7 @@ export function goalNext(target, snapshot) {
     const include = r => visible(r, asOf) && onPlan(plan, r);
     rows = snapshot.evidence.filter(include);
     permissions = snapshot.permissions.filter(include);
+    reviews = snapshot.reviews.filter(include);
   } catch {
     return unknown('invalid-input');
   }
@@ -132,7 +187,8 @@ export function goalNext(target, snapshot) {
   const stopped = limits(plan, report.investment, asOf);
   const items = criteria.filter(c => c.required).map(c => {
     const scoped = rows.filter(r => c.id === r.criterion && c.project === r.project && c.chain === r.chain && c.object === r.object);
-    return assess(c, scoped, permissionFor(c, permissions), report.investment, stopped, asOf, plan);
+    return assess(c, scoped, permissionFor(c, permissions), report.investment, stopped, asOf, plan,
+      reviews.filter(r => sameItem(c, r)));
   }).filter(Boolean);
   if (!items.length && !report.investment.complete) return outcome({
     status: 'missing', kind: 'verify-investment', reasons: ['incomplete-cost'],

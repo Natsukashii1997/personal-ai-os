@@ -208,3 +208,56 @@ test('同一目标按动作独立判断。禁止、核对、等待并存时只�
   const fixed = { ...b, ...sample('controls'), ...scope(second) };
   assert.equal(next([fixed], { decisions: [{ ...plan, criteria: [second] }], permissions: [permit(second)] }).primary.kind, 'verify-version');
 });
+
+const review = (ref, at, patch = {}) => ({ ...scope(first), ref, at, seenAt: at, observation: 'source-' + ref,
+  status: 'checked', trust: 'verified', progress: [], ...patch });
+
+test('有效复查须有新原件。改编号重放、失败读取、未来材料、另一项及转述不能凑满两轮', () => {
+  const one = review('one', 10), two = review('two', 20, { seenAt: 90 });
+  const copies = [one, { ...one, seenAt: 40 }, { ...one, ref: 'copy' }, review('error', 30, { status: 'failed' }),
+    review('other', 35, { object: 'else' }), review('rumor', 32, { trust: 'reported' })];
+  const before = next([], { reviews: [...copies, two], asOf: 89 });
+  assert.ok(!before.primary.reasons.includes('no-progress'));
+  const after = next([], { reviews: [...copies, two] });
+  assert.ok(after.primary.reasons.includes('no-progress'));
+  assert.deepEqual(next([], { reviews: [...copies, two].reverse() }), after);
+  const stop = next([], { reviews: [one, two] });
+  assert.equal(stop.status, 'stop');
+  assert.equal(stop.primary.kind, 'change-approach');
+  assert.deepEqual(stop.primary.reviewRefs, ['one', 'two']);
+  assert.ok(stop.primary.resume.includes('change-method'));
+  assert.equal(next([], { reviews: [one, { ...one, observation: 'changed' }] }).status, 'missing');
+  assert.equal(next([], { reviews: [one, { ...one, at: 90, seenAt: 90, ref: 'another' }] }).status, 'ready');
+});
+
+test('只认三类首次可见的进展。复用进展原件或只改方法不重置连续轮次', () => {
+  for (const type of ['accepted', 'unblocked', 'evidence']) {
+    const progress = [{ type, ref: 'receipt' }];
+    const rows = [review('a', 10), review('b', 20), review('c', 30, { progress })];
+    assert.equal(next([], { reviews: rows }).status, 'ready');
+    rows.push(review('d', 40, { progress }), review('e', 50, { progress, method: 'another' }));
+    assert.equal(next([], { reviews: rows }).status, 'stop');
+    assert.equal(next([], { reviews: [...rows, review('f', 60, { progress: [{ type, ref: 'new' }] })] }).status, 'ready');
+  }
+});
+
+test('阻塞、方法与证据集合都没变，不重复上一条建议。改变证据或方法再评估', () => {
+  const context = { blocker: 'build', method: 'split', basis: ['one', 'two'] };
+  const reviews = [review('one', 15, { suggested: 'consider-work', ...context })];
+  const run = patch => next([], { permissions: [permit(first, { ...context, ...patch })], reviews });
+  assert.equal(run({ basis: ['two', 'one', 'two'] }).status, 'wait');
+  assert.ok(run({}).primary.reasons.includes('unchanged'));
+  assert.equal(run({ method: 'isolate' }).status, 'ready');
+  assert.equal(run({ basis: ['updated'] }).status, 'ready');
+  assert.equal(run({ blocker: 'lint' }).status, 'ready');
+});
+
+test('可做只列最优先三件，按确认顺序选唯一优先项，与输入排列无关', () => {
+  const criteria = ['one', 'two', 'three', 'four'].map(id => item(id));
+  const config = { decisions: [{ ...plan, criteria }], permissions: criteria.map(c => permit(c)).reverse() };
+  const r = next([], config);
+  assert.deepEqual(r.candidates.map(i => i.criterion), ['one', 'two', 'three']);
+  assert.equal(r.primary.criterion, 'one');
+  assert.equal(r.items.length, 4);
+  assert.deepEqual(next([], { ...config, permissions: [...config.permissions].reverse() }), r);
+});
