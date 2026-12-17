@@ -14,7 +14,7 @@ const plan = { goal, type: 'confirm', actor: 'owner', ref: 'plan', seq: 1, at: 0
   statement: '交付', deadline: null, budget: { runs: 10, wallMs: null }, criteria: [first] };
 const scope = ({ id, project, chain, object, version }) => ({ goal, criterion: id, project, chain, object, version });
 const permit = (c = first, patch = {}) => ({ ...scope(c), at: 1, seenAt: 1, ref: 'permit-' + c.id,
-  decision: 'allow', state: 'ready', ...patch });
+  trust: 'verified', mode: 'actual', decision: 'allow', state: 'ready', ...patch });
 const next = (evidence = [], patch = {}) => goalNext(target, { asOf: 100, complete: true,
   decisions: [plan], permissions: [permit()], reviews: [], evidence, ...patch });
 
@@ -80,7 +80,7 @@ test('分步试跑只在两项工程交齐后提交验收，未推断其他维�
 
 const work = (id, start, end, reason = 'fix-limit', c = first) => ({
   ...scope(c), ref: id, source: 'development', at: end, seenAt: end, trust: 'verified', mode: 'actual',
-  run: { id, item: c.object, status: 'stopped', start, end, reason, steps: [['review-0', start, end, 1, 'fix']] }
+  run: { id, item: c.object, status: 'stopped', start, end, reason, independent: true, steps: [['review-0', start, end, 1, 'fix']] }
 });
 const a = work('a', 5, 15), b = work('b', 25, 35), d = work('d', 45, 55);
 
@@ -260,4 +260,84 @@ test('可做只列最优先三件，按确认顺序选唯一优先项，与输�
   assert.equal(r.primary.criterion, 'one');
   assert.equal(r.items.length, 4);
   assert.deepEqual(next([], { ...config, permissions: [...config.permissions].reverse() }), r);
+});
+
+test('缺少可信许可、过期、同刻冲突及跨版重放都不放行。晚到旧许可不盖撤回', () => {
+  const deny = permit(first, { ref: 'stop', at: 35, seenAt: 40, decision: 'withdraw' });
+  for (const permissions of [
+    [permit(first, { trust: 'reported' })], [permit(first, { mode: 'trial' })],
+    [permit(first, { validUntil: 100 })], [permit(first, { validUntil: 'later' })],
+    [deny, permit(first, { at: 35, seenAt: 45 })], [permit(first, { at: 10, seenAt: 50 }), deny],
+    [permit(), permit(first, { ref: 'new', at: 30, seenAt: 50, decision: 'unknown' })]
+  ]) {
+    const out = next([], { permissions });
+    assert.equal(out.status, 'forbidden');
+    assert.deepEqual(out.candidates, []);
+    assert.deepEqual(next([], { permissions: [...permissions].reverse() }), out);
+  }
+  assert.equal(next([], { permissions: [permit(first, { validUntil: 101 })] }).status, 'ready');
+});
+
+test('未知独立性、失败读取、损坏投入、末审缺证不得当成可继续执行', () => {
+  const retry = { ...b, run: { ...b.run, reason: 'retry' } };
+  delete retry.run.independent;
+  assert.equal(next([a, retry, d]).status, 'missing');
+  assert.equal(next([a, { ...b, run: { ...b.run, independent: false } }]).status, 'missing');
+  assert.equal(next([], { reviews: [review('failed', 10, { status: 'failed' })] }).status, 'missing');
+  assert.equal(next([a, { ...a, run: { ...a.run, reason: 'other' } }]).status, 'missing');
+  assert.equal(next([{ ...a, run: null }]).status, 'missing');
+  const wrong = { ...b, version: 'old' };
+  assert.equal(next([a, wrong]).primary.kind, 'verify-version');
+  assert.equal(next([a, { ...b, mode: 'trial' }]).status, 'missing');
+});
+
+test('故障线索仅在实际观察期内影响决策。缺少当期证明、确认前结果与当前结果分别判断', () => {
+  const c = { ...item('q'), dimension: 'quality', window: { from: 10, until: 40 } };
+  const p = { ...scope(c), source: 'followup', mode: 'actual', trust: 'verified', ref: 'ok', at: 60, seenAt: 60,
+    verdict: 'pass', coverage: c.window };
+  const cfg = { decisions: [{ ...plan, criteria: [c] }], permissions: [permit(c)] };
+  const issue = { ...p, trust: 'reported', ref: 'negative', verdict: 'fail', at: 61, seenAt: 65 };
+  delete issue.coverage;
+  assert.equal(next([issue, p], cfg).status, 'stop');
+  assert.equal(next([{ ...issue, at: 30 }, p], cfg).status, 'missing');
+  assert.equal(next([{ ...issue, coverage: null }, p], cfg).status, 'missing');
+});
+
+test('正常交回应能提交验收。撤回时保留投入与终止出处，已交齐也不恢复许可', () => {
+  const { scope: s, order, worker, retest } = sample('controls');
+  const c = { ...first, ...s };
+  const row = { ...scope(c), source: 'handback', ref: 'done', at: 50, seenAt: 51, trust: 'verified', mode: 'actual',
+    order, worker, retest };
+  const cfg = { decisions: [{ ...plan, criteria: [c] }], permissions: [permit(c)] };
+  assert.equal(next([row], cfg).primary.kind, 'submit-for-acceptance');
+  for (const type of ['close', 'withdraw']) {
+    const out = next([row], { ...cfg, decisions: [...cfg.decisions, { ...plan, type, seq: 2, at: 52, seenAt: 60, ref: 'close' }] });
+    assert.equal(out.status, 'forbidden');
+    assert.deepEqual(out.primary.refs, ['close']);
+    assert.equal(out.results.engineering, 'met');
+  }
+});
+
+test('一项中的旧交回不能掩盖另一笔委托。只认相同原单和子运行的后续核实原件', () => {
+  const { scope: s, order, worker, retest } = sample('controls'), c = { ...first, ...s };
+  const cfg = { decisions: [{ ...plan, criteria: [c] }], permissions: [permit(c)] };
+  const ok = { ...scope(c), order, worker, retest, ref: 'ok', at: 15, seenAt: 15, trust: 'verified',
+    mode: 'actual', source: 'handback' };
+  const pending = { ...ok, ...sample('B'), ref: 'unfinished', at: 40, seenAt: 40, retest: null };
+  const later = { ...ok, order: { ...order, id: pending.order.id, child: pending.worker.id },
+    worker: { ...worker, id: pending.worker.id, claim: pending.worker.id, parent: pending.order.id },
+    ref: 'returned', at: 70, seenAt: 71 };
+  assert.equal(next([ok, pending], cfg).primary.kind, 'verify-original');
+  assert.equal(next([later, pending, ok], { ...cfg, asOf: 70 }).status, 'missing');
+  assert.equal(next([pending, later, ok], cfg).primary.kind, 'submit-for-acceptance');
+  const other = { ...pending, version: 'old' };
+  assert.equal(next([work('a', 3, 12, 'fix-limit', c), other], cfg).primary.kind, 'verify-version');
+  assert.equal(next([ok, other], cfg).status, 'missing');
+});
+
+test('没有质量观察期时保留缺证，未核反证不能导致读取异常', () => {
+  const c = { ...first, dimension: 'quality' };
+  const row = { ...scope(c), source: 'followup', at: 50, seenAt: 60, mode: 'actual', trust: 'reported',
+    verdict: 'fail', coverage: { from: 25, until: 26 }, ref: 'hint' };
+  assert.equal(next([row], { decisions: [{ ...plan, criteria: [c] }] }).status, 'missing');
 });
