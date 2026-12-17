@@ -341,3 +341,49 @@ test('没有质量观察期时保留缺证，未核反证不能导致读取异�
     verdict: 'fail', coverage: { from: 25, until: 26 }, ref: 'hint' };
   assert.equal(next([row], { decisions: [{ ...plan, criteria: [c] }] }).status, 'missing');
 });
+
+test('同一权限引用改写不能恢复许可。缺证独立核对保留，撤销不隐藏原单线索', () => {
+  const deny = permit(first, { decision: 'withdraw', at: 5, seenAt: 5 });
+  const changed = permit(first, { at: 6, seenAt: 6 });
+  assert.equal(next([], { permissions: [deny, changed] }).status, 'forbidden');
+  const b = { ...scope(first), ...sample('B'), at: 2, seenAt: 3, ref: 'ticket',
+    source: 'handback', trust: 'verified', mode: 'actual' };
+  const r = next([b], { permissions: [deny] });
+  assert.equal(r.status, 'forbidden');
+  assert.equal(r.primary.kind, 'no-action');
+  assert.equal(r.primary.check, 'verify-original');
+  assert.deepEqual(r.candidates, []);
+});
+
+test('确知原委托仍在途时等待，复核到期先查原单。父完子停不能沿用等待', () => {
+  const wait = { who: 'worker', what: 'receipt', checkAt: 60 };
+  const b = { ...scope(first), ...sample('B'), at: 2, seenAt: 3, ref: 'ticket',
+    source: 'handback', trust: 'verified', mode: 'actual' };
+  const open = { ...b, order: { ...b.order, status: 'running', outcome: null }, worker: { ...b.worker, status: 'running' } };
+  const permissions = [permit(first, { state: 'in-flight', wait, order: b.order.id })];
+  const config = { permissions, asOf: 59 };
+  const waiting = next([open], config);
+  assert.equal(waiting.status, 'wait');
+  assert.deepEqual(waiting.primary.wait, wait);
+  assert.equal(next([open], { permissions, asOf: 60 }).primary.kind, 'verify-original');
+  assert.equal(next([b], config).status, 'missing');
+  assert.equal(next([{ ...open, worker: { ...open.worker, claim: null } }], config).status, 'missing');
+});
+
+test('重复建议无法核对上下文先查证。试跑复查不能替代两轮有效核对，失败重读后才能解除', () => {
+  const one = review('one', 10, { suggested: 'consider-work', blocker: 'b', method: 'm', basis: ['x'] });
+  assert.equal(next([], { reviews: [one] }).status, 'missing');
+  assert.equal(next([], { reviews: [review('a', 10), review('b', 20, { mode: 'trial' })] }).status, 'ready');
+  const failed = review('f', 15, { status: 'failed' });
+  assert.equal(next([], { reviews: [failed, review('ok', 30, { progress: [{ type: 'accepted', ref: 'verified' }] })] }).status, 'ready');
+  const dup = [review('x', 10, { observation: 'obs' }), review('alias', 10, { observation: 'obs' })];
+  assert.deepEqual(next([], { reviews: dup }), next([], { reviews: dup.reverse() }));
+});
+
+test('达成只引用实际支撑的标准。别的项目和排除项不能贡献结果出处或出现在输出里', () => {
+  const ok = delivered('pass');
+  const out = next([ok, { ...ok, project: 'another', ref: 'private' }]);
+  assert.deepEqual(out.primary.refs, ['pass']);
+  assert.doesNotMatch(JSON.stringify(out), /private/);
+  assert.equal(out.planRef, 'plan');
+});
