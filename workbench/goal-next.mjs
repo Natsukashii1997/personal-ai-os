@@ -31,7 +31,7 @@ function permissionFor(c, permissions) {
   if (!last || !named(last.ref)) return null;
   const { seenAt, ...facts } = last;
   for (const { seenAt, ...other } of rows)
-    if (other.at === last.at && !isDeepStrictEqual(facts, other)) return null;
+    if ((other.ref === last.ref || other.at === last.at) && !isDeepStrictEqual(facts, other)) return null;
   return last;
 }
 
@@ -67,7 +67,7 @@ const basis = r => Array.isArray(r.basis) && r.basis.every(named) ? [...new Set(
 function reviewHistory(rows, gate) {
   const observations = new Map(), byRef = new Map(), seen = new Set();
   let latest, repeated, failedAt = -1, stale = [];
-  for (const row of rows.filter(r => r.trust === 'verified').sort((a, b) => a.at - b.at || order(a.ref, b.ref))) {
+  for (const row of rows.filter(r => r.trust === 'verified' && r.mode !== 'trial').sort((a, b) => a.at - b.at || order(a.ref, b.ref))) {
     if (row.status !== 'checked') {
       failedAt = row.at;
       continue;
@@ -94,8 +94,8 @@ function reviewHistory(rows, gate) {
     if (row.suggested === 'consider-work') repeated = row;
     latest = row;
   }
-  const unchanged = repeated && named(repeated.method) && repeated.method === gate?.method &&
-    named(repeated.blocker) && repeated.blocker === gate.blocker && basis(repeated) &&
+  if (repeated && (![repeated, gate].every(r => named(r?.method) && named(r.blocker) && basis(r)))) return { invalid: true };
+  const unchanged = repeated && repeated.method === gate.method && repeated.blocker === gate.blocker &&
     isDeepStrictEqual(basis(repeated), basis(gate));
   return { stale: stale.slice(-2), unchanged, failed: failedAt >= (latest?.at ?? 0) };
 }
@@ -128,7 +128,10 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
   const wrong = rows.some(r => !matches(c, r)) || receipts.some(r =>
     [r.worker?.bundle, r.retest].some(part => part && !matches(c, part)));
   if (wrong) missing.push('version-mismatch');
-  missing.push(...new Set(receipts.map(r => r.trust === 'verified' ? receipt(r) : 'unverified-return').sort()));
+  const unfinished = receipts.filter(r => !(gate?.state === 'in-flight' && gate.order === r.order?.id &&
+    r.trust === 'verified' && r.mode === 'actual' && r.order?.status === 'running' && r.worker?.status === 'running' &&
+    receipt(r) === 'claimed-no-artifact'));
+  missing.push(...new Set(unfinished.map(r => r.trust === 'verified' ? receipt(r) : 'unverified-return').sort()));
   const attempts = facts.filter(r => r.source === 'development' && c.dimension === 'engineering');
   const runs = recent(attempts.filter(r => r.run.start >= plan.at && r.mode === 'actual'));
   if (c.dimension === 'engineering' && matching.length && !runs.length && !receipts.length) missing.push('check-run');
@@ -167,8 +170,9 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
     ...(stop.includes('fix-limit') || stop.includes('no-progress') ? ['reduce-scope', 'change-method', 'abandon'] : [])
   ];
   item.reasons = [...forbidden, ...missing, ...stop, ...waiting];
+  if (missing.length) item.check = wrong ? 'verify-version' : receipts.length ? 'verify-original' : 'verify-result';
   if (forbidden.length) return { ...item, status: 'forbidden', kind: 'no-action' };
-  if (missing.length) return { ...item, status: 'missing', kind: wrong ? 'verify-version' : receipts.length ? 'verify-original' : 'verify-result' };
+  if (missing.length) return { ...item, status: 'missing', kind: item.check };
   if (stop.length) return { ...item, status: 'stop', kind: stop.includes('fix-limit') || stop.includes('no-progress') ? 'change-approach' : 'check-limits' };
   if (waiting.length) return { ...item, status: 'wait', kind: 'wait' };
   return { ...item, status: 'ready', kind: 'consider-work', reasons: ['within-scope'] };
@@ -177,7 +181,7 @@ function assess(c, rows, gate, cost, limits, asOf, plan, reviews) {
 function outcome(primary, items = [], report) {
   const current = report?.versions.at(-1);
   const candidates = primary.status === 'ready' ? items.filter(i => i.status === 'ready').slice(0, 3) : [];
-  return { status: primary.status, primary, candidates, items, active: report?.active ?? null,
+  return { status: primary.status, primary, candidates, items, active: report?.active ?? null, planRef: current?.plan.ref ?? null,
     investment: report?.investment ?? null, results: current?.results ?? null };
 }
 
@@ -219,5 +223,6 @@ export function goalNext(target, snapshot) {
     const primary = items.find(i => i.status === status);
     if (primary) return outcome(primary, items, report);
   }
-  return outcome({ status: 'stop', kind: 'submit-for-acceptance', reasons: ['satisfied'], refs: refs(rows) }, [], report);
+  return outcome({ status: 'stop', kind: 'submit-for-acceptance', reasons: ['satisfied', ...stopped],
+    refs: [...new Set(criteria.filter(c => c.required).flatMap(c => c.refs))].sort() }, [], report);
 }
