@@ -379,3 +379,30 @@ test('补证不得借用同一时段的其他事实。原引用改事实或倒�
   assert.deepEqual(pending[0].refs, ['another', 'origin']);
   assert.deepEqual(read([...copies, signed]).investment.pending, []);
 });
+
+test('原运行编号另有不相容原件时，同区间的别名不能消除待核。正常别名仍只计一次', () => {
+  const a = work('A', 5, 20), b = work('B', 5, 20), other = { ...work('A', 30, 45), ref: 'other' };
+  const earlier = { ...a, trust: 'reported' };
+  assert.deepEqual(read([earlier, b]).investment, read([b]).investment);
+  const r = read([earlier, b, other]);
+  assert.equal(r.investment.runs, 2);
+  assert.equal(r.investment.complete, false);
+  assert.deepEqual(r.versions[0].criteria[0].pending, ['A']);
+  assert.deepEqual(read([other, b, earlier]), r);
+});
+
+test('同一编号可追加缺少的起点和部分证明，已给出的事实不能变。残缺信息不能借其他编号转正', () => {
+  const a = work('A', 10, 20);
+  const sparse = { ...a, trust: 'reported', run: { id: 'A', item: a.run.item, end: 20,
+    proof: { reviewed: c.version, merged: c.version } } };
+  for (const ref of ['A', 'signed']) {
+    const proof = { ...a, ref, seenAt: 50 };
+    assert.deepEqual(read([sparse, proof]).investment, read([proof]).investment);
+    assert.deepEqual(read([sparse, proof]).versions[0].criteria[0].pending, []);
+    assert.equal(read([sparse, proof], [plan], 49).investment.complete, false);
+  }
+  const changed = { ...sparse, run: { ...sparse.run, proof: { reviewed: 'other' } } };
+  assert.throws(() => read([changed, { ...a, seenAt: 50 }]), /冲突/);
+  assert.equal(read([changed, { ...a, ref: 'signed' }]).investment.complete, false);
+  assert.equal(read([sparse, work('B', 10, 20)]).investment.complete, false);
+});
