@@ -1,0 +1,28 @@
+{
+  "chain": "oak",
+  "from": 0,
+  "until": 2644813,
+  "runs": [
+    {
+      "id": "d1",
+      "item": "first",
+      "start": 12,
+      "end": 2644813,
+      "status": "stopped",
+      "steps": [
+        ["impl-0", 130, 912309, 1, null],
+        ["review-0-0", 913310, 1114748, 1, "fix"],
+        ["fix-0-0", 1114751, 1613664, 1, null],
+        ["review-1-0", 1614617, 1799442, 1, "fix"],
+        ["fix-1-0", 1799465, 2431786, 1, null],
+        ["review-2-0", 2432667, 2644810, 1, "fix"]
+      ],
+      "reason": "fix-limit"
+    }
+  ],
+  "mode": "first",
+  "required": [
+    "first",
+    "second"
+  ]
+}
