@@ -56,10 +56,12 @@ test('同号同产物跨目标、跨项目、错链、错对象、错版本或�
 
 test('采用、本人验收、后续质量分别有正反证。转述、试跑、错来源不补齐，矛盾不能按最后一条覆盖', () => {
   const pairs = [['adoption', 'runtime'], ['acceptance', 'owner'], ['quality', 'followup']];
-  const criteria = [c, ...pairs.map(([id]) => ({ ...c, dimension: id, id }))];
+  const criteria = [c, ...pairs.map(([id]) => ({ ...c, dimension: id, id,
+    ...(id === 'quality' && { window: { from: 2, until: 10 } }) }))];
   const view = rows => read(rows, [{ ...plan, criteria }]).versions[0];
   const ok = handback('controls');
-  const rows = pairs.map(([criterion, source]) => ({ ...base, criterion, source, ref: source, verdict: 'pass' }));
+  const rows = pairs.map(([criterion, source]) => ({ ...base, criterion, source, ref: source, verdict: 'pass',
+    ...(criterion === 'quality' && { coverage: { from: 2, until: 10 } }) }));
   assert.deepEqual(view([ok]).results, { engineering: 'met', adoption: 'missing', acceptance: 'missing', quality: 'missing' });
   for (const row of rows) {
     const d = row.criterion;
@@ -112,7 +114,7 @@ for (const [parts, versions] of [[['A1', 'A2', 'A5'], { first: 'v5', second: 'pe
       evidence.push(...f.rows(part));
       const result = read(evidence, f.decisions, part.until);
       const { missing, pause, ...spent } = expected[name];
-      assert.deepEqual(result.investment, spent);
+      assert.deepEqual(result.investment, { ...spent, complete: true });
       const v = result.versions[0];
       assert.deepEqual(v.criteria.filter(x => x.status !== 'met').map(x => x.id), missing);
       assert.deepEqual(v.results, { engineering: missing.length ? 'missing' : 'met', ...empty });
@@ -190,7 +192,10 @@ test('旧运行跨确认时刻结束保留投入，不追认工程。核对线�
   assert.equal(v.criteria[0].status, 'missing');
   const { goal: original, run, ...trace } = one;
   assert.deepEqual(v.trace, [trace]);
-  assert.equal(after([{ ...one, trust: 'reported' }]).investment.runs, 0);
+  const reported = after([{ ...one, trust: 'reported' }]);
+  assert.equal(reported.investment.runs, 0);
+  assert.equal(reported.investment.complete, false);
+  assert.equal(reported.versions[0].investment.complete, false);
 });
 
 test('有明确失败证据标未满足，未完成与未核来源不当作失败。损坏的开发记录拒绝入账', () => {
@@ -202,4 +207,102 @@ test('有明确失败证据标未满足，未完成与未核来源不当作失�
   for (const patch of [{ id: '' }, { item: 'other' }, { steps: [] }, { end: first.until + 1 },
     { steps: [['review-1', 1, first.until + 1, 1, 'pass']] }])
     assert.throws(() => after([{ ...one, run: { ...one.run, ...patch } }]), /开发/);
+});
+
+const end = { goal, actor: 'owner', type: 'withdraw', ref: 'stop', seq: 2, at: 50, seenAt: 50 };
+function work(id, start, at) {
+  return { ...base, at, seenAt: at, ref: id, source: 'development',
+    run: { id, item: c.object, start, end: at, status: 'completed', steps: [['review-0', start, at, 1, 'pass']],
+      proof: { reviewed: c.version, merged: c.version, checked: 'head', commit: 'head', checks: 'passing' } } };
+}
+
+test('撤回、关闭或换版的当刻起，旧版新开工只计投入，不证明交付。已在途与迟到原件分别保留', () => {
+  for (const decision of [end, { ...end, type: 'close' },
+    { ...plan, ...end, type: 'confirm', goal: { ...goal, version: 'plan-2' } }]) {
+    for (const start of [50, 60]) {
+      const r = read([work('after', start, 80)], [plan, decision]);
+      assert.equal(r.versions[0].results.engineering, 'missing');
+      assert.equal(r.versions[0].trace[0].reason, 'started-after-end');
+      assert.deepEqual(r.versions[0].criteria[0].pending, ['after']);
+      assert.equal(r.investment.runs, 1);
+      assert.equal(r.investment.wallMs, 80 - start);
+      if (decision.type === 'confirm') assert.equal(r.versions[1].results.engineering, 'missing');
+    }
+    for (const row of [work('in-flight', 49, 80), { ...work('early', 10, 30), seenAt: 80 }])
+      assert.equal(read([row], [plan, decision]).versions[0].results.engineering, 'met');
+  }
+  const late = [plan, { ...end, seenAt: 90 }], rows = [work('start', 51, 70)];
+  assert.equal(read(rows, late, 89).versions[0].results.engineering, 'met');
+  assert.equal(read(rows, late, 90).versions[0].results.engineering, 'missing');
+});
+
+test('交回缺少开工时间按交回时点核对。独立的实际使用事实可以后补，不能重开旧版', () => {
+  const h = handback('controls');
+  const ds = [{ ...plan, criteria: [c, { ...c, id: 'use', dimension: 'adoption' }] }, end];
+  const runtime = { ...base, criterion: 'use', ref: 'later', source: 'runtime', verdict: 'pass', at: 75, seenAt: 80 };
+  const r = read([{ ...h, at: 50, seenAt: 80 }, runtime], ds);
+  assert.equal(r.active, null);
+  assert.equal(r.versions[0].results.engineering, 'missing');
+  assert.equal(r.versions[0].results.adoption, 'met');
+  assert.equal(read([{ ...h, seenAt: 80 }], ds).versions[0].results.engineering, 'met');
+});
+
+test('后续质量须约定观察时段且核实覆盖全期。早报、只覆盖尾段、未来覆盖、试跑均不足', () => {
+  const window = { from: 30, until: 80 };
+  const q = { ...c, dimension: 'quality', window };
+  const good = { ...base, source: 'followup', verdict: 'pass', at: 80, seenAt: 85, coverage: window };
+  const state = (rows, asOf = 100, criterion = q) =>
+    read(rows, [{ ...plan, criteria: [criterion] }], asOf).versions[0].results.quality;
+  assert.equal(state([good], 84), 'missing');
+  assert.equal(state([good], 85), 'met');
+  assert.equal(state([good], 100, { ...q, window: undefined }), 'missing');
+  for (const patch of [{ at: 40, seenAt: 40 }, { coverage: undefined }, { coverage: { from: 31, until: 80 } },
+    { coverage: { from: 30, until: 79 } }, { coverage: { from: 30, until: 81 } }, { mode: 'trial' }])
+    assert.equal(state([{ ...good, ...patch }]), 'missing');
+  const failure = { ...good, ref: 'incident', at: 45, seenAt: 46, verdict: 'fail', coverage: undefined };
+  assert.equal(state([failure], 46), 'unmet');
+  assert.equal(state([{ ...failure, at: 29 }]), 'missing');
+  assert.equal(state([{ ...failure, trust: 'reported' }]), 'missing');
+  assert.equal(state([failure, good]), 'conflict');
+  for (const invalid of [{ from: 80, until: 80 }, { from: 4, until: 1 }, { from: 0 }, { from: -1, until: 2 }])
+    assert.throws(() => state([], 100, { ...q, window: invalid }), /观察/);
+});
+
+test('已核投入保留小计，未核投入使该版和总计不完整。错项目、未到达不影响完整性', () => {
+  const known = work('earlier', 10, 20), unknown = { ...work('later', 30, 45), trust: 'reported', seenAt: 60 };
+  const other = { ...unknown, project: 'elsewhere' };
+  const before = read([known, unknown], [plan], 59);
+  assert.equal(before.investment.complete, true);
+  assert.deepEqual(before.investment, read([known, other]).investment);
+  const changed = { ...plan, ...end, type: 'confirm', goal: { ...goal, version: 'plan-2' } };
+  const mixed = read([known, unknown, unknown], [plan, changed]);
+  assert.deepEqual(mixed.investment, { ...before.investment, complete: false });
+  assert.deepEqual(mixed.versions.map(v => v.investment.complete), [false, true]);
+  assert.deepEqual(mixed.versions[0].criteria[0].pending, ['later']);
+  const verified = read([known, { ...unknown, trust: 'verified' }]);
+  assert.equal(verified.investment.complete, true);
+  assert.equal(verified.investment.runs, 2);
+  assert.equal(verified.investment.wallMs, 25);
+});
+
+test('重放只改变首次可见时间取最早值，重复顺序无关。真正的内容冲突仍拒收', () => {
+  const row = work('same', 10, 20), copy = { ...row, seenAt: 60 };
+  const later = { ...plan, seenAt: 30 };
+  assert.deepEqual(read([copy, row], [later, plan]), read([row], [plan]));
+  assert.deepEqual(read([row, copy], [plan, later]), read([row], [plan]));
+  assert.deepEqual(read([copy, row], [later, plan], 25), read([row], [plan], 25));
+  assert.throws(() => read([row, { ...copy, trust: 'reported' }]), /冲突/);
+  assert.throws(() => read([row], [plan, { ...later, statement: '另一目的' }]), /冲突/);
+});
+
+test('确认前已结束的开发保留线索，不归入该版预算。转述不能代替本人验收', () => {
+  const late = { ...plan, at: 30, seenAt: 30 };
+  const r = read([work('prior', 5, 20)], [late]);
+  assert.equal(r.investment.runs, 0);
+  assert.equal(r.versions[0].results.engineering, 'missing');
+  assert.equal(r.versions[0].trace[0].reason, 'before-confirmation');
+  assert.equal(r.versions[0].trace[0].ref, 'prior');
+  const sign = { ...plan, criteria: [{ ...c, dimension: 'acceptance' }] };
+  const quote = { ...base, source: 'owner', verdict: 'pass', trust: 'reported' };
+  assert.equal(read([quote], [sign]).versions[0].results.acceptance, 'missing');
 });
