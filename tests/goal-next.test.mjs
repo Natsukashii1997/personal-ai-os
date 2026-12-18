@@ -432,7 +432,7 @@ test('已核实终止只结清对应委托。另有工程交齐才提交验收�
 
 const running = { ...ticket, order: { ...ticket.order, status: 'running', outcome: null },
   worker: { ...ticket.worker, status: 'running' } };
-const inFlight = permit(first, { state: 'in-flight', order: ticket.order.id,
+const inFlight = permit(first, { state: 'in-flight', order: ticket.order.id, worker: ticket.worker.id,
   wait: { who: 'worker', what: 'result', checkAt: 150 } });
 const withdrawal = { goal, actor: 'owner', seq: 2, type: 'withdraw', at: 35, seenAt: 45, ref: 'withdrawal' };
 
@@ -576,4 +576,118 @@ test('同刻未结和完成互相矛盾时先查原单，较晚的合格交回�
   assert.equal(next([done, done], cfg).primary.kind, 'submit-for-acceptance');
   assert.equal(next([open, { ...done, at: 71 }], cfg).primary.kind, 'submit-for-acceptance');
   assert.equal(next([delivered('ok'), { ...ticket, mode: 'trial' }]).primary.kind, 'submit-for-acceptance');
+});
+
+test('终结同刻或更晚仍有后续动作，要核原单。未核反证能阻止结清，不能当作终结', () => {
+  const rows = [ticket, delivered('delivered')];
+  const again = { ...end, ref: 'rechecked', at: 80, seenAt: 90 };
+  for (const trust of ['verified', 'reported']) {
+    for (const change of [{ noFurtherAction: false }, { status: 'running' }]) {
+      for (const at of [end.at, 70]) {
+        const adverse = { ...end, ...change, trust, at, seenAt: 75, ref: 'active' };
+        const settlements = [adverse, end, { ...end, ref: 'copy' }];
+        assert.equal(next(rows, { settlements, asOf: 74 }).primary.kind, 'submit-for-acceptance');
+        const blocked = next(rows, { settlements, asOf: 75 });
+        assert.equal(blocked.primary.kind, 'verify-original');
+        assert.ok(blocked.primary.reasons.includes('settlement-conflict'));
+        assert.ok(blocked.primary.refs.includes(adverse.ref));
+        assert.deepEqual(blocked.settlements, []);
+        assert.deepEqual(blocked.candidates, []);
+        assert.deepEqual(next(rows, { settlements: [...settlements, ...settlements].reverse() }), blocked);
+        assert.equal(next(rows, { settlements: [...settlements, { ...again, trust: 'reported' }] }).status, 'missing');
+        const cleared = next(rows, { settlements: [...settlements, again] });
+        assert.equal(cleared.primary.kind, 'submit-for-acceptance');
+        assert.deepEqual(cleared.settlements.map(s => s.proof), ['rechecked']);
+      }
+    }
+  }
+});
+
+test('在途许可、旧委托核查共用冲突规则。换版不新开，撤回不藏单，试跑和他单不混入', () => {
+  const f = { ...inFlight, worker: ticket.worker.id };
+  const adverse = { ...end, ref: 'activity', at: 70, seenAt: 75, status: 'running' };
+  const settlements = [end, adverse];
+  for (const evidence of [[], [ticket]]) {
+    const active = next(evidence, { permissions: [f], settlements });
+    assert.equal(active.primary.kind, 'verify-original');
+    assert.ok(active.primary.refs.includes('activity'));
+    for (const decision of [withdrawal, nextPlan]) {
+      const cfg = { decisions: [plan, decision], permissions: [f, fresh()], settlements };
+      const out = next(evidence, cfg);
+      assert.equal(out.status, decision === withdrawal ? 'forbidden' : 'missing');
+      assert.deepEqual(out.candidates, []);
+      assert.equal(out.items[0].kind, 'verify-original');
+      assert.ok(out.items[0].reasons.includes('settlement-conflict'));
+      assert.deepEqual(out.settlements, []);
+    }
+  }
+  for (const patch of [{ order: 'other' }, { worker: 'other' }, { goal: g2 }, { version: 'else' }, { criterion: 'b' },
+    { project: 'another' }, { chain: 'different' }, { object: 'different' }, { mode: 'trial' }, { at: 49 }]) {
+    const out = next([ticket, delivered('ok')], { settlements: [{ ...adverse, ...patch }, end] });
+    assert.equal(out.primary.kind, 'submit-for-acceptance');
+    assert.deepEqual(out.settlements.map(s => s.proof), ['closed']);
+  }
+});
+
+test('不能靠终结原件自己证明子运行身份。许可缺子运行时要有可核对的原始委托链', () => {
+  const f = { ...inFlight };
+  delete f.worker;
+  const newer = permit(first, { ref: 'newer', at: 35, seenAt: 35 });
+  for (const permitRow of [f, { ...f, order: undefined }]) {
+    const permissions = [permitRow, newer];
+    const proof = { ...end, flightRef: f.ref };
+    for (const worker of [ticket.worker.id, 'random']) {
+      const out = next([delivered('done')], { permissions, settlements: [{ ...proof, worker }] });
+      assert.equal(out.primary.kind, 'verify-original');
+      assert.deepEqual(out.settlements, []);
+    }
+    const linked = { ...ticket, flightRef: f.ref };
+    const rows = [delivered('done'), linked];
+    assert.equal(next(rows, { permissions, settlements: [proof] }).primary.kind, 'submit-for-acceptance');
+    const wrong = next(rows, { permissions, settlements: [{ ...proof, worker: 'random' }] });
+    assert.equal(wrong.status, 'missing');
+    assert.deepEqual(wrong.settlements, []);
+    assert.equal(next([{ ...linked, trust: 'reported' }, delivered('done')],
+      { permissions, settlements: [proof] }).status, 'missing');
+  }
+});
+
+test('更晚的合格交回不能抹掉另一张单或另一个子运行，二者完全相符才可结清', () => {
+  const { scope: s, order, worker, retest } = sample('controls'), c = { ...first, ...s };
+  const pending = { ...ticket, ...scope(c) };
+  const cfg = { decisions: [{ ...plan, criteria: [c] }], permissions: [permit(c)] };
+  for (const parent of [ticket.order.id, 'elsewhere']) {
+    for (const child of [ticket.worker.id, 'someone']) {
+      const checked = { ...scope(c), ref: 'returned', at: 60, seenAt: 61, source: 'handback', trust: 'verified', mode: 'actual',
+        order: { ...order, id: parent, child }, worker: { ...worker, id: child, parent, claim: child }, retest };
+      const expected = parent === ticket.order.id && child === ticket.worker.id ? 'submit-for-acceptance' : 'verify-original';
+      assert.equal(next([pending, checked], cfg).primary.kind, expected);
+      assert.equal(next([checked, pending], cfg).primary.kind, expected);
+    }
+  }
+});
+
+test('合格交回后同一原单出现反证仍须先核实，更新的合格交回或终结可以解除', () => {
+  const { scope: s, order, worker, retest } = sample('controls'), c = { ...first, ...s };
+  const done = { ...scope(c), order, worker, retest, ref: 'done', at: 30, seenAt: 35, source: 'handback',
+    trust: 'verified', mode: 'actual' };
+  const closed = { ...end, ...scope(c), order: order.id, worker: worker.id };
+  const active = { ...closed, ref: 'later', status: 'running', at: 70, seenAt: 70 };
+  const cfg = { decisions: [{ ...plan, criteria: [c] }], permissions: [permit(c)], settlements: [closed, active] };
+  assert.equal(next([done], cfg).primary.kind, 'verify-original');
+  assert.equal(next([done], { ...cfg, settlements: [active] }).primary.kind, 'verify-original');
+  assert.equal(next([done, { ...done, ref: 'again', at: 85, seenAt: 90 }], cfg).primary.kind, 'submit-for-acceptance');
+  const resolved = { ...closed, ref: 'new', at: 80, seenAt: 81 };
+  assert.equal(next([done], { ...cfg, settlements: [closed, active, resolved] }).primary.kind, 'submit-for-acceptance');
+});
+
+test('未标独立性的审查失败先核对，已核实完成的开发运行不为另一单增加未知运行理由', () => {
+  const failed = work('failed', 5, 10, 'review-failed');
+  const done = delivered('done');
+  delete failed.run.independent;
+  delete done.run.independent;
+  assert.ok(next([failed]).primary.reasons.includes('unknown-run'));
+  const out = next([done, ticket]);
+  assert.equal(out.primary.kind, 'verify-original');
+  assert.deepEqual(out.primary.reasons, ['claimed-no-artifact']);
 });
