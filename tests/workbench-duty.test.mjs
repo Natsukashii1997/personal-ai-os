@@ -185,7 +185,12 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   await p.run("window.duty2.daily('laugh')");
   await p.until('站直了笑', async () => await now() === 'laugh' && await p.run('window.tall2()') >= 12, 2000);
   await p.until('做完瘫回去', async () => await quiet() && await p.run('window.tall2()') <= 11, 6000);
-  assert.ok(await p.run(`(() => { const { rise, flop } = window.MeiqiuDuty.ACTS, a = rise.f(0), b = flop.f(flop.ms - 1); return Boolean(a?.form?.map?.length && b?.form?.map?.length) && a.form.drop === 0 && b.form.drop === 0 && b.form.map.length <= a.form.map.length; })()`), '爬起来的头一下、瘫回去的最后一下都是黑泥瘫平姿态');
+  assert.ok(await p.run(`(() => {
+    const { rise, flop } = window.MeiqiuDuty.ACTS, a = rise.f(0), b = flop.f(flop.ms - 1);
+    const puff = ['.......RRRRRRRRRR.......', '....RRRHHHHHHHHBBBRR....', '..RRHHHHHBBBBBBBBBBBRR..', '.RHHHHBBBBBBBBBBBBBBBDR.', '.RHHBBBeebBBBBBeebBBBDDR', 'RRBBBBBeebBBBBBeebBBDDDR', 'RBBBBBBBBBBBBBBBBBBDDDDR', 'RRRRRRRRRRRRRRRRRRRRRRRR'];
+    const flat = ['......RRRRRRRRRRRR......', '...RRRHHHHHHHHBBBBBRR...', '..RHHHHHHBBBBBBBBBBBBR..', '.RHHHHBBeebBBBBBeebBBDR.', 'RRHBBBBBeebBBBBBeebBBDDR', 'RBBBBBBBBBBBBBBBBBBDDDDR', 'RRRRRRRRRRRRRRRRRRRRRRRR'];
+    return a?.form?.drop === 0 && b?.form?.drop === 0 && JSON.stringify(a.form.map) === JSON.stringify(puff) && JSON.stringify(b.form.map) === JSON.stringify(flat);
+  })()`), '爬起来的头一下是微鼓黑泥、瘫回去的最后一下是摊平黑泥，与定稿像素图逐行一致');
   // 演到一半额度变了：恢复了就不白瘫一次，变低了也有过渡
   const rest = async low => {
     await p.run(`window.seen2 = []; clearInterval(window.poll2); window.poll2 = setInterval(() => { const { act } = window.duty2.state; if (act !== window.seen2.at(-1)) window.seen2.push(act); }, 30); window.duty2.daily('laugh')`);
@@ -221,6 +226,46 @@ test('从别的页打开报告：做成了欢呼，没做成耳朵耷拉', { ski
     await p.run(`window.page2 = 'report'; window.duty2.event('${event}')`);
     await p.until(act, async () => await p.run('window.duty2.state.act') === act, 4000);
   }
+  assert.deepEqual(p.errors, []);
+});
+
+test('空闲时段守岗（早热饮/午蓝杯无蒸汽/晚月灯）与夜班托管（睡帽+月亮）各自画出对应像素道具', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t, { motion: false });
+  await p.go(w.url);
+  const res = await p.run(`(async () => {
+    const idle = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' };
+    const snap = async (slot, st) => {
+      const d = window.MeiqiuDuty({ page: () => 'home', status: () => st, ambient: true, timeSlot: () => slot });
+      for (let k = 0; k < 30; k += 1) {
+        await new Promise(r => setTimeout(r, 80));
+        if (!d.state.act || d.state.act === 'blink') break;
+      }
+      const c = d.host.querySelector('canvas'), px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let orange = 0, blue = 0, steam = 0, warmLamp = 0, capSlate = 0, moonGrey = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (!px[i + 3]) continue;
+        const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
+        if (r === 217 && g === 119 && b === 87) orange += 1;
+        if (r === 59 && g === 154 && b === 232) blue += 1;
+        if (r === 184 && g === 184 && b === 192) steam += 1;
+        if (r === 79 && g === 79 && b === 87) warmLamp += 1;
+        if (r === 86 && g === 105 && b === 143) capSlate += 1;
+        if (r === 133 && g === 133 && b === 142) moonGrey += 1;
+      }
+      d.host.remove();
+      return { act: d.state.act, orange, blue, steam, warmLamp, capSlate, moonGrey };
+    };
+    return {
+      morning: await snap('morning', idle),
+      afternoon: await snap('afternoon', idle),
+      night: await snap('night', idle),
+      host: await snap('night', { ...idle, host: true }),
+    };
+  })()`);
+  assert.ok(res.morning.orange > 0 && res.morning.steam > 0 && res.morning.blue === 0, `早班画热饮橙色液面与蒸汽：${JSON.stringify(res.morning)}`);
+  assert.ok(res.afternoon.blue > 0 && res.afternoon.steam === 0 && res.afternoon.orange === 0, `午班画无蒸汽蓝杯：${JSON.stringify(res.afternoon)}`);
+  assert.ok(res.night.warmLamp > 0 && res.night.capSlate === 0, `夜间空闲画月灯、不戴睡帽：${JSON.stringify(res.night)}`);
+  assert.ok(res.host.capSlate > 0 && res.host.moonGrey > 0 && res.host.warmLamp === 0, `夜班托管画睡帽与月亮，不叠画台灯：${JSON.stringify(res.host)}`);
   assert.deepEqual(p.errors, []);
 });
 

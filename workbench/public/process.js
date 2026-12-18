@@ -699,7 +699,8 @@ export function initProcess({ finished, answered, gotoReport }) {
       const anc = x.dataset.jumpAnchor;
       if (RUN.focusStage !== null || RUN.fA !== 'all') { RUN.focusStage = null; RUN.fA = 'all'; renderRun(false); }
       requestAnimationFrame(() => {
-        const row = $(`#s3 [data-anchor="${anc}"]`);
+        const hits = document.querySelectorAll(`#s3 [data-anchor="${anc}"]`);
+        const row = hits[hits.length - 1];
         if (row) { glide(Math.max(0, row.getBoundingClientRect().top + scrollY - 160), 480); setTimeout(() => flashProcRow(row), 200); }
       });
     } else if ((x = hit('[data-lane-spot]'))) {

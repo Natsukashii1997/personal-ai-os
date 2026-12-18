@@ -422,7 +422,7 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
   assert.equal(m.scroll, 'scroll');
   // 2026-12-11 输入框 1240u：1440 宽时 930
   assert.ok(Math.abs(m.box - 930) < 1, `输入框宽 ${m.box}`);
-  // 2026-12-18 悬停展开到 clamp(216px,16vw,264px)，才有浅灰底
+  // 2026-12-18 悬停展开到 clamp(224px,16vw,256px)，才有浅灰底
   await p.mouse('mouseMoved', { x: 50, y: 450 });
   await p.until('侧栏展开', async () => (await p.run(`document.querySelector('.side').getBoundingClientRect().width`)) > 220);
   await sleep(400);

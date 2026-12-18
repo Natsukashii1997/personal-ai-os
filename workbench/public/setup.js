@@ -318,13 +318,8 @@ function toggleCheckpoint(qi) {
   const w = cur();
   if (!w.cps[qi]) return;
   if (setup.mode === 'host') { toast('夜间托管下所有确认点均自动代定'); return; }
-  const after = w.cps[qi].after;
-  UI.bypass[w.id] = UI.bypass[w.id] || {};
-  UI.bypass[w.id][after] = !UI.bypass[w.id][after];
-  const targetCm = w.cps.map((_, idx) => (isCpOn(w, idx) ? 1 : 0));
-  flowAnimateTo(targetCm, 0);
-  renderDetail();
-  toast(UI.bypass[w.id][after] ? `「${w.cps[qi].t}」已改为代你定` : `「${w.cps[qi].t}」已恢复等你确认`);
+  // 真实工作流在场模式固定确认点由 2026-12-10 登记规则与后台工作流定义控制，/api/dispatch 不接受单点绕过；不造假开关
+  toast(`在场模式下「${w.cps[qi].t}」固定等你确认；要全程代定请切到「夜间托管」`);
 }
 
 function renderDetail() {

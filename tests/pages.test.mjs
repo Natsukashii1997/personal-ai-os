@@ -40,6 +40,9 @@ for (const [width, height] of SIZES) {
     assert.equal(await p.text('#wfSay'), '碰到要你选的事才停下问你');
     await p.click('.wfr[data-wf="task"]');
     assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
+    // 在场模式点确认点不造假切换成「代定」，说明句保持不变
+    await p.click('#wfViz .cq');
+    assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
     // 定稿画了六条，T3 里真有的只有两条：别的点了开始如实说，什么都不派
     await p.click('.wfr[data-wf="ui"]');
     await p.click('#start');
@@ -154,6 +157,10 @@ for (const [width, height] of SIZES) {
       const [says, shows] = await p.run(`[Number(document.querySelector('[data-fa="${kind}"] .n').textContent), document.querySelectorAll('.rows .ar:not(.stp):not(.tail)').length]`);
       assert.equal(shows, says, `筛选 ${kind} 的条数和写的一致`);
     }
+    // 多轮审查时，点右栏「审查」产物定位到最后一轮审查事件而非第一轮
+    assert.ok(await p.run(`document.querySelectorAll('#s3 [data-anchor="rev"]').length >= 2`), '示例有多轮审查事件');
+    await p.click('#s3 [data-jump-anchor="rev"]');
+    await p.until('定位高亮落到最后一轮审查', () => p.run(`(() => { const all = [...document.querySelectorAll('#s3 [data-anchor="rev"]')]; return all.length >= 2 && all.at(-1).classList.contains('flash') && !all[0].classList.contains('flash'); })()`));
     await p.click('[data-replay]');
     await p.click('[data-toggle-play]');
     await p.until('暂停', async () => /已暂停/.test(await p.text('.exec-pill')));
