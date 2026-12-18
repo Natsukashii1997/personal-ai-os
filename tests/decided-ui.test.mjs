@@ -24,7 +24,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': '134346e48a116b02dd7ce320a23136153ddc8a4aaf17a414fe3c3f8e2edb1a2b',
+  'index.html': 'f92e8efcb58c03b6a147d8a5db6a54026ed6034c9b92ce18b5e0920eebbf8dda',
   'bg-field.js': '7c3a5987482c3b813bf53601cae016c1a00e88435dc658970b4ae7e970a67a0a',
   '../../../workbench/public/meiqiu.js': '2ed8911a94f22f69926a1da88b795519687d7b0d813e2caeff5d527022ac7e5c',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
@@ -409,11 +409,11 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
     return { wait: b('#waitBtn'), me: b('.avatar'), meBg: c('.avatar').backgroundColor, logo: b('.app-ico'), glyph: [b('.app-ico').left - vb.x * k, b('.app-ico').top - vb.y * k],
       side: [b('.side').width, c('.side').backgroundColor, c('.side').borderRightWidth], top: [b('#toprow').height, c('#toprow').position, c('#toprow').top, c('#toprow').backgroundColor, c('#toprow').backdropFilter],
       scroll: c('html').overflowY, box: b('.cmp-surface').width }; })()`);
-  // 2026-12-10 三个角：右上数字圆、左下头像 N、左上字标的外沿离窗口边左右 42、上下 40；2026-12-18 字标改版为约 64×45.5；数字圆和 N 都是 28 圆、N 是煤球怪眼睛的黄
+  // 2026-12-10 三个角：右上数字圆、左下头像 N、左上字标的外沿离窗口边左右 42、上下 40；字标约 49×41；数字圆和 N 都是 28 圆、N 是煤球怪眼睛的黄
   assert.equal(1440 - m.wait.right, 42); assert.equal(m.wait.top, 40); assert.equal(m.wait.width, 28); assert.equal(m.wait.height, 28);
   assert.equal(m.me.left, 42); assert.equal(900 - m.me.bottom, 40); assert.equal(m.me.width, 28); assert.equal(m.meBg, 'rgb(255, 217, 102)');
   assert.ok(Math.abs(m.glyph[0] - 42) < 0.5 && Math.abs(m.glyph[1] - 40) < 0.5, `字标外沿 ${m.glyph}`);
-  assert.ok(Math.abs(m.logo.width - 64) < 1 && Math.abs(m.logo.height - 45.5) < 1, `字标 ${m.logo.width}×${m.logo.height}`);
+  assert.ok(Math.abs(m.logo.width - 49) < 1 && Math.abs(m.logo.height - 41) < 1, `字标 ${m.logo.width}×${m.logo.height}`);
   // 2026-12-09 侧栏收起 72、透明不加分隔线；2026-12-10 顶栏高 88、透明、不加毛玻璃、吸在 16，滚动条轨道常驻
   assert.deepEqual(m.side, [72, 'rgba(0, 0, 0, 0)', '0px']);
   assert.deepEqual(m.top, [88, 'sticky', '16px', 'rgba(0, 0, 0, 0)', 'none']);
