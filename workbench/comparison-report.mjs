@@ -89,13 +89,13 @@ function trial({id,plan:p,result:r,history,activation}) {
 
 export function comparisonHtml({trials,options,days,error}) {
   return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+
-    '<title>改法验证 · Personal AI OS</title><style>body{background:#f7f7f9;color:#141418;margin:0;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}'+
+    '<title>改法验证 · NXT AIOS</title><style>body{background:#f7f7f9;color:#141418;margin:0;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}'+
     'main{max-width:860px;margin:auto;padding:36px 5% 60px}h1{font-size:30px;line-height:1.3;margin:10px 0}h2{font-size:21px;margin:6px 0 12px}h3{font-size:16px;margin-bottom:6px}'+
     'article,aside{background:white;border:1px solid #e7e7eb;border-radius:18px;padding:24px;margin:18px 0}aside{padding:16px 24px}'+
     'strong{background:#f1eefe;color:#5838d6;border-radius:6px;padding:5px 9px}.kicker,code,footer{color:#5b5b65;font-size:14px}'+
     '.finding{font-size:17px;font-weight:600}.row{display:grid;grid-template-columns:19% 26% 1fr;gap:8px;padding:10px 0;border-top:1px solid #eee}'+
     'details{margin-top:20px}summary{cursor:pointer;color:#5838d6}code{display:block;white-space:pre-wrap}a{color:#5838d6}p{margin:12px 0}</style>'+
-    '<main><div class="kicker">Personal AI OS　/　本机只读报告</div><h1>改法验证</h1>'+
+    '<main><div class="kicker">NXT AIOS　/　本机只读报告</div><h1>改法验证</h1>'+
     '<p>已登记 '+trials.length+' 项 · '+(days.length?'最近日检 '+esc(days.at(-1)):'尚无成功日检')+
     '　<a href="/candidates">查看原候选</a></p>'+(error?'<aside role="alert">'+esc(error)+'</aside>':'')+
     (trials.length?trials.map(trial).join(''):'<article>尚未登记对照。当前有 '+options.length+' 项具备登记条件。打开报告不会启动试验。</article>')+

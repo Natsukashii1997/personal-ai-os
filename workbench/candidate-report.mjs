@@ -106,13 +106,13 @@ function details(card, primary) {
 export function candidateHtml({ cards, primary, coverage, total, affected, gaps, exceptions, daily, unseen, error }) {
   const latest = daily[0];
   const lines = ['<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>工作方法复盘 · Personal AI OS</title>',
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>工作方法复盘 · NXT AIOS</title>',
     '<style>body{background:#f7f7f9;color:#141418;margin:0;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}',
     'main{max-width:860px;margin:auto;padding:36px 5% 60px}h1{font-size:30px;line-height:1.25;margin:12px 0}h2{font-size:19px;margin:0}',
     'span{color:#5838d6;background:#f1eefe;font-size:14px;border-radius:6px;padding:4px 8px}article,section{background:white;border:1px solid #e7e7eb;border-radius:18px;padding:24px;margin:18px 0}',
     '.muted,code{color:#5b5b65;font-size:14px}strong{display:block;font-size:17px}dl{display:grid;grid-template-columns:max-content 1fr;gap:9px 18px}dd{margin:0;color:#46464f}dt{font-weight:600}',
     'li{margin:6px 0}ul{padding-left:20px}details{padding:12px 0;border-top:1px solid #efeff2}summary{cursor:pointer;font-weight:500}code{display:block;margin-top:10px}p{margin:10px 0}aside{color:#8a4f00;background:#fdf8ee;padding:14px}a{color:#5838d6}</style>',
-    '<main><div class="muted">Personal AI OS　/　本机只读报告</div><h1>哪些工作方法值得验证</h1>',
+    '<main><div class="muted">NXT AIOS　/　本机只读报告</div><h1>哪些工作方法值得验证</h1>',
     '<p>' + coverage.goals + ' 件目标中，' + coverage.eligible + ' 件符合条件，' + coverage.excluded +
       ' 件单列。' + coverage.totalRuns + ' 次运行共 ' + total.agents + ' 个执行步骤。</p>',
     '<p>两类线索去重后涉及 ' + coverage.affected + ' 件目标、' + affected.agents +

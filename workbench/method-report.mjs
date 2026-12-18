@@ -64,7 +64,7 @@ export function methodHtml(v) {
   const trail=v.history.toReversed().map(h=>'<p>'+esc(when(h.asOf))+'　'+actions[h.action]+'　'+short(h.id)+'　'+
     (h.action==='keep'?'依据已封账对照':h.action==='restore'?'已核对选用':h.status?recover[h.status]:why[h.reason])+'</p>').join('');
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>方法复用 · Personal AI OS</title><style>
+<title>方法复用 · NXT AIOS</title><style>
 body{margin:0;background:#f7f7f9;color:#191922;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}
 main{max-width:900px;margin:auto;padding:32px 5% 60px}h1{font-size:30px;margin:6px 0 14px}h2{font-size:19px;margin:26px 0 10px}
 aside,article{background:white;border:1px solid #e5e5eb;border-radius:15px;padding:16px 22px;margin:10px 0}
@@ -74,7 +74,7 @@ span{float:right;background:#f2effb;color:#5338a0;border-radius:6px;padding:2px 
 nav,section{display:flex;flex-wrap:wrap;gap:6px 24px}section{border-top:1px solid #ececf1;margin-top:16px;padding-top:12px}
 a{color:#5138a8;text-underline-offset:3px}summary{cursor:pointer}summary small{margin:4px 0 0 17px}
 details[open] summary{padding-bottom:10px;border-bottom:1px solid #ececf1}.warn{color:#99411b}footer{margin-top:24px}
-</style><main><small>Personal AI OS　/　本机只读报告　·　${esc(when(v.asOf))} 北京时间</small><h1>方法复用</h1>
+</style><main><small>NXT AIOS　/　本机只读报告　·　${esc(when(v.asOf))} 北京时间</small><h1>方法复用</h1>
 <aside><h3>${title}</h3><p>${tip}</p>${v.error?'<p class="warn">'+esc(v.error)+'</p>':''}
 <section><b>工作流候选 ${flow.length}</b><b>托管候选 ${host.length}</b><b>待决定 ${v.options.length}</b><b>可复用 ${kept}</b><b>停荐或待核 ${review}</b></section></aside>
 <nav><a href="/candidates">候选依据</a><a href="/comparisons">改前改后</a><a href="/diagnosis">受阻诊断</a><a href="/">工作台</a></nav>
