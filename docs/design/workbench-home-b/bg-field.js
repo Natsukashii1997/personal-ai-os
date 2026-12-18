@@ -73,6 +73,9 @@
   const smooth = (e) => e * e * (3 - 2 * e);
 
   let w = 0, h = 0, raf = 0, last = 0, lastPaint = 0, spin = 0, wakeUntil = 0;
+  let asciiPhase = 0;
+  const ghostTags = [];
+  let nextTag = 0;
   const pan = { x: 0, y: 0 };
   const mouse = { x: 0, y: 0, inside: false, on: false };
   const glow = { x: 0, y: 0, amount: 0 };
@@ -84,7 +87,7 @@
     w = canvas.clientWidth; h = canvas.clientHeight;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (ASCII) { cols = Math.ceil(w / LOOK.cellW); rowsN = Math.ceil(h / LOOK.cellH); }
+    if (ASCII) { cols = Math.ceil(w / LOOK.cellW); rowsN = Math.ceil(h / LOOK.cellH); ghostTags.length = 0; }
     wake();
   }
 
@@ -129,19 +132,63 @@
     }
   }
 
+  /* 潜行遥测纹理：在远离内容区与四角锚点的安全外围网格浮现 2~3 条清晰终端信号，并带动邻域字符阵涌动 */
+  function spawnTelemetry(now, box, count = 2) {
+    const rawPool = (typeof window.__bgTelemetry === 'function' ? window.__bgTelemetry() : null) || [':: RUN:01 · PR#31 ::', '[WAIT:02]', '>> T3:ONLINE'];
+    const pool = [...new Set(rawPool)].sort(() => Math.random() - 0.5);
+    if (!pool.length || cols < 30 || rowsN < 14) return;
+    const cw = LOOK.cellW, ch = LOOK.cellH;
+    const zones = [
+      { rMin: 3, rMax: Math.max(4, Math.floor(box.top / ch) - 3), cMin: 8, cMax: Math.floor(cols * 0.44) },
+      { rMin: 3, rMax: Math.max(4, Math.floor(box.top / ch) - 3), cMin: Math.floor(cols * 0.56), cMax: cols - 8 },
+      { rMin: Math.min(rowsN - 5, Math.ceil(box.bottom / ch) + 3), rMax: rowsN - 4, cMin: 8, cMax: Math.floor(cols * 0.45) },
+      { rMin: Math.min(rowsN - 5, Math.ceil(box.bottom / ch) + 3), rMax: rowsN - 4, cMin: Math.floor(cols * 0.55), cMax: cols - 8 },
+    ].sort(() => Math.random() - 0.5);
+    let spawned = 0;
+    for (const z of zones) {
+      if (spawned >= count || spawned >= pool.length) break;
+      if (z.rMax <= z.rMin || z.cMax - z.cMin < 14) continue;
+      const text = pool[spawned];
+      for (let tries = 0; tries < 14; tries++) {
+        const r = z.rMin + Math.floor(Math.random() * (z.rMax - z.rMin + 1));
+        const maxC = z.cMax - text.length;
+        if (maxC <= z.cMin) break;
+        const c = z.cMin + Math.floor(Math.random() * (maxC - z.cMin + 1));
+        const x1 = c * cw, x2 = (c + text.length) * cw, y = (r + 0.5) * ch;
+        if (y > box.top - 52 && y < box.bottom + 52 && x2 > box.left - 64 && x1 < box.right + 64) continue;
+        if ((y < 96 || y > h - 96) && (x1 < 170 || x2 > w - 170)) continue;
+        if (ghostTags.some(g => Math.abs(g.r - r) < 3 && !(c + text.length + 3 < g.c || c > g.c + g.text.length + 3))) continue;
+        ghostTags.push({ r, c, text, start: now + spawned * 180, dur: 4400 });
+        if (ghostTags.length > 4) ghostTags.shift();
+        spawned++;
+        break;
+      }
+    }
+  }
+
   /* ASCII 隧道：每格的亮度 = 往外推的环 × 0.6 + 放射纹 × 0.4，再乘离中心远近和离内容远近 */
   function drawAscii(now, box, cx, cy, life) {
-    const cw = LOOK.cellW, ch = LOOK.cellH, sec = now / 1000, ramp = LOOK.ramp, hotRamp = LOOK.hotRamp;
-    const tiers = 8, plain = Array.from({ length: tiers + 1 }, () => []), hot = [];
+    const cw = LOOK.cellW, ch = LOOK.cellH, ramp = LOOK.ramp, hotRamp = LOOK.hotRamp;
+    const tiers = 8, plain = Array.from({ length: tiers + 1 }, () => []), hot = [], tags = [];
     const ox = cx + pan.x * 0.6, oy = cy + pan.y * 0.6, sx = 1 / (w * 0.5), sy = 1 / (h * 0.62);
+    const activeTags = [];
+    if (!reduced.matches) {
+      for (let i = ghostTags.length - 1; i >= 0; i--) {
+        const g = ghostTags[i], p = (now - g.start) / g.dur;
+        if (p >= 1) { ghostTags.splice(i, 1); continue; }
+        if (p < 0) continue;
+        const env = Math.min(1, p * 5, (1 - p) * 4);
+        activeTags.push({ ...g, p, env, alpha: env * 0.78, sweep: g.c + p * (g.text.length + 8) - 4 });
+      }
+    }
     for (let r = 0; r < rowsN; r++) {
       const y = (r + 0.5) * ch;
       for (let c = 0; c < cols; c++) {
         const x = (c + 0.5) * cw;
         const dx = (x - ox) * sx, dy = (y - oy) * sy, rad = Math.hypot(dx, dy) + 0.035;
         const depth = 1 / rad, ang = Math.atan2(dy, dx) + spin * 40;
-        const rings = 0.5 + 0.5 * Math.sin(depth * 5.2 - sec * 0.55 * life * 1.6);
-        const spokes = 0.5 + 0.5 * Math.sin(ang * 10 + depth * 0.9 + sec * 0.08 * life);
+        const rings = 0.5 + 0.5 * Math.sin(depth * 5.2 - asciiPhase * 0.55 * 1.6);
+        const spokes = 0.5 + 0.5 * Math.sin(ang * 10 + depth * 0.9 + asciiPhase * 0.08);
         const away = smooth(Math.min(1, Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom)) / 120));
         let v = (rings * 0.62 + spokes * 0.38) * Math.min(1, rad * 1.5) * (0.18 + 0.82 * away);
         for (const g of pulses) { const d = Math.hypot(x - cx, y - cy), band = 1 - Math.abs(d - g.radius) / 90; if (band > 0) v += smooth(band) * g.fade * 0.5 * away; }
@@ -159,8 +206,26 @@
         for (const q of box.words || []) { const dw = Math.hypot(Math.max(q.l - x, 0, x - q.r), Math.max(q.t - y, 0, y - q.b)); if (dw < 30) clear = Math.min(clear, smooth(Math.max(0, (dw - 12) / 18))); }
         if (box.words?.length) v *= clear;
         if (glow.amount > 0.01) { const d2 = (x - glow.x) ** 2 + (y - glow.y) ** 2; if (d2 < 2 * 52 * 52 * 4.5) heat = Math.max(heat, glow.amount * Math.exp(-d2 / (2 * 52 * 52)) * (0.35 + 0.65 * away) * clear); }
+        let matchedTag = null;
+        for (const t of activeTags) {
+          const dr = Math.abs(r - t.r);
+          if (dr <= 2 && c >= t.c - 4 && c < t.c + t.text.length + 4 && clear > 0.8) {
+            if (dr === 0 && c >= t.c && c < t.c + t.text.length) { matchedTag = t; break; }
+            const distC = c < t.c ? t.c - c : c >= t.c + t.text.length ? c - (t.c + t.text.length - 1) : 0;
+            const halo = Math.max(0, 1 - Math.hypot(dr * 1.1, distC * 0.55) / 2.8);
+            v += halo * t.env * 0.52;
+          }
+        }
+        if (matchedTag) {
+          const chChar = matchedTag.text[c - matchedTag.c];
+          if (chChar !== ' ') {
+            const waveBoost = Math.max(0, 1 - Math.abs(c - matchedTag.sweep) / 3.5) * 0.22;
+            tags.push(x, y, chChar, Math.min(0.92, matchedTag.alpha + waveBoost + heat * 0.2));
+          }
+          continue;
+        }
         if (heat > 0.06) hot.push(x, y, heat);
-        else if (v > 0.14) plain[Math.min(tiers, Math.round(v * tiers))].push(x, y);
+        else if (v > 0.14) plain[Math.min(tiers, Math.round(Math.min(1, v) * tiers))].push(x, y);
       }
     }
     ctx.font = LOOK.font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -171,6 +236,11 @@
       const v = tier / tiers, glyph = ramp[Math.min(ramp.length - 1, Math.floor(v * ramp.length))];
       ctx.globalAlpha = (0.3 + 0.7 * v) * LOOK.dotAlpha;
       for (let i = 0; i < list.length; i += 2) ctx.fillText(glyph, list[i], list[i + 1]);
+    }
+    for (let i = 0; i < tags.length; i += 4) {
+      ctx.fillStyle = 'rgb(56,56,64)';
+      ctx.globalAlpha = tags[i + 3];
+      ctx.fillText(tags[i + 2], tags[i], tags[i + 1]);
     }
     for (let i = 0; i < hot.length; i += 3) {
       const heat = hot[i + 2], glyph = hotRamp[Math.min(hotRamp.length - 1, Math.floor(heat * hotRamp.length))];
@@ -188,8 +258,14 @@
     const cx = w / 2 + (box.cx - w / 2) * 0.9, cy = h / 2 + (box.cy - h / 2) * 0.9;
     const diag = Math.hypot(w, h), focal = h / (2 * Math.tan(Math.PI / 8));
     const sec = now / 1000, life = still ? 0 : 0.6;
-
-    if (!still) spin += ((1.5 * Math.PI) / 180 / 60000) * dt;
+    if (!still) {
+      spin += ((1.5 * Math.PI) / 180 / 60000) * dt;
+      asciiPhase += (dt / 1000) * (life || 0.25);
+    }
+    if (ASCII && !still && onS1() && ghostTags.length < 2 && now > nextTag) {
+      spawnTelemetry(now, box, 2);
+      nextTag = now + 6500 + Math.random() * 4000;
+    }
     const drift = still ? 0 : 13;
     const tx = drift * (0.62 * Math.sin(sec * 0.19 + 1.3) + 0.38 * Math.sin(sec * 0.113 + 4.1));
     const ty = drift * 0.7 * (0.58 * Math.sin(sec * 0.157 + 0.4) + 0.42 * Math.sin(sec * 0.089 + 2.6));
@@ -297,7 +373,7 @@
   function frame(now) {
     raf = 0;
     if (document.hidden || !w || !h || !home()) return;
-    const busy = now < wakeUntil || ripples.length || glow.amount > 0.01;
+    const busy = now < wakeUntil || ripples.length || glow.amount > 0.01 || ghostTags.length > 0;
     if (busy || now - lastPaint >= 41 || reduced.matches) {
       paint(now, last ? Math.min(64, now - last) : 16);
       last = lastPaint = now;
@@ -330,6 +406,7 @@
     if (pos.x < 0 || pos.y < 0 || pos.x > w || pos.y > h) return;
     ripples.push({ x: pos.x, y: pos.y, start: performance.now(), reach: 240, band: 34, radius: 0, strength: 1 });
     if (ripples.length > 4) ripples.shift();
+    window.__onBgClick?.(e.clientX, e.clientY);
     wake();
   }, { passive: true });
   document.addEventListener('visibilitychange', wake);
@@ -340,5 +417,23 @@
   new MutationObserver(wake).observe(document.getElementById('s2'), { attributes: true, attributeFilter: ['class'] });
   nextRing = performance.now() + 2500;
   nextBond = performance.now() + 3500;
+  nextTag = performance.now() + 4500;
+  /* 供煤球怪蹦跳/落回框沿触发柔和字符涟漪 */
+  window.__bgRipple = (clientX, clientY) => {
+    if (reduced.matches || !home()) return;
+    const c = canvas.getBoundingClientRect(), k = scaleOf(c);
+    const x = (clientX - c.left) * k, y = (clientY - c.top) * k;
+    if (x < 0 || y < 0 || x > w || y > h) return;
+    ripples.push({ x, y, start: performance.now(), reach: 190, band: 32, radius: 0, strength: 0.85 });
+    if (ripples.length > 4) ripples.shift();
+    wake();
+  };
+  /* 验收台即时触发 3 条外围遥测脉冲 */
+  window.__bgPulseTelemetry = () => {
+    if (reduced.matches || !home()) return;
+    ghostTags.length = 0;
+    spawnTelemetry(performance.now(), contentBox(), 3);
+    wake();
+  };
   resize();
 })();

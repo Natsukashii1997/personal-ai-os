@@ -51,7 +51,7 @@
 
   <div class="side-sys">
     <button type="button" class="sys-btn acct" id="acctBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="账户与运行状态">
-      <span class="sys-ico"><span class="avatar">N</span></span>
+      <span class="sys-ico" id="avatarWrap"><span class="avatar">N</span><svg class="avatar-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16.5" stroke-dasharray="103.7" stroke-dashoffset="26"/></svg></span>
       <span class="sys-txt">常浩</span>
     </button>
   </div>
@@ -88,15 +88,17 @@
         <div class="composer" id="composer">
           <div class="cmp-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <div class="cmp-surface" id="compBox">
+            <div class="drop-mask" id="dropMask" aria-hidden="true">松手附到这条任务</div>
             <div class="cmp-in">
               <div class="field">
                 <textarea id="ta" rows="2" aria-label="交代任务"></textarea>
-                <div class="ghost" id="ghost" aria-hidden="true"><span id="gtext"></span><span class="caret"></span></div>
+                <div class="ghost" id="ghost" aria-hidden="true"><span id="gtext"></span><span class="caret"></span><kbd class="ghost-key" id="ghostKey">→</kbd></div>
               </div>
               <div class="cmp-tools">
                 <div class="cmp-lead">
                   <button type="button" class="cmp-add" id="addBtn" aria-label="添加附件"><svg viewBox="0 0 16 16"><path d="M1 8h14M8 1v14"/></svg></button>
                   <button type="button" class="proj" id="projBtn" aria-haspopup="listbox" aria-expanded="false"><span id="projIcon"></span><span id="projName"></span></button>
+                  <div class="att-list" id="attList" aria-label="已附文件"></div>
                 </div>
                 <div class="cmp-trail">
                   <div class="chips" id="chips" role="group" aria-label="建议来源"></div>
@@ -111,27 +113,32 @@
     </div>
   </section>
 
-  <!-- ② 设置：居中标题 + 一块浅灰底；左选工作流，右看它怎么走、什么时候等你 -->
+  <!-- ② 设置（方案 B · 双岛分体工作区）：工程左对齐页头 + 左冷灰模版库岛 × 右净白方案舞台岛 -->
   <section class="s2" id="s2">
     <div class="s2b">
       <header class="s2b-head">
-        <h2>选好方式，开始推进</h2>
-        <p class="s2b-task"><q id="s2Task"></q><button type="button" class="s2b-edit" id="backToStep1">修改任务</button></p>
+        <div class="s2b-head-l">
+          <h2>选好方式，开始推进</h2>
+          <p class="s2b-task"><span class="s2b-proj" id="s2Proj"></span><q id="s2Task"></q></p>
+        </div>
+        <button type="button" class="s2b-edit" id="backToStep1">修改任务</button>
       </header>
 
       <div class="composer s2b-panel" id="s2Panel">
         <div class="s2b-surface">
-          <div class="s2b-body">
-            <div class="wfl">
-              <label class="wfl-search">
-                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
-                <input type="search" id="wfSearch" placeholder="搜索名称、步骤或执行方" aria-label="搜索工作流" autocomplete="off">
-                <span class="wfl-count num" id="wfCountMeta" aria-live="polite"></span>
-              </label>
-              <div class="wfl-list" id="wfGallery" role="radiogroup" aria-label="工作流"></div>
-            </div>
-            <div class="wfd">
-              <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
+          <aside class="wfl">
+            <label class="wfl-search" id="wfSearchWrap">
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
+              <input type="search" id="wfSearch" placeholder="搜索名称、步骤或执行方" aria-label="搜索工作流" autocomplete="off">
+              <span class="wfl-count num" id="wfCountMeta" aria-live="polite"></span>
+              <button type="button" class="wfl-clear" id="wfClear" aria-label="清空搜索" hidden><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+            </label>
+            <div class="wfl-list" id="wfGallery" role="radiogroup" aria-label="工作流"></div>
+          </aside>
+
+          <section class="wfd" id="wfdIsland">
+            <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
+            <div class="wfd-stage">
               <div class="wfv" id="wfViz" role="img"></div>
               <!-- 选夜间托管时，预检有没答的问题才出现 -->
               <div class="host" id="host">
@@ -140,6 +147,7 @@
                   <p class="q-sub" id="hostSub"></p>
                   <div class="custom-ans" id="customAnsBox">
                     <input type="text" id="customAnsInput" placeholder="输入你的决定" aria-label="输入你的预检决定">
+                    <button type="button" id="customAnsCancel">取消</button>
                     <button type="button" id="customAnsSave">确定</button>
                   </div>
                   <button type="button" id="ansRec" data-ans="rec" aria-pressed="false">按推荐</button>
@@ -147,16 +155,15 @@
                 </div>
               </div>
             </div>
-          </div>
-
-          <div class="s2b-bar">
-            <div class="mode-seg" role="radiogroup" aria-label="协作方式">
-              <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
-              <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
+            <div class="s2b-bar">
+              <div class="mode-seg" role="radiogroup" aria-label="协作方式">
+                <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
+                <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
+              </div>
+              <span class="s2b-sum num" id="footHint"></span>
+              <button type="button" class="s2b-go" id="start">开始推进</button>
             </div>
-            <span class="s2b-sum num" id="footHint"></span>
-            <button type="button" class="s2b-go" id="start">开始推进</button>
-          </div>
+          </section>
         </div>
       </div>
     </div>
@@ -192,6 +199,7 @@
 <input type="file" id="filePick" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="tip" id="tip" role="tooltip"></div>
+<button type="button" class="bg-pill" id="bgStatusPill" hidden></button>
 <button type="button" class="newpill" id="newpill"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></svg><span></span></button>
 
 <script src="/bg-field.js"></script>

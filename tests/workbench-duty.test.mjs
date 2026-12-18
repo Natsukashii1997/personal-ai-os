@@ -118,8 +118,8 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     }
     return out;
   })()`), act = k => film.acts[`${k}0`];
-  assert.deepEqual([...film.DAILY].sort(), ['heart', 'hello', 'hide', 'hum', 'laugh', 'love', 'stretch', 'wink'], '日常只有常浩点名留下的 8 个');
-  assert.deepEqual([...film.RARE].sort(), ['eared', 'egg', 'talk']);
+  assert.deepEqual([...film.DAILY].sort(), ['bubble', 'heart', 'hello', 'hide', 'hum', 'laugh', 'love', 'stretch', 'wink'], '日常只有常浩确认留下的 9 个');
+  assert.deepEqual([...film.RARE].sort(), ['eared', 'egg', 'stack', 'talk']);
 
   // 躲猫猫：整只不见 → 只露耳朵尖 → 露出一截眼睛停着看 → 出来
   const phase = act('hide').map(f => (f.tall === 0 ? '没影' : f.eyes === 0 ? '耳朵' : f.tall < 12 ? '偷看' : '出来')), order = phase.filter((x, i) => x !== phase[i - 1]).join('→');
@@ -137,7 +137,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     const l = film.acts[k + kind];
     assert.ok(!l.at(-1).form && !l.at(-1).talk, `${k} 最后变回煤球怪`);
     assert.ok(Math.max(...l.map(f => f.tall)) <= 18, `${k} 不高过 18 格`);
-    assert.equal(l.some(f => f.form), k !== 'talk');
+    assert.equal(l.some(f => f.form), !['talk', 'stack'].includes(k));
   }
 
   // 自己拨钟，没事时走一个小时、其余走 20 分钟：没事时三样彩蛋和出来溜达都见得到，从不撞在一起；有活、在写字时一样都不出
@@ -155,7 +155,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   })()`);
   for (const low of ['', 'Codex 额度只剩 10%']) {
     const { seen, both, gap, times } = await day({ low }, false, 60);
-    assert.deepEqual([seen, both], [['eared', 'egg', 'talk', 'tour'], 0], low ? '额度快没了也照常玩' : '');
+    assert.deepEqual([seen, both], [['eared', 'egg', 'stack', 'talk', 'tour'], 0], low ? '额度快没了也照常玩' : '');
     // 克制：两个动作之间至少隔二十多秒，一小时不到一百个
     assert.ok(gap >= 20_000 && times < 100 && times > 20, `最短隔 ${gap} 毫秒，一小时 ${times} 个`);
   }
@@ -185,7 +185,12 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   await p.run("window.duty2.daily('laugh')");
   await p.until('站直了笑', async () => await now() === 'laugh' && await p.run('window.tall2()') >= 12, 2000);
   await p.until('做完瘫回去', async () => await quiet() && await p.run('window.tall2()') <= 11, 6000);
-  assert.ok(await p.run(`(() => { const { rise, flop } = window.MeiqiuDuty.ACTS, a = JSON.stringify(rise.f(0)); return a === JSON.stringify(flop.f(flop.ms - 1)) && /"sy":0.66/.test(a); })()`), '爬起来的头一下、瘫回去的最后一下就是瘫着的样子');
+  assert.ok(await p.run(`(() => {
+    const { rise, flop } = window.MeiqiuDuty.ACTS, a = rise.f(0), b = flop.f(flop.ms - 1);
+    const puff = ['.......RRRRRRRRRR.......', '....RRRHHHHHHHHBBBRR....', '..RRHHHHHBBBBBBBBBBBRR..', '.RHHHHBBBBBBBBBBBBBBBDR.', '.RHHBBBeebBBBBBeebBBBDDR', 'RRBBBBBeebBBBBBeebBBDDDR', 'RBBBBBBBBBBBBBBBBBBDDDDR', 'RRRRRRRRRRRRRRRRRRRRRRRR'];
+    const flat = ['......RRRRRRRRRRRR......', '...RRRHHHHHHHHBBBBBRR...', '..RHHHHHHBBBBBBBBBBBBR..', '.RHHHHBBeebBBBBBeebBBDR.', 'RRHBBBBBeebBBBBBeebBBDDR', 'RBBBBBBBBBBBBBBBBBBDDDDR', 'RRRRRRRRRRRRRRRRRRRRRRRR'];
+    return a?.form?.drop === 0 && b?.form?.drop === 0 && JSON.stringify(a.form.map) === JSON.stringify(puff) && JSON.stringify(b.form.map) === JSON.stringify(flat);
+  })()`), '爬起来的头一下是微鼓黑泥、瘫回去的最后一下是摊平黑泥，与定稿像素图逐行一致');
   // 演到一半额度变了：恢复了就不白瘫一次，变低了也有过渡
   const rest = async low => {
     await p.run(`window.seen2 = []; clearInterval(window.poll2); window.poll2 = setInterval(() => { const { act } = window.duty2.state; if (act !== window.seen2.at(-1)) window.seen2.push(act); }, 30); window.duty2.daily('laugh')`);
@@ -224,13 +229,53 @@ test('从别的页打开报告：做成了欢呼，没做成耳朵耷拉', { ski
   assert.deepEqual(p.errors, []);
 });
 
+test('空闲时段守岗（早热饮/午蓝杯无蒸汽/晚月灯）与夜班托管（睡帽+月亮）各自画出对应像素道具', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t, { motion: false });
+  await p.go(w.url);
+  const res = await p.run(`(async () => {
+    const idle = { run: 0, wait: 0, host: false, low: '', online: true, fresh: '' };
+    const snap = async (slot, st) => {
+      const d = window.MeiqiuDuty({ page: () => 'home', status: () => st, ambient: true, timeSlot: () => slot });
+      for (let k = 0; k < 30; k += 1) {
+        await new Promise(r => setTimeout(r, 80));
+        if (!d.state.act || d.state.act === 'blink') break;
+      }
+      const c = d.host.querySelector('canvas'), px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let orange = 0, blue = 0, steam = 0, warmLamp = 0, capSlate = 0, moonGrey = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (!px[i + 3]) continue;
+        const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
+        if (r === 217 && g === 119 && b === 87) orange += 1;
+        if (r === 59 && g === 154 && b === 232) blue += 1;
+        if (r === 184 && g === 184 && b === 192) steam += 1;
+        if (r === 79 && g === 79 && b === 87) warmLamp += 1;
+        if (r === 86 && g === 105 && b === 143) capSlate += 1;
+        if (r === 133 && g === 133 && b === 142) moonGrey += 1;
+      }
+      d.host.remove();
+      return { act: d.state.act, orange, blue, steam, warmLamp, capSlate, moonGrey };
+    };
+    return {
+      morning: await snap('morning', idle),
+      afternoon: await snap('afternoon', idle),
+      night: await snap('night', idle),
+      host: await snap('night', { ...idle, host: true }),
+    };
+  })()`);
+  assert.ok(res.morning.orange > 0 && res.morning.steam > 0 && res.morning.blue === 0, `早班画热饮橙色液面与蒸汽：${JSON.stringify(res.morning)}`);
+  assert.ok(res.afternoon.blue > 0 && res.afternoon.steam === 0 && res.afternoon.orange === 0, `午班画无蒸汽蓝杯：${JSON.stringify(res.afternoon)}`);
+  assert.ok(res.night.warmLamp > 0 && res.night.capSlate === 0, `夜间空闲画月灯、不戴睡帽：${JSON.stringify(res.night)}`);
+  assert.ok(res.host.capSlate > 0 && res.host.moonGrey > 0 && res.host.warmLamp === 0, `夜班托管画睡帽与月亮，不叠画台灯：${JSON.stringify(res.host)}`);
+  assert.deepEqual(p.errors, []);
+});
+
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
   test(`值班 ${width}：只在任务页和报告页；牌子、电脑点得动，戳它不抢输入框焦点`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     const say = () => p.run("document.querySelector('.mq-host[data-say]').dataset.say"), kids = () => p.run("document.querySelectorAll('.mq-host:not([data-say])').length");
     const there = () => p.run("(() => { const h = document.querySelector('.mq-host[data-say]'); return !!h && h.isConnected && getComputedStyle(h).display !== 'none'; })()");
-    // 煤球怪身体中线、框沿在屏幕上的位置；点的位置按它量
-    const spot = (dx, dy) => p.run(`(() => { const r = document.querySelector('.mq-host[data-say]').getBoundingClientRect(); return { x: r.left + ${dx}, y: r.top - ${dy} }; })()`);
+    // 煤球怪身体中线、框沿在屏幕上的位置；按实际渲染格宽（unit，工作台为 3px）换算可见像素坐标
+    const spotCell = (cx, cy) => p.run(`(() => { const h = document.querySelector('.mq-host[data-say]'), r = h.getBoundingClientRect(), u = h.querySelector('canvas').getBoundingClientRect().width / 56; return { x: r.left + ${cx} * u, y: r.top - ${cy} * u }; })()`);
     const press = async at => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.mouse(type, at); };
     const nobody = async page => { await p.until(`${page}没有煤球怪`, async () => !await there() && await kids() === 0); await new Promise(r => setTimeout(r, 700)); assert.equal(await there() || await kids() > 0, false, `${page}过一会也不冒出来`); };
     await p.go(w.url);
@@ -239,10 +284,10 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.until('任务页：分步推进还剩 3 步，来 3 只', async () => await kids() === 3);
 
     await p.click('#ta');
-    await press(await spot(0, 30));
+    await press(await spotCell(0, 8));
     assert.equal(await p.run('document.activeElement.id'), 'ta', '戳它不抢焦点');
     // 按住牌子不放、按住拖走，都不算点
-    const sign = await spot(54, 70);
+    const sign = await spotCell(12.5, 16);
     await p.mouse('mouseMoved', sign);
     await p.mouse('mousePressed', sign);
     await new Promise(r => setTimeout(r, 400));
@@ -252,7 +297,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await new Promise(r => setTimeout(r, 400));
     assert.equal(await p.has('#waitPop.show'), false, '拖走了再松手');
     // 按在它身上被系统打断（没有松手）以后，键盘按按钮照样管用
-    const body = await spot(0, 30);
+    const body = await spotCell(0, 8);
     await p.mouse('mouseMoved', body);
     await p.mouse('mousePressed', body);
     await p.run("dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })); document.querySelector('#waitBtn').click()");
@@ -260,16 +305,20 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.mouse('mouseReleased', body);
     await p.run('document.body.click()');
     await p.until('弹层关上', async () => !await p.has('#waitPop.show'));
-    await press(await spot(54, 70));
-    await p.until('点牌子打开待处理', () => p.has('#waitPop.show'));
+    await press(await spotCell(12.5, 16));
+    await p.until('点可见牌子打开待处理', () => p.has('#waitPop.show'));
     // 1280 宽时弹层正好盖住它，点的是弹层自己，这一条只在 1440 看
-    if (width === 1440) await press(await spot(0, 30)); else await p.run('document.body.click()');
+    if (width === 1440) await press(await spotCell(0, 8)); else await p.run('document.body.click()');
     await p.until('点它身上，开着的弹层照样关掉', async () => !await p.has('#waitPop.show'));
+    // 电脑左侧空白处不误触发跳转
+    await press(await spotCell(-25, 3.5));
+    await new Promise(r => setTimeout(r, 200));
+    assert.equal(await p.has('#s1:not(.done)') && !await p.has('#s3.show'), true, '点电脑外空白处不会跳到流程页');
     await p.run("document.querySelector('#projBtn').click()");
     await p.until('项目弹层开着', () => p.has('#projPop.show'));
-    await press(await spot(-68, 12));
+    await press(await spotCell(-16.5, 3.5));
     await p.until('跳走了，开着的弹层跟着关', async () => !await p.has('.pop.show'));
-    await p.until('点电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
+    await p.until('点可见电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
     assert.equal((await p.text('#s3 [data-replay]')).trim(), '重播');
     await nobody('流程页');
 
@@ -277,7 +326,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.until('回到任务页又出来', there);
     await p.click('#ta');
     await p.type('值班测试');
-    await p.mouse('mouseMoved', await spot(0, 30));
+    await p.mouse('mouseMoved', await spotCell(0, 8));
     await p.until('鼠标停在它身上有提示', () => p.has('.mq-tip.show'));
     await p.run("document.querySelector('#send').click()");
     await p.until('模版页', () => p.has('#s2.show'));

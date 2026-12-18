@@ -24,9 +24,9 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': '31a0791d43096d38b0ca0610d987470171f514be59ffeabcdb6a7d81bcb6c6fa',
-  'bg-field.js': '7c3a5987482c3b813bf53601cae016c1a00e88435dc658970b4ae7e970a67a0a',
-  '../../../workbench/public/meiqiu.js': '2ed8911a94f22f69926a1da88b795519687d7b0d813e2caeff5d527022ac7e5c',
+  'index.html': '6634e0deafb8642388fe1c4dd5a6b86dd5412e95a1d6c8b57ba93f20036347a0',
+  'bg-field.js': '231d1095a6ede474f9e20f5c18dd6d165b56e2f23faee68c2c893ff161735fa2',
+  '../../../workbench/public/meiqiu.js': 'd8a119897e01d948b336722f65930474d0635a069252da0276b51494088a94e0',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
   'icons/claude.svg': 'fb283bf55ef487b91acba8ed3a9764baa755018bb58427fb28e2348ef171201c',
   'icons/codex.png': '9465540ce08ea4c550e0e254bfb49ff7b582b738bdec0bc04495fdff8f5e9793',
@@ -36,30 +36,30 @@ const DESIGN_SHA = {
 // 样式：定稿里的规则真页面 styles.css 要逐字都有、先后一样。下面是两边已知的、有理由的不同，按在各自文件里的先后写，
 // 每条前面的数字是它前头有几条两边共有的规则（锁住它插在哪：同优先级后写的盖前写的）。多一条、少一条、挪了位置都要改这里并写明理由
 const ONLY_DESIGN = [
-  [193, 'html[data-v="a"] .cmp-frame{display:none}'], // 定稿同一页面带着没选的 A 版，真页面只有 B 版
-  [540, '#s4 .rp-qb p{margin:8px 0 0}'], // 真页面同一处这条加了 text-wrap:pretty（见下面），真数据的长句不在行尾剩一个字
+  [242, 'html[data-v="a"] .cmp-frame{display:none}'], // 定稿同一页面带着没选的 A 版，真页面只有 B 版
+  [683, '#s4 .rp-qb p{margin:8px 0 0}'], // 真页面同一处这条加了 text-wrap:pretty（见下面），真数据的长句不在行尾剩一个字
 ];
 const ONLY_REAL = [
   // 真数据的文字比定稿的示例长：断行、截断（#72）
-  [398, '#s3 .ad>span{text-wrap:pretty}'],
-  [521, '#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}'],
-  [540, '#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}'],
+  [523, '#s3 .ad>span{text-wrap:pretty}'],
+  [665, '#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}'],
+  [683, '#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}'],
   // 以下都追加在样式表最后：「定稿以外只有这几条：真数据里会出现、定稿示例里没有的状态」（#66）
-  [647, '.nav-item[aria-disabled]{cursor:pointer}'], // 侧栏「结果」「设置」去掉了链接，手形照定稿留着（登记表 2026-12-10）
-  [647, '.sys-dot.off{background:var(--stop);box-shadow:none}'], // T3 停了
-  [647, '#s3 .cpa .cown{display:none;gap:8px;margin-top:12px}'], // 拆解后要写理由的答复框
-  [647, '#s3 .cpa .cown.show{display:flex}'],
-  [647, '#s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}'],
-  [647, '#s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}'],
-  [647, '#s3 .stl .cb{color:var(--stop)}'], // 漏了的步骤
-  [647, '#s3 .ms-dot.k-stop::after{background:#e8930c}'], // 停下
-  [647, '#s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}'],
-  [647, '#s3 .ms-dot.k-gap::after{display:none}'],
-  [647, '#s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}'], // 跳过的步骤
-  [647, '#s3 .ms-dot.k-skip::after{display:none}'],
-  [647, '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'],
-  [647, '#s3 .ms-item-r.b{color:var(--stop)}'],
-  [647, '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}'], // 读取中
+  [792, '.nav-item[aria-disabled]{cursor:pointer}'], // 侧栏「结果」「设置」去掉了链接，手形照定稿留着（登记表 2026-12-10）
+  [792, '.sys-dot.off{background:var(--stop);box-shadow:none}'], // T3 停了
+  [792, '#s3 .cpa .cown{display:none;gap:8px;margin-top:12px}'], // 拆解后要写理由的答复框
+  [792, '#s3 .cpa .cown.show{display:flex}'],
+  [792, '#s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}'],
+  [792, '#s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}'],
+  [792, '#s3 .stl .cb{color:var(--stop)}'], // 漏了的步骤
+  [792, '#s3 .ms-dot.k-stop::after{background:#e8930c}'], // 停下
+  [792, '#s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}'],
+  [792, '#s3 .ms-dot.k-gap::after{display:none}'],
+  [792, '#s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}'], // 跳过的步骤
+  [792, '#s3 .ms-dot.k-skip::after{display:none}'],
+  [792, '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'],
+  [792, '#s3 .ms-item-r.b{color:var(--stop)}'],
+  [792, '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}'], // 读取中
 ];
 
 // 顶层规则逐条拆开（@media 这类连同里面的规则算一条），去掉注释；只改排版不改意思的写法规整成一样：
@@ -235,13 +235,15 @@ test('首页和定稿逐像素一样（藏掉会动的）；示例文字、煤�
   const { w, p, design, still, shot, same, allSame } = await open(t);
   await design();
   const ghost = await p.run(GHOST), mq = await p.run(MQ);
-  await still();
+  await still('#bgStatusPill{visibility:hidden!important}');
   const want = await shot();
   await p.go(w.url);
   assert.deepEqual(await p.run(GHOST), ghost, '示例文字的位置、字体和定稿不一样');
   assert.ok(ghost.shown && mq, '定稿首页的示例文字或煤球怪没出来');
   assert.deepEqual(await p.run(MQ), mq, '首页煤球怪趴的位置和定稿不一样');
-  await still();
+  // 右下角运行胶囊内容随真实任务变化，截图时藏掉，这里单独核对它落在右下 40px 留白且高度 28px
+  assert.deepEqual(await p.run(`(() => { const r = document.querySelector('#bgStatusPill').getBoundingClientRect(); return [1440 - r.right, 900 - r.bottom, r.height]; })()`), [40, 40, 28]);
+  await still('#bgStatusPill{visibility:hidden!important}');
   same('首页', want, await shot());
   allSame();
 });
@@ -409,10 +411,10 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
     return { wait: b('#waitBtn'), me: b('.avatar'), meBg: c('.avatar').backgroundColor, logo: b('.app-ico'), glyph: [b('.app-ico').left - vb.x * k, b('.app-ico').top - vb.y * k],
       side: [b('.side').width, c('.side').backgroundColor, c('.side').borderRightWidth], top: [b('#toprow').height, c('#toprow').position, c('#toprow').top, c('#toprow').backgroundColor, c('#toprow').backdropFilter],
       scroll: c('html').overflowY, box: b('.cmp-surface').width }; })()`);
-  // 2026-12-10 三个角：右上数字圆、左下头像 N、左上字标的外沿离窗口边左右 42、上下 40；2026-12-18 字标改版为约 52×37，并收起常驻三枚侧栏图标；数字圆和 N 都是 28 圆、N 是煤球怪眼睛的黄
-  assert.equal(1440 - m.wait.right, 42); assert.equal(m.wait.top, 40); assert.equal(m.wait.width, 28); assert.equal(m.wait.height, 28);
-  assert.equal(m.me.left, 42); assert.equal(900 - m.me.bottom, 40); assert.equal(m.me.width, 28); assert.equal(m.meBg, 'rgb(255, 217, 102)');
-  assert.ok(Math.abs(m.glyph[0] - 42) < 0.5 && Math.abs(m.glyph[1] - 40) < 0.5, `字标外沿 ${m.glyph}`);
+  // 2026-12-18 四个角统一 40px 留白 + 新建筑方框字标约 52×37（外沿左 40 / 上 40）并收起常驻三枚侧栏图标；数字圆和 N 都是 28 圆、N 是煤球怪眼睛的黄
+  assert.equal(1440 - m.wait.right, 40); assert.equal(m.wait.top, 40); assert.equal(m.wait.width, 28); assert.equal(m.wait.height, 28);
+  assert.equal(m.me.left, 40); assert.equal(900 - m.me.bottom, 40); assert.equal(m.me.width, 28); assert.equal(m.meBg, 'rgb(255, 217, 102)');
+  assert.ok(Math.abs(m.glyph[0] - 40) < 0.5 && Math.abs(m.glyph[1] - 40) < 0.5, `字标外沿 ${m.glyph}`);
   assert.ok(Math.abs(m.logo.width - 52) < 1 && Math.abs(m.logo.height - 37) < 1, `字标 ${m.logo.width}×${m.logo.height}`);
   // 2026-12-09 侧栏收起 72、透明不加分隔线；2026-12-10 顶栏高 88、透明、不加毛玻璃、吸在 16，滚动条轨道常驻
   assert.deepEqual(m.side, [72, 'rgba(0, 0, 0, 0)', '0px']);
@@ -420,11 +422,11 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
   assert.equal(m.scroll, 'scroll');
   // 2026-12-11 输入框 1240u：1440 宽时 930
   assert.ok(Math.abs(m.box - 930) < 1, `输入框宽 ${m.box}`);
-  // 悬停展开到 clamp(190px,14vw,252px)，才有浅灰底
+  // 2026-12-18 悬停展开到 clamp(224px,16vw,256px)，才有浅灰底
   await p.mouse('mouseMoved', { x: 50, y: 450 });
-  await p.until('侧栏展开', async () => (await p.run(`document.querySelector('.side').getBoundingClientRect().width`)) > 200);
+  await p.until('侧栏展开', async () => (await p.run(`document.querySelector('.side').getBoundingClientRect().width`)) > 220);
   await sleep(400);
-  assert.deepEqual(await p.run(`[document.querySelector('.side').getBoundingClientRect().width, getComputedStyle(document.querySelector('.side')).backgroundColor !== 'rgba(0, 0, 0, 0)']`), [201.59375, true]);
+  assert.deepEqual(await p.run(`[document.querySelector('.side').getBoundingClientRect().width, getComputedStyle(document.querySelector('.side')).backgroundColor !== 'rgba(0, 0, 0, 0)']`), [230.390625, true]);
   // 2026-12-15 启用「结果」。两个入口都在原页开弹窗，关闭后地址、弹层和步骤复原。
   const spots = await p.run(RESULTS);
   assert.deepEqual(spots.map(x => [x.text, x.hit, x.link]), [['结果', true, [null, null, null]]]);
