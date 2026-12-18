@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Personal AI OS — 新建</title>
 <script>(function(d,q){d.dataset.v=q.get("v")||(/^#v-([a-z])$/.exec(location.hash)||[])[1]||"b";})(document.documentElement,new URLSearchParams(location.search));</script>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='30 -2 38 36'><g fill='%23141418'><circle cx='37.6' cy='5.2' r='4.7'/><circle cx='48' cy='16' r='5.1'/><circle cx='37.6' cy='26.6' r='5.5'/><circle cx='60.4' cy='5.4' r='4.5'/><circle cx='60.4' cy='26.4' r='5.6'/></g><path d='M37.6 5.2L48 16L37.6 26.6' fill='none' stroke='%23141418' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><g fill='%23141418'><path d='M2 2 H30 V14 H26 V6 H6 V26 H14 V30 H2 Z'/><path d='M17 17 H20.4 L25.5 24.6 V30 H25.1 L19.8 22.1 V30 H17 Z'/><path d='M27.1 17 H30 V30 H27.1 Z'/></g></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wdth,wght@75..125,500&text=AIOS&display=swap" rel="stylesheet">
 <style>
 /*
@@ -260,13 +260,13 @@ html[data-v="b"] .nav-item{color:#46464f}
 html[data-v="b"] .nav-item:hover{color:#141418}
 html[data-v="b"] .side:hover .nav-item[aria-current="page"],html[data-v="b"] .side.open .nav-item[aria-current="page"]{color:#141418;box-shadow:0 1px 2px rgba(20,20,28,.05),0 0 0 1px rgba(20,20,28,.06)}
 html[data-v="b"] .avatar{background:#ffd966;color:#141418}
-/* B 版左上角字标（收起时）：不加框。上行「NXT」单线圆头，X 左侧三颗圆球融成「>」、右上右下两颗独立圆点（融球用 #nxtGoo 滤镜，定义放在零尺寸 svg 里）；下行大写「AIOS」圆润斜体、字母正常分开（Fredoka 500、字宽 92%、斜 12°，字间距由 textLength 均分）。字迹外沿和右上角数字圆、左下角头像落在同一套留白线上（左 42、上 40）。悬停展开后字标隐藏，换回原来的「Personal AI OS」 */
-.nxt-defs{position:absolute;width:0;height:0;overflow:hidden}
-.app-ico{display:none;width:52px;height:43px;flex:none;overflow:visible}
+/* B 版左上角字标（收起时，2026-12-18 改版）：开口建筑方框 + 右下角切口 N、断口 X、正立 T + 等宽齐平小字「aios（粗黑） personal」。外沿仍与右上角数字圆、左下角头像落在同一套留白线上（左 42、上 40）。悬停展开后字标隐藏，换回「Personal AI OS」 */
+html[data-v="b"] .side:not(:hover):not(.open){overflow:visible}
+.app-ico{display:none;width:64px;height:45.5px;flex:none;overflow:visible}
 html[data-v="b"] .brand-mini{left:-8px}
 html[data-v="b"] .brand-mini span{display:none}
-/* 三个角同一套留白：右上数字圆、左下头像 N 都离画板外沿左右 42px、上下 40px；字标按字迹外沿对到同一条线（字迹左 42、上 40），不按中心对齐；缩到 95% 免得碰到收起侧栏右边 */
-html[data-v="b"] .app-ico{display:block;position:absolute;left:19.34px;top:21.35px;width:49.4px;height:40.58px}
+/* 三个角同一套留白：右上数字圆、左下头像 N 都离画板外沿左右 42px、上下 40px；字标外沿严格对到左 42、上 40（side 16 + side-in 12 + brand-mini -8 + left 22 = 42；side 16 + top 24 = 40） */
+html[data-v="b"] .app-ico{display:block;position:absolute;left:22px;top:24px;width:64px;height:45.5px}
 /* B 版收起时不露三个功能图标，悬停展开后和「进行 / 项目」一起淡入 */
 html[data-v="b"] .snav{transition:opacity .15s ease,visibility 0s linear .15s}
 html[data-v="b"] .side:not(:hover):not(.open) .snav{opacity:0;visibility:hidden;pointer-events:none}
@@ -849,7 +849,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 <!-- 左侧悬停展开侧栏：静止 72px（A 版露三枚功能图标，B 版只露左上角应用图标和左下角头像），悬停展开 -->
 <aside class="side" id="side"><div class="side-in">
   <div class="logo">
-    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="nxt-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><filter id="nxtGoo" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.6"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/></filter></defs></svg><svg class="app-ico" viewBox="-6 -6 112 92" role="img" aria-label="NXT AIOS"><g fill="none" stroke="#141418" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 28.25V3.75l18.5 24.5V3.75M74 3.75h22.25M85.1 3.75v24.5"/></g><g fill="#141418" filter="url(#nxtGoo)"><circle cx="37.6" cy="5.2" r="4.7"/><circle cx="48" cy="16" r="5.1"/><circle cx="37.6" cy="26.6" r="5.5"/><path d="M37.6 5.2L48 16L37.6 26.6" fill="none" stroke="#141418" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></g><g fill="#141418"><circle cx="60.4" cy="5.4" r="4.5"/><circle cx="60.4" cy="26.4" r="5.6"/></g><g transform="translate(14.86 0) skewX(-12)"><text x="0" y="74" textLength="97.84" lengthAdjust="spacing" fill="#141418" style="font-family:Fredoka,'Arial Rounded MT Bold',sans-serif;font-weight:500;font-stretch:92%;font-size:44.6px">AIOS</text></g></svg></div>
+    <div class="brand-mini" aria-hidden="true"><span>Personal</span><span>AI OS</span><svg class="app-ico" viewBox="0 0 218 155" role="img" aria-label="NXT aios personal"><g fill="#141418"><path d="M0 0 H126 V72 H114 V12 H12 V114 H74 V126 H0 Z"/><path d="M86 85 H96.8 L113.4 110.73 V126 H112.54 L94.8 98.50 V126 H86 Z"/><path d="M117.2 85 H126 V126 H117.2 Z"/><path d="M135 85 H145.8 L173 126 H162.2 Z"/><path d="M162.2 85 H173 L161.68 102.06 L156.28 93.92 Z"/><path d="M146.32 108.94 L151.72 117.08 L145.8 126 H135 Z"/><path d="M181 85 H218 V94 H204 V126 H195 V94 H181 Z"/></g><text x="86" y="149.5" textLength="132" lengthAdjust="spacing" font-family="Inter,-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="16.4"><tspan font-weight="700" fill="#141418">aios</tspan><tspan font-weight="400" fill="#52525c">  personal</tspan></text></svg></div>
     <div class="brand-full">Personal AI OS</div>
   </div>
 
