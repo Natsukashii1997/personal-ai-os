@@ -62,7 +62,7 @@ export function recoveryHtml(d) {
   const pairs = d.relays.filter(q=>q.task && q.paired).length;
   const serial = d.nights.filter(n=>n.items.some((x,i)=>x.parked && n.items[i+1])).length;
   const metrics = [['实际继续',count('continue')],['进入等待',count('wait')],['按原流程停止',count('stop')],['待核对',pending]];
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>恢复核对 · Personal AI OS</title>
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>恢复核对 · NXT AIOS</title>
   <style>
   *{box-sizing:border-box}body{margin:0;background:#f6f7f5;color:#20322f;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
   main{width:1024px;margin:38px auto 80px;font-variant-numeric:tabular-nums}nav{display:flex;gap:24px;align-items:center}
@@ -78,7 +78,7 @@ export function recoveryHtml(d) {
   .ok,.check{padding:4px 10px;border-radius:6px;white-space:nowrap;font-size:14px}.ok{background:#e3f3ea;color:#17614c}.check{background:#fff0d3;color:#834910}
   aside{position:relative;padding:14px 135px 14px 18px;border-top:1px solid #e4e9e6;overflow-wrap:anywhere}aside a{position:absolute;top:14px;right:18px}
   section{padding:14px 18px}section div{padding:6px 0}section div+div{border-top:1px solid #edf0ee}
-  </style><main><nav><span>Personal AI OS　/　本机只读报告　·　${when(d.at)} 北京时间</span><a href="/diagnosis">托管诊断</a><a href="/methods">方法复用</a></nav>
+  </style><main><nav><span>NXT AIOS　/　本机只读报告　·　${when(d.at)} 北京时间</span><a href="/diagnosis">托管诊断</a><a href="/methods">方法复用</a></nav>
   <h1>恢复核对</h1><p>核对原流程在受阻后做了什么。继续调用只说明有人接手，交付结果请看原报告。打开这里不会重派。</p>
   <header>${metrics.map(([k,v])=>'<div>'+k+'<b>'+v+' 次</b></div>').join('')}</header>
   <p>共 ${runs.size} 次工程运行，调用失败 ${d.failed} 次，正常交回受阻 ${d.blocked} 次。上方按核对点计数，等待后再派出分两次记。</p>

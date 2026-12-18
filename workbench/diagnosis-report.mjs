@@ -81,7 +81,7 @@ export function diagnosisHtml(d) {
       '<h2 class="section">' + name + '</h2>' + body;
   };
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>托管诊断 · Personal AI OS</title><style>
+<title>托管诊断 · NXT AIOS</title><style>
 body{margin:0;background:#f7f7f9;color:#191922;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}
 main{max-width:880px;margin:auto;padding:36px 5% 60px}h1{font-size:30px;margin:6px 0}h2{font-size:20px;margin:6px 0 10px}
 .meta,footer{color:#60606c;font-size:14px}aside,article{background:white;border:1px solid #e6e6ec;border-radius:18px;padding:20px 24px;margin:14px 0}
@@ -89,7 +89,7 @@ aside{display:flex;flex-wrap:wrap;gap:10px 34px}aside b{font-size:23px;display:b
 span{font-size:13px;background:#f1eefe;color:#5838bb;padding:5px 9px;border-radius:6px;margin-left:6px}
 summary,a{color:#5838c2;cursor:pointer}article a{display:inline-block;margin-top:8px}li{margin:4px 0}
 .section,.more,footer{margin-top:28px}summary:focus-visible,a:focus-visible{outline:2px solid currentColor}
-</style><main><div class="meta">Personal AI OS　/　本机只读报告　·　${when(d.at)} 北京时间</div>
+</style><main><div class="meta">NXT AIOS　/　本机只读报告　·　${when(d.at)} 北京时间</div>
 <h1>托管诊断</h1><p>按每次运行核对，含在场与托管。仅查看，不重派、不恢复、不重置原预算。</p>
 <aside><div><b>${d.runs.length}</b>工程运行（含子任务）</div><div><b>${d.total.agents}</b>执行步骤</div>
 <div><b>${d.failed}</b>调用失败</div><div><b>${d.quota}</b>其中判为额度或限流</div><div><b>${d.blocked}</b>交回受阻</div></aside>

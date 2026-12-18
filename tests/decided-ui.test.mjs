@@ -24,7 +24,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': 'ee7f73c11598f7aa378d6f68e112de9979cbe76114053514d3a70d86dcab2be2',
+  'index.html': '134346e48a116b02dd7ce320a23136153ddc8a4aaf17a414fe3c3f8e2edb1a2b',
   'bg-field.js': '7c3a5987482c3b813bf53601cae016c1a00e88435dc658970b4ae7e970a67a0a',
   '../../../workbench/public/meiqiu.js': '2ed8911a94f22f69926a1da88b795519687d7b0d813e2caeff5d527022ac7e5c',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',

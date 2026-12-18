@@ -1523,7 +1523,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.WORKBENCH_PORT || DEFAULT_PORT);
   const server = createWorkbenchServer();
   server.listen(port, '127.0.0.1', () => {
-    console.log(`Personal AI OS 工作台已启动：http://127.0.0.1:${port}`);
+    console.log(`NXT AIOS 工作台已启动：http://127.0.0.1:${port}`);
   });
   // 通知只有常驻的那一份发；开发时另起端口的不发，免得同一件事收到两遍
   if (port === DEFAULT_PORT) {

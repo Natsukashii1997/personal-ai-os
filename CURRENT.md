@@ -2,6 +2,17 @@
 
 更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）
+
+- 时间：开工 2026-12-18 10:40。#146，叠在 #145（新字标与应用图标）之上。
+- 改了哪些文件：新增 desktop/macos/NXTAIOS.swift、scripts/build-mac-app.sh、tests/mac-app.test.mjs；工作台页面、定稿源码、五份报告页、workbench-service.sh 的页面标记改名为 NXT AIOS，定稿指纹同批更新；README 加用法；已登记 DECIDED.md 两行。
+- 测试：node --test tests/*.test.mjs，ℹ pass 900 / ℹ fail 0。
+- 验证环境：真实。~/Applications/NXT AIOS.app 打开直连常驻 4317，未另起进程；菜单「重新载入」实点生效。兜底拉起用临时端口 4399、隔离 HOME 实测 /api/health 回 200。未验：常驻服务停掉后 kickstart 这条，需停真实服务。
+- 外部前提与实测：依赖 launchd 任务 cn.personal-ai-os.workbench 与本机 swiftc。图标与 docs/design/app-icon/ 原件逐字节相同。
+- 截图：本机 evidence/nxt-app-20261218/。
+- 发布与回读：未合并。页面改名要等 #145、#146 合入且主目录拉齐、常驻服务重启后才在应用里看到。回滚：删 ~/Applications/NXT AIOS.app；页面改名回退本 PR。
+- 本轮新坑：无。
+
 ## 原任务自动交接（2026-12-16，#133）
 
 - 时间：开工 2026-12-16 15:52，#130 已装机。
@@ -97,28 +108,6 @@
 - 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 all-red.log、target2.log、audit.json、recover.log、cost.json。诊断中位 17.85→17.84 毫秒，恢复核对 18.48 毫秒，一份快照。
 - 截图：同目录 local-1280-evidence.png、local-1440-first.png。
 - 发布与回读：未发布。分步两次实际派发与同班挂起后独立后件及早报仍缺自然场景，不补派。
-- 本轮新坑：无。
-
-## C2 恢复核对（2026-12-16，Codex，#127，已提交，未发布）
-
-- 时间：开工 2026-12-16 11:55。改前诊断说明受阻，改后独立核对原流程下一步、实际派出和全程投入。
-- 改了哪些文件：工作台 recovery 三模块、server、goals、t3-db，复用 delivery-cost 的夜班身份检查。新增恢复测试及原工作流重放，接口约定 5.19。
-- 测试：`node --test tests/*.test.mjs` 本机原样结果 `ℹ pass 745` / `ℹ fail 0` / `ℹ skipped 0`，定向 220 项通过。新入口三项改前失败、改后通过。中断、错序、等待、串行派发和双向交接正反例用隔离 SQLite，工作流重放使用模拟 T3。
-- 验证环境：真实，分支服务只读既有运行。独立 SQL 对齐 26 项，11 次继续、11 次停止、4 次旧记录待核对。6 次续办 29 步包含在 177 步内。37 份报告及 9 项旧输出一致。无新增派单、调度和权限。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 的 audit.json、candidate-diff.json、cost.json、recover.log。30 次交替测量原诊断中位 16.84→16.96 毫秒，新核对 16.92 毫秒。每次读取一份快照。隔离扩大到 500 次运行见 scale.log。
-- 截图：同目录 local-1280-original.png、local-1280-evidence.png 和 local-1440-first.png。两种桌面宽度已查展开、刷新、重开及回到同一原报告。
-- 发布与回读：待独立审查、合并、主干检查和正式回读。自然分步两次交接均实际派出、同夜挂起后有独立后件并核实早报两项待验。不为验收启动工程或开班。
-- 本轮新坑：无。
-
-## D1 验收与 C2 开工（2026-12-16，Codex，#127，无需发布）
-
-- 时间：开工 2026-12-16 11:55。常浩验收 D1，确认 C2 本机只读报告、独立审查合并后采用。
-- 改了哪些文件：CURRENT.md 登记主线，旧交接原样转入 docs/history/，已登记 DECIDED.md。
-- 测试：尚未改功能。已核对基准 853fe78 和在途状态。
-- 验证环境：真实，本机只读 50 次工程、9 个班次、6 条交接命令。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/before.json。无在途任务，不人为补样本。
-- 截图：无。
-- 发布与回读：未发布。没有新增自动执行授权。
 - 本轮新坑：无。
 
 ## 主线
