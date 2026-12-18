@@ -40,6 +40,12 @@ for (const [width, height] of SIZES) {
     assert.equal(await p.text('#wfSay'), '碰到要你选的事才停下问你');
     await p.click('.wfr[data-wf="task"]');
     assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
+    // 在场模式点确认点不造假切换成「代定」，说明句与无障碍标签都如实表达固定确认点
+    const cqLabel = await p.run(`document.querySelector('#wfViz .cq').getAttribute('aria-label')`);
+    assert.match(cqLabel, /在场固定等你确认/);
+    assert.doesNotMatch(cqLabel, /点击可改为/);
+    await p.click('#wfViz .cq');
+    assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
     // 定稿画了六条，T3 里真有的只有两条：别的点了开始如实说，什么都不派
     await p.click('.wfr[data-wf="ui"]');
     await p.click('#start');
@@ -101,6 +107,9 @@ for (const [width, height] of SIZES) {
     await noSideScroll(p, '过程');
     assert.match(await p.text('.cpa'), /改甲页.*改丙页/s);
     assert.match(await p.text('.exec-rail'), /步骤\s*0 \/ 4/, '等你确认的这一步还没走完，不算进去');
+    // 点击确认卡正文或时间线事件行不误触发步骤筛选
+    await p.click('.cpa .cq');
+    assert.equal(await p.has('#s3 .stage-chip'), false, '点确认卡正文不触发步骤筛选');
 
     // 发出去了但 T3 那边问题还在：不说已经送到，按钮还能再点
     w.receive = false;
@@ -154,6 +163,14 @@ for (const [width, height] of SIZES) {
       const [says, shows] = await p.run(`[Number(document.querySelector('[data-fa="${kind}"] .n').textContent), document.querySelectorAll('.rows .ar:not(.stp):not(.tail)').length]`);
       assert.equal(shows, says, `筛选 ${kind} 的条数和写的一致`);
     }
+    // 多轮审查时，点右栏「审查」产物定位到最后一轮审查事件而非第一轮；点时间线步骤标题按钮可按步骤筛选
+    await p.click('#s3 button.stl[data-stage]');
+    await p.until('点步骤标题筛选出步骤标签', () => p.has('#s3 .stage-chip'));
+    await p.click('#s3 [data-clear-stage]');
+    await p.until('清掉步骤筛选', async () => !await p.has('#s3 .stage-chip'));
+    assert.ok(await p.run(`document.querySelectorAll('#s3 [data-anchor="rev"]').length >= 2`), '示例有多轮审查事件');
+    await p.click('#s3 [data-jump-anchor="rev"]');
+    await p.until('定位高亮落到最后一轮审查', () => p.run(`(() => { const all = [...document.querySelectorAll('#s3 [data-anchor="rev"]')]; return all.length >= 2 && all.at(-1).classList.contains('flash') && !all[0].classList.contains('flash'); })()`));
     await p.click('[data-replay]');
     await p.click('[data-toggle-play]');
     await p.until('暂停', async () => /已暂停/.test(await p.text('.exec-pill')));
@@ -263,4 +280,24 @@ test('页面：过程页右栏的 PR 一行，合了几个、几个没查到都�
   assert.equal(await say([{ state: null, merged: true }, { state: 'OPEN' }]), '2 个，合并了 1 个');
   assert.equal(await say(of('OPEN', null)), '2 个，1 个没查到');
   assert.equal(await say(of('OPEN', 'CLOSED')), '2 个，都没合并');
+});
+
+test('页面：开启动效时从托管切回在场并立即切到分步推进，确认点不被旧动画清空成代定', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t, { motion: true });
+  await p.go(w.url);
+  await p.click('#ta');
+  await p.type('切模版动画防串台测试');
+  await p.click('#send');
+  await p.until('设置页', () => p.has('#s2.show'));
+  await p.click('.wfr[data-wf="dev"]');
+  await p.click('.mode-opt[data-m="host"]');
+  await new Promise(r => setTimeout(r, 120));
+  // 切回在场的同时立刻切到分步推进，旧动画帧必须被取消而不能覆盖新模版的 FLOW.cm
+  await p.run(`document.querySelector('.mode-opt[data-m="on"]').click(); document.querySelector('.wfr[data-wf="task"]').click();`);
+  await new Promise(r => setTimeout(r, 500));
+  const cq = await p.run(`(() => { const el = document.querySelector('#wfViz .cq'); return { label: el.getAttribute('aria-label'), on: getComputedStyle(el.children[0]).opacity, off: getComputedStyle(el.children[1]).opacity }; })()`);
+  assert.match(cq.label, /在场固定等你确认/);
+  assert.equal(cq.on, '1');
+  assert.equal(cq.off, '0');
+  assert.deepEqual(p.errors, []);
 });

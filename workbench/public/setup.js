@@ -1,12 +1,13 @@
-// ② 设置：左边选工作流，右边画它怎么走、什么时候等你；底栏选在场还是托管，然后开始
+// ② 设置（方案 B · 双岛分体）：左冷灰模版库岛，右净白/夜雾方案舞台岛；底栏与预检卡收归右岛
 import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
 import { plan } from './standard-plan.js';
-import { PROJECT_LOST, draft, draftId, projectReady, taskText } from './home.js';
+import { PROJECT_LOST, draft, draftId, projectReady, syncS2Project, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on' };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
 const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w => w.id)));
+const UI = { bypass: {}, pinAgent: '', hoverAgent: '', hoverNode: null };
 
 let versions = null, loadId = 0;
 const configured = w => {
@@ -15,6 +16,18 @@ const configured = w => {
   return { ...w, use: `第 ${v.number} 版 · ${v.name}`, flow: plan(w.id, v.implementer).map(n => [n]) };
 };
 const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
+const isCpOn = (w, qi) => setup.mode !== 'host' && !(UI.bypass[w.id]?.[w.cps[qi]?.after]);
+
+const matchWorkflowForTask = txt => {
+  const s = (txt || '').toLowerCase();
+  if (!s) return 'dev';
+  if (/bug|报错|白屏|修复|异常|线上|崩溃|闪退/.test(s)) return 'hotfix';
+  if (/调研|方案|对比|选型|评估|基准/.test(s)) return 'research';
+  if (/截图|对齐|精修|样式|视觉|配色|排版|界面/.test(s)) return 'ui';
+  if (/清理|巡检|失效|旧工作区|规则|worktree/.test(s)) return 'sweep';
+  if (/改版|四段|拆解|并行|prd|多\s*agent|工作台/.test(s)) return 'task';
+  return 'dev';
+};
 
 // 打开模版或用户切换版本才读。未拿到当前版之前不能按旧设置派单。
 export async function reloadStandards() {
@@ -30,138 +43,317 @@ export async function reloadStandards() {
     renderFoot();
   } catch (err) { if (ticket === loadId) toast(err.message, 6000); }
 }
+
 const PIN_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
 // 搜索范围和输入框里写的一致：名称、步骤、执行方，另加编号和用途
-const wfText = w => [w.name, w.slug, w.use, w.tag, ...w.flow.flat().flatMap(n => [n.t, AG[n.a].n])].join(' ').toLowerCase();
+const wfText = w => [w.name, w.slug, w.use, w.tag, ...w.flow.flat().flatMap(n => [n.t, n.d || '', AG[n.a].n])].join(' ').toLowerCase();
 
-function renderWfRow(w) {
+function renderWfRow(w, matchId) {
   const sel = cur().id === w.id, pin = pinned.has(w.id) ? '取消常用' : '设为常用';
   return `<div class="wfr" role="radio" tabindex="${sel ? 0 : -1}" aria-checked="${sel}" data-wf="${w.id}">
-    <span class="wfr-txt"><span class="wfr-name">${esc(w.name)}</span><span class="wfr-use">${esc(w.use)}</span></span>
+    <span class="wfr-txt"><span class="wfr-top"><span class="wfr-name">${esc(w.name)}</span>${w.id === matchId ? '<span class="wfr-match">契合</span>' : ''}</span><span class="wfr-use">${esc(w.use)}</span></span>
     <button type="button" class="wfl-pin" data-pin="${w.id}" aria-pressed="${pinned.has(w.id)}" aria-label="${pin}" title="${pin}">${PIN_SVG}</button>
   </div>`;
 }
 
 /* 流程图：一条主线一步连一步，并行时往下分线，等你确认时拐上去停在「你」那颗胶囊。超过 4 步折成两行，第二行接着往回走。
-   m：1 在场（拐上去停），0 托管（落回线上、不停）；切换时从一头走到另一头，所有位置由它插值 */
-const FLOW={id:'',m:1,w:0,h:0,raf:0};
-/* h 胶囊高，turn 留给折返弯的宽度，r 弯的圆角；P 并行间距、R 升起高度都是 [最紧, 最松]，HOST_H 预检卡占的高度 */
-const CAP={h:44,turn:28,r:16,P:[54,64],R:[54,76]};
-const HOST_H=112;
-function flowBuild(w,play){
-  const box=$('#wfViz'),c=i=>`--c:${i}`;
-  box.innerHTML=`<svg class="fls" aria-hidden="true"><g class="lns"></g><g class="top"></g></svg>`
-    +w.flow.map((f,i)=>f.map(n=>`<div class="cap" data-i="${i}" style="${c(i*2)}">${ex(n.a,20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
-    +w.cps.map(k=>`<div class="cq" style="${c(k.after*2+1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" style="${c(k.after*2+1)}">${esc(k.ask)}</span>`).join('')
-    +(w.loop?`<span class="lpl" style="${c(w.flow.length*2)}">${esc(w.loop.label)}</span>`:'');
-  FLOW.id=w.id;FLOW.cw=null;box.classList.remove('play');
-  if(play){void box.offsetWidth;box.classList.add('play');clearTimeout(FLOW.t);FLOW.t=setTimeout(()=>box.classList.remove('play'),w.flow.length*120+400);}
+   cm[]：每个确认点独立 0..1（1 拐上去停，0 落回线上「代你定」）；hm：0 在场，1 夜间托管（留出预检卡高度） */
+const FLOW = { id: '', cm: [], hm: 0, w: 0, h: 0, raf: 0 };
+const CAP = { h: 44, turn: 28, r: 16, P: [54, 64], R: [52, 74] };
+const HOST_RESERVE = 108;
+
+function wfAgentsHtml(w) {
+  const seen = [], counts = {};
+  w.flow.flat().forEach(n => { counts[n.a] = (counts[n.a] || 0) + 1; if (!seen.includes(n.a)) seen.push(n.a); });
+  return `<div class="wfd-agents" id="wfAgents" role="group" aria-label="参与执行方"><span class="wfd-ag-lbl">参与</span>`
+    + seen.map(a => `<button type="button" class="wfd-ag${UI.pinAgent === a ? ' on' : ''}" data-ag="${a}" title="${esc(AG[a].n)} · 负责 ${counts[a]} 步" aria-pressed="${UI.pinAgent === a}">${ex(a, 15)}</button>`).join('')
+    + '</div>';
 }
+
+function flowBuild(w, play) {
+  cancelAnimationFrame(FLOW.raf); FLOW.raf = 0;
+  const box = $('#wfViz'), c = i => `--c:${i}`;
+  UI.pinAgent = ''; UI.hoverAgent = ''; UI.hoverNode = null;
+  FLOW.cm = w.cps.map((_, qi) => (isCpOn(w, qi) ? 1 : 0));
+  FLOW.hm = setup.mode === 'host' ? 1 : 0;
+  box.innerHTML = `<svg class="fls" aria-hidden="true"><g class="lns"></g><g class="pulses"></g><g class="top"></g></svg>`
+    + wfAgentsHtml(w)
+    + w.flow.map((f, i) => f.map((n, j) => `<div class="cap" data-i="${i}" data-j="${j}" data-a="${n.a}" style="${c(i * 2)}">${ex(n.a, 20)}<span>${esc(n.t)}</span></div>`).join('')).join('')
+    + w.cps.map((k, qi) => `<div class="cq" role="button" tabindex="0" data-qi="${qi}" data-after="${k.after}" style="${c(k.after * 2 + 1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" data-qi="${qi}" style="${c(k.after * 2 + 1)}">${esc(k.ask)}</span>`).join('')
+    + (w.loop ? `<span class="lpl" style="${c(w.flow.length * 2)}">${esc(w.loop.label)}</span>` : '')
+    + '<div class="wfv-tip" id="wfvTip" aria-hidden="true"></div>';
+  FLOW.id = w.id; FLOW.cw = null; box.classList.remove('play', 'inspecting', 'pulse-mode', 'to-host', 'to-on', 'launching');
+  if (play) { void box.offsetWidth; box.classList.add('play'); clearTimeout(FLOW.t); FLOW.t = setTimeout(() => box.classList.remove('play'), w.flow.length * 72 + 320); }
+}
+
 /* 超过 4 步折成两行，返回第一行放几步；折弯处不能正好是确认点，第二行也不能从并行开始，从中间往两边找第一个合适的 */
-function flowFold(w){
-  const n=w.flow.length;if(n<5)return 0;
-  return w.flow.map((_,i)=>i).filter(i=>i>1&&i<n-1&&w.flow[i].length===1&&!w.cps.some(c=>c.after===i-1)).sort((a,b)=>Math.abs(a-n/2)-Math.abs(b-n/2))[0]||Math.ceil(n/2);
+function flowFold(w) {
+  const n = w.flow.length; if (n < 5) return 0;
+  return w.flow.map((_, i) => i).filter(i => i > 1 && i < n - 1 && w.flow[i].length === 1 && !w.cps.some(c => c.after === i - 1)).sort((a, b) => Math.abs(a - n / 2) - Math.abs(b - n / 2))[0] || Math.ceil(n / 2);
 }
-/* 竖向：每一行占「确认说明 + 升起 + 并行」这么高；放得下就舒展，放不下按比例收 */
-function flowRows(w,rows,on,H){
-  const h=CAP.h,up=r=>on&&r.some(i=>w.cps.some(c=>c.after===i)),lanes=r=>Math.max(...r.map(i=>w.flow[i].length))-1,lerp=(a,k)=>a[0]+(a[1]-a[0])*k;
-  const need=k=>rows.reduce((s,r)=>s+(up(r)?28+h/2+lerp(CAP.R,k):h/2)+lanes(r)*lerp(CAP.P,k)+h/2,0)+(rows.length-1)*lerp([on?0:18,36],k)+(w.loop?46:0);
-  const k=Math.max(0,Math.min(1,(H-need(0))/(need(1)-need(0)||1))),R=lerp(CAP.R,k),P=lerp(CAP.P,k);
-  let y=10+Math.max(0,(H-need(k))*.46);
-  const ys=rows.map(r=>{y+=up(r)?28+h/2+R:h/2;const at=y;y+=lanes(r)*P+h/2+lerp([on?0:18,36],k);return at;});
-  return {R,P,ys};
+
+/* 竖向：按真实视觉包围盒（含向上凸出的确认文案与底部回路）上下均分剩余留白，消除偏上漂浮 */
+function flowRows(w, rows, cm, hm, H) {
+  const h = CAP.h, cpAt = i => w.cps.findIndex(c => c.after === i);
+  const upAmt = r => Math.max(0, ...r.map(i => { const qi = cpAt(i); return qi >= 0 ? (cm[qi] ?? 0) : 0; }));
+  const lanes = r => Math.max(...r.map(i => w.flow[i].length)) - 1, lerp = (a, k) => a[0] + (a[1] - a[0]) * k;
+  const topPad = 12, botPad = 16 + hm * HOST_RESERVE, avail = Math.max(120, H - topPad - botPad);
+  const need = k => rows.reduce((s, r) => s + (h / 2 + upAmt(r) * (28 + lerp(CAP.R, k))) + lanes(r) * lerp(CAP.P, k) + h / 2, 0) + (rows.length - 1) * lerp([14, 34], k) + (w.loop ? 48 : 0);
+  const k = Math.max(0, Math.min(1, (avail - need(0)) / (need(1) - need(0) || 1))), R = lerp(CAP.R, k), P = lerp(CAP.P, k), rg = lerp([14, 34], k);
+  let y = topPad + Math.max(0, (avail - need(k)) * 0.5);
+  const ys = rows.map(r => { y += h / 2 + upAmt(r) * (28 + R); const at = y; y += lanes(r) * P + h / 2 + rg; return at; });
+  return { R, P, ys };
 }
-function flowPlace(){
-  const box=$('#wfViz'),w=cur(),W=box.clientWidth,H=box.clientHeight;if(!W||!H)return;
-  FLOW.w=W;FLOW.h=H;
-  const caps=[...box.querySelectorAll('.cap')],cqs=[...box.querySelectorAll('.cq')],n=w.flow.length,h=CAP.h,m=FLOW.m,mix=(a,b)=>b+(a-b)*m;
-  if(!FLOW.cw){caps.forEach(e=>e.style.width='');
-    FLOW.cw=w.flow.map((_,i)=>Math.ceil(Math.max(...caps.filter(e=>+e.dataset.i===i).map(e=>e.getBoundingClientRect().width))));
-    FLOW.qw=cqs.map(e=>Math.ceil(e.firstElementChild.offsetWidth));}
-  const all=w.flow.map((_,i)=>i),half=flowFold(w),rows=half?[all.slice(0,half),all.slice(half)]:[all],two=rows.length>1,Wi=W-(two?CAP.turn:0);
-  const A=flowRows(w,rows,true,H-24),B=flowRows(w,rows,false,H-16-HOST_H-16),R=A.R*m,P=mix(A.P,B.P),ys=rows.map((_,r)=>mix(A.ys[r],B.ys[r]));
-  const cp=i=>w.cps.findIndex(c=>c.after===i),qw=FLOW.qw.map(v=>mix(v,66)),qh=mix(h,28),X=[],Q=[];
-  /* 横向：胶囊按文字宽度，剩下的宽度平均分给线；第二行镜像，从右往左 */
-  rows.forEach((r,ri)=>{
-    let fix=0,wt=0;
-    r.forEach((i,j)=>{fix+=FLOW.cw[i];const q=cp(i),tail=j===r.length-1;if(q>=0){fix+=qw[q];wt+=tail?1:2;}else if(!tail)wt+=1.4;});
-    const u=wt?(Wi-fix)/wt:0;let x=0;
-    const put=(v,wd)=>ri?Wi-v-wd:v;
-    r.forEach((i,j)=>{X[i]={x:put(x,FLOW.cw[i]),w:FLOW.cw[i],y:ys[ri],d:ri?-1:1,r:ri};x+=FLOW.cw[i];const q=cp(i),tail=j===r.length-1;
-      if(q>=0){x+=u;Q[q]={x:put(x,qw[q]),w:qw[q],y:ys[ri]-R};x+=qw[q]+(tail?0:u);}else if(!tail)x+=1.4*u;});
-  });
-  const S=[],line=(d,cls,c)=>S.push([d,cls,c]);
-  const out=b=>b.d>0?b.x+b.w:b.x,inn=b=>b.d>0?b.x:b.x+b.w;
-  const bend=(xa,ya,xb,yb)=>{const dy=yb-ya,s=Math.sign(dy),t=Math.sign(xb-xa),mx=(xa+xb)/2,r=Math.min(Math.abs(dy)/2,Math.abs(xb-xa)/2,CAP.r);
-    return Math.abs(dy)<.5?`M${xa} ${ya}H${xb}`:`M${xa} ${ya}H${mx-t*r}Q${mx} ${ya} ${mx} ${ya+s*r}V${yb-s*r}Q${mx} ${yb} ${mx+t*r} ${yb}H${xb}`;};
-  /* 并行的线：从自己那一行拐上来，碰到主线为止 */
-  const side=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),CAP.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0+r}Q${at} ${y0} ${at+t*r} ${y0}`;};
-  /* 并行紧挨着确认点：支线接到主线拐上去（或拐下来）的那段竖线上，一起走 */
-  const join=(x,yj,at,y0,t)=>{const r=Math.min((yj-y0)/2,Math.abs(at-x),CAP.r);return `M${x} ${yj}H${at-t*r}Q${at} ${yj} ${at} ${yj-r}V${y0-Math.min(R/2,r)}`;};
-  for(let i=0;i<n-1;i++){
-    const a=X[i],b=X[i+1],la=w.flow[i].length,lb=w.flow[i+1].length,q=cp(i),c=i*2+1,xa=out(a),xb=inn(b),t=a.d;
-    if(a.r!==b.r){const x=W-1,r=CAP.r;
-      for(let j=la-1;j>0;j--)line(`M${xa} ${a.y+j*P}H${x-r}Q${x} ${a.y+j*P} ${x} ${a.y+j*P+r}`,`ln l${j}`,c);
-      line(`M${xa} ${a.y}H${x-r}Q${x} ${a.y} ${x} ${a.y+r}V${b.y-r}Q${x} ${b.y} ${x-r} ${b.y}H${xb}`,'ln',c);continue;}
-    const mid=(xa+xb)/2,gap=t*12;
-    if(q<0)for(let j=Math.max(la,lb)-1;j>0;j--)line(la>1?side(xa,a.y+j*P,mid+(j-1)*gap,a.y,t):side(xb,a.y+j*P,mid-(j-1)*gap,a.y,-t),`ln l${j}`,c);
-    if(q<0)line(`M${xa} ${a.y}H${xb}`,'ln',c);
-    else{const k={...Q[q],d:t};
-      for(let j=la-1;j>0;j--)line(join(xa,a.y+j*P,(xa+inn(k))/2,a.y,t),`ln l${j}`,c);
-      for(let j=lb-1;j>0;j--)line(join(xb,a.y+j*P,(out(k)+xb)/2,a.y,-t),`ln l${j}`,c);
-      line(bend(xa,a.y,inn(k),k.y),'ln',c);line(bend(out(k),k.y,xb,a.y),'ln',c+.6);}
+
+function flowPlace() {
+  const box = $('#wfViz'), w = cur(), W = box.clientWidth, H = box.clientHeight; if (!W || !H) return;
+  FLOW.w = W; FLOW.h = H;
+  const caps = [...box.querySelectorAll('.cap')], cqs = [...box.querySelectorAll('.cq')], n = w.flow.length, h = CAP.h, cm = FLOW.cm, hm = FLOW.hm;
+  const mix = (a, b, t) => b + (a - b) * t;
+  if (!FLOW.cw) {
+    caps.forEach(e => { e.style.width = ''; });
+    FLOW.cw = w.flow.map((_, i) => Math.ceil(Math.max(...caps.filter(e => +e.dataset.i === i).map(e => e.getBoundingClientRect().width))));
+    FLOW.qw = cqs.map(e => Math.ceil(e.firstElementChild.offsetWidth));
   }
-  const e=cp(n-1);if(e>=0){const a=X[n-1],k={...Q[e],d:a.d};
-    for(let j=w.flow[n-1].length-1;j>0;j--)line(join(out(a),a.y+j*P,(out(a)+inn(k))/2,a.y,a.d),`ln l${j}`,n*2-1);
-    line(bend(out(a),a.y,inn(k),k.y),'ln',n*2-1);}
-  const T=[];
-  /* 折回的第二行从右往左：在折弯和最后一段线上各放一个小箭头指方向 */
-  if(two){const b=X[half],a=X[half-1],x=W-1,lo=a.y+(w.flow[half-1].length-1)*P,y=(lo+b.y)/2+4,z=4,c=`style="--c:${n*2}"`;
-    T.push(`<path class="dir" ${c} d="M${x-z} ${y-z/2}L${x} ${y+z/2}L${x+z} ${y-z/2}"/>`);
-    const p=X[n-2],e2=X[n-1],v=(p.x+e2.x+e2.w)/2;if(cp(n-2)<0)T.push(`<path class="dir" ${c} d="M${v+z/2} ${e2.y-z}L${v-z/2} ${e2.y}L${v+z/2} ${e2.y+z}"/>`);}
-  if(w.loop){const a=X[w.loop.from],b=X[w.loop.to],xa=a.x+a.w/2,xb=b.x+b.w/2,y=a.y+h/2+6,z=y+16;
-    T.push(`<path class="lp" style="--c:${n*2}" d="M${xa} ${y}V${z-10}Q${xa} ${z} ${xa-10} ${z}H${xb+10}Q${xb} ${z} ${xb} ${z-10}V${y+4}"/><path class="lpt" style="--c:${n*2}" d="M${xb-5} ${y+6}L${xb} ${y}L${xb+5} ${y+6}"/>`);
-    const l=box.querySelector('.lpl');l.style.translate=`${(xa+xb)/2-l.offsetWidth/2}px ${z+4}px`;}
-  const g=box.querySelector('.lns');
-  if(g.childElementCount!==S.length)g.innerHTML=S.map(([,cls,c])=>`<path class="${cls}" style="--c:${c}" pathLength="1"/>`).join('');
-  S.forEach(([d],i)=>g.children[i].setAttribute('d',d));
-  box.querySelector('.top').innerHTML=T.join('');
-  let z=0;w.flow.forEach((f,i)=>f.forEach((_,j)=>{const s=caps[z++].style;s.width=X[i].w+'px';s.translate=`${X[i].x}px ${X[i].y+j*P-h/2}px`;}));
-  const on=Math.max(0,m*2-1),off=Math.max(0,1-m*2);
-  cqs.forEach((el,i)=>{const k=Q[i],a=el.nextElementSibling;
-    el.style.cssText=`--c:${w.cps[i].after*2+1};--o:${(1-m).toFixed(3)};width:${k.w}px;height:${qh}px;translate:${k.x}px ${k.y-qh/2}px`;
-    el.children[0].style.opacity=on;el.children[1].style.opacity=off;
-    a.style.translate=`${Math.max(0,Math.min(W-a.offsetWidth,k.x+k.w/2-a.offsetWidth/2))}px ${k.y-h/2-28}px`;a.style.opacity=on;});
+  const allIdx = w.flow.map((_, i) => i), half = flowFold(w), rows = half ? [allIdx.slice(0, half), allIdx.slice(half)] : [allIdx], two = rows.length > 1, Wi = W - (two ? CAP.turn : 0);
+  const { R, P, ys } = flowRows(w, rows, cm, hm, H);
+  const cp = i => w.cps.findIndex(c => c.after === i);
+  const qw = FLOW.qw.map((v, qi) => mix(v, 66, cm[qi] ?? 0)), qh = FLOW.qw.map((_, qi) => mix(h, 28, cm[qi] ?? 0));
+  const X = [], Q = [];
+  rows.forEach((r, ri) => {
+    let fix = 0, wt = 0;
+    r.forEach((i, j) => { fix += FLOW.cw[i]; const qi = cp(i), tail = j === r.length - 1; if (qi >= 0) { fix += qw[qi]; wt += tail ? 1 : 2; } else if (!tail) wt += 1.4; });
+    const u = wt ? (Wi - fix) / wt : 0; let x = 0;
+    const put = (v, wd) => (ri ? Wi - v - wd : v);
+    r.forEach((i, j) => {
+      X[i] = { x: put(x, FLOW.cw[i]), w: FLOW.cw[i], y: ys[ri], d: ri ? -1 : 1, r: ri }; x += FLOW.cw[i];
+      const qi = cp(i), tail = j === r.length - 1;
+      if (qi >= 0) { x += u; const m = cm[qi] ?? 0; Q[qi] = { x: put(x, qw[qi]), w: qw[qi], h: qh[qi], y: ys[ri] - R * m, m }; x += qw[qi] + (tail ? 0 : u); } else if (!tail) x += 1.4 * u;
+    });
+  });
+  const S = [], line = (d, cls, c, meta = {}) => S.push([d, cls, c, meta]);
+  const out = b => (b.d > 0 ? b.x + b.w : b.x), inn = b => (b.d > 0 ? b.x : b.x + b.w);
+  const bend = (xa, ya, xb, yb) => {
+    const dy = yb - ya, s = Math.sign(dy), t = Math.sign(xb - xa), mx = (xa + xb) / 2, r = Math.min(Math.abs(dy) / 2, Math.abs(xb - xa) / 2, CAP.r);
+    return Math.abs(dy) < 0.5 ? `M${xa} ${ya}H${xb}` : `M${xa} ${ya}H${mx - t * r}Q${mx} ${ya} ${mx} ${ya + s * r}V${yb - s * r}Q${mx} ${yb} ${mx + t * r} ${yb}H${xb}`;
+  };
+  const side = (x, yj, at, y0, t) => { const r = Math.min((yj - y0) / 2, Math.abs(at - x), CAP.r); return `M${x} ${yj}H${at - t * r}Q${at} ${yj} ${at} ${yj - r}V${y0 + r}Q${at} ${y0} ${at + t * r} ${y0}`; };
+  const join = (x, yj, at, y0, t, rUp) => { const r = Math.min((yj - y0) / 2, Math.abs(at - x), CAP.r); return rUp < 1 ? side(x, yj, at, y0, t) : `M${x} ${yj}H${at - t * r}Q${at} ${yj} ${at} ${yj - r}V${y0 - Math.min(rUp / 2, r)}`; };
+  for (let i = 0; i < n - 1; i += 1) {
+    const a = X[i], b = X[i + 1], la = w.flow[i].length, lb = w.flow[i + 1].length, qi = cp(i), c = i * 2 + 1, xa = out(a), xb = inn(b), t = a.d;
+    if (a.r !== b.r) {
+      const x = W - 1, r = CAP.r;
+      for (let j = la - 1; j > 0; j -= 1) line(`M${xa} ${a.y + j * P}H${x - r}Q${x} ${a.y + j * P} ${x} ${a.y + j * P + r}`, `ln l${j}`, c, { from: i, to: i + 1, fj: j, tj: 0 });
+      line(`M${xa} ${a.y}H${x - r}Q${x} ${a.y} ${x} ${a.y + r}V${b.y - r}Q${x} ${b.y} ${x - r} ${b.y}H${xb}`, 'ln', c, { from: i, to: i + 1, fj: 0, tj: 0, main: 1 });
+      continue;
+    }
+    const mid = (xa + xb) / 2, gap = t * 12;
+    if (qi < 0) {
+      for (let j = Math.max(la, lb) - 1; j > 0; j -= 1) line(la > 1 ? side(xa, a.y + j * P, mid + (j - 1) * gap, a.y, t) : side(xb, a.y + j * P, mid - (j - 1) * gap, a.y, -t), `ln l${j}`, c, { from: i, to: i + 1, fj: la > 1 ? j : 0, tj: lb > 1 ? j : 0 });
+      line(`M${xa} ${a.y}H${xb}`, 'ln', c, { from: i, to: i + 1, fj: 0, tj: 0, main: 1 });
+    } else {
+      const k = { ...Q[qi], d: t }, rUp = R * k.m;
+      for (let j = la - 1; j > 0; j -= 1) line(join(xa, a.y + j * P, (xa + inn(k)) / 2, a.y, t, rUp), `ln l${j}`, c, { from: i, to: i + 1, fj: j, cp: qi });
+      for (let j = lb - 1; j > 0; j -= 1) line(join(xb, a.y + j * P, (out(k) + xb) / 2, a.y, -t, rUp), `ln l${j}`, c, { from: i, to: i + 1, tj: j, cp: qi });
+      line(bend(xa, a.y, inn(k), k.y), 'ln', c, { from: i, fj: 0, cp: qi, main: 1 });
+      line(bend(out(k), k.y, xb, a.y), 'ln', c + 0.6, { to: i + 1, tj: 0, cp: qi, main: 1 });
+    }
+  }
+  const e = cp(n - 1);
+  if (e >= 0) {
+    const a = X[n - 1], k = { ...Q[e], d: a.d }, rUp = R * k.m;
+    for (let j = w.flow[n - 1].length - 1; j > 0; j -= 1) line(join(out(a), a.y + j * P, (out(a) + inn(k)) / 2, a.y, a.d, rUp), `ln l${j}`, n * 2 - 1, { from: n - 1, fj: j, cp: e });
+    line(bend(out(a), a.y, inn(k), k.y), 'ln', n * 2 - 1, { from: n - 1, fj: 0, cp: e, main: 1 });
+  }
+  const T = [];
+  if (two) {
+    const b = X[half], a = X[half - 1], x = W - 1, la = w.flow[half - 1].length, lo = a.y + (la - 1) * P, y = ((lo + CAP.r) + (b.y - CAP.r)) / 2, z = 4, c = `style="--c:${n * 2}"`;
+    T.push(`<path class="dir" ${c} d="M${x - z} ${y - z / 2}L${x} ${y + z / 2}L${x + z} ${y - z / 2}"/>`);
+    const p = X[n - 2], e2 = X[n - 1], v = (p.x + e2.x + e2.w) / 2;
+    if (cp(n - 2) < 0) T.push(`<path class="dir" ${c} d="M${v + z / 2} ${e2.y - z}L${v - z / 2} ${e2.y}L${v + z / 2} ${e2.y + z}"/>`);
+  }
+  if (w.loop) {
+    const a = X[w.loop.from], b = X[w.loop.to], xa = a.x + a.w / 2, xb = b.x + b.w / 2, y = a.y + h / 2 + 9, z = y + 17;
+    T.push(`<path class="lp" data-loop="1" style="--c:${n * 2}" d="M${xa} ${y}V${z - 10}Q${xa} ${z} ${xa - 10} ${z}H${xb + 10}Q${xb} ${z} ${xb} ${z - 10}V${y + 4}"/><path class="lpt" data-loop="1" style="--c:${n * 2}" d="M${xb - 4} ${y + 5}L${xb} ${y + 1}L${xb + 4} ${y + 5}"/>`);
+    const l = box.querySelector('.lpl'); l.style.translate = `${(xa + xb) / 2 - l.offsetWidth / 2}px ${z + 5}px`;
+  }
+  const g = box.querySelector('.lns'), pg = box.querySelector('.pulses');
+  if (g.childElementCount !== S.length) {
+    g.innerHTML = S.map(([, cls, c, mt]) => `<path class="${cls}" style="--c:${c}" pathLength="1"${mt.from != null ? ` data-from="${mt.from}"` : ''}${mt.to != null ? ` data-to="${mt.to}"` : ''}${mt.fj != null ? ` data-fj="${mt.fj}"` : ''}${mt.tj != null ? ` data-tj="${mt.tj}"` : ''}${mt.cp != null ? ` data-cp="${mt.cp}"` : ''}${mt.main ? ' data-main="1"' : ''}/>`).join('');
+    pg.innerHTML = S.filter(([, , , mt]) => mt.main).map(() => '<path pathLength="1"/>').join('');
+  }
+  let pi = 0;
+  S.forEach(([d, , , mt], i) => { g.children[i].setAttribute('d', d); if (mt.main && pg.children[pi]) pg.children[pi++].setAttribute('d', d); });
+  box.querySelector('.top').innerHTML = T.join('');
+  let z = 0;
+  w.flow.forEach((f, i) => f.forEach((_, j) => { const s = caps[z++].style; s.width = `${X[i].w}px`; s.translate = `${X[i].x}px ${X[i].y + j * P - h / 2}px`; }));
+  cqs.forEach((el, i) => {
+    const k = Q[i], a = el.nextElementSibling, m = k.m, on = Math.max(0, m * 2 - 1), off = Math.max(0, 1 - m * 2);
+    el.style.cssText = `--c:${w.cps[i].after * 2 + 1};--o:${(1 - m).toFixed(3)};width:${k.w}px;height:${k.h}px;translate:${k.x}px ${k.y - k.h / 2}px`;
+    el.setAttribute('aria-label', `${w.cps[i].t}：${m > 0.5 ? '在场固定等你确认（要全程代定请切夜间托管）' : '夜间托管自动代你定'}`);
+    el.children[0].style.opacity = on; el.children[1].style.opacity = off;
+    a.style.translate = `${Math.max(0, Math.min(W - a.offsetWidth, k.x + k.w / 2 - a.offsetWidth / 2))}px ${k.y - h / 2 - 28}px`; a.style.opacity = on;
+  });
+  applyWfInspect();
 }
-/* 切换在场 / 托管：位置从一头插值到另一头 */
-function flowMode(on){
-  cancelAnimationFrame(FLOW.raf);const from=FLOW.m,to=on?1:0;
-  if(motion.off||!$('#wfViz').clientWidth||from===to){FLOW.m=to;flowPlace();return;}
-  const t0=performance.now();
-  const f=t=>{const p=c01((t-t0)/380),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;FLOW.m=from+(to-from)*e;flowPlace();if(p<1)FLOW.raf=requestAnimationFrame(f);};
-  FLOW.raf=requestAnimationFrame(f);
+
+function flowAnimateTo(targetCm, targetHm) {
+  cancelAnimationFrame(FLOW.raf); FLOW.raf = 0;
+  const targetId = FLOW.id;
+  const fromCm = [...FLOW.cm], fromHm = FLOW.hm;
+  const same = fromHm === targetHm && fromCm.length === targetCm.length && fromCm.every((v, i) => Math.abs(v - targetCm[i]) < 0.001);
+  if (motion.off || !$('#wfViz').clientWidth || same) { FLOW.cm = [...targetCm]; FLOW.hm = targetHm; flowPlace(); return; }
+  const t0 = performance.now();
+  const f = t => {
+    if (FLOW.id !== targetId) { FLOW.raf = 0; return; }
+    const p = c01((t - t0) / 360), e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+    FLOW.cm = targetCm.map((to, i) => (fromCm[i] ?? to) + (to - (fromCm[i] ?? to)) * e);
+    FLOW.hm = fromHm + (targetHm - fromHm) * e;
+    flowPlace();
+    if (p < 1) FLOW.raf = requestAnimationFrame(f);
+    else FLOW.raf = 0;
+  };
+  FLOW.raf = requestAnimationFrame(f);
+}
+
+function triggerModePulse(toHost) {
+  if (motion.off) return;
+  const box = $('#wfViz');
+  box.classList.remove('pulse-mode', 'to-host', 'to-on');
+  void box.offsetWidth;
+  box.classList.add('pulse-mode', toHost ? 'to-host' : 'to-on');
+  clearTimeout(FLOW.pt);
+  FLOW.pt = setTimeout(() => box.classList.remove('pulse-mode', 'to-host', 'to-on'), 560);
+}
+
+function placeWfTip(anchor, tip) {
+  const box = $('#wfViz'), br = box.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+  const hostEl = $('#host'), hb = hostEl.classList.contains('show') ? hostEl.getBoundingClientRect() : null;
+  const maxY = hb ? (hb.top - br.top - 8) : (br.height - 8);
+  tip.classList.add('show');
+  const tw = tip.offsetWidth, th = tip.offsetHeight || 28;
+  const ax = ar.left - br.left, ay = ar.top - br.top, ab = ar.bottom - br.top, cx = ax + ar.width / 2;
+  const obs = [...box.querySelectorAll('.cap,.cq,.cqa,.lpl,.wfd-agents')].filter(el => el !== anchor && parseFloat(getComputedStyle(el).opacity) > 0.08).map(el => {
+    const r = el.getBoundingClientRect(); return { l: r.left - br.left - 4, t: r.top - br.top - 4, r: r.right - br.left + 4, b: r.bottom - br.top + 4 };
+  });
+  const clampX = x => Math.max(0, Math.min(br.width - tw, x));
+  const cands = [
+    { x: clampX(cx - tw / 2), y: ab + 8, p: 0 },
+    { x: clampX(ax + ar.width - tw), y: ab + 8, p: 1 },
+    { x: clampX(ax), y: ab + 8, p: 1 },
+    { x: clampX(cx - tw / 2), y: ay - th - 8, p: 2 },
+    { x: clampX(ax + ar.width - tw), y: ay - th - 8, p: 3 },
+    { x: clampX(ax), y: ay - th - 8, p: 3 },
+  ].filter(c => c.y >= 4 && c.y + th <= maxY);
+  const score = c => obs.reduce((s, o) => { const ox = Math.max(0, Math.min(c.x + tw, o.r) - Math.max(c.x, o.l)), oy = Math.max(0, Math.min(c.y + th, o.b) - Math.max(c.y, o.t)); return s + ox * oy; }, 0) * 100 + c.p;
+  const best = cands.sort((a, b) => score(a) - score(b))[0] || { x: clampX(cx - tw / 2), y: Math.max(4, Math.min(maxY - th, ab + 8)) };
+  tip.style.left = `${Math.round(best.x)}px`;
+  tip.style.top = `${Math.round(best.y)}px`;
+}
+
+function applyWfInspect() {
+  const box = $('#wfViz'); if (!box) return;
+  const tip = $('#wfvTip'), w = cur();
+  const ag = UI.hoverAgent || UI.pinAgent, hv = UI.hoverNode;
+  box.querySelectorAll('.hl').forEach(el => el.classList.remove('hl'));
+  if (!ag && !hv) { box.classList.remove('inspecting', 'node-mode', 'agent-mode'); if (tip) tip.classList.remove('show'); return; }
+  box.classList.add('inspecting');
+  box.classList.toggle('node-mode', !!hv);
+  box.classList.toggle('agent-mode', !hv && !!ag);
+  if (hv) {
+    if (hv.type === 'step') {
+      const el = box.querySelector(`.cap[data-i="${hv.i}"][data-j="${hv.j}"]`);
+      if (el) el.classList.add('hl');
+      box.querySelectorAll('.fls .lns path').forEach(p => {
+        const pf = p.dataset.from != null ? +p.dataset.from : -1, pt = p.dataset.to != null ? +p.dataset.to : -1;
+        const fj = p.dataset.fj != null ? +p.dataset.fj : -1, tj = p.dataset.tj != null ? +p.dataset.tj : -1;
+        const matchOut = pf === hv.i && (fj === hv.j || (hv.j === 0 && fj < 0));
+        const matchIn = pt === hv.i && (tj === hv.j || (hv.j === 0 && tj < 0));
+        if (matchOut || matchIn) {
+          p.classList.add('hl');
+          if (p.dataset.cp != null) {
+            const qi = +p.dataset.cp;
+            box.querySelector(`.cq[data-qi="${qi}"]`)?.classList.add('hl');
+            box.querySelector(`.cqa[data-qi="${qi}"]`)?.classList.add('hl');
+          }
+          if (matchOut && pt >= 0) box.querySelector(`.cap[data-i="${pt}"][data-j="${tj >= 0 ? tj : 0}"]`)?.classList.add('hl');
+          if (matchIn && pf >= 0) box.querySelector(`.cap[data-i="${pf}"][data-j="${fj >= 0 ? fj : 0}"]`)?.classList.add('hl');
+        }
+      });
+      if (w.loop && (hv.i === w.loop.from || hv.i === w.loop.to)) box.querySelectorAll('[data-loop],.lpl').forEach(x => x.classList.add('hl'));
+      if (tip && el) {
+        const node = w.flow[hv.i]?.[hv.j];
+        if (node) {
+          tip.innerHTML = `<b>${esc(AG[node.a].n)}</b><span class="ts">·</span><span>${esc(node.d || node.t)}</span>${node.e ? `<span class="ts">·</span><span class="te num">${esc(node.e)}</span>` : ''}`;
+          placeWfTip(el, tip);
+        }
+      }
+    } else if (hv.type === 'cp') {
+      const el = box.querySelector(`.cq[data-qi="${hv.qi}"]`);
+      if (el) el.classList.add('hl');
+      box.querySelector(`.cqa[data-qi="${hv.qi}"]`)?.classList.add('hl');
+      box.querySelectorAll(`.fls .lns path[data-cp="${hv.qi}"]`).forEach(p => {
+        p.classList.add('hl');
+        if (p.dataset.from != null) box.querySelector(`.cap[data-i="${p.dataset.from}"][data-j="${p.dataset.fj || 0}"]`)?.classList.add('hl');
+        if (p.dataset.to != null) box.querySelector(`.cap[data-i="${p.dataset.to}"][data-j="${p.dataset.tj || 0}"]`)?.classList.add('hl');
+      });
+      if (tip && el) {
+        tip.innerHTML = setup.mode === 'host'
+          ? '<b>夜间代定</b><span class="ts">·</span><span>按预检偏好自动放行，写进明早简报</span>'
+          : '<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">要代定请切夜间托管</span>';
+        placeWfTip(el, tip);
+      }
+    }
+  } else if (ag) {
+    if (tip) tip.classList.remove('show');
+    const stepSet = new Set();
+    box.querySelectorAll(`.cap[data-a="${ag}"]`).forEach(el => { el.classList.add('hl'); stepSet.add(`${el.dataset.i}:${el.dataset.j}`); });
+    box.querySelectorAll('.fls .lns path').forEach(p => {
+      const k1 = `${p.dataset.from}:${p.dataset.fj || 0}`, k2 = `${p.dataset.to}:${p.dataset.tj || 0}`;
+      if (stepSet.has(k1) || stepSet.has(k2)) p.classList.add('hl');
+    });
+  }
+}
+
+function toggleCheckpoint(qi) {
+  const w = cur();
+  if (!w.cps[qi]) return;
+  if (setup.mode === 'host') { toast('夜间托管下所有确认点均自动代定'); return; }
+  // 真实工作流在场模式固定确认点由 2026-12-10 登记规则与后台工作流定义控制，/api/dispatch 不接受单点绕过；不造假开关
+  toast(`在场模式下「${w.cps[qi].t}」固定等你确认；要全程代定请切到「夜间托管」`);
 }
 
 function renderDetail() {
-  const w = cur(), h = setup.mode === 'host', n = w.cps.length, end = n && w.cps.every(c => c.after === w.flow.length - 1);
+  const w = cur(), h = setup.mode === 'host', totalCps = w.cps.length;
+  const activeList = h ? [] : w.cps.filter((_, qi) => isCpOn(w, qi));
+  const activeCps = activeList.length, end = activeCps && activeList.every(c => c.after === w.flow.length - 1);
   // 「一次做完」在场时这一句是常浩 2026-12-10 定的：工作流自己碰到要他选的事会停
-  $('#wfSay').textContent = w.id === 'dev' && !h ? '碰到要你选的事才停下问你' : !n ? '全程自动，不用等你' : h ? '夜里不等你，代你定的写进早报' : `${end ? '最后' : '中途'}等你确认 ${n} 次`;
-  // 选中的那条被搜索筛掉时，左边看不到名字，在这里补上
+  if (w.id === 'dev' && !h) $('#wfSay').textContent = '碰到要你选的事才停下问你';
+  else if (!totalCps) $('#wfSay').textContent = '全程自动，不用等你';
+  else if (h) $('#wfSay').textContent = '夜里不等你，代你定的写进早报';
+  else if (!activeCps) $('#wfSay').textContent = '全程自动，已全部设为代你定';
+  else $('#wfSay').textContent = `${end ? '最后' : '中途'}等你确认 ${activeCps} 次`;
+
   const eta = state?.etas[w.id];
-  $('#wfMeta').textContent = `${$('#wfGallery').classList.contains('none') ? `${w.name} · ` : ''}${w.flow.length} 步 · ${eta ? `约 ${eta} 分钟` : w.eta} · ${versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[versions[w.id].implementer].n}` : w.slug}`;
-  $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${h ? '代你定' : '等你确认'}`).join('')).join('，然后')}`);
+  const parts = [];
+  if ($('#wfGallery').classList.contains('none')) parts.push(esc(w.name));
+  parts.push(`${w.flow.length} 步`, esc(eta ? `约 ${eta} 分钟` : w.eta), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[versions[w.id].implementer].n}` : w.slug));
+  $('#wfMeta').innerHTML = parts.join('<span class="sep">·</span>');
+  $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${isCpOn(w, w.cps.indexOf(k)) ? '等你确认' : '代你定'}`).join('')).join('，然后')}`);
   if (FLOW.id !== w.id) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
 
 function renderGallery() {
   const k = q.trim().toLowerCase(), box = $('#wfGallery');
+  const matchId = matchWorkflowForTask($('#s2Task').textContent);
   const list = [...WORKFLOWS.filter(w => pinned.has(w.id)), ...WORKFLOWS.filter(w => !pinned.has(w.id))].map(configured).filter(w => !k || wfText(w).includes(k));
+  $('#wfSearchWrap')?.classList.toggle('has-q', !!k);
   $('#wfCountMeta').textContent = k ? `${list.length} / ${WORKFLOWS.length}` : '';
-  box.innerHTML = list.length ? list.map(renderWfRow).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  const clr = $('#wfClear'); if (clr) clr.hidden = !k;
+  box.innerHTML = list.length ? list.map(w => renderWfRow(w, matchId)).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
   const i = list.findIndex(w => w.id === cur().id);
   box.classList.toggle('none', i < 0);
   if (i >= 0) box.style.setProperty('--i', i);
-  // 选中的那条被筛掉时，键盘从第一条结果进列表
   else box.querySelector('.wfr')?.setAttribute('tabindex', '0');
   renderDetail();
 }
@@ -192,20 +384,26 @@ function renderAsk() {
   showing = key;
   $('#hostQ').textContent = a.q;
   $('#ansRec').disabled = !a.rec?.trim();
-  $('#hostSub').textContent = (a.rec?.trim() ? '推荐' + a.rec : '没有推荐') + '。可以不答，早上再问你';
+  $('#hostSub').textContent = `${a.rec?.trim() ? '推荐' + a.rec : '没有推荐'}。可以不答，早上再问你`;
   $('#customAnsInput').value = '';
   $('#customAnsBox').classList.remove('show');
   ['#ansRec', '#ansCustomBtn'].forEach(x => $(x).setAttribute('aria-pressed', 'false'));
 }
 
-export function setMode(h) {
+export function setMode(h, instant = false) {
+  const changed = (setup.mode === 'host') !== !!h;
   setup.mode = h ? 'host' : 'on';
-  all('.mode-opt').forEach(x => { const on = (x.dataset.m === 'host') === h; x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
+  $('.mode-seg')?.setAttribute('data-mode', h ? 'host' : 'on');
+  $('#wfdIsland')?.classList.toggle('is-host', !!h);
+  all('.mode-opt').forEach(x => { const on = (x.dataset.m === 'host') === !!h; x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
   renderAsk();
   renderDetail();
-  flowMode(!h);
+  const w = cur(), targetCm = w.cps.map((_, qi) => (isCpOn(w, qi) ? 1 : 0)), targetHm = h ? 1 : 0;
+  if (instant) { FLOW.cm = [...targetCm]; FLOW.hm = targetHm; flowPlace(); }
+  else { flowAnimateTo(targetCm, targetHm); if (changed) triggerModePulse(!!h); }
   renderFoot();
 }
+
 function selectWorkflow(id, focus) {
   setup.wf = id;
   renderGallery();
@@ -216,6 +414,7 @@ function selectWorkflow(id, focus) {
 export function enterSetup({ wf } = {}) {
   if (WORKFLOW_BY_ID[wf]) setup.wf = wf;
   reloadStandards();
+  syncS2Project();
   $('#s2Task').textContent = draft.text.trim();
   $('#s2Task').title = draft.text.trim();
   renderGallery();
@@ -225,7 +424,6 @@ export function syncSetup(next) { state = next; renderAsk(); renderDetail(); ren
 
 async function start() {
   if (busy || !versions) return;
-  // 原来的项目被移出名册或改成禁写：一个请求都不发（派单、排队、预检、托管开关），等他重选项目
   if (!projectReady()) { toast(PROJECT_LOST, 6000); return; }
   busy = true;
   renderFoot();
@@ -233,6 +431,7 @@ async function start() {
   try {
     const workflow = cur().id, standard = versions[workflow]?.key;
     const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]) };
+    if (!motion.off) { $('#s2Panel')?.classList.add('launching'); $('#wfViz')?.classList.add('launching'); }
     if (host) {
       const r = await api('/api/host', { ...body, from: win?.from ?? null, until: win?.until ?? null });
       await onStarted({ queueId: r.id, problem: r.armed ? '' : r.message });
@@ -241,6 +440,8 @@ async function start() {
     if (err.code === 'STANDARD_CHANGED') reloadStandards();
     toast(err.message, 6000);
   }
+  $('#s2Panel')?.classList.remove('launching');
+  $('#wfViz')?.classList.remove('launching');
   busy = false;
   renderFoot();
 }
@@ -249,6 +450,7 @@ export function initSetup({ started, answer }) {
   onStarted = started;
   onAnswer = answer;
   $('#wfSearch').addEventListener('input', e => { q = e.target.value; renderGallery(); });
+  $('#wfClear')?.addEventListener('click', () => { q = ''; $('#wfSearch').value = ''; renderGallery(); $('#wfSearch').focus(); });
   $('#wfGallery').addEventListener('click', e => {
     if (e.target.closest('#wfReset')) { q = ''; $('#wfSearch').value = ''; renderGallery(); $('#wfSearch').focus(); return; }
     const pin = e.target.closest('[data-pin]');
@@ -273,6 +475,38 @@ export function initSetup({ started, answer }) {
       selectWorkflow(n.dataset.wf, true);
     }
   });
+  // C1/C2/C3 流程图交互
+  const viz = $('#wfViz');
+  viz.addEventListener('mouseover', e => {
+    const ag = e.target.closest('.wfd-ag');
+    if (ag) { UI.hoverAgent = ag.dataset.ag; UI.hoverNode = null; applyWfInspect(); return; }
+    const cap = e.target.closest('.cap');
+    if (cap) { UI.hoverAgent = ''; UI.hoverNode = { type: 'step', i: +cap.dataset.i, j: +cap.dataset.j }; applyWfInspect(); return; }
+    const cq = e.target.closest('.cq');
+    if (cq) { UI.hoverAgent = ''; UI.hoverNode = { type: 'cp', qi: +cq.dataset.qi }; applyWfInspect(); }
+  });
+  viz.addEventListener('mouseout', e => {
+    const to = e.relatedTarget;
+    if (to && viz.contains(to) && to.closest('.cap,.cq,.wfd-ag')) return;
+    UI.hoverAgent = ''; UI.hoverNode = null; applyWfInspect();
+  });
+  viz.addEventListener('click', e => {
+    const ag = e.target.closest('.wfd-ag');
+    if (ag) {
+      const a = ag.dataset.ag;
+      UI.pinAgent = UI.pinAgent === a ? '' : a;
+      viz.querySelectorAll('.wfd-ag').forEach(b => { const on = b.dataset.ag === UI.pinAgent; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      applyWfInspect();
+      return;
+    }
+    const cq = e.target.closest('.cq');
+    if (cq) toggleCheckpoint(+cq.dataset.qi);
+  });
+  viz.addEventListener('keydown', e => {
+    const cq = e.target.closest('.cq');
+    if (cq && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleCheckpoint(+cq.dataset.qi); }
+  });
+
   all('.mode-opt').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m === 'host')));
   $('.mode-seg').addEventListener('keydown', e => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); setMode(setup.mode !== 'host'); $('.mode-opt[aria-checked=true]').focus(); });
   $('#ansRec').addEventListener('click', () => {
@@ -284,10 +518,10 @@ export function initSetup({ started, answer }) {
     onAnswer(a, { choice: 'recommend' }, `已按推荐：${a.rec}`);
   });
   $('#ansCustomBtn').addEventListener('click', () => { $('#ansCustomBtn').setAttribute('aria-pressed', 'true'); $('#ansRec').setAttribute('aria-pressed', 'false'); $('#customAnsBox').classList.add('show'); $('#customAnsInput').focus(); });
+  $('#customAnsCancel')?.addEventListener('click', () => { $('#customAnsBox').classList.remove('show'); $('#ansCustomBtn').setAttribute('aria-pressed', 'false'); });
   $('#customAnsSave').addEventListener('click', () => { const text = $('#customAnsInput').value.trim(); if (!text) { $('#customAnsInput').focus(); return; } onAnswer(asked(), { choice: 'custom', text }, '预检决定已保存'); });
-  $('#customAnsInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#customAnsSave').click(); } });
+  $('#customAnsInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#customAnsSave').click(); } else if (e.key === 'Escape') $('#customAnsCancel')?.click(); });
   $('#start').addEventListener('click', start);
-  // 尺寸变了重排；从别的阶段切过来（原来宽度是 0）时从头画一遍。字体晚到时按新的文字宽度重排
   new ResizeObserver(() => {
     const b = $('#wfViz');
     if (!b.clientWidth) { FLOW.w = 0; return; }
