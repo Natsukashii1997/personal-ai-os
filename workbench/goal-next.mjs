@@ -7,7 +7,7 @@
 // 本模块没有执行、发通知和写入能力。primary 是一个优先建议，items 保留各项原因及回查线索。
 import { isDeepStrictEqual } from 'node:util';
 import { objectiveReport } from './outcome-evidence.mjs';
-import { instant, named, visible } from './objectives.mjs';
+import { belongsTo, instant, named, rememberFirst, visible } from './objectives.mjs';
 
 const matches = (scope, row) => ['project', 'chain', 'object', 'version'].every(k => scope[k] === row?.[k]);
 const refs = rows => [...new Set(rows.map(r => r.ref))].sort();
@@ -41,6 +41,7 @@ function permissionFor(c, permissions) {
   return last;
 }
 
+// 新版预算是同一目标的总上限。换版、撤回后重开不归零，抬高上限也只增加差额。
 function limits(plan, cost, asOf) {
   const stopped = [];
   if (plan.deadline !== null && asOf >= plan.deadline) stopped.push('deadline');
@@ -106,25 +107,97 @@ function reviewHistory(rows, gate) {
   return { stale: stale.slice(-2), unchanged, failed: failedAt >= (latest?.at ?? 0) };
 }
 
+// settlements 是可选的终结原件，不计作交付。沿用原委托的目标版、标准和实际产物版，
+// order / worker 为原单号和子运行号。无单号的在途许可还要用 flightRef 指向许可原件。
+// 旧版结束后的交回不再计成绩，须单独提供结清原件。须在未结事实之后明确核实终止且无后续动作。
+// 不接收同引用改写，较晚发生的新活动仍需核对。仅回传已用原件的引用。
+function settlementProofs(target, records, asOf) {
+  if (!Array.isArray(records)) throw Error('委托终结快照无效');
+  const index = new Map();
+  for (const r of records) {
+    if (!visible(r, asOf) || !belongsTo(target, r.goal)) continue;
+    if (!named(r.ref)) throw Error('终结原件缺少引用');
+    rememberFirst(index, JSON.stringify([r.goal.version, r.ref]), r, '同一终结原件冲突');
+  }
+  return [...index.values()].filter(r => r.trust === 'verified' && r.mode === 'actual' &&
+    r.status === 'terminated' && r.noFurtherAction === true && named(r.order) && named(r.worker) && r.order !== r.worker)
+    .sort((a, b) => a.at - b.at || order(a.ref, b.ref));
+}
+
+function removeSettled(rows, proofs, used) {
+  return rows.filter(r => {
+    if (r.source !== 'handback' || r.mode !== 'actual' || !r.order || !r.worker ||
+        r.order.child !== r.worker.id || r.worker.parent !== r.order.id) return true;
+    const match = proofs.find(p => p.goal.version === r.goal.version && p.criterion === r.criterion && matches(r, p) &&
+      p.order === r.order.id && p.worker === r.worker.id && p.at > r.at && p.ref !== r.ref);
+    if (!match) return true;
+    used.add(JSON.stringify({ original: r.ref, proof: match.ref, goalVersion: r.goal.version }));
+    return false;
+  });
+}
+
 // 一笔通过只消除同一委托同一子运行的旧缺口。引用由 T02 核定，不能靠编号或时间猜测已交回。
 function openReceipts(c, rows) {
   if (c.dimension !== 'engineering') return [];
-  const receipts = rows.filter(r => r.source === 'handback');
+  const actualPass = c.status === 'met' && rows.some(r => r.mode === 'actual' && c.refs.includes(r.ref));
+  const receipts = rows.filter(r => r.source === 'handback' && !(actualPass && r.mode === 'trial'));
   const valid = receipts.filter(r => matches(c, r) && r.trust === 'verified' && c.refs.includes(r.ref));
-  return receipts.filter(r => !valid.some(v => v.order.id === r.order?.id && v.worker.id === r.worker?.id &&
-    v.at >= r.at && v.version === r.version));
+  return receipts.filter(r => !valid.includes(r) && !valid.some(v => v.order.id === r.order?.id && v.worker.id === r.worker?.id &&
+    v.at > r.at && v.version === r.version && v.mode === r.mode));
 }
 
-// 同一运行的步骤重试不影响连续性。被标为 retry 的独立终态须额外确认独立归属。
+const inScope = (c, r) => c.id === r.criterion && c.project === r.project && c.chain === r.chain && c.object === r.object;
+
+// 即使目标已经撤回，曾经核实的在途事实依然需要原单结果。许可更新本身不能结单。
+function openFlights(c, permissions, rows, proofs, used) {
+  const flights = permissions.filter(p => sameItem(c, p) && p.state === 'in-flight' &&
+    p.mode === 'actual' && p.trust === 'verified' && named(p.ref));
+  return flights.filter(f => {
+    const same = rows.filter(r => r.source === 'handback' && r.mode === 'actual' && named(f.order) &&
+      r.order?.id === f.order && (!f.worker || r.worker?.id === f.worker));
+    if (same.some(r => c.refs.includes(r.ref) && r.trust === 'verified' && r.at > f.at)) return false;
+    // 无单号时必须显式追到许可原件。做错产物版时用同单同子运行的原件核对实际版。
+    const proof = proofs.find(p => p.goal.version === f.goal.version && inScope(c, p) &&
+      (named(f.order) ? p.order === f.order : p.flightRef === f.ref) &&
+      (!f.worker || f.worker === p.worker) && p.at > f.at && p.ref !== f.ref &&
+      (p.version === f.version || same.some(r => r.worker?.id === p.worker && r.version === p.version)));
+    if (!proof) return true;
+    used.add(JSON.stringify({ original: f.ref, proof: proof.ref, goalVersion: f.goal.version }));
+    return false;
+  });
+}
+
+function priorChecks(report, evidence, permissions, proofs, used) {
+  const items = [];
+  for (const { plan, criteria, endedBy } of report.versions) {
+    if (!endedBy) continue;
+    const prior = permissions.filter(r => onPlan(plan, r));
+    for (const c of criteria) {
+      if (!c.required || c.dimension !== 'engineering') continue;
+      const rows = evidence.filter(r => onPlan(plan, r) && inScope(c, r) && r.mode === 'actual' && r.source === 'handback');
+      const open = removeSettled(openReceipts(c, rows), proofs, used);
+      const flights = openFlights(c, prior, rows, proofs, used);
+      if (!open.length && !flights.length) continue;
+      const { project, chain, object, version } = c;
+      items.push({ project, chain, object, version, criterion: c.id, goalVersion: plan.goal.version,
+        status: 'missing', kind: 'verify-original', check: 'verify-original', reasons: ['prior-delegation'],
+        refs: refs([...open, ...flights]) });
+    }
+  }
+  return items;
+}
+
+// 步骤重试不影响连续性。封存耗尽原件按不同区间归并，打断连续性须明确独立。
 // 同期重叠、原因不明、来源未核均先回查，不能默认为一次新机会。
 function checkRuns(c, matching, receipts, plan, missing, stop) {
   const attempts = matching.filter(r => r.trust === 'verified' && r.source === 'development');
   const runs = recent(attempts.filter(r => r.run.start >= plan.at && r.mode === 'actual'));
   if (matching.length && !runs.length && !receipts.length) missing.push('check-run');
   if (runs.at(-1)?.status === 'completed' && c.status === 'missing') missing.push('check-proof');
-  if (attempts.some(r => r.mode !== 'actual' || r.run.start < plan.at)) missing.push('ineligible-run');
-  const uncertain = runs.some(r => (r.independent !== undefined && r.independent !== true) ||
-    (r.reason === 'retry' && r.independent !== true));
+  const latest = runs.at(-1)?.end ?? -1;
+  const excluded = attempts.some(r => (r.mode !== 'actual' || r.run.start < plan.at) && r.at >= latest);
+  const uncertain = runs.some(r => r.independent !== true &&
+    !(r.independent === undefined && r.status === 'stopped' && r.reason === 'fix-limit'));
   if (uncertain) missing.push('unknown-run');
   if (runs.some(r => r.status === 'stopped' && !['fix-limit', 'retry', 'review-failed'].includes(r.reason)))
     missing.push('unknown-termination');
@@ -132,16 +205,23 @@ function checkRuns(c, matching, receipts, plan, missing, stop) {
     if (runs[0].end > runs[1].start) missing.push('overlapping-runs');
     else if (runs.every(r => r.status === 'stopped' && r.reason === 'fix-limit')) stop.push('fix-limit');
   }
+  // 只有不合格的近况时不据此放行。不得遮住后续合规运行、已核停止条件。
+  if (excluded && !stop.length) missing.push('ineligible-run');
 }
 
 function assess(c, rows, gate, reviews, context) {
-  const { cost, limits, asOf, plan } = context;
+  const { cost, limits, asOf, plan, proofs, used, permissions } = context;
   const { id: criterion, project, object, chain, version } = c;
-  const item = { criterion, project, object, chain, version, refs: refs(rows), pending: c.pending, permission: gate?.ref ?? null };
+  const flights = c.dimension === 'engineering' ? openFlights(c, permissions, rows, proofs, used) : [];
+  const open = openReceipts(c, rows);
+  const receipts = removeSettled(open, proofs, used);
+  const settled = new Set(open.filter(r => !receipts.includes(r)).map(r => r.ref));
+  rows = rows.filter(r => !settled.has(r.ref));
+  const item = { criterion, project, object, chain, version, refs: refs([...rows, ...flights]),
+    pending: c.pending.filter(ref => !settled.has(ref)), permission: gate?.ref ?? null };
   const matching = rows.filter(r => matches(c, r));
   const unresolved = matching.some(r => pendingFailure(c, r));
-  const receipts = openReceipts(c, rows);
-  if (c.status === 'met' && !unresolved && !receipts.length) return null;
+  if (c.status === 'met' && !unresolved && !receipts.length && !flights.length) return null;
   const forbidden = [], missing = [], stop = [...limits], waiting = [];
   if (gate?.decision !== 'allow' || gate.trust !== 'verified' || gate.mode !== 'actual') forbidden.push('no-permission');
   if (gate?.validUntil !== undefined && (!instant(gate.validUntil) || asOf >= gate.validUntil)) forbidden.push('expired');
@@ -153,6 +233,8 @@ function assess(c, rows, gate, reviews, context) {
   const wrong = rows.some(r => !matches(c, r)) || receipts.some(r =>
     [r.worker?.bundle, r.retest].some(part => part && !matches(c, part)));
   if (wrong) missing.push('version-mismatch');
+  if (flights.some(f => gate?.state !== 'in-flight' || (f.ref !== gate.ref && (!f.order || f.order !== gate.order))))
+    missing.push('unresolved-delegation');
   const unfinished = receipts.filter(r => !(gate?.state === 'in-flight' && gate.order === r.order?.id &&
     r.trust === 'verified' && r.mode === 'actual' && r.order?.status === 'running' && r.worker?.status === 'running' &&
     receipt(r) === 'claimed-no-artifact'));
@@ -164,7 +246,7 @@ function assess(c, rows, gate, reviews, context) {
       waiting.push(gate.state);
       item.wait = { who: w.who, what: w.what, checkAt: w.checkAt };
     } else missing.push('check-wait');
-  } else if (gate?.state !== 'ready') missing.push('check-result');
+  } else if (gate && gate.state !== 'ready') missing.push('check-result');
 
   const history = reviewHistory(reviews, gate);
   if (history.invalid) missing.push('review-conflict');
@@ -183,7 +265,7 @@ function assess(c, rows, gate, reviews, context) {
     ...(change ? ['reduce-scope', 'change-method', 'abandon'] : [])
   ];
   item.reasons = [...forbidden, ...missing, ...stop, ...waiting];
-  if (missing.length) item.check = wrong ? 'verify-version' : receipts.length ? 'verify-original' : 'verify-result';
+  if (missing.length) item.check = wrong ? 'verify-version' : receipts.length || flights.length ? 'verify-original' : 'verify-result';
   if (forbidden.length) return { ...item, status: 'forbidden', kind: 'no-action' };
   if (missing.length) return { ...item, status: 'missing', kind: item.check };
   if (stop.length) return { ...item, status: 'stop', kind: change ? 'change-approach' : 'check-limits' };
@@ -194,7 +276,7 @@ function assess(c, rows, gate, reviews, context) {
 function outcome(primary, items = [], report) {
   const current = report?.versions.at(-1);
   const candidates = primary.status === 'ready' ? items.filter(i => i.status === 'ready').slice(0, 3) : [];
-  return { status: primary.status, primary, candidates, items, active: report?.active ?? null, planRef: current?.plan.ref ?? null,
+  return { status: primary.status, primary, candidates, items, settlements: report?.settlements ?? [], active: report?.active ?? null, planRef: current?.plan.ref ?? null,
     investment: report?.investment ?? null, results: current?.results ?? null };
 }
 
@@ -203,30 +285,42 @@ const unknown = reason => outcome({ status: 'missing', kind: 'verify-input', rea
 export function goalNext(target, snapshot) {
   if (snapshot?.complete !== true || !Array.isArray(snapshot.permissions) || !Array.isArray(snapshot.reviews))
     return unknown('incomplete-input');
-  let report, rows, permissions, reviews;
+  let report, rows, permissions, reviews, prior, proofs;
+  const used = new Set();
   const { asOf } = snapshot;
   try {
     report = objectiveReport(target, snapshot);
+    const { settlements = [] } = snapshot;
+    proofs = settlementProofs(target, settlements, asOf);
+    const evidence = snapshot.evidence.filter(r => visible(r, asOf));
+    const gates = snapshot.permissions.filter(r => visible(r, asOf));
+    prior = priorChecks(report, evidence, gates, proofs, used);
     if (report.active === null) {
+      report.settlements = [...used].sort().map(s => JSON.parse(s));
       const ended = report.versions.at(-1)?.endedBy;
       if (!ended) return unknown('no-confirmation');
-      return outcome({ status: 'forbidden', kind: 'no-action', reasons: [report.state], refs: [ended.ref] }, [], report);
+      return outcome({ status: 'forbidden', kind: 'no-action', reasons: [report.state], refs: [ended.ref] }, prior, report);
     }
     const { plan } = report.versions.at(-1);
     const include = r => visible(r, asOf) && onPlan(plan, r);
-    rows = snapshot.evidence.filter(include);
-    permissions = snapshot.permissions.filter(include);
+    rows = evidence.filter(r => onPlan(plan, r));
+    permissions = gates.filter(r => onPlan(plan, r));
     reviews = snapshot.reviews.filter(include);
   } catch {
     return unknown('invalid-input');
   }
   const { plan, criteria } = report.versions.at(-1);
   const stopped = limits(plan, report.investment, asOf);
-  const context = { plan, cost: report.investment, limits: stopped, asOf };
+  const context = { plan, cost: report.investment, limits: stopped, asOf, proofs, permissions, used };
   const items = criteria.filter(c => c.required).map(c => {
-    const scoped = rows.filter(r => c.id === r.criterion && c.project === r.project && c.chain === r.chain && c.object === r.object);
-    return assess(c, scoped, permissionFor(c, permissions), reviews.filter(r => sameItem(c, r)), context);
+    const scoped = rows.filter(r => inScope(c, r));
+    const item = assess(c, scoped, permissionFor(c, permissions), reviews.filter(r => sameItem(c, r)), context);
+    // 旧单独立列出。即使改了标准、产物版或执行链，也不给同一项目对象开第二次工。
+    if (item?.status === 'ready' && prior.some(i => i.project === c.project && i.object === c.object)) return null;
+    return item;
   }).filter(Boolean);
+  items.unshift(...prior);
+  report.settlements = [...used].sort().map(s => JSON.parse(s));
   if (!items.length && !report.investment.complete) return outcome({
     status: 'missing', kind: 'verify-investment', reasons: ['incomplete-cost'],
     refs: [...new Set(report.investment.pending.flatMap(p => p.refs))].sort()
