@@ -6,12 +6,23 @@
 
 - 时间：开工 `2026-12-18 23:21`（按 #155 建立时刻，读代码在此前几分钟）。#147 推送前全量测试两次被 image-ready-capture 偶发失败拦下，开 #155 修。
 - 改了哪些文件：`tests/helpers/image-ready.mjs` 截图途中到截止时间也走 late()，补写此前丢帧原因；`tests/image-ready-capture.test.mjs`「丢过一帧后第 2 次截图不回应」补报错断言（先单独提交，改前必红）。
-- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 940` / `ℹ fail 0`。整文件连跑 20 次全过；并发 6 份×5 轮压机器：改前原偶发那条 30 次红 2 次（报错与现象一致），改后 30 次全过。
+- 测试：`node --test tests/*.test.mjs` 原样结果 `ℹ pass 944` / `ℹ fail 0`（合入 #147 后）。整文件连跑 20 次全过；并发 6 份×5 轮压机器：改前原偶发那条 30 次红 2 次（报错与现象一致），改后 30 次全过。
 - 验证环境：替身（本机 HTTP 夹具 + 无头 Chrome），只动测试辅助代码，无需真实环境。
 - 外部前提与实测：无。
 - 截图：无。
 - 发布与回读：无需发布，PR 待审查。
 - 遗留：那几条测试的耗时上限（如 took < 2100）在机器很忙时仍可能超，本次未见、未改。
+- 本轮新坑：无。
+
+## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）
+
+- 时间：开工 2026-12-18 10:40。#146。应用图标与新字标已随 #145 进 main，本单只做应用与改名。
+- 改了哪些文件：新增 desktop/macos/NXTAIOS.swift、scripts/build-mac-app.sh、tests/mac-app.test.mjs；工作台页面、定稿源码、五份报告页、workbench-service.sh 的页面标记改名为 NXT AIOS，定稿指纹同批更新；README 加用法；已登记 DECIDED.md 两行。
+- 测试：node --test tests/*.test.mjs，ℹ pass 900 / ℹ fail 0。
+- 验证环境：真实。~/Applications/NXT AIOS.app 打开直连常驻 4317，未另起进程；菜单「重新载入」实点生效。兜底拉起用临时端口 4399、隔离 HOME 实测 /api/health 回 200。未验：常驻服务停掉后 kickstart 这条，需停真实服务。
+- 外部前提与实测：依赖 launchd 任务 cn.personal-ai-os.workbench 与本机 swiftc。图标与 docs/design/app-icon/ 原件逐字节相同。
+- 截图：本机 evidence/nxt-app-20261218/。
+- 发布与回读：未合并。页面改名要等 #147 合入、主目录拉齐、常驻服务重启后才在应用里看到。回滚：删 ~/Applications/NXT AIOS.app；页面改名回退本 PR。
 - 本轮新坑：无。
 
 ## 原任务自动交接（2026-12-16，#133）
@@ -98,17 +109,6 @@
 - 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 sort-red.log、sort-green.log、target3.log、audit.json、cost.json、recover.log。旧输出一致，原诊断中位 12.23→12.37 毫秒，新报告 12.97 毫秒，各一份快照。
 - 截图：同目录 local-1280-evidence.png、local-1440-first.png。
 - 发布与回读：未发布，仍待分步双向实际交接及同班挂起后推进独立后件两个自然样本。
-- 本轮新坑：无。
-
-## C2 首轮返修（2026-12-16，Codex，#127，常浩授权重试、返修复审和通过后采用，已提交，未发布）
-
-- 时间：开工 2026-12-16 13:13。原信中断，同链重试收到两项阻断和两项建议。
-- 改了哪些文件：recovery、t3-db 按原夜班步骤时间与落盘顺序核对。recovery-attempts 在跨阶段取值前核对本人完整答复。报告说明候补名单的边界，补测试和接口约定 5.19。
-- 测试：新增 8 项在原提交 13b9794 全部失败，改后通过。定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 原样结果 `ℹ pass 228` / `ℹ fail 0`。全量见 PR 推送记录。
-- 验证环境：真实，分支按需只读正式记录。26 个异常点与独立 SQL 对齐，50 次运行、177 步，37 份旧报告和 9 项原输出无差异。逆序与缺答反例用隔离 SQLite。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 all-red.log、target2.log、audit.json、recover.log、cost.json。诊断中位 17.85→17.84 毫秒，恢复核对 18.48 毫秒，一份快照。
-- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
-- 发布与回读：未发布。分步两次实际派发与同班挂起后独立后件及早报仍缺自然场景，不补派。
 - 本轮新坑：无。
 
 ## 主线

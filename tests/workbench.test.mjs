@@ -117,7 +117,7 @@ test('静态首页与项目名册：index.html 禁用缓存，projects.json 展�
     const home = await request(port, 'GET', '/');
     assert.equal(home.status, 200);
     assert.equal(home.headers['cache-control'], 'no-store');
-    assert.match(home.text, /<title>Personal AI OS — 新建<\/title>/);
+    assert.match(home.text, /<title>NXT AIOS — 新建<\/title>/);
 
     const traversal = await request(port, 'GET', '/..%2Fserver.mjs');
     assert.equal(traversal.status, 400);
