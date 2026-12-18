@@ -40,7 +40,10 @@ for (const [width, height] of SIZES) {
     assert.equal(await p.text('#wfSay'), '碰到要你选的事才停下问你');
     await p.click('.wfr[data-wf="task"]');
     assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
-    // 在场模式点确认点不造假切换成「代定」，说明句保持不变
+    // 在场模式点确认点不造假切换成「代定」，说明句与无障碍标签都如实表达固定确认点
+    const cqLabel = await p.run(`document.querySelector('#wfViz .cq').getAttribute('aria-label')`);
+    assert.match(cqLabel, /在场固定等你确认/);
+    assert.doesNotMatch(cqLabel, /点击可改为/);
     await p.click('#wfViz .cq');
     assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
     // 定稿画了六条，T3 里真有的只有两条：别的点了开始如实说，什么都不派
@@ -104,6 +107,9 @@ for (const [width, height] of SIZES) {
     await noSideScroll(p, '过程');
     assert.match(await p.text('.cpa'), /改甲页.*改丙页/s);
     assert.match(await p.text('.exec-rail'), /步骤\s*0 \/ 4/, '等你确认的这一步还没走完，不算进去');
+    // 点击确认卡正文或时间线事件行不误触发步骤筛选
+    await p.click('.cpa .cq');
+    assert.equal(await p.has('#s3 .stage-chip'), false, '点确认卡正文不触发步骤筛选');
 
     // 发出去了但 T3 那边问题还在：不说已经送到，按钮还能再点
     w.receive = false;

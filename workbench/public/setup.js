@@ -189,7 +189,7 @@ function flowPlace() {
   cqs.forEach((el, i) => {
     const k = Q[i], a = el.nextElementSibling, m = k.m, on = Math.max(0, m * 2 - 1), off = Math.max(0, 1 - m * 2);
     el.style.cssText = `--c:${w.cps[i].after * 2 + 1};--o:${(1 - m).toFixed(3)};width:${k.w}px;height:${k.h}px;translate:${k.x}px ${k.y - k.h / 2}px`;
-    el.setAttribute('aria-label', `${w.cps[i].t}：${m > 0.5 ? '等你确认（点击可改为代你定）' : '代你定（点击可恢复等你确认）'}`);
+    el.setAttribute('aria-label', `${w.cps[i].t}：${m > 0.5 ? '在场固定等你确认（要全程代定请切夜间托管）' : '夜间托管自动代你定'}`);
     el.children[0].style.opacity = on; el.children[1].style.opacity = off;
     a.style.translate = `${Math.max(0, Math.min(W - a.offsetWidth, k.x + k.w / 2 - a.offsetWidth / 2))}px ${k.y - h / 2 - 28}px`; a.style.opacity = on;
   });
@@ -294,12 +294,9 @@ function applyWfInspect() {
         if (p.dataset.to != null) box.querySelector(`.cap[data-i="${p.dataset.to}"][data-j="${p.dataset.tj || 0}"]`)?.classList.add('hl');
       });
       if (tip && el) {
-        const on = isCpOn(w, hv.qi);
         tip.innerHTML = setup.mode === 'host'
           ? '<b>夜间代定</b><span class="ts">·</span><span>按预检偏好自动放行，写进明早简报</span>'
-          : on
-            ? '<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">点击改为代你定</span>'
-            : '<b>已设代定</b><span class="ts">·</span><span>此节点不打断</span><span class="ts">·</span><span class="te">点击恢复等你确认</span>';
+          : '<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">要代定请切夜间托管</span>';
         placeWfTip(el, tip);
       }
     }

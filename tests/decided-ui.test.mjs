@@ -26,7 +26,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 const DESIGN_SHA = {
   'index.html': '52982e6942cb7a9fef26bb92ea0dcd6d847b3fbe691f375a93076247b00e295b',
   'bg-field.js': '231d1095a6ede474f9e20f5c18dd6d165b56e2f23faee68c2c893ff161735fa2',
-  '../../../workbench/public/meiqiu.js': 'e5e81a245daa052f02b34ff41974e64cee8750215ad983efc0f62b912efaf3a4',
+  '../../../workbench/public/meiqiu.js': 'd8a119897e01d948b336722f65930474d0635a069252da0276b51494088a94e0',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
   'icons/claude.svg': 'fb283bf55ef487b91acba8ed3a9764baa755018bb58427fb28e2348ef171201c',
   'icons/codex.png': '9465540ce08ea4c550e0e254bfb49ff7b582b738bdec0bc04495fdff8f5e9793',

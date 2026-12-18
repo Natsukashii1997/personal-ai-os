@@ -874,12 +874,13 @@
     const wake = () => { if (mode === 'doze') { setMode('idle'); play('startle'); say('惊醒', '你回来了'); } quiet = 0; };
     function propAt(e) {
       if (me.hidden || !S.online || pull) return '';
-      const r = me.host.getBoundingClientRect(), k = 3 * zoom(), x = (e.clientX - r.left) / k, y = (r.top - e.clientY) / k;
+      // 按当前实际缩放 unit（默认 4px，工作台 3px）换算成画布格坐标，保证可见道具与热区严格重合
+      const r = me.host.getBoundingClientRect(), s = unit * zoom(), x = (e.clientX - r.left) / s, y = (r.top - e.clientY) / s;
       if (bothHeld()) {
-        if (x > 10 && x < 24 && y > 10 && y < 29) return 'wait';
-        if (x > -24 && x < -10 && y > 10 && y < 28) return 'report';
-      } else if (x > 10 && x < 24 && y > 12 && y < 29 && held()) return held();
-      if (x > -30 && x < -15 && y > 0 && y < 10 && S.run) return 'run';
+        if (x >= 9 && x <= 20 && y >= 8 && y <= 20) return 'wait';
+        if (x >= -17 && x <= -7 && y >= 7 && y <= 20) return 'report';
+      } else if (x >= 7 && x <= 18 && y >= 8 && y <= 22 && held()) return held();
+      if (x >= -23 && x <= -10 && y >= -1 && y <= 8 && S.run) return 'run';
       return '';
     }
     const onMe = e => !me.hidden && me.sprite.hit(e.clientX, e.clientY, 0), kidAt = e => kids.find(k => k.spot.sprite.hit(e.clientX, e.clientY, 2));

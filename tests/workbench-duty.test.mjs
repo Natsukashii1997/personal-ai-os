@@ -274,8 +274,8 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     const say = () => p.run("document.querySelector('.mq-host[data-say]').dataset.say"), kids = () => p.run("document.querySelectorAll('.mq-host:not([data-say])').length");
     const there = () => p.run("(() => { const h = document.querySelector('.mq-host[data-say]'); return !!h && h.isConnected && getComputedStyle(h).display !== 'none'; })()");
-    // 煤球怪身体中线、框沿在屏幕上的位置；点的位置按它量
-    const spot = (dx, dy) => p.run(`(() => { const r = document.querySelector('.mq-host[data-say]').getBoundingClientRect(); return { x: r.left + ${dx}, y: r.top - ${dy} }; })()`);
+    // 煤球怪身体中线、框沿在屏幕上的位置；按实际渲染格宽（unit，工作台为 3px）换算可见像素坐标
+    const spotCell = (cx, cy) => p.run(`(() => { const h = document.querySelector('.mq-host[data-say]'), r = h.getBoundingClientRect(), u = h.querySelector('canvas').getBoundingClientRect().width / 56; return { x: r.left + ${cx} * u, y: r.top - ${cy} * u }; })()`);
     const press = async at => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.mouse(type, at); };
     const nobody = async page => { await p.until(`${page}没有煤球怪`, async () => !await there() && await kids() === 0); await new Promise(r => setTimeout(r, 700)); assert.equal(await there() || await kids() > 0, false, `${page}过一会也不冒出来`); };
     await p.go(w.url);
@@ -284,10 +284,10 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.until('任务页：分步推进还剩 3 步，来 3 只', async () => await kids() === 3);
 
     await p.click('#ta');
-    await press(await spot(0, 30));
+    await press(await spotCell(0, 8));
     assert.equal(await p.run('document.activeElement.id'), 'ta', '戳它不抢焦点');
     // 按住牌子不放、按住拖走，都不算点
-    const sign = await spot(54, 70);
+    const sign = await spotCell(12.5, 16);
     await p.mouse('mouseMoved', sign);
     await p.mouse('mousePressed', sign);
     await new Promise(r => setTimeout(r, 400));
@@ -297,7 +297,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await new Promise(r => setTimeout(r, 400));
     assert.equal(await p.has('#waitPop.show'), false, '拖走了再松手');
     // 按在它身上被系统打断（没有松手）以后，键盘按按钮照样管用
-    const body = await spot(0, 30);
+    const body = await spotCell(0, 8);
     await p.mouse('mouseMoved', body);
     await p.mouse('mousePressed', body);
     await p.run("dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })); document.querySelector('#waitBtn').click()");
@@ -305,16 +305,20 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.mouse('mouseReleased', body);
     await p.run('document.body.click()');
     await p.until('弹层关上', async () => !await p.has('#waitPop.show'));
-    await press(await spot(54, 70));
-    await p.until('点牌子打开待处理', () => p.has('#waitPop.show'));
+    await press(await spotCell(12.5, 16));
+    await p.until('点可见牌子打开待处理', () => p.has('#waitPop.show'));
     // 1280 宽时弹层正好盖住它，点的是弹层自己，这一条只在 1440 看
-    if (width === 1440) await press(await spot(0, 30)); else await p.run('document.body.click()');
+    if (width === 1440) await press(await spotCell(0, 8)); else await p.run('document.body.click()');
     await p.until('点它身上，开着的弹层照样关掉', async () => !await p.has('#waitPop.show'));
+    // 电脑左侧空白处不误触发跳转
+    await press(await spotCell(-25, 3.5));
+    await new Promise(r => setTimeout(r, 200));
+    assert.equal(await p.has('#s1:not(.done)') && !await p.has('#s3.show'), true, '点电脑外空白处不会跳到流程页');
     await p.run("document.querySelector('#projBtn').click()");
     await p.until('项目弹层开着', () => p.has('#projPop.show'));
-    await press(await spot(-68, 12));
+    await press(await spotCell(-16.5, 3.5));
     await p.until('跳走了，开着的弹层跟着关', async () => !await p.has('.pop.show'));
-    await p.until('点电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
+    await p.until('点可见电脑去看在跑的那件', async () => /#\/live$/.test(await p.run('location.hash')) && await p.has('#s3 [data-replay]'));
     assert.equal((await p.text('#s3 [data-replay]')).trim(), '重播');
     await nobody('流程页');
 
@@ -322,7 +326,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.until('回到任务页又出来', there);
     await p.click('#ta');
     await p.type('值班测试');
-    await p.mouse('mouseMoved', await spot(0, 30));
+    await p.mouse('mouseMoved', await spotCell(0, 8));
     await p.until('鼠标停在它身上有提示', () => p.has('.mq-tip.show'));
     await p.run("document.querySelector('#send').click()");
     await p.until('模版页', () => p.has('#s2.show'));
