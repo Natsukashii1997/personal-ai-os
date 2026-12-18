@@ -691,3 +691,20 @@ test('未标独立性的审查失败先核对，已核实完成的开发运行�
   assert.equal(out.primary.kind, 'verify-original');
   assert.deepEqual(out.primary.reasons, ['claimed-no-artifact']);
 });
+
+test('同一在途许可对应多个子运行或多个原单时不能按输入先后猜归属', () => {
+  const { scope: s, order, worker, retest } = sample('controls'), c = { ...first, ...s };
+  const gate = permit(c, { state: 'in-flight', order: order.id, at: 2, seenAt: 3 });
+  const latest = permit(c, { ref: 'latest', at: 80, seenAt: 80 });
+  const returned = (ref, parent, child) => ({ ...scope(c), ref, flightRef: gate.ref, at: 40, seenAt: 45,
+    source: 'handback', mode: 'actual', trust: 'verified', order: { ...order, id: parent, child },
+    worker: { ...worker, id: child, parent, claim: child }, retest });
+  const one = returned('one', order.id, worker.id);
+  for (const [flight, other] of [[gate, returned('two', order.id, 'else')],
+    [{ ...gate, order: undefined }, returned('three', 'other', worker.id)]]) {
+    const cfg = { decisions: [{ ...plan, criteria: [c] }], permissions: [flight, latest] };
+    assert.equal(next([one], cfg).primary.kind, 'submit-for-acceptance');
+    assert.equal(next([one, other], cfg).primary.kind, 'verify-original');
+    assert.deepEqual(next([one, other], cfg), next([other, one], cfg));
+  }
+});
