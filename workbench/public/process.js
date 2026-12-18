@@ -3,7 +3,7 @@
 import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
 import { $, AG, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, put, toast } from './ui.js';
 
-export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, fA: 'all', focusStage: null, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
+export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, pulseTimer: null, pulsePhase: 0, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
 const E = () => RUN.w.events;
 const shownEv = () => E().slice(0, RUN.n);
@@ -66,12 +66,27 @@ function elapsed(L, st) {
   const from = Date.parse(RUN.w.startedAt), live = !RUN.replay && st.k !== 'end' && !RUN.w.endedAt;
   return Math.max(0, ((live ? Date.now() : Date.parse(L.at(-1)?.t ?? RUN.w.startedAt)) - from) / 1000);
 }
+function startFieldPulse() {
+  clearInterval(RUN.pulseTimer);
+  RUN.pulseTimer = null;
+  if (motion.off || !RUN.on || RUN.paused || !RUN.w) return;
+  const st = stateOf(shownEv());
+  if (st.k !== 'run') return;
+  RUN.pulseTimer = setInterval(() => {
+    if (!RUN.on || RUN.paused || !$('#s3')?.classList.contains('show')) return;
+    const cv = $('#s3 .hr3 canvas.h3');
+    if (!cv || cv.dataset.anim === '1') return;
+    RUN.pulsePhase += 0.42 * RUN.speed;
+    drawField(cv, +(cv.dataset.pct || 0), RUN.pulsePhase, true);
+  }, 280);
+}
 function startClock() {
   clearInterval(RUN.clockTimer);
   RUN.clockTimer = setInterval(() => {
     const el = $('#execClock'), L = shownEv(), st = stateOf(L);
     if (el && RUN.on && !RUN.replay && !RUN.paused && st.k !== 'end') el.textContent = fmtClock(elapsed(L, st));
   }, 1000);
+  startFieldPulse();
 }
 
 // 提问只展示 T3 真实给出的选项。按推荐必须能对上推荐文字或明确的「按推荐」动作。
@@ -81,6 +96,7 @@ function choiceButtons(e, cls) {
   return (e.choices ?? []).map(c => `<button type="button" class="${c.value === choice ? cls[0] : cls[1]}" data-cp="${esc(c.value)}"${RUN.busy || answered(e) || (c.value === '按推荐' && c.value !== choice) ? ' disabled' : ''}>${esc(c.label)}</button>`).join('');
 }
 
+const I_DOWN = '<path d="M8 3v10M4.5 9.5 8 13l3.5-3.5"/>';
 function buildInspector(L, st) {
   const w = RUN.w, full = atEnd(), N = w.steps.length, ended = st.k === 'end';
   const real = x => x.filter(e => e.k !== 'fork' && e.k !== 'join').length;
@@ -88,41 +104,45 @@ function buildInspector(L, st) {
   const did = real(L), sum = w.endedAt ? real(E()) : 0;
   const pct = ended ? 100 : full ? Math.round(((st.s + 0.5) / N) * 1000) / 10 : Math.round((L.length / E().length) * 1000) / 10;
   const tone = ended ? (w.outcome === 'done' ? '#34c759' : '#e8930c') : st.k === 'wait' ? '#e8930c' : RUN.paused ? '#b4b4b9' : '#5856d6';
-  const hero = (ti, tag, act = '') => `<section class="hr3" data-p="${pct}" style="--g:${tone}">
-      <div class="h1">${st.k === 'run' ? ex(st.a, 20) : ''}<b>${esc(ti)}</b><span>${tag}</span></div>
+  const isLive = st.k === 'run' && !RUN.paused;
+  const hero = (ti, tag, act = '', tagAttr = '') => `<section class="hr3" data-p="${pct}" data-live="${isLive ? 1 : 0}" style="--g:${tone}">
+      <div class="h1">${st.k === 'run' ? ex(st.a, 18) : ''}<b>${esc(ti)}</b><span${tagAttr}>${tag}</span></div>
       <div class="h2"><span class="num" id="execClock"></span><span class="num">${sum ? `${did} / ${sum}` : did} 件事</span></div>
-      <canvas class="h3" aria-hidden="true"></canvas>${act ? `<div class="act">${act}</div>` : ''}</section>`;
+      <canvas class="h3" data-pct="${pct}" aria-hidden="true"></canvas>${act ? `<div class="act">${act}</div>` : ''}</section>`;
   const prs = w.art.prs, pr = prs.at(-1);
   let now;
-  if (st.k === 'wait') now = hero(titleOf(st), `${hm(st.last.t)} 起`, choiceButtons(st.last, ['', '']));
-  else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
+  if (st.k === 'wait') {
+    const rightPrimary = !RUN.cpaInView;
+    const nowTitle = st.last.ti || titleOf(st);
+    const jumpBtn = `<button type="button" class="jump-link" data-jump-cpa${RUN.cpaInView ? ' style="display:none"' : ''}>看确认卡${ic(I_DOWN)}</button>`;
+    now = hero(nowTitle, `${hm(st.last.t)} 起`, choiceButtons(st.last, rightPrimary ? ['pr', ''] : ['', '']) + jumpBtn, ' class="h1-jump" data-jump-cpa title="滚到时间轴确认卡"');
+  } else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
   else {
     const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.raw ?? x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
     now = hero(`${AG[st.a].n} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
   }
-  // 产物四行，和定稿一样；还没有的写还没有
+  // 产物四行，和定稿一样；还没有的写还没有；支持点击溯源定位
   const seen = k => L.some(k), a = w.art;
-  // 工作流记到的合并和 GitHub 现在的都算；两边都没有、GitHub 又没查到的单独说
   const isIn = p => p.merged || p.state === 'MERGED', merged = prs.filter(isIn).length, dark = prs.filter(p => !isIn(p) && !p.state).length, opened = pr && seen(e => /^开了 PR/.test(e.ti));
   const rv = L.findLast(e => e.verdict), handed = seen(e => /^交给 .* 审查/.test(e.ti));
-  // 收工以后按 GitHub 现在的说，不再写「审查中」
   const over = full && w.endedAt && pr && !seen(e => e.ti === '已合并') ? { MERGED: '已经合并', CLOSED: '已经关了', OPEN: seen(e => e.verdict === 'pass') ? '审过，没合并' : '没过审' }[pr.state] ?? '没查到合没合并' : '';
   const prSt = over && !seen(e => e.ti === '合进去的不是审过的版本') ? over : seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.ti === '合进去的不是审过的版本') ? '已合并，版本不对' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中';
   const rows = [
-    ['PR', '', !opened ? '还没开' : prs.length > 1 ? [`${prs.length} 个`, merged ? `合并了 ${merged} 个` : dark ? '' : '都没合并', dark ? `${dark} 个没查到` : ''].filter(Boolean).join('，') : `#${pr.num} · ${prSt}`],
-    ['改动', '', opened && a.diff ? `${a.diff.files} 个文件　<span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有'],
-    ['测试', 'num', opened && a.tests ? `${a.tests[0]} / ${a.tests[0] + a.tests[1] + a.tests[2]} 通过` : opened && a.checks ? (a.checks.state === 'passing' ? `${a.checks.total} 项检查通过` : a.checks.state === 'pending' ? '检查在跑' : '检查没过') : '还没跑'],
-    ['审查', 'num', !rv ? (handed ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`],
+    ['PR', '', !opened ? '还没开' : prs.length > 1 ? [`${prs.length} 个`, merged ? `合并了 ${merged} 个` : dark ? '' : '都没合并', dark ? `${dark} 个没查到` : ''].filter(Boolean).join('，') : `#${pr.num} · ${prSt}`, opened ? 'pr' : ''],
+    ['改动', '', opened && a.diff ? `<span>${a.diff.files} 个文件</span><span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有', opened && a.diff ? 'pr' : ''],
+    ['测试', 'num', opened && a.tests ? `${a.tests[0]} / ${a.tests[0] + a.tests[1] + a.tests[2]} 通过` : opened && a.checks ? (a.checks.state === 'passing' ? `${a.checks.total} 项检查通过` : a.checks.state === 'pending' ? '检查在跑' : '检查没过') : '还没跑', seen(e => /条都修完/.test(e.ti)) ? 'test' : ''],
+    ['审查', 'num', !rv ? (handed ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`, rv ? 'rev' : ''],
   ];
   const art = `<section class="rb"><h4>产物</h4><dl class="rkv">
-    ${rows.map(([k, c, v]) => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`).join('\n    ')}</dl></section>`;
+    ${rows.map(([k, c, v, anc]) => `<div class="kv-row${anc ? ' linkable' : ''}"${anc ? ` data-jump-anchor="${anc}"` : ''}><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`).join('\n    ')}</dl></section>`;
 
   const finished = w.steps.filter((s, i) => (full ? s.state === 'done' && !(st.k === 'wait' && i === st.s) : i < st.s)).length;
   const steps = `<section class="rb"><h4>步骤<span class="num">${finished} / ${N}</span></h4><div class="rst">${w.steps.map((x, i) => {
     const k = full ? (st.k === 'wait' && i === st.s ? 'wait' : x.state) : i < st.s ? 'done' : i === st.s ? 'run' : 'pend';
-    const rg = stepRange(L, i), m = rg ? minsOf(...rg) : null;
+    const rg = stepRange(L, i), m = rg ? minsOf(...rg) : null, canJump = L.some(e => e.s === i);
     const right = k === 'wait' ? '等你确认' : k === 'run' ? '进行中' : k === 'gap' ? '没走' : k === 'skip' ? '跳过' : k === 'stop' ? (x.status === 'waiting' || w.outcome === 'owner' && x.status === undefined ? '等你定' : '没做成') : k === 'done' && m !== null ? dur(m) : '';
-    return `<button type="button" class="ms-item k-${k} ${RUN.focusStage === i ? 'on' : ''}" data-stage="${i}"${x.full && x.full !== x.n ? ` title="${esc(x.full)}"` : ''}><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>`;
+    const isSpy = RUN.focusStage === null && RUN.spyStage === i, isFoc = RUN.focusStage === i;
+    return `<div class="ms-wrap"><button type="button" class="ms-item k-${k}${isSpy ? ' spy' : ''}${isFoc ? ' on' : ''}" data-stage-jump="${i}"${canJump ? '' : ' disabled'}${x.full && x.full !== x.n ? ` title="${esc(x.full)}"` : ''}><span class="ms-dot k-${ended && w.outcome === 'done' && i === N - 1 ? 'last' : k}"></span><span>${esc(x.n)}</span><span class="ms-item-r num ${{ wait: 'w', stop: 'w', run: 'r', gap: 'b' }[k] ?? ''}">${right}</span></button>${canJump ? `<button type="button" class="ms-only${isFoc ? ' on' : ''}" data-stage="${i}">${isFoc ? '全部' : '只看'}</button>` : ''}</div>`;
   }).join('')}</div></section>`;
   return `<aside class="exec-rail"><div class="rb"><div class="nowc">${now}</div></div>${art}${steps}</aside>`;
 }
@@ -138,6 +158,8 @@ function view(L, st) {
   const row = e => {
     const wait = e.k === 'cp' && e.st === 'wait';
     const cls = e.k === 'end' ? 'ev ms end' : ['ms', 'start'].includes(e.k) ? 'ev ms' : wait ? 'cpw' : 'ev';
+    const lane = e.ln || (e.k === 'fork' || e.k === 'join' ? 0 : 1);
+    const anc = /^开了 PR/.test(e.ti) ? 'pr' : /条都修完/.test(e.ti) ? 'test' : e.verdict ? 'rev' : '';
     let body = '';
     if (e.k === 'fork') body = `<div class="toks">${e.lanes.map(([a, n]) => `<span class="hoff">${ex(a, 20)}${esc(n)}</span>`).join('')}</div>`;
     else if (e.k === 'join') { const fk = L.find(z => z.op?.includes(e.cl[0])); body = fk ? `<div class="ad">并行 ${dur(minsOf(fk.t, e.t))}</div>` : ''; } else if (wait) body = card(e);
@@ -148,34 +170,32 @@ function view(L, st) {
       if (sb) body = `<div class="ad${e.warn ? ' w' : ''}"${e.full ? ` title="${esc(e.full)}"` : ''}>${e.warn ? ic(I.warn) : ['sys', 'you'].includes(e.a) || e.k === 'dg' ? '' : ex(e.a, 20)}<span>${glue(sb)}</span></div>`;
     }
     const tt = e.k === 'dg' ? `<span title="${esc(e.full)}">代你定了：${esc(e.dg)}</span>` : mono(e.ti);
-    return `<div class="ar ${cls}" data-ln="${e.ln || 0}" data-k="${e.k}"${e.op ? ` data-op="${e.op}"` : ''}${e.cl ? ` data-cl="${e.cl}"` : ''}${wait ? ' data-st="wait"' : ''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${link(e)}<span class="du">${took(e)}</span></div></div>`;
+    return `<div class="ar ${cls}" data-ln="${e.ln || 0}" data-lane="${lane}" data-stage="${e.s ?? 0}"${anc ? ` data-anchor="${anc}"` : ''} data-k="${e.k}"${e.op ? ` data-op="${e.op}"` : ''}${e.cl ? ` data-cl="${e.cl}"` : ''}${wait ? ' data-st="wait"' : ''}><div class="tm num">${hm(e.t)}</div><div class="bd"><div class="at">${tt}</div>${body}</div><div class="oc num">${link(e)}<span class="du">${took(e)}</span></div></div>`;
   };
   const stepRow = (i, before) => {
     const r = stepRange(L, i), now = !RUN.w.endedAt || RUN.replay ? i === st.s && st.k !== 'end' : false;
-    // 该走没走的步骤在这里标红：单独跑时是中间跳过的那一步，分步推进时是这一步里少走的
     const lost = [...w.steps.slice(before + 1, i).filter(s => s.state === 'gap').map(s => s.n), ...(w.steps[i].gaps ?? [])];
     const note = now ? (st.k === 'wait' ? '<span class="cs">等你确认</span>' : '<span class="cr">进行中</span>') : r ? `<span class="num">${dur(minsOf(...r))}</span>` : '';
-    return `<div class="ar stp" data-ln="0" data-k="stp"><div></div><div class="bd"><button type="button" class="stl" data-stage="${i}"><b>${esc(stageName(i))}</b>${lost.length ? `<span class="cb">没走${esc(lost.join('、'))}</span>` : ''}<i class="ru"></i>${note}</button></div></div>`;
+    return `<div class="ar stp" data-ln="0" data-k="stp" data-stage="${i}"><div></div><div class="bd"><button type="button" class="stl" data-stage="${i}"><b>${esc(stageName(i))}</b>${lost.length ? `<span class="cb">没走${esc(lost.join('、'))}</span>` : ''}<i class="ru"></i>${note}</button></div></div>`;
   };
   let html = '', ls = -1;
   RUN.vis = [];
   L.forEach((e, i) => { if (!show(e)) return; RUN.vis.push(i); if (e.k !== 'start' && e.s !== ls) { html += stepRow(e.s, ls); ls = e.s; } html += row(e); });
   if (st.k === 'run' && (RUN.focusStage === null || RUN.focusStage === st.s)) {
-    // 线头要停的位置：下一件事落地时正好在同一高度，所以跨阶段时先把阶段标题排出来
     const nx = E()[L.length];
     const to = nx && nx.k !== 'start' ? nx.s : st.s;
     if (to !== ls && f === 'all' && RUN.focusStage === null) html += stepRow(to, ls);
-    html += `<div class="ar tail" data-ln="0" data-k="tail" data-nk="${nx ? nx.k : ''}"${nx?.cl ? ` data-cl="${nx.cl}"` : ''}><div></div><div class="bd"></div><div></div></div>`;
+    html += `<div class="ar tail" data-ln="0" data-k="tail" data-stage="${st.s}" data-nk="${nx ? nx.k : ''}"${nx?.cl ? ` data-cl="${nx.cl}"` : ''}><div></div><div class="bd"></div><div></div></div>`;
   }
   if (!html) html = '<div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--ink-3)">当前筛选条件下暂无事件</div>';
 
   const bad = st.k === 'end' && !['done', 'review'].includes(w.outcome);
   const pillCls = st.k === 'wait' || bad ? 'wait' : st.k === 'end' ? 'done' : 'run';
-  const pillIco = st.k === 'wait' ? '<i class="dm pend" style="width:7px;height:7px"></i>' : bad ? ic(I.warn) : st.k === 'end' ? ic(I.check) : '<span class="eq"><i></i><i></i><i></i></span>';
+  const pillIco = st.k === 'wait' ? '<span class="dot"></span>' : bad ? ic(I.warn) : st.k === 'end' ? ic(I.check) : '<span class="eq"><i></i><i></i><i></i></span>';
   const pillTxt = st.k === 'wait' ? '等你确认' : bad ? ({ unverified: '待核对', unknown: '没确认', owner: '等你定', time: '到点收工', stop: '被打断' }[w.outcome] ?? '没做成') : st.k === 'end' ? '已完成' : RUN.paused ? '已暂停' : '执行中';
   const header = `<div class="exec-head">
     <div class="exec-hl">
-      <div class="exec-title-row"><span class="exec-pill ${pillCls}">${pillIco}${pillTxt}</span><h2 class="exec-h">${esc(titleOf(st))}</h2></div>
+      <div class="exec-title-row"><h2 class="exec-h">${esc(titleOf(st))}</h2><span class="exec-pill ${pillCls}${st.k === 'wait' ? ' clickable' : ''}"${st.k === 'wait' ? ' data-jump-cpa title="滚到时间轴确认卡"' : ''}>${pillIco}${pillTxt}</span></div>
       <div class="exec-sub">
         <span><b>${esc(w.wfName)}</b> · ${esc(w.modeLabel ?? (w.mode === 'host' ? '夜间托管' : '在场协作'))}</span>
         <span class="sep">·</span>
@@ -189,37 +209,40 @@ function view(L, st) {
     </div>
   </div>`;
   const focusPill = RUN.focusStage !== null ? `<button type="button" class="stage-chip" data-clear-stage>只看第 ${RUN.focusStage + 1} 步 ${esc(w.steps[RUN.focusStage].n)}${ic(I.x)}</button>` : '';
-  const top = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="fseg" role="group" aria-label="事件筛选">${[['all', '全部'], ['key', '要点'], ['err', '异常']].map(([k, n]) => `<button type="button" data-fa="${k}" aria-pressed="${f === k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>`;
+  const hasFork = L.some(e => e.k === 'fork');
+  const laneLegend = hasFork && f === 'all' ? `<div class="lane-leg" role="group" aria-label="按并行线聚光">${[{ id: 1, n: '主线', c: LC[0] }, { id: 2, n: '分支', c: LC[1] }].map(d => `<button type="button" class="lane-btn${RUN.laneSpot === d.id ? ' on' : ''}" data-lane-spot="${d.id}" style="--lc:${d.c}"><i></i>${d.n}</button>`).join('')}</div>` : '';
+  const top = `<div class="track-top-l"><div class="fseg" role="group" aria-label="事件筛选">${[['all', '全部'], ['key', '要点'], ['err', '异常']].map(([k, n]) => `<button type="button" data-fa="${k}" aria-pressed="${f === k}">${n}<span class="n num">${cnt[k]}</span></button>`).join('')}</div>${focusPill}</div>${laneLegend}`;
   return { header, top, rows: html, rail: buildInspector(L, st) };
 }
 
-/* 进度字符：三行，纹理固定不闪；走过的密而深，前沿几格由密变疏，没到的疏而浅 */
-function drawField(cv,pct){
-  const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(3,devicePixelRatio||1);if(!w)return;
-  if(cv.width!==Math.round(w*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);}
-  const x=cv.getContext('2d'),R=3,N=Math.round(w/9.6),cw=w/N,at=pct/100*N;
-  x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);x.font='500 12px "SF Mono",ui-monospace,Menlo,monospace';x.textAlign='center';x.textBaseline='middle';
-  for(let j=0;j<R;j++)for(let i=0;i<N;i++){
-    const n=(Math.sin(i*.55+j*1.3)+Math.sin(i*.21-j*.9+2))/4+.5,k=c01((at-i)/5+.5),v=k*(.62+n*.38)+(1-k)*(n*.34);
-    x.fillStyle=mixC('#d2d2d7','#5c5c63',k);x.fillText('-~=+*%'[Math.min(5,Math.floor(v*6))],(i+.5)*cw,(j+.5)*h/R);
+/* 进度字符：三行；100% 时密实收口；实时运行且未暂停时前沿 3–4 列低频纹理微移 */
+function drawField(cv, pct, phase = 0, live = false) {
+  const w = cv.clientWidth, h = cv.clientHeight, d = Math.min(3, devicePixelRatio || 1); if (!w) return;
+  if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+  const x = cv.getContext('2d'), R = 3, N = Math.max(18, Math.round(w / 9.2)), cw = w / N, at = pct >= 100 ? N + 3 : pct / 100 * N;
+  x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h); x.font = '500 11.5px "SF Mono",ui-monospace,Menlo,monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (let j = 0; j < R; j += 1) for (let i = 0; i < N; i += 1) {
+    const dist = Math.abs(i - at), shift = (live && !motion.off && dist < 3.6) ? Math.sin(phase + j * 1.4 + i * 0.7) * 0.16 : 0;
+    const n = (Math.sin(i * 0.55 + j * 1.3) + Math.sin(i * 0.21 - j * 0.9 + 2)) / 4 + 0.5, k = c01((at - i) / 4.5 + 0.5), v = c01(k * (0.66 + n * 0.34) + (1 - k) * (n * 0.32) + shift);
+    x.fillStyle = mixC('#d2d2d7', '#55555c', k); x.fillText('-~=+*%'[Math.min(5, Math.floor(v * 6))], (i + 0.5) * cw, (j + 0.5) * h / R);
   }
 }
 /* 页面骨架只搭一次，之后每来一件事只换里面的内容：轨道和药丸要一直在场，动画才接得上 */
-function paint(box,L,st){
-  const v=view(L,st);box.style.setProperty('--pl',PL+'px');
-  if(!box.querySelector('.alist'))box.innerHTML=`<div data-sl="head"></div>
+function paint(box, L, st, animate = false) {
+  const v = view(L, st); box.style.setProperty('--pl', `${PL}px`);
+  $('#s3')?.classList.toggle('is-paused', !!RUN.paused);
+  if (!box.querySelector('.alist')) box.innerHTML = `<div data-sl="head"></div>
     <div class="exec-body">
       <div class="exec-main"><div class="track-card"><div class="track-top"></div><div class="track-shell"><div class="alist"><svg class="alanes" aria-hidden="true"></svg><div class="rows"></div>
         <div class="pill" aria-hidden="true"><svg class="pn" viewBox="-9 -12 18 24"><path class="f" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5L8 11.5V-11.5Z"/><path class="l" d="M3.9 -11.5C1.7 -8.6 -.5 -6.5 -2.7 -4.7L-6.5 -1.6C-7.6 -.7 -7.6 .7 -6.5 1.6L-2.7 4.7C-.5 6.5 1.7 8.6 3.9 11.5"/></svg><div class="pc"><i class="pd"></i><span class="pt pa"></span><span class="pt pb"></span><span class="pt mz" style="visibility:hidden"></span><span class="df dfn"></span></div></div></div></div></div></div>
       <div data-sl="rail" style="display:contents"></div>
     </div>`;
-  const df=box.querySelector('.pill .df'),d=RUN.w.art.diff;put(df,d?`<i>+${d.add}</i><b>−${d.del}</b>`:'');
-  /* 内容没变就不换：自动刷新换掉正按着的按钮，那一下就点空了。走着的表不算内容，单独写 */
-  put(box.querySelector('[data-sl=head]'),v.header);put(box.querySelector('.track-top'),v.top);put(box.querySelector('[data-sl=rail]'),v.rail);
-  box.querySelector('#execClock').textContent=fmtClock(elapsed(L,st));
-  const hr=box.querySelector('.hr3'),cv=hr.querySelector('canvas'),to=+hr.dataset.p,from=RUN.pct??to;RUN.pct=to;
-  if(motion.off||from>=to)drawField(cv,to);
-  else{const t0=performance.now(),ms=900/RUN.speed,f=t=>{if(!cv.isConnected)return;const p=c01((t-t0)/ms);drawField(cv,from+(to-from)*eTrip(p));if(p<1)requestAnimationFrame(f);};drawField(cv,from);requestAnimationFrame(f);}
+  const df = box.querySelector('.pill .df'), d = RUN.w.art.diff; put(df, d ? `<i>+${d.add}</i><b>−${d.del}</b>` : '');
+  put(box.querySelector('[data-sl=head]'), v.header); put(box.querySelector('.track-top'), v.top); put(box.querySelector('[data-sl=rail]'), v.rail);
+  box.querySelector('#execClock').textContent = fmtClock(elapsed(L, st));
+  const hr = box.querySelector('.hr3'), cv = hr.querySelector('canvas'), to = +hr.dataset.p, from = RUN.pct ?? to, isLive = hr.dataset.live === '1'; RUN.pct = to;
+  if (!animate || motion.off || from >= to) { cv.dataset.anim = '0'; drawField(cv, to, RUN.pulsePhase, isLive); }
+  else { cv.dataset.anim = '1'; const t0 = performance.now(), ms = 900 / RUN.speed, f = t => { if (!cv.isConnected) return; const p = c01((t - t0) / ms); drawField(cv, from + (to - from) * eTrip(p), RUN.pulsePhase, isLive); if (p < 1) requestAnimationFrame(f); else cv.dataset.anim = '0'; }; drawField(cv, from, RUN.pulsePhase, isLive); requestAnimationFrame(f); }
   return v.rows;
 }
 
@@ -272,12 +295,13 @@ function tlBuild(){
     <linearGradient id="lgN" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset=".1" stop-color="${GR}"/><stop offset=".86" stop-color="${GN}"/></linearGradient>
     <clipPath id="tlc"><rect x="-20" y="-200" width="200" height="0"/></clipPath>${XL.slice(1).map((_,i)=>`<clipPath id="tlc${i+1}"><rect x="-20" y="-200" width="200" height="0"/></clipPath><linearGradient id="lgP${i+1}" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0" stop-color="${LC[i+1]}" stop-opacity="0"/><stop offset="1" stop-color="${LC[i+1]}"/></linearGradient>${glow('gwI'+(i+1),LC[i+1])}`).join('')}
     ${XL.length>2?`<mask id="tlx" maskUnits="userSpaceOnUse" x="-20" y="-200" width="200" height="${g.H+400}"><rect x="-20" y="-200" width="200" height="${g.H+400}" fill="#fff"/><line id="tlxl" x1="${XL[1]}" x2="${XL[1]}" y1="0" y2="0" stroke="#000" stroke-width="13"/></mask>`:''}<mask id="tlm" maskUnits="userSpaceOnUse" x="-20" y="-200" width="200" height="${g.H+400}"><rect x="-20" y="-200" width="200" height="${g.H+400}" fill="#fff"/>${g.nodes.map(n=>`<circle cx="${n.x}" cy="${n.y}" r="${ND[n.t].m}" fill="#000"/>`).join('')}</mask></defs>
-    <g mask="url(#tlm)"><g clip-path="url(#tlc)"><path class="ln lb" stroke="url(#lgB)"/><path class="ln lm" stroke="${GR}"/><path class="ln lg" stroke="url(#lgN)"/></g>${XL.slice(1).map((_,i)=>`<g clip-path="url(#tlc${i+1})"${i?' mask="url(#tlx)"':''}><path class="ln lp0" stroke="url(#lgP${i+1})"/><path class="ln lp" stroke="${LC[i+1]}"/></g>`).join('')}
+    <g mask="url(#tlm)"><g data-svg-lane="1" clip-path="url(#tlc)"><path class="ln lb" stroke="url(#lgB)"/><path class="ln lm" stroke="${GR}"/><path class="ln lg" stroke="url(#lgN)"/></g>${XL.slice(1).map((_,i)=>`<g data-svg-lane="${i+2}" clip-path="url(#tlc${i+1})"${i?' mask="url(#tlx)"':''}><path class="ln lp0" stroke="url(#lgP${i+1})"/><path class="ln lp" stroke="${LC[i+1]}"/></g>`).join('')}
     ${head('hm','gwG',GR)}${XL.slice(1).map((_,i)=>head('hp','gwI'+(i+1),LC[i+1])).join('')}${head('hg','gwN',GN)}</g>
-    <g class="ns">${g.nodes.map(n=>n.t==='b'?`<g class="n"><circle cx="${n.x}" cy="${n.y}" fill="${n.c}"/></g>`:n.t==='e'?`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="${GN}"/><circle cx="${XM}" cy="${n.y}" fill="#fff"/></g>`:`<g class="n"><circle cx="${XM}" cy="${n.y}" fill="#dcdce0"/><circle cx="${XM}" cy="${n.y}" fill="${DOTG}"/></g>`).join('')}</g>`;
+    <g class="ns">${g.nodes.map(n=>{const l=n.row?n.row.ln:1;return n.t==='b'?`<g class="n" data-svg-lane="${l}"><circle cx="${n.x}" cy="${n.y}" fill="${n.c}"/></g>`:n.t==='e'?`<g class="n" data-svg-lane="${l}"><circle cx="${XM}" cy="${n.y}" fill="${GN}"/><circle cx="${XM}" cy="${n.y}" fill="#fff"/></g>`:`<g class="n" data-svg-lane="${l}"><circle cx="${XM}" cy="${n.y}" fill="#dcdce0"/><circle cx="${XM}" cy="${n.y}" fill="${DOTG}"/></g>`;}).join('')}</g>`;
   const q=c=>g.svg.querySelector(c);
   g.q={clip:q('#tlc rect'),lb:q('.lb'),lm:q('.lm'),gap:q('#tlxl'),br:[...g.svg.querySelectorAll('.hp')].map((h,i)=>({h,clip:q(`#tlc${i+1} rect`),grad:q(`#lgP${i+1}`),lp0:g.svg.querySelectorAll('.lp0')[i],lp:g.svg.querySelectorAll('.lp')[i]})),lg:q('.lg'),hm:q('.hm'),hg:q('.hg'),b:q('#lgB'),n:q('#lgN'),mk:[...g.svg.querySelectorAll('mask circle')],ns:[...g.svg.querySelectorAll('.n')]};
   g.nodes.forEach((n,i)=>tlNode(i,1,1));
+  applyLaneSpot(RUN.laneSpot);
 }
 function tlNode(i,s,o){
   const g=TL.g,n=g.nodes[i],c=g.q.ns[i].children,r=ND[n.t].r*s;
@@ -474,9 +498,56 @@ export function glide(target,ms=750,keep=()=>true){
   });
 }
 
+function applyLaneSpot(spotId) {
+  const list = $('#s3 .alist'); if (!list) return;
+  list.classList.toggle('lane-spot', !!spotId);
+  list.querySelectorAll('.ar.ev').forEach(r => {
+    const ln = +r.dataset.lane || 1, k = r.dataset.k;
+    r.classList.toggle('lane-hl', !spotId || ln === spotId || k === 'fork' || k === 'join');
+  });
+  const svg = list.querySelector('.alanes');
+  if (svg) svg.querySelectorAll('[data-svg-lane]').forEach(el => { const ln = +el.dataset.svgLane; el.style.opacity = !spotId ? '' : (ln === spotId ? '1' : '0.22'); });
+}
+
+function syncProcScroll() {
+  if (!RUN.on || !RUN.w || !$('#s3')?.classList.contains('show')) return;
+  const st = stateOf(shownEv());
+  const cpa = $('#s3 .cpa');
+  if (cpa && st.k === 'wait') {
+    const r = cpa.getBoundingClientRect(), inView = r.top < innerHeight - 56 && r.bottom > 104;
+    if (inView !== RUN.cpaInView) {
+      RUN.cpaInView = inView;
+      const choice = recommendedChoice(st.last.choices, st.last.rec);
+      const okBtn = choice ? $(`#s3 .nowc [data-cp="${CSS.escape(choice)}"]`) : $('#s3 .nowc [data-cp]');
+      const jumpBtn = $('#s3 .nowc .jump-link');
+      if (okBtn) okBtn.classList.toggle('pr', !inView);
+      if (jumpBtn) jumpBtn.style.display = inView ? 'none' : '';
+    }
+  } else if (RUN.cpaInView) RUN.cpaInView = false;
+  if (RUN.focusStage === null) {
+    const stps = [...document.querySelectorAll('#s3 .ar[data-stage]')];
+    if (!stps.length) return;
+    const atBottom = scrollY + innerHeight >= document.documentElement.scrollHeight - 24;
+    let cur = 0;
+    if (atBottom) cur = +stps.at(-1).dataset.stage;
+    else for (const el of stps) if (el.getBoundingClientRect().top <= 176) cur = +el.dataset.stage;
+    if (cur !== RUN.spyStage) {
+      RUN.spyStage = cur;
+      document.querySelectorAll('#s3 .ms-item').forEach((btn, idx) => btn.classList.toggle('spy', idx === cur));
+    }
+  }
+}
+
+function flashProcRow(el, isCard = false) {
+  if (!el) return;
+  const cls = isCard ? 'flash-card' : 'flash';
+  el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 1100);
+}
+
 function renderRun(isNew) {
   const L = shownEv(), st = stateOf(L), box = $('#s3live'), typed = $('#cpOwn')?.value ?? '';
-  const rows = paint(box, L, st);
+  const rows = paint(box, L, st, isNew === 'new');
   box.querySelector('.rows').innerHTML = rows;
   if (typed && $('#cpOwn')) $('#cpOwn').value = typed;
   // 有筛选、聚焦，或系统要求减少动效：直接给最终画面
@@ -485,10 +556,12 @@ function renderRun(isNew) {
   // 静态画面没有镜头跟随，这里直接把最新一件带进视野
   if (plain && isNew && RUN.follow) glide(camGoal, 400, () => RUN.follow);
   startClock();
+  applyLaneSpot(RUN.laneSpot);
   syncFollow();
+  requestAnimationFrame(syncProcScroll);
 }
 // 只换顶部和右栏，不动时间线：暂停、倍速、日志和产物更新用
-function renderChrome() { const L = shownEv(); paint($('#s3live'), L, stateOf(L)); }
+function renderChrome() { const L = shownEv(); paint($('#s3live'), L, stateOf(L), false); startClock(); requestAnimationFrame(syncProcScroll); }
 
 const nearBottom = () => scrollY >= camGoal() - 160;
 // 「几条新事件」不单独记账：只记看到第几件（RUN.seen），每次滚动、来新事件、自动滚动停下、手势结束都重新算一遍。
@@ -532,7 +605,7 @@ function loop() {
 // 从头播：先只有药丸，灰点浮出来往下走，身后拖出第一段线
 function replay() {
   clearTimeout(RUN.timer);
-  Object.assign(RUN, { replay: true, n: 0, seen: 0, paused: false, follow: true, focusStage: null, fA: 'all', pct: undefined });
+  Object.assign(RUN, { replay: true, n: 0, seen: 0, paused: false, follow: true, focusStage: null, laneSpot: null, cpaInView: false, fA: 'all', pct: undefined });
   GL += 1;
   autoTo(0);
   TL.trs = [];
@@ -549,7 +622,7 @@ export function showWork(work) {
   RUN.w = work;
   if (!same) {
     clearTimeout(RUN.timer);
-    Object.assign(RUN, { n: work.events.length, replay: false, paused: false, fA: 'all', focusStage: null, follow: true, seen: null, pct: undefined, own: false, busy: false });
+    Object.assign(RUN, { n: work.events.length, replay: false, paused: false, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, follow: true, seen: null, pct: undefined, own: false, busy: false });
     if (RUN.on) renderRun(false);
     return;
   }
@@ -570,6 +643,8 @@ export function leaveProcess() {
   RUN.on = false;
   clearTimeout(RUN.timer);
   clearInterval(RUN.clockTimer);
+  clearInterval(RUN.pulseTimer);
+  RUN.pulseTimer = null;
   $('#newpill').classList.remove('show');
   if (RUN.replay) { RUN.replay = false; RUN.paused = false; RUN.n = E().length; }
 }
@@ -602,10 +677,36 @@ export function initProcess({ finished, answered, gotoReport }) {
     } else if (hit('[data-cpown]')) {
       const v = $('#cpOwn').value.trim();
       if (v) answer(RUN.own, v); else $('#cpOwn').focus();
-    } else if ((x = hit('[data-fa]'))) { RUN.fA = x.dataset.fa; renderRun(false); } else if ((x = hit('[data-stage]'))) {
+    } else if ((x = hit('[data-fa]'))) { RUN.fA = x.dataset.fa; if (RUN.fA !== 'all') RUN.laneSpot = null; renderRun(false); } else if ((x = hit('[data-stage]'))) {
       const s = Number(x.dataset.stage);
       RUN.focusStage = RUN.focusStage === s ? null : s;
+      if (RUN.focusStage !== null) RUN.laneSpot = null;
       renderRun(false);
+    } else if ((x = hit('[data-stage-jump]'))) {
+      const s = Number(x.dataset.stageJump);
+      if (RUN.focusStage !== null || RUN.fA !== 'all') { RUN.focusStage = null; RUN.fA = 'all'; renderRun(false); }
+      requestAnimationFrame(() => {
+        const target = $(`#s3 .ar.stp[data-stage="${s}"]`) || $(`#s3 .ar[data-stage="${s}"]`);
+        if (target) { glide(Math.max(0, target.getBoundingClientRect().top + scrollY - 124), 480); setTimeout(() => flashProcRow(target.nextElementSibling || target), 180); }
+      });
+    } else if (hit('[data-jump-cpa]')) {
+      if (RUN.focusStage !== null || RUN.fA !== 'all') { RUN.focusStage = null; RUN.fA = 'all'; renderRun(false); }
+      requestAnimationFrame(() => {
+        const cpa = $('#s3 .cpa');
+        if (cpa) { glide(Math.max(0, cpa.getBoundingClientRect().top + scrollY - Math.max(160, innerHeight * 0.42)), 520); setTimeout(() => flashProcRow(cpa, true), 240); }
+      });
+    } else if ((x = hit('[data-jump-anchor]'))) {
+      const anc = x.dataset.jumpAnchor;
+      if (RUN.focusStage !== null || RUN.fA !== 'all') { RUN.focusStage = null; RUN.fA = 'all'; renderRun(false); }
+      requestAnimationFrame(() => {
+        const row = $(`#s3 [data-anchor="${anc}"]`);
+        if (row) { glide(Math.max(0, row.getBoundingClientRect().top + scrollY - 160), 480); setTimeout(() => flashProcRow(row), 200); }
+      });
+    } else if ((x = hit('[data-lane-spot]'))) {
+      const id = Number(x.dataset.laneSpot);
+      RUN.laneSpot = RUN.laneSpot === id ? null : id;
+      document.querySelectorAll('#s3 [data-lane-spot]').forEach(el => el.classList.toggle('on', Number(el.dataset.laneSpot) === RUN.laneSpot));
+      applyLaneSpot(RUN.laneSpot);
     } else if (hit('[data-clear-stage]')) { RUN.focusStage = null; renderRun(false); } else if (hit('[data-replay]')) { replay(); toast('从头重播'); } else if ((x = hit('.orig')) && !x.href.startsWith('https://github.com/') && !RUN.w.online) { e.preventDefault(); toast('T3 Code 没在运行，打开以后再看'); }
     else if (hit('[data-toggle-play]')) {
       RUN.paused = !RUN.paused;
@@ -625,6 +726,8 @@ export function initProcess({ finished, answered, gotoReport }) {
   const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
   ['wheel', 'touchstart', 'touchmove'].forEach(ty => addEventListener(ty, gesture, { passive: true }));
   addEventListener('keydown', e => { const t = e.target.tagName; if (SCROLL_KEYS.includes(e.key) && t !== 'INPUT' && t !== 'TEXTAREA' && !(t === 'BUTTON' && e.key === ' ')) gesture(); });
-  addEventListener('scroll', syncFollow, { passive: true });
-  addEventListener('resize', tlRefit);
+  $('#s3').addEventListener('mouseover', e => { const lb = e.target.closest?.('.lane-btn'); if (lb && !RUN.laneSpot) applyLaneSpot(Number(lb.dataset.laneSpot)); });
+  $('#s3').addEventListener('mouseout', e => { const lb = e.target.closest?.('.lane-btn'); if (lb && !RUN.laneSpot && !lb.contains(e.relatedTarget)) applyLaneSpot(null); });
+  addEventListener('scroll', () => { syncFollow(); syncProcScroll(); }, { passive: true });
+  addEventListener('resize', () => { tlRefit(); syncProcScroll(); });
 }

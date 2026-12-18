@@ -118,8 +118,8 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     }
     return out;
   })()`), act = k => film.acts[`${k}0`];
-  assert.deepEqual([...film.DAILY].sort(), ['heart', 'hello', 'hide', 'hum', 'laugh', 'love', 'stretch', 'wink'], '日常只有常浩点名留下的 8 个');
-  assert.deepEqual([...film.RARE].sort(), ['eared', 'egg', 'talk']);
+  assert.deepEqual([...film.DAILY].sort(), ['bubble', 'heart', 'hello', 'hide', 'hum', 'laugh', 'love', 'stretch', 'wink'], '日常只有常浩确认留下的 9 个');
+  assert.deepEqual([...film.RARE].sort(), ['eared', 'egg', 'stack', 'talk']);
 
   // 躲猫猫：整只不见 → 只露耳朵尖 → 露出一截眼睛停着看 → 出来
   const phase = act('hide').map(f => (f.tall === 0 ? '没影' : f.eyes === 0 ? '耳朵' : f.tall < 12 ? '偷看' : '出来')), order = phase.filter((x, i) => x !== phase[i - 1]).join('→');
@@ -137,7 +137,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     const l = film.acts[k + kind];
     assert.ok(!l.at(-1).form && !l.at(-1).talk, `${k} 最后变回煤球怪`);
     assert.ok(Math.max(...l.map(f => f.tall)) <= 18, `${k} 不高过 18 格`);
-    assert.equal(l.some(f => f.form), k !== 'talk');
+    assert.equal(l.some(f => f.form), !['talk', 'stack'].includes(k));
   }
 
   // 自己拨钟，没事时走一个小时、其余走 20 分钟：没事时三样彩蛋和出来溜达都见得到，从不撞在一起；有活、在写字时一样都不出
@@ -155,7 +155,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   })()`);
   for (const low of ['', 'Codex 额度只剩 10%']) {
     const { seen, both, gap, times } = await day({ low }, false, 60);
-    assert.deepEqual([seen, both], [['eared', 'egg', 'talk', 'tour'], 0], low ? '额度快没了也照常玩' : '');
+    assert.deepEqual([seen, both], [['eared', 'egg', 'stack', 'talk', 'tour'], 0], low ? '额度快没了也照常玩' : '');
     // 克制：两个动作之间至少隔二十多秒，一小时不到一百个
     assert.ok(gap >= 20_000 && times < 100 && times > 20, `最短隔 ${gap} 毫秒，一小时 ${times} 个`);
   }
@@ -185,7 +185,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
   await p.run("window.duty2.daily('laugh')");
   await p.until('站直了笑', async () => await now() === 'laugh' && await p.run('window.tall2()') >= 12, 2000);
   await p.until('做完瘫回去', async () => await quiet() && await p.run('window.tall2()') <= 11, 6000);
-  assert.ok(await p.run(`(() => { const { rise, flop } = window.MeiqiuDuty.ACTS, a = JSON.stringify(rise.f(0)); return a === JSON.stringify(flop.f(flop.ms - 1)) && /"sy":0.66/.test(a); })()`), '爬起来的头一下、瘫回去的最后一下就是瘫着的样子');
+  assert.ok(await p.run(`(() => { const { rise, flop } = window.MeiqiuDuty.ACTS, a = rise.f(0), b = flop.f(flop.ms - 1); return Boolean(a?.form?.map?.length && b?.form?.map?.length) && a.form.drop === 0 && b.form.drop === 0 && b.form.map.length <= a.form.map.length; })()`), '爬起来的头一下、瘫回去的最后一下都是黑泥瘫平姿态');
   // 演到一半额度变了：恢复了就不白瘫一次，变低了也有过渡
   const rest = async low => {
     await p.run(`window.seen2 = []; clearInterval(window.poll2); window.poll2 = setInterval(() => { const { act } = window.duty2.state; if (act !== window.seen2.at(-1)) window.seen2.push(act); }, 30); window.duty2.daily('laugh')`);
