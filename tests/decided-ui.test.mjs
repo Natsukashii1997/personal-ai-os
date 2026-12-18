@@ -24,7 +24,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': '25b519472a1e08ade669b275d9d32f6fe6a4abdd4c49b898da0dfe66938287a3',
+  'index.html': '55d3d93c534bbc0c9e7561518206ffdfa16fb8c7f2fa3ab15df83dc7470fa8f6',
   'bg-field.js': '231d1095a6ede474f9e20f5c18dd6d165b56e2f23faee68c2c893ff161735fa2',
   '../../../workbench/public/meiqiu.js': 'd8a119897e01d948b336722f65930474d0635a069252da0276b51494088a94e0',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
@@ -411,11 +411,11 @@ test('登记表写死的数字，在真页面上量（三个角留白、侧栏�
     return { wait: b('#waitBtn'), me: b('.avatar'), meBg: c('.avatar').backgroundColor, logo: b('.app-ico'), glyph: [b('.app-ico').left - vb.x * k, b('.app-ico').top - vb.y * k],
       side: [b('.side').width, c('.side').backgroundColor, c('.side').borderRightWidth], top: [b('#toprow').height, c('#toprow').position, c('#toprow').top, c('#toprow').backgroundColor, c('#toprow').backdropFilter],
       scroll: c('html').overflowY, box: b('.cmp-surface').width }; })()`);
-  // 2026-12-18 四个角统一 40px 留白（顶部三锚点同中线）：右上数字圆、左下头像 N 外沿离边 40，字标左沿 40、上沿居中于顶栏中线；字标约 49×41；数字圆和 N 都是 28 圆、N 是煤球怪眼睛的黄
+  // 2026-12-18 四个角统一 40px 留白 + 新建筑方框字标约 52×37（外沿左 40 / 上 40）并收起常驻三枚侧栏图标；数字圆和 N 都是 28 圆、N 是煤球怪眼睛的黄
   assert.equal(1440 - m.wait.right, 40); assert.equal(m.wait.top, 40); assert.equal(m.wait.width, 28); assert.equal(m.wait.height, 28);
   assert.equal(m.me.left, 40); assert.equal(900 - m.me.bottom, 40); assert.equal(m.me.width, 28); assert.equal(m.meBg, 'rgb(255, 217, 102)');
-  assert.ok(Math.abs(m.glyph[0] - 40) < 0.5 && Math.abs(m.glyph[1] - 37.65) < 0.5, `字标外沿 ${m.glyph}`);
-  assert.ok(Math.abs(m.logo.width - 49) < 1 && Math.abs(m.logo.height - 41) < 1, `字标 ${m.logo.width}×${m.logo.height}`);
+  assert.ok(Math.abs(m.glyph[0] - 40) < 0.5 && Math.abs(m.glyph[1] - 40) < 0.5, `字标外沿 ${m.glyph}`);
+  assert.ok(Math.abs(m.logo.width - 52) < 1 && Math.abs(m.logo.height - 37) < 1, `字标 ${m.logo.width}×${m.logo.height}`);
   // 2026-12-09 侧栏收起 72、透明不加分隔线；2026-12-10 顶栏高 88、透明、不加毛玻璃、吸在 16，滚动条轨道常驻
   assert.deepEqual(m.side, [72, 'rgba(0, 0, 0, 0)', '0px']);
   assert.deepEqual(m.top, [88, 'sticky', '16px', 'rgba(0, 0, 0, 0)', 'none']);

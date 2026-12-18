@@ -4,7 +4,7 @@
 
 ## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）
 
-- 时间：开工 2026-12-18 10:40。#146。图标文件与 #145 逐字节相同，字标改版不在本单，#147 可先于 #145 独立合并。
+- 时间：开工 2026-12-18 10:40。#146。应用图标与新字标已随 #145 进 main，本单只做应用与改名。
 - 改了哪些文件：新增 desktop/macos/NXTAIOS.swift、scripts/build-mac-app.sh、tests/mac-app.test.mjs；工作台页面、定稿源码、五份报告页、workbench-service.sh 的页面标记改名为 NXT AIOS，定稿指纹同批更新；README 加用法；已登记 DECIDED.md 两行。
 - 测试：node --test tests/*.test.mjs，ℹ pass 900 / ℹ fail 0。
 - 验证环境：真实。~/Applications/NXT AIOS.app 打开直连常驻 4317，未另起进程；菜单「重新载入」实点生效。兜底拉起用临时端口 4399、隔离 HOME 实测 /api/health 回 200。未验：常驻服务停掉后 kickstart 这条，需停真实服务。
