@@ -1,6 +1,6 @@
 // 工作台页面的总调度：四步切换、地址、侧栏、待处理、账户弹层、定时刷新。每一步自己怎么画在 home / setup / process / report 里
 import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, mascot, motion, put, sleep, toast, when } from './ui.js';
-import { PROJECT_LOST, clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, run, setProjects, stopGhost, update } from './home.js';
+import { PROJECT_LOST, clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, renderProjOptions, run, setProjects, stopGhost, syncS2Project, update } from './home.js';
 import { originalTask } from './standard-plan.js';
 import { reloadStandards, enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
@@ -126,10 +126,41 @@ function renderSide() {
   }).join(''));
 }
 
+/* ───── 煤球怪值班：已看报告记录（先声明，syncCorners / renderWait 都会读） ───── */
+let seen = null;
+function seenList() { if (!seen && (seen = firstSeen(keep.get('seen', null), S))) keep.set('seen', seen); return seen ?? []; }
+function readReport(id) { const l = seenList(); if (!seen || l.includes(id)) return; seen = [...l, id].slice(-300); keep.set('seen', seen); }
+
 /* ───── 待处理 ───── */
 
 const FROM = { ask: '流程确认点', precheck: '睡前预检', report: '报告' };
 const canRecommend = w => Boolean(w?.workId && !w.planOnly && (w.kind === 'precheck' ? w.rec?.trim() : w.recommendedChoice));
+const CHECK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
+function syncCorners() {
+  const ds = dutyStatus(S, seenList());
+  const aw = $('#avatarWrap');
+  if (aw) {
+    const h = !ds.online ? 'off' : ds.low ? 'warn' : '';
+    if (h) aw.dataset.health = h; else delete aw.dataset.health;
+  }
+  const pill = $('#bgStatusPill');
+  if (!pill) return;
+  const activeWork = S?.works?.find(w => ['run', 'wait'].includes(w.outcome));
+  if (activeWork) {
+    pill.hidden = false;
+    pill.dataset.dest = 'run';
+    pill.dataset.workId = activeWork.id;
+    pill.innerHTML = `<i class="bp-dot"></i><span class="bp-t">${esc(activeWork.title)}</span><span class="bp-s num">${esc(activeWork.outcome === 'wait' ? '等你确认' : steps(activeWork))}</span>`;
+  } else if (S?.hosting?.willStart || S?.hosting?.nightActive) {
+    pill.hidden = false;
+    pill.dataset.dest = 'host';
+    delete pill.dataset.workId;
+    const cnt = S.queue?.length || 0;
+    pill.innerHTML = `<i class="bp-dot host"></i><span class="bp-t">${S.hosting.nightActive ? '夜班运行中' : '今晚托管'}</span><span class="bp-s num">${cnt} 件</span>`;
+  } else {
+    pill.hidden = true;
+  }
+}
 function renderWait() {
   const L = S?.waits ?? [], c = $('#waitCount');
   $('#waitAllRec').hidden = L.length < 2 || !L.every(canRecommend);
@@ -137,9 +168,14 @@ function renderWait() {
     const here = w.workId && w.workId === view.id, m = (Date.now() - Date.parse(w.at)) / 60_000;
     return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(here ? FROM[w.kind] : w.from)} · ${esc(w.planOnly ? '回到模版确认拆法' : !w.workId ? '请到 T3 查看' : w.rec ? '推荐：' + cutRec(w.rec) : '请查看上下文')} · ${m < 1 ? '刚刚' : `等了 ${ago(w.at)}`}</div><div class="act"><button class="b2" data-w="${i}"${canRecommend(w) ? '' : ' disabled'}>按推荐</button><button class="b2" data-wgo="${i}">${here ? '去看看' : '看上下文'}</button></div></div>`;
   }).join('') : '<div class="wait"><p>没有要你定的事</p><div class="sub">有新事项时会发飞书通知</div></div>');
-  if (c.textContent !== String(L.length) && L.length) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
-  c.textContent = L.length;
-  c.style.display = L.length ? '' : 'none';
+  const prev = c.dataset.cnt;
+  if (prev !== undefined && Number(prev) !== L.length) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
+  c.dataset.cnt = String(L.length);
+  c.classList.toggle('has-wait', L.length > 0);
+  c.classList.toggle('clear', L.length === 0);
+  c.style.display = '';
+  if (L.length > 0) c.textContent = L.length; else c.innerHTML = CHECK_SVG;
+  syncCorners();
 }
 const cutRec = s => (s.length > 18 ? `${s.slice(0, 17)}…` : s);
 // 预检的答复写进排着的那件任务，夜里照着做
@@ -172,10 +208,29 @@ function openPop(id, btn, align = 'left', dir = 'down') {
   if (was) return;
   if (id === '#statusPop') $('#side').classList.add('open');
   const r = btn.getBoundingClientRect(), z = parseFloat(document.documentElement.style.zoom) || 1;
+  const vw = innerWidth / z, vh = innerHeight / z, safe = 24, gap = 8;
+  pop.style.maxHeight = '';
+  pop.classList.toggle('up', dir === 'up');
   pop.classList.add('show');
   btn.setAttribute('aria-expanded', 'true');
-  pop.style.left = `${Math.round(Math.max(12, align === 'right' ? r.right / z - pop.offsetWidth : r.left / z))}px`;
-  pop.style.top = `${Math.round(dir === 'up' ? r.top / z - pop.offsetHeight - 8 : r.bottom / z + 8)}px`;
+  const w = pop.offsetWidth, natH = pop.scrollHeight;
+  const rawLeft = align === 'right' ? r.right / z - w : r.left / z;
+  const left = Math.max(safe, Math.min(vw - safe - w, rawLeft));
+  let top, maxH = null, goUp = dir === 'up';
+  const belowSpace = vh - safe - (r.bottom / z + gap), aboveSpace = (r.top / z - gap) - safe;
+  if (!goUp) {
+    if (natH <= belowSpace) top = r.bottom / z + gap;
+    else if (belowSpace >= 220 || belowSpace >= aboveSpace) { top = r.bottom / z + gap; maxH = Math.max(140, Math.floor(belowSpace)); }
+    else goUp = true;
+  }
+  if (goUp) {
+    pop.classList.add('up');
+    if (natH <= aboveSpace) top = r.top / z - natH - gap;
+    else { maxH = Math.max(140, Math.floor(aboveSpace)); top = safe; }
+  }
+  if (maxH !== null) pop.style.maxHeight = `${maxH}px`;
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
 }
 
 function renderStatus() {
@@ -244,7 +299,11 @@ function poll() {
 
 /* ───── 接线 ───── */
 
-initHome({ submitted: () => { view.id = null; view.work = null; toSetup(); } });
+initHome({
+  submitted: () => { view.id = null; view.work = null; toSetup(); },
+  openProj: () => openPop('#projPop', $('#projBtn')),
+  closePop: closeAll,
+});
 initSetup({
   // 设置页那张预检卡里答的
   answer: async (w, how, ok) => { try { await answerPre(w, how); toast(ok); } catch (err) { toast(err.message, 5000); } await refresh(); },
@@ -293,7 +352,12 @@ $('#sideScroll').addEventListener('click', e => {
   } else if (w) openWork(w.dataset.work);
 });
 
-$('#projBtn').addEventListener('click', e => { e.stopPropagation(); openPop('#projPop', e.currentTarget); });
+$('#projBtn').addEventListener('click', e => { e.stopPropagation(); renderProjOptions(''); openPop('#projPop', e.currentTarget); });
+$('#bgStatusPill')?.addEventListener('click', () => {
+  const pill = $('#bgStatusPill');
+  if (pill.dataset.dest === 'run' && pill.dataset.workId) openWork(pill.dataset.workId, 3);
+  else if (pill.dataset.dest === 'host') { setMode(true); pickStep(2); }
+});
 $('#waitBtn').addEventListener('click', e => { e.stopPropagation(); openPop('#waitPop', e.currentTarget, 'right'); });
 $('#acctBtn').addEventListener('click', e => { e.stopPropagation(); openPop('#statusPop', e.currentTarget, 'left', 'up'); renderStatus(); });
 pops.forEach(([p]) => $(p).addEventListener('click', e => e.stopPropagation()));
@@ -336,17 +400,36 @@ await refresh();
 
 /* ───── 煤球怪值班 ───── */
 
-// 看过哪些报告记在浏览器里。第一次读状态可能失败，读到了才定、才记
-let seen = null;
-function seenList() { if (!seen && (seen = firstSeen(keep.get('seen', null), S))) keep.set('seen', seen); return seen ?? []; }
-function readReport(id) { const l = seenList(); if (!seen || l.includes(id)) return; seen = [...l, id].slice(-300); keep.set('seen', seen); }
 const PAGE = { 1: 'home', 2: 'settings', 3: 'process', 4: 'report' };
+const realTimeSlot = () => { const hr = new Date().getHours(); return hr >= 6 && hr < 12 ? 'morning' : (hr >= 21 || hr < 6) ? 'night' : 'afternoon'; };
+window.__bgTelemetry = () => {
+  const ds = dutyStatus(S, seenList());
+  const list = ['>> T3:' + (ds.online ? 'ONLINE' : 'OFFLINE')];
+  if (ds.wait > 0) list.push(`[WAIT:${String(ds.wait).padStart(2, '0')}]`);
+  if (ds.run > 0) list.push(`:: RUN:${String(ds.run).padStart(2, '0')} ::`);
+  if (ds.host) list.push('[NIGHT HOST]');
+  if (ds.low) list.push('!LOW QUOTA');
+  list.push(':: SYNC:OK ::');
+  return list;
+};
+window.__onBgClick = (cx, cy) => {
+  const el = document.querySelector('.mq-host[data-say]');
+  if (!el) return;
+  const r = el.getBoundingClientRect(), mx = r.left + r.width / 2, my = r.top + r.height / 2;
+  const dx = cx - mx, dy = cy - my, dist = Math.hypot(dx, dy);
+  mascot.event('gaze', { x: Math.max(-1, Math.min(1, dx / 340)) });
+  if (dist < 190) mascot.event('pick');
+};
 Object.assign(mascot, window.MeiqiuDuty({
   page: () => PAGE[view.step],
+  px: 3,
   status: () => dutyStatus(S, seenList()),
   litter: () => dutyLitter({ page: PAGE[view.step], S, work: view.work }),
   draft: () => view.step === 1 && document.activeElement === $('#ta') && $('#ta').value.trim() !== '',
+  ambient: true,
+  timeSlot: realTimeSlot,
   touched: closeAll,
+  onRipple: () => { const c = document.querySelector('.mq-host[data-say]'); if (!c) return; const r = c.getBoundingClientRect(); window.__bgRipple?.(r.left + r.width / 2, r.top - 4); },
   open: k => {
     if (k === 'wait') { openPop('#waitPop', $('#waitBtn'), 'right'); return; }
     closeAll();
@@ -354,6 +437,7 @@ Object.assign(mascot, window.MeiqiuDuty({
     if (w) openWork(w.id, k === 'report' ? 4 : 3);
   },
 }));
+syncS2Project();
 
 fromHash();
 loadIdeas();
