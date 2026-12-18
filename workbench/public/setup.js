@@ -71,6 +71,7 @@ function wfAgentsHtml(w) {
 }
 
 function flowBuild(w, play) {
+  cancelAnimationFrame(FLOW.raf); FLOW.raf = 0;
   const box = $('#wfViz'), c = i => `--c:${i}`;
   UI.pinAgent = ''; UI.hoverAgent = ''; UI.hoverNode = null;
   FLOW.cm = w.cps.map((_, qi) => (isCpOn(w, qi) ? 1 : 0));
@@ -197,17 +198,20 @@ function flowPlace() {
 }
 
 function flowAnimateTo(targetCm, targetHm) {
-  cancelAnimationFrame(FLOW.raf);
+  cancelAnimationFrame(FLOW.raf); FLOW.raf = 0;
+  const targetId = FLOW.id;
   const fromCm = [...FLOW.cm], fromHm = FLOW.hm;
   const same = fromHm === targetHm && fromCm.length === targetCm.length && fromCm.every((v, i) => Math.abs(v - targetCm[i]) < 0.001);
   if (motion.off || !$('#wfViz').clientWidth || same) { FLOW.cm = [...targetCm]; FLOW.hm = targetHm; flowPlace(); return; }
   const t0 = performance.now();
   const f = t => {
+    if (FLOW.id !== targetId) { FLOW.raf = 0; return; }
     const p = c01((t - t0) / 360), e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
     FLOW.cm = targetCm.map((to, i) => (fromCm[i] ?? to) + (to - (fromCm[i] ?? to)) * e);
     FLOW.hm = fromHm + (targetHm - fromHm) * e;
     flowPlace();
     if (p < 1) FLOW.raf = requestAnimationFrame(f);
+    else FLOW.raf = 0;
   };
   FLOW.raf = requestAnimationFrame(f);
 }

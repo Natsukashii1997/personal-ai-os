@@ -163,7 +163,11 @@ for (const [width, height] of SIZES) {
       const [says, shows] = await p.run(`[Number(document.querySelector('[data-fa="${kind}"] .n').textContent), document.querySelectorAll('.rows .ar:not(.stp):not(.tail)').length]`);
       assert.equal(shows, says, `筛选 ${kind} 的条数和写的一致`);
     }
-    // 多轮审查时，点右栏「审查」产物定位到最后一轮审查事件而非第一轮
+    // 多轮审查时，点右栏「审查」产物定位到最后一轮审查事件而非第一轮；点时间线步骤标题按钮可按步骤筛选
+    await p.click('#s3 button.stl[data-stage]');
+    await p.until('点步骤标题筛选出步骤标签', () => p.has('#s3 .stage-chip'));
+    await p.click('#s3 [data-clear-stage]');
+    await p.until('清掉步骤筛选', async () => !await p.has('#s3 .stage-chip'));
     assert.ok(await p.run(`document.querySelectorAll('#s3 [data-anchor="rev"]').length >= 2`), '示例有多轮审查事件');
     await p.click('#s3 [data-jump-anchor="rev"]');
     await p.until('定位高亮落到最后一轮审查', () => p.run(`(() => { const all = [...document.querySelectorAll('#s3 [data-anchor="rev"]')]; return all.length >= 2 && all.at(-1).classList.contains('flash') && !all[0].classList.contains('flash'); })()`));
@@ -276,4 +280,24 @@ test('页面：过程页右栏的 PR 一行，合了几个、几个没查到都�
   assert.equal(await say([{ state: null, merged: true }, { state: 'OPEN' }]), '2 个，合并了 1 个');
   assert.equal(await say(of('OPEN', null)), '2 个，1 个没查到');
   assert.equal(await say(of('OPEN', 'CLOSED')), '2 个，都没合并');
+});
+
+test('页面：开启动效时从托管切回在场并立即切到分步推进，确认点不被旧动画清空成代定', { skip }, async t => {
+  const w = await fakeWorkbench(t), p = await openPage(t, { motion: true });
+  await p.go(w.url);
+  await p.click('#ta');
+  await p.type('切模版动画防串台测试');
+  await p.click('#send');
+  await p.until('设置页', () => p.has('#s2.show'));
+  await p.click('.wfr[data-wf="dev"]');
+  await p.click('.mode-opt[data-m="host"]');
+  await new Promise(r => setTimeout(r, 120));
+  // 切回在场的同时立刻切到分步推进，旧动画帧必须被取消而不能覆盖新模版的 FLOW.cm
+  await p.run(`document.querySelector('.mode-opt[data-m="on"]').click(); document.querySelector('.wfr[data-wf="task"]').click();`);
+  await new Promise(r => setTimeout(r, 500));
+  const cq = await p.run(`(() => { const el = document.querySelector('#wfViz .cq'); return { label: el.getAttribute('aria-label'), on: getComputedStyle(el.children[0]).opacity, off: getComputedStyle(el.children[1]).opacity }; })()`);
+  assert.match(cq.label, /在场固定等你确认/);
+  assert.equal(cq.on, '1');
+  assert.equal(cq.off, '0');
+  assert.deepEqual(p.errors, []);
 });

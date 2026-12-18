@@ -677,7 +677,7 @@ export function initProcess({ finished, answered, gotoReport }) {
     } else if (hit('[data-cpown]')) {
       const v = $('#cpOwn').value.trim();
       if (v) answer(RUN.own, v); else $('#cpOwn').focus();
-    } else if ((x = hit('[data-fa]'))) { RUN.fA = x.dataset.fa; if (RUN.fA !== 'all') RUN.laneSpot = null; renderRun(false); } else if ((x = hit('button.ms-only[data-stage]'))) {
+    } else if ((x = hit('[data-fa]'))) { RUN.fA = x.dataset.fa; if (RUN.fA !== 'all') RUN.laneSpot = null; renderRun(false); } else if ((x = hit('button[data-stage]'))) {
       const s = Number(x.dataset.stage);
       RUN.focusStage = RUN.focusStage === s ? null : s;
       if (RUN.focusStage !== null) RUN.laneSpot = null;
