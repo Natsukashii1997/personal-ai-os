@@ -109,7 +109,8 @@ function reviewHistory(rows, gate) {
 
 // settlements 是可选的终结原件，不计作交付。沿用原委托的目标版、标准和实际产物版，
 // order / worker 为原单号和子运行号。无单号的在途许可还要用 flightRef 指向许可原件。
-// 旧版结束后的交回不再计成绩，须单独提供结清原件。须在未结事实之后明确核实终止且无后续动作。
+// 旧版结束后的交回不再计成绩。结清须严格晚于未结事实和已知反证，且已核实无后续动作。
+// 在途许可须有子运行号，缺失时只能用已核实的同单回执补齐。无单号时回执也须带 flightRef。
 // 不接收同引用改写，较晚发生的新活动仍需核对。仅回传已用原件的引用。
 function settlementProofs(target, records, asOf) {
   if (!Array.isArray(records)) throw Error('委托终结快照无效');
@@ -119,51 +120,78 @@ function settlementProofs(target, records, asOf) {
     if (!named(r.ref)) throw Error('终结原件缺少引用');
     rememberFirst(index, JSON.stringify([r.goal.version, r.ref]), r, '同一终结原件冲突');
   }
-  return [...index.values()].filter(r => r.trust === 'verified' && r.mode === 'actual' &&
-    r.status === 'terminated' && r.noFurtherAction === true && named(r.order) && named(r.worker) && r.order !== r.worker)
-    .sort((a, b) => a.at - b.at || order(a.ref, b.ref));
+  // 先按完整委托身份归组，再核对发生时序。反向转述只触发核对，不算已证实的结果。
+  const actual = [...index.values()].filter(r => r.mode === 'actual' && named(r.order) && named(r.worker) &&
+    r.order !== r.worker && (r.trust === 'verified' || r.trust === 'reported'));
+  const key = (r, parent, child) => JSON.stringify([r.goal.version, r.criterion, r.project,
+    r.chain, r.object, r.version, parent, child]);
+  const terminal = r => r.status === 'terminated' && r.noFurtherAction === true;
+  const adverse = actual.filter(r => !terminal(r) &&
+    (r.trust === 'verified' || r.noFurtherAction === false || (named(r.status) && r.status !== 'terminated')));
+  const byOrder = Map.groupBy(adverse, r => key(r, r.order, r.worker));
+  const objections = (r, parent, child) => (byOrder.get(key(r, parent, child)) ?? []).filter(a => a.at >= r.at);
+  const eligible = actual.filter(r => r.trust === 'verified' && terminal(r))
+    .map(r => ({ ...r, blockedBy: objections(r, r.order, r.worker) }))
+    .sort((a, b) => b.at - a.at || order(a.ref, b.ref));
+  return { eligible, objections };
 }
 
-function removeSettled(rows, proofs, used) {
+// 回执与在途许可共用结清规则。只有严格晚于反证的已核原件才能恢复。
+function stillOpen(row, proof, used, conflicts) {
+  if (!proof) return true;
+  if (proof.blockedBy.length) {
+    conflicts.push(proof, ...proof.blockedBy);
+    return true;
+  }
+  used.add(JSON.stringify({ original: row.ref, proof: proof.ref, goalVersion: row.goal.version }));
+  return false;
+}
+
+function removeSettled(rows, proofs, used, conflicts) {
   return rows.filter(r => {
     if (r.source !== 'handback' || r.mode !== 'actual' || !r.order || !r.worker ||
         r.order.child !== r.worker.id || r.worker.parent !== r.order.id) return true;
-    const match = proofs.find(p => p.goal.version === r.goal.version && p.criterion === r.criterion && matches(r, p) &&
+    const match = proofs.eligible.find(p => p.goal.version === r.goal.version && p.criterion === r.criterion && matches(r, p) &&
       p.order === r.order.id && p.worker === r.worker.id && p.at > r.at && p.ref !== r.ref);
-    if (!match) return true;
-    used.add(JSON.stringify({ original: r.ref, proof: match.ref, goalVersion: r.goal.version }));
-    return false;
+    if (!match) conflicts.push(...proofs.objections(r, r.order.id, r.worker.id));
+    return stillOpen(r, match, used, conflicts);
   });
 }
 
 // 一笔通过只消除同一委托同一子运行的旧缺口。引用由 T02 核定，不能靠编号或时间猜测已交回。
-function openReceipts(c, rows) {
+function openReceipts(c, rows, proofs) {
   if (c.dimension !== 'engineering') return [];
   const actualPass = c.status === 'met' && rows.some(r => r.mode === 'actual' && c.refs.includes(r.ref));
   const receipts = rows.filter(r => r.source === 'handback' && !(actualPass && r.mode === 'trial'));
   const valid = receipts.filter(r => matches(c, r) && r.trust === 'verified' && c.refs.includes(r.ref));
-  return receipts.filter(r => !valid.includes(r) && !valid.some(v => v.order.id === r.order?.id && v.worker.id === r.worker?.id &&
-    v.at > r.at && v.version === r.version && v.mode === r.mode));
+  return receipts.filter(r => {
+    if (valid.some(v => v.order.id === r.order?.id && v.worker.id === r.worker?.id &&
+        v.at > r.at && v.version === r.version && v.mode === r.mode)) return false;
+    // 工程已交回也不能掩盖同单同刻或更晚出现的实际活动。
+    return !valid.includes(r) || (r.mode === 'actual' && proofs.objections(r, r.order.id, r.worker.id).length > 0);
+  });
 }
 
 const inScope = (c, r) => c.id === r.criterion && c.project === r.project && c.chain === r.chain && c.object === r.object;
 
 // 即使目标已经撤回，曾经核实的在途事实依然需要原单结果。许可更新本身不能结单。
-function openFlights(c, permissions, rows, proofs, used) {
+function openFlights(c, permissions, rows, proofs, used, conflicts) {
   const flights = permissions.filter(p => sameItem(c, p) && p.state === 'in-flight' &&
     p.mode === 'actual' && p.trust === 'verified' && named(p.ref));
   return flights.filter(f => {
-    const same = rows.filter(r => r.source === 'handback' && r.mode === 'actual' && named(f.order) &&
-      r.order?.id === f.order && (!f.worker || r.worker?.id === f.worker));
-    if (same.some(r => c.refs.includes(r.ref) && r.trust === 'verified' && r.at > f.at)) return false;
+    // 终结记录不得为自己证明子运行身份。原许可缺失的编号只能从已核的双向原单链补齐。
+    const same = rows.filter(r => r.source === 'handback' && r.mode === 'actual' && r.trust === 'verified' &&
+      named(r.order?.id) && named(r.worker?.id) && r.order.child === r.worker.id && r.worker.parent === r.order.id &&
+      (named(f.order) ? r.order.id === f.order : r.flightRef === f.ref) && (!named(f.worker) || r.worker.id === f.worker));
+    const worker = named(f.worker) ? f.worker : same[0]?.worker.id;
+    if (!worker || same.some(r => r.worker.id !== worker || r.order.id !== same[0].order.id)) return true;
+    if (same.some(r => c.refs.includes(r.ref) && r.at > f.at)) return false;
     // 无单号时必须显式追到许可原件。做错产物版时用同单同子运行的原件核对实际版。
-    const proof = proofs.find(p => p.goal.version === f.goal.version && inScope(c, p) &&
-      (named(f.order) ? p.order === f.order : p.flightRef === f.ref) &&
-      (!f.worker || f.worker === p.worker) && p.at > f.at && p.ref !== f.ref &&
-      (p.version === f.version || same.some(r => r.worker?.id === p.worker && r.version === p.version)));
-    if (!proof) return true;
-    used.add(JSON.stringify({ original: f.ref, proof: proof.ref, goalVersion: f.goal.version }));
-    return false;
+    const proof = proofs.eligible.find(p => p.goal.version === f.goal.version && inScope(c, p) &&
+      (named(f.order) ? p.order === f.order : p.flightRef === f.ref && same.every(r => r.order.id === p.order)) &&
+      worker === p.worker && p.at > f.at && p.ref !== f.ref &&
+      (p.version === f.version || same.some(r => r.version === p.version)));
+    return stillOpen(f, proof, used, conflicts);
   });
 }
 
@@ -175,13 +203,15 @@ function priorChecks(report, evidence, permissions, proofs, used) {
     for (const c of criteria) {
       if (!c.required || c.dimension !== 'engineering') continue;
       const rows = evidence.filter(r => onPlan(plan, r) && inScope(c, r) && r.mode === 'actual' && r.source === 'handback');
-      const open = removeSettled(openReceipts(c, rows), proofs, used);
-      const flights = openFlights(c, prior, rows, proofs, used);
+      const conflicts = [];
+      const open = removeSettled(openReceipts(c, rows, proofs), proofs, used, conflicts);
+      const flights = openFlights(c, prior, rows, proofs, used, conflicts);
       if (!open.length && !flights.length) continue;
       const { project, chain, object, version } = c;
       items.push({ project, chain, object, version, criterion: c.id, goalVersion: plan.goal.version,
-        status: 'missing', kind: 'verify-original', check: 'verify-original', reasons: ['prior-delegation'],
-        refs: refs([...open, ...flights]) });
+        status: 'missing', kind: 'verify-original', check: 'verify-original',
+        reasons: conflicts.length ? ['prior-delegation', 'settlement-conflict'] : ['prior-delegation'],
+        refs: refs([...open, ...flights, ...conflicts]) });
     }
   }
   return items;
@@ -212,12 +242,13 @@ function checkRuns(c, matching, receipts, plan, missing, stop) {
 function assess(c, rows, gate, reviews, context) {
   const { cost, limits, asOf, plan, proofs, used, permissions } = context;
   const { id: criterion, project, object, chain, version } = c;
-  const flights = c.dimension === 'engineering' ? openFlights(c, permissions, rows, proofs, used) : [];
-  const open = openReceipts(c, rows);
-  const receipts = removeSettled(open, proofs, used);
+  const conflicts = [];
+  const flights = c.dimension === 'engineering' ? openFlights(c, permissions, rows, proofs, used, conflicts) : [];
+  const open = openReceipts(c, rows, proofs);
+  const receipts = removeSettled(open, proofs, used, conflicts);
   const settled = new Set(open.filter(r => !receipts.includes(r)).map(r => r.ref));
   rows = rows.filter(r => !settled.has(r.ref));
-  const item = { criterion, project, object, chain, version, refs: refs([...rows, ...flights]),
+  const item = { criterion, project, object, chain, version, refs: refs([...rows, ...flights, ...conflicts]),
     pending: c.pending.filter(ref => !settled.has(ref)), permission: gate?.ref ?? null };
   const matching = rows.filter(r => matches(c, r));
   const unresolved = matching.some(r => pendingFailure(c, r));
@@ -227,6 +258,7 @@ function assess(c, rows, gate, reviews, context) {
   if (gate?.validUntil !== undefined && (!instant(gate.validUntil) || asOf >= gate.validUntil)) forbidden.push('expired');
   if (!cost.complete) missing.push('incomplete-cost');
   if (c.status === 'conflict') missing.push('conflict');
+  if (conflicts.length) missing.push('settlement-conflict');
   if (unresolved) missing.push('pending-counterevidence');
   if (c.dimension !== 'engineering' && c.status !== 'met' && !['owner', 'in-flight', 'dependency'].includes(gate?.state))
     missing.push('check-' + c.dimension);
@@ -239,7 +271,8 @@ function assess(c, rows, gate, reviews, context) {
     r.trust === 'verified' && r.mode === 'actual' && r.order?.status === 'running' && r.worker?.status === 'running' &&
     receipt(r) === 'claimed-no-artifact'));
   missing.push(...new Set(unfinished.map(r => r.trust === 'verified' ? receipt(r) : 'unverified-return').sort()));
-  if (c.dimension === 'engineering') checkRuns(c, matching, receipts, plan, missing, stop);
+  // 已经交齐时只追未核委托，不再推断下一次开发运行的资格。
+  if (c.dimension === 'engineering' && c.status !== 'met') checkRuns(c, matching, receipts, plan, missing, stop);
   if (['owner', 'in-flight', 'dependency'].includes(gate?.state)) {
     const w = gate.wait;
     if (named(w?.who) && named(w?.what) && instant(w?.checkAt) && w.checkAt > asOf) {
