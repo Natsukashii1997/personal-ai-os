@@ -26,6 +26,7 @@ import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
 import { createFeishu, createWatch } from './notify.mjs';
+import { createPrPatrol } from './pr-patrol.mjs';
 import { IMPLEMENTERS as IMPLEMENTER_LIST, NEED_REASON, recommendedChoice } from './public/workflows.js';
 import {
   defaultAutoloopUntil,
@@ -1524,16 +1525,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const server = createWorkbenchServer();
   server.listen(port, '127.0.0.1', () => {
     console.log(`NXT AIOS 工作台已启动：http://127.0.0.1:${port}`);
-  });
-  // 通知只有常驻的那一份发；开发时另起端口的不发，免得同一件事收到两遍
-  if (port === DEFAULT_PORT) {
+    // 只有成功监听正式端口的常驻工作台负责通知、复盘和巡视后的核查。
+    if (port !== DEFAULT_PORT) return;
     const file = path.join(os.homedir(), 'Library/Application Support/personal-ai-os/workbench/watch.json');
     const tick = createWatch({ look: since => server.api.look(since), send: server.api.sendFeishu, file });
+    const patrol = createPrPatrol();
     const check = () => {
       void tick();
       void server.api.results.daily().catch(() => console.error('自动复盘未完成'));
+      patrol();
     };
     check();
     setInterval(check, 60_000);
-  }
+  });
 }
