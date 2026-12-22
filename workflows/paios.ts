@@ -295,20 +295,23 @@ function parseRoles(text) {
     if (backup && backup.who === first.who) return no(`「${ROLE_NAMES[k]}」的首选和备用是同一家`);
     roles[k] = { first, backup };
   }
-  if (soloReview(roles)) return no(`写代码的首选是 ${PEOPLE[roles.impl.first.who]}，审查也只选了 ${PEOPLE[roles.impl.first.who]}，没有别家能审`);
+  if (soloReview(roles)) return no(`写代码的首选和审查只选了同一个型号（${PEOPLE[roles.impl.first.who]} ${roles.impl.first.model}），自己不能审自己`);
   return { ok: true, why: "", roles };
 }
 // 一个环节的候选：首选在前，备用在后
 const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean);
-// 写代码的不能审自己：写代码的首选去写时，审查名单里得还有别家
-const soloReview = (roles) => rolePicks(roles, "review").every((x) => x.who === roles.impl.first.who);
+// 写代码的不能审自己，按型号算：同一家的不同型号可以一个写一个审（常浩 2026-12-22 定，#165）
+const samePick = (a, b) => a.who === b.who && a.model === b.model;
+const soloReview = (roles) => rolePicks(roles, "review").every((x) => samePick(x, roles.impl.first));
+// 审查选的 x 是不是动过这个 PR。touched 是这次运行里派过的（型号照设置里写代码那一行），prior 是接着做之前动过的：没记型号，同一家就算
+const tookPart = (roles, x, touched, prior) => prior.includes(x.who) || (touched.includes(x.who) && !rolePicks(roles, "impl").some((y) => y.who === x.who && y.model !== x.model));
 // 夜班取活前算这件活最早什么时候能走完。cold 是各家还在冷却的恢复时刻（毫秒）。
 // 返回 { at, who }：at 为 0 是现在就能做；否则是最早能做的时刻，who 是那时恢复的那家
 function roleWait(roles, kinds, cold) {
   const free = (x, t) => (cold[x.who] ?? 0) <= t;
   const fits = (t) => {
     const writer = rolePicks(roles, "impl").find((x) => free(x, t));
-    return kinds.every((k) => (k === "impl" ? writer : rolePicks(roles, k).some((x) => free(x, t) && (k !== "review" || x.who !== writer?.who))));
+    return kinds.every((k) => (k === "impl" ? writer : rolePicks(roles, k).some((x) => free(x, t) && (k !== "review" || !writer || !samePick(x, writer)))));
   };
   const at = [0, ...Object.values(cold)].sort((a, b) => a - b).find(fits) ?? 0;
   return { at, who: Object.keys(cold).find((x) => cold[x] === at) ?? "" };
@@ -1836,7 +1839,7 @@ const devBody = (v: 7 | 8) =>
       const was = yield* step("resume-pr", { returns: PrInfo }, readPr(resume.url, full, branch));
       if (!was.ok || was.state !== "OPEN") return yield* stop(`放一边：要接着做的 PR ${resume.url} 接不了（${was.ok ? `已是 ${was.state}` : was.why}），没有动它，也没有另开`);
       resumeUrl = resume.url;
-      if (roles && !rolePicks(roles, "review").some((x: any) => !resume.touched.includes(x.who))) return yield* stop(noReviewer(roles, resume.touched, resume.url));
+      if (roles && rolePicks(roles, "review").every((x: any) => tookPart(roles, x, [], resume.touched))) return yield* stop(noReviewer(roles, resume.touched, resume.url));
     }
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
     // 分步推进和夜班用 softUntil 传收工时间：到点不再派新一轮（含换家、审查、返修），不再发起合并
@@ -1921,9 +1924,10 @@ const devBody = (v: 7 | 8) =>
       return { prUrl, verdict, merged, implementer: who, reviewer: rev, ...(pending.length ? { pending } : {}), ...(report ? { report } : {}) };
     };
     // 审查方：负责人设置或默认顺序里，没派去写过这个 PR 的
-    const reviewersOf = (): (Who | Picked)[] => (roles ? rolePicks(roles, "review").filter((x: any) => !touched.includes(x.who)) : independentReviewers(REVIEW_ORDER, touched));
+    const wroteBy = (x: any) => tookPart(roles, x, touched, resume?.touched ?? []);
+    const reviewersOf = (): (Who | Picked)[] => (roles ? rolePicks(roles, "review").filter((x: any) => !wroteBy(x)) : independentReviewers(REVIEW_ORDER, touched));
     const reviewList = (): (Who | Picked)[] => (roles ? rolePicks(roles, "review") : reviewersOf());
-    const reviewOpts = () => { for (const x of touched) lostReview[x] = "派去写过这个 PR，不能自审"; return { ...opts, bar: lostReview }; };
+    const reviewOpts = () => { for (const x of roles ? rolePicks(roles, "review").filter(wroteBy).map((x: any) => x.who as Who) : touched) lostReview[x] = "派去写过这个 PR，不能自审"; return { ...opts, bar: lostReview }; };
     let wrote: Who = who; // 最近一次改这个 PR 的执行方，返修先找他
     let verdict = "未审";
     let reviewedBy = "";
@@ -1993,13 +1997,16 @@ const devBody = (v: 7 | 8) =>
         return yield* stop(`放一边：返修 ${fixesBefore} 次仍未通过审查，PR 保留 ${prUrl}。${extraWhy ? `${extraWhy}，没有再加返修。` : ""}最后一轮意见：${nx.issues.join("；")}`);
       }
       if (nx.action === "fix") {
-        if (roles && !rolePicks(roles, "review").some((x: any) => !touched.includes(x.who) && !lostReview[x.who as Who])) return yield* stop(`放一边：审查选的人都用不了，返修完也没人能审，没有再返修，PR 保留 ${prUrl}。最后一轮意见：${nx.issues.join("；")}`);
-        const fixBar: Partial<Record<Who, string>> = { [reviewedBy]: "审过这个 PR，不能去改", ...lostImpl };
+        if (roles && !rolePicks(roles, "review").some((x: any) => !wroteBy(x) && !lostReview[x.who as Who])) return yield* stop(`放一边：审查选的人都用不了，返修完也没人能审，没有再返修，PR 保留 ${prUrl}。最后一轮意见：${nx.issues.join("；")}`);
+        // 审过的不能去改，也按型号算：同一家的另一个型号写的，照样由它改
+        const judge = roles && rolePicks(roles, "review").find((x: any) => x.who === reviewedBy);
+        const judged = !judge || !rolePicks(roles, "impl").some((y: any) => y.who === reviewedBy && !samePick(y, judge));
+        const fixBar: Partial<Record<Who, string>> = { ...(judged ? { [reviewedBy]: "审过这个 PR，不能去改" } : {}), ...lostImpl };
         const fx = yield* tryAgents(`fix-${r}`, roles ? fixPicks(roles, wrote) : [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
           project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: v === 8 ? FixV8 : FixV7,
           brief: fixBriefV7(task, branch, prUrl, reviewedBy, nx.issues, nx.hard) + (v === 8 ? `${reportBrief}\n返修没有改变使用者看得到的结果时，report 不用交。` : ""),
         }), roles ? { ...opts, bar: fixBar, lead: "写这一版的" } : opts);
-        for (const x of Object.keys(fixBar) as Who[]) if (x !== reviewedBy) lostImpl[x] = fixBar[x];
+        for (const x of Object.keys(fixBar) as Who[]) if (!judged || x !== reviewedBy) lostImpl[x] = fixBar[x];
         if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
         if ((fx.r.value.pending ?? []).length) {
           for (const x of fx.r.value.pending ?? []) reported.push(x);

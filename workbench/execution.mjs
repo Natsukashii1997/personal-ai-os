@@ -1,5 +1,6 @@
 // 仅重放持久化步骤，不依赖展示节点、模型摘要或 GitHub 此刻的状态。
 // 缺证据与记录矛盾都需要核对，不能从缺记录推断当时违规。
+import { tookPart, rolePicks } from '../scripts/paios-lib.mjs';
 import { handoffEvidence } from './handoff-evidence.mjs';
 
 const done = s => s?.status === 'completed' && Date.parse(s.startedAt) <= Date.parse(s.endedAt);
@@ -9,6 +10,14 @@ export const stepNo = run => Number(String(run.input?.id ?? run.key ?? '').match
 export const mainCheck = steps => steps.findLast(s => /^main-check-\d+$/.test(s.name)
   || (s.name === 'revert-confirm' && s.result?.ok === true && s.result.ancestor === true && s.result.state === 'passing'));
 export const mainState = s => done(s) ? (typeof s.result === 'string' ? s.result : s.result?.state) : null;
+
+// 最后一轮是不是自己审自己。按负责人设置派的看型号（#165）：同一家的另一个型号写的可以审。
+// 开工锁定的设置在 roles 步骤里，分步推进的子运行在输入里；没有设置、接着做之前动过的，同一家就算
+export function selfReviewed({ run, steps }, who, authors, prior) {
+  const roles = run.input?.roles ?? steps.find(s => s.name === 'roles' && done(s))?.result?.roles;
+  const pick = roles && rolePicks(roles, 'review').find(x => x.who === who);
+  return pick ? tookPart(roles, pick, authors, prior) : [...prior, ...authors].includes(who);
+}
 
 // 展示和核对用同一组地址，仓库和编号都算身份，不能只比 PR 号。
 export function prUrlOf(url) {
@@ -50,7 +59,7 @@ function devIssues(tree) {
   const review = steps.findLast(s => phase(s, /^review-\d+/));
   const edits = steps.filter(s => phase(s, /^(impl|fix)-/));
   const resumed = run.input?.resume?.touched;
-  const authors = [...(Array.isArray(resumed) ? resumed : []), ...edits.map(s => s.who)];
+  const prior = Array.isArray(resumed) ? resumed : [], hands = edits.map(s => s.who), authors = [...prior, ...hands];
   const merge = steps.findLast(s => /^merge(-executor)?$/.test(s.name));
   const final = steps.findLast(s => s.name === 'merged-verify-final');
   const main = mainCheck(steps);
@@ -58,7 +67,7 @@ function devIssues(tree) {
   else {
     if (!done(review) || review.result?.verdict !== 'pass') issues.push('最后一轮审查未确认通过');
     if (!authors.length || !authors.every(Boolean) || !review.who) issues.push('执行或审查方身份不明');
-    else if (authors.includes(review.who)) issues.push('最后一轮不是独立审查');
+    else if (selfReviewed(tree, review.who, hands, prior)) issues.push('最后一轮不是独立审查');
     if (edits.some(s => !before(s, review)) || !before(review, merge ?? final)) issues.push('改动、审查与合并顺序待核对');
     const round = review.name.split('-')[1];
     const head = steps.find(s => s.name === 'head-' + round);

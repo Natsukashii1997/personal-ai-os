@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { deliveryCost, sum } from '../verify/delivery-cost.mjs';
 import { applyPlanQuestions, composeStepTask, fixBudget, nextStep, planProblems, taskOutcome, validateSteps } from '../scripts/paios-lib.mjs';
 import { dispatchedText, taskSteps } from './works.mjs';
+import { selfReviewed } from './execution.mjs';
 import { handoffEvidence } from './handoff-evidence.mjs';
 import { hash } from './journal.mjs';
 
@@ -80,8 +81,9 @@ function reviewOnly({ run, steps }) {
       !knownAgent(review.who) || run.input.merge !== false) return false;
   const authors = steps.filter(s => s.kind === 'agent' && /^(impl|fix)-/.test(s.name));
   const prior = run.input.resume?.touched ?? [];
-  if (!Array.isArray(prior) || !prior.every(knownAgent) || prior.includes(review.who) || (!authors.length && !prior.length) ||
-      authors.some(s => !before(s, review) || !knownAgent(s.who) || s.who === review.who)) return false;
+  if (!Array.isArray(prior) || !prior.every(knownAgent) || (!authors.length && !prior.length) ||
+      authors.some(s => !before(s, review) || !knownAgent(s.who)) ||
+      selfReviewed({ run, steps }, review.who, authors.map(s => s.who), prior)) return false;
   const name = 'head-' + review.name.split('-')[1];
   const head = steps.find(s => s.name === name), check = steps.find(s => s.name === name + '-b');
   return [head, check].every(s => done(s) && s.kind === 'step' && s.result?.ok === true) &&

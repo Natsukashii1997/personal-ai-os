@@ -103,20 +103,23 @@ function parseRoles(text) {
     if (backup && backup.who === first.who) return no(`「${ROLE_NAMES[k]}」的首选和备用是同一家`);
     roles[k] = { first, backup };
   }
-  if (soloReview(roles)) return no(`写代码的首选是 ${PEOPLE[roles.impl.first.who]}，审查也只选了 ${PEOPLE[roles.impl.first.who]}，没有别家能审`);
+  if (soloReview(roles)) return no(`写代码的首选和审查只选了同一个型号（${PEOPLE[roles.impl.first.who]} ${roles.impl.first.model}），自己不能审自己`);
   return { ok: true, why: "", roles };
 }
 // 一个环节的候选：首选在前，备用在后
 const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean);
-// 写代码的不能审自己：写代码的首选去写时，审查名单里得还有别家
-const soloReview = (roles) => rolePicks(roles, "review").every((x) => x.who === roles.impl.first.who);
+// 写代码的不能审自己，按型号算：同一家的不同型号可以一个写一个审（常浩 2026-12-22 定，#165）
+const samePick = (a, b) => a.who === b.who && a.model === b.model;
+const soloReview = (roles) => rolePicks(roles, "review").every((x) => samePick(x, roles.impl.first));
+// 审查选的 x 是不是动过这个 PR。touched 是这次运行里派过的（型号照设置里写代码那一行），prior 是接着做之前动过的：没记型号，同一家就算
+const tookPart = (roles, x, touched, prior) => prior.includes(x.who) || (touched.includes(x.who) && !rolePicks(roles, "impl").some((y) => y.who === x.who && y.model !== x.model));
 // 夜班取活前算这件活最早什么时候能走完。cold 是各家还在冷却的恢复时刻（毫秒）。
 // 返回 { at, who }：at 为 0 是现在就能做；否则是最早能做的时刻，who 是那时恢复的那家
 function roleWait(roles, kinds, cold) {
   const free = (x, t) => (cold[x.who] ?? 0) <= t;
   const fits = (t) => {
     const writer = rolePicks(roles, "impl").find((x) => free(x, t));
-    return kinds.every((k) => (k === "impl" ? writer : rolePicks(roles, k).some((x) => free(x, t) && (k !== "review" || x.who !== writer?.who))));
+    return kinds.every((k) => (k === "impl" ? writer : rolePicks(roles, k).some((x) => free(x, t) && (k !== "review" || !writer || !samePick(x, writer)))));
   };
   const at = [0, ...Object.values(cold)].sort((a, b) => a - b).find(fits) ?? 0;
   return { at, who: Object.keys(cold).find((x) => cold[x] === at) ?? "" };
@@ -735,4 +738,4 @@ function tunedMerged(it, step) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { ROLES, ROLE_NAMES, PEOPLE, parseRoles, rolePicks, soloReview, roleWait, fixPicks, failWord, providerError, quotaOf, NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };
+export { ROLES, ROLE_NAMES, PEOPLE, parseRoles, rolePicks, samePick, soloReview, tookPart, roleWait, fixPicks, failWord, providerError, quotaOf, NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };

@@ -16,11 +16,13 @@ export function rolesPanel(root, quota) {
 
   // 首选写代码的不能审自己。solo 是保存了也没法开工，页面不让存
   function hint() {
-    const who = k => [now[k].first, now[k].backup].filter(Boolean).map(x => x.who);
-    const w = who('impl'), r = who('review'), name = AG[w[0]].n;
-    if (r.every(x => x === w[0])) return { solo: true, text: `${name} 写的代码不能自己审，现在没有别家可审。请给审查换一家，或加一个备用。` };
-    if (r[0] === w[0]) return { text: `${name} 写的代码不能自己审，平时会直接由备用 ${AG[r[1]].n} 来审。` };
-    if (w.length > 1 && r.every(x => w.includes(x))) return { text: '写代码一旦换了备用，这两家就都改过代码，没人能审，会停下等你。' };
+    // 按型号算：同一家的不同型号可以一个写一个审
+    const list = k => [now[k].first, now[k].backup].filter(Boolean), key = x => `${x.who} ${x.model}`;
+    const w = list('impl').map(key), r = list('review').map(key);
+    const v = now.impl.first, name = `${AG[v.who].n} ${esc(modelsOf(v.who).find(m => m.id === v.model)?.name ?? v.model)}`;
+    if (r.every(x => x === w[0])) return { solo: true, text: `${name} 写的代码不能自己审。请给审查换个型号或换一家，或加一个备用。` };
+    if (r[0] === w[0]) return { text: `${name} 写的代码不能自己审，平时会直接由备用 ${AG[now.review.backup.who].n} 来审。` };
+    if (w.length > 1 && r.every(x => w.includes(x))) return { text: '写代码一旦换了备用，审查选的就都改过代码，没人能审，会停下等你。' };
     return { text: '' };
   }
 
