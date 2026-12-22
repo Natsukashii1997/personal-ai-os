@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { createPrPatrol } from '../workbench/pr-patrol.mjs';
+import { createPrPatrol, patrolEnabled } from '../workbench/pr-patrol.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -41,6 +42,7 @@ test('巡视入口只在正式端口监听成功后复用现有的每分钟检�
 test('巡视入口仅启动固定的只读核查，运行跨分钟不重入，也不接收外部正文', () => {
   const child = new EventEmitter(), calls = [], logs = [];
   const patrol = createPrPatrol({
+    enabled: () => true,
     start(...args) { calls.push(args); return child; },
     log: (...args) => logs.push(args),
   });
@@ -55,10 +57,36 @@ test('巡视入口仅启动固定的只读核查，运行跨分钟不重入，�
   assert.deepEqual(logs, []);
 });
 
+test('巡视默认关闭，只有本机放了启用文件才启动，删掉后下一分钟就停', t => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pr-patrol-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'Library/Application Support/personal-ai-os/pr-patrol');
+  let started = 0;
+  const patrol = createPrPatrol({
+    enabled: () => patrolEnabled(home),
+    start() { started++; const child = new EventEmitter(); queueMicrotask(() => child.emit('close', 0)); return child; },
+  });
+  patrol();
+  assert.equal(started, 0);
+  mkdirSync(path.join(dir, 'enabled'), { recursive: true });
+  patrol();
+  assert.equal(started, 0, '同名目录不算启用');
+  rmSync(path.join(dir, 'enabled'), { recursive: true });
+  writeFileSync(path.join(dir, 'enabled'), '');
+  patrol();
+  assert.equal(started, 1);
+  return Promise.resolve().then(() => {
+    rmSync(path.join(dir, 'enabled'));
+    patrol();
+    assert.equal(started, 1);
+  });
+});
+
 test('巡视入口隔离启动、退出和日志异常，迟到的关闭事件不影响下一轮', () => {
   const children = [], logs = [];
   let first = true;
   const patrol = createPrPatrol({
+    enabled: () => true,
     start() {
       if (first) { first = false; throw new Error('启动细节'); }
       const child = new EventEmitter();

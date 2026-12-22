@@ -162,8 +162,8 @@ def on_hold(body, block=""):
 def remote_env():
     # T3 的服务进程可能没有终端的代理环境。只给这次只读 Git 子进程沿用
     # macOS 已在使用的本机 HTTP 代理，不改全局环境、Git 配置或已有代理选择。
-    if sys.platform != "darwin" or any(k.lower() in ("https_proxy", "http_proxy", "all_proxy")
-                                       for k in os.environ):
+    if sys.platform != "darwin" or any(v and k.lower() in ("https_proxy", "http_proxy", "all_proxy")
+                                       for k, v in os.environ.items()):
         return None
     from urllib.request import getproxies, proxy_bypass
     proxy = getproxies().get("https", "")

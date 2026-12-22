@@ -379,6 +379,9 @@ class Infrastructure(unittest.TestCase):
             self.assertEqual(p.follow.remote_env(), {"HTTPS_PROXY": "http://127.0.0.1:8888"})
             with patch.object(urllib.request, "proxy_bypass", return_value=True):
                 self.assertIsNone(p.follow.remote_env())
+            # 常驻工作台的 launchd 配置把代理变量设成空串，等于没设。
+            os.environ["HTTPS_PROXY"] = ""
+            self.assertEqual(p.follow.remote_env(), {"HTTPS_PROXY": "http://127.0.0.1:8888"})
             os.environ["all_proxy"] = "configured"
             self.assertIsNone(p.follow.remote_env())
 
