@@ -496,7 +496,6 @@ test("分步推进浏览器：试跑确认拆法后逐步交付，核准选用�
     await p.click(`#standards [name="${key}"]`);
     await p.type(value);
   }
-  await p.click('[data-agent="codex"]');
   await click("save");
   await click("test");
   await p.click('#standards [name="task"]');
@@ -521,7 +520,7 @@ test("分步推进浏览器：试跑确认拆法后逐步交付，核准选用�
   await p.go(url);
   await p.click("#ta"); await p.type("新任务"); await p.click("#send");
   await p.click('.wfr[data-wf="task"]');
-  await p.until("模版回读第 1 版", async () => /第 1 版.*Codex/.test(await p.text("#wfMeta")));
+  await p.until("模版回读第 1 版", async () => /第 1 版.*Claude/.test(await p.text("#wfMeta")));
   assert.match(await p.text("#wfViz"), /进度核对/);
   assert.doesNotMatch(await p.text("#wfViz"), /汇合审查/);
   await open();

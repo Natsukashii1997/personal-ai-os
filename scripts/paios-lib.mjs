@@ -103,7 +103,7 @@ function parseRoles(text) {
     if (backup && backup.who === first.who) return no(`「${ROLE_NAMES[k]}」的首选和备用是同一家`);
     roles[k] = { first, backup };
   }
-  if (soloReview(roles)) return no(`写代码和审查都只选了 ${PEOPLE[roles.impl.first.who]}，没有别家能审`);
+  if (soloReview(roles)) return no(`写代码的首选是 ${PEOPLE[roles.impl.first.who]}，审查也只选了 ${PEOPLE[roles.impl.first.who]}，没有别家能审`);
   return { ok: true, why: "", roles };
 }
 // 一个环节的候选：首选在前，备用在后
@@ -677,7 +677,10 @@ function assignedReport(input) {
   // 没有产出时这句话放最前面（飞书预览第一眼就看到）
   const lines = head.startsWith("⚠") ? [head, title] : [title, ...(head ? [head] : [])];
   if (i.haltReason) lines.push(`⚠ 这一班中途停班：${i.haltReason}。停班后没有再合并，请先看主干状态。`);
+  // 等额度等到收工、负责人设置中途坏了：队列里还有活没做，做没做过别的都要写明
+  const stuck = (i.ends || []).filter((x) => /负责人设置用不了|一直在等额度/.test(x));
   if (!i.items.length) lines.push("今晚没有做任何任务：" + (i.ends || []).join("；") + "。");
+  else if (stuck.length) lines.push(`收工原因：${stuck.join("；")}。`);
   const decisions = [];
   const blockers = [];
   const pend = [];
@@ -717,7 +720,7 @@ function assignedReport(input) {
   const waiting = i.items.some((x) => x.status === "waiting-owner");
   const parked = i.items.some((x) => x.status === "parked" || x.status === "skipped");
   const more = pend.length ? `「等你确认」里还有 ${pend.length} 项。` : "";
-  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : (i.ends || []).some((x) => /负责人设置用不了|一直在等额度/.test(x)) ? "到工作台「设置 → 负责人」看一眼，换人或重新保存，队列里的活都还在。" : "无需动作。"}`);
+  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : stuck.length ? "" : "无需动作。"}${stuck.length ? "到工作台「设置 → 负责人」看一眼，换人或重新保存，队列里没做的活都还在。" : ""}`);
   return lines.join("\n");
 }
 // 早报里一处「代你改的已定内容」合没合并：分步任务看它所在那一步是否已合并，一次做完的看整件是否已合并
