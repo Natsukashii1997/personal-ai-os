@@ -2158,6 +2158,7 @@ export function extractNightEvidence({
             lane: slotLane,
             round: Number(slotMatch[2]),
             itemId,
+            task: parsed.item.task,
           });
         } else if (parentRun?.runId && pickRunId !== parentRun.runId) {
           otherRunStorePickIds.add(itemId);
@@ -2661,8 +2662,11 @@ function checkAssignedReport({ report, parent, evidence, parentSteps, findChildF
   // 到点没做完的，照 T3 的停止原因重算；标题取自取活步骤里任务说明的第一行
   const cuts = [];
   const isCut = reason => /已[到过]当班截止时间/.test(String(reason ?? ''));
-  const titles = new Map(parentSteps.filter(s => s.status === 'completed' && /^apick-\d+$/.test(s.name ?? '') && s.result?.item?.id)
-    .map(s => [s.result.item.id, String(s.result.item.task ?? '').split('\n')[0].slice(0, 40)]));
+  const titles = new Map([
+    ...[...evidence.storePickBySlot.values()].map(p => [p.itemId, p.task]),
+    ...parentSteps.filter(s => s.status === 'completed' && /^apick-\d+$/.test(s.name ?? '') && s.result?.item?.id)
+      .map(s => [s.result.item.id, s.result.item.task]),
+  ].map(([id, task]) => [id, String(task ?? '').split('\n')[0].slice(0, 40)]));
   const count = status => {
     if (typeof status !== 'string' || status === 'total' || !Object.hasOwn(c, status)) { complete = false; return; }
     c[status]++;

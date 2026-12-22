@@ -1437,7 +1437,7 @@ const devV5 = workflow(
         if (st.state !== "MERGED") {
           const left = yield* leftOf("left-merged", p.until);
           const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: capTimeout("1 hour", left + NIGHT_GRACE) });
-          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器在等待时限内没合上（${left + NIGHT_GRACE < parseDurationMs("1 hour") ? "已到当班截止时间，" : ""}已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
+          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器在等待时限内没合上（${Option.isNone(done) && left + NIGHT_GRACE < parseDurationMs("1 hour") ? "已到当班截止时间，" : ""}已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
         }
       }
     }
@@ -1847,7 +1847,7 @@ const devBody = (v: 7 | 8) =>
           rvv = { ...rvv, hardList: ev.r.value.hardList, hardKind: ev.r.value.hardKind ?? rvv.hardKind, hardEvidence: ev.r.value.hardEvidence };
           hc = hardCheck(rvv, state, files, diffOk, undefined, true);
         } else if (cutByShift(ev.r.reason)) {
-          return yield* stop(`放一边：审查失败（${ev.r.reason}），审查方提到的硬清单事项没核完：${String(rvv.summary).slice(0, 160)}。PR 保留 ${prUrl}`);
+          return yield* stop(`放一边：审查失败（${ev.r.reason}），PR 保留 ${prUrl} 。审查方提到的硬清单事项没核完：${String(rvv.summary).slice(0, 160)}`);
         } else {
           hc = { ...hardAssume(rvv), still: hc.still };
         }
@@ -1953,7 +1953,7 @@ const devBody = (v: 7 | 8) =>
         if (st.state !== "MERGED") {
           const left = yield* leftOf("left-merged", stopAt);
           const done = yield* pullRequests.wait("merged", pr, { until: "merged", timeout: capTimeout("1 hour", left + NIGHT_GRACE) });
-          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器在等待时限内没合上（${left + NIGHT_GRACE < parseDurationMs("1 hour") ? "已到当班截止时间，" : ""}已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
+          if (Option.isNone(done) || done.value.state !== "merged") return yield* stop(`放一边：合并执行器在等待时限内没合上（${Option.isNone(done) && left + NIGHT_GRACE < parseDurationMs("1 hour") ? "已到当班截止时间，" : ""}已登记，它会继续每 30 分钟试；晚合上的不会被本次运行盯主干），PR ${prUrl}`);
         }
       }
     }

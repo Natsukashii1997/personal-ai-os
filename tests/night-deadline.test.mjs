@@ -115,11 +115,12 @@ test("在跑的一轮在宽限里做完：PR 留着，不派审查；审查在�
 });
 
 test("审查方说碰到硬清单、补核却到点没派出：写到点没核完，不写成等常浩", async () => {
-  const claim = { verdict: "pass", issues: [], summary: "导航改了", hardList: true, hardKind: "identity", hardEvidence: [] };
+  const claim = { verdict: "pass", issues: [], summary: "参照 https://github.com/o/r/pull/3 ，导航改了", hardList: true, hardKind: "identity", hardEvidence: [] };
   const w = world("06:00", [["impl", 50, IMPL], ["review", 15, claim]], { store: openNight() });
   const r = await dev(w);
   assert.deepEqual(w.agents.map((x) => x.name), ["impl-0", "review-0-0"]);
-  assert.match(r.reason, /^放一边：审查失败（已到当班截止时间.*没核完：导航改了.*PR 保留 https:/);
+  assert.match(r.reason, /^放一边：审查失败（已到当班截止时间.*PR 保留 https:.*没核完：.*导航改了/);
+  assert.equal(r.reason.match(/https:\/\/\S+/)[0], PR, "早报取第一个链接当这个任务的 PR");
 });
 
 test("等检查只等到收工；已交出去的合并最多再等 30 分钟", async () => {
