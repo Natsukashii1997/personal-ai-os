@@ -165,8 +165,9 @@ def remote_env():
     if sys.platform != "darwin" or any(v and k.lower() in ("https_proxy", "http_proxy", "all_proxy")
                                        for k, v in os.environ.items()):
         return None
-    from urllib.request import getproxies, proxy_bypass
-    proxy = getproxies().get("https", "")
+    # 直接读系统设置：getproxies() 只要看到 NO_PROXY 就只认环境变量，常驻服务正好设了它。
+    from urllib.request import getproxies_macosx_sysconf, proxy_bypass
+    proxy = getproxies_macosx_sysconf().get("https", "")
     hit = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):([1-9][0-9]{0,4})/?", proxy)
     if hit and int(hit[1]) <= 65535 and not proxy_bypass("github.com"):
         return dict(os.environ, HTTPS_PROXY=proxy)

@@ -366,12 +366,24 @@ class Infrastructure(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventory(1, [node], errors=["partial"])
 
+    @unittest.skipUnless(sys.platform == "darwin", "读 macOS 系统设置")
+    def test_no_proxy_alone_does_not_hide_system_proxy(self):
+        # 不替换读取函数：系统设置里有代理，NO_PROXY 不能让它读不到。
+        import urllib.request
+        expected = urllib.request.getproxies_macosx_sysconf().get("https", "")
+        with patch.dict(os.environ, {"HTTPS_PROXY": "", "NO_PROXY": "localhost"}, clear=True):
+            env = p.follow.remote_env()
+        if expected.startswith("http://127.0.0.1:"):
+            self.assertEqual(env["HTTPS_PROXY"], expected)
+        else:
+            self.assertIsNone(env)
+
     def test_terminal_proxy_preserved_and_only_loopback_fallback(self):
         # 先按真实平台加载。Linux 若在伪装 darwin 后首次导入，会尝试加载 macOS 专用库。
         import urllib.request
 
         with patch.dict(os.environ, {}, clear=True), patch.object(sys, "platform", "darwin"), \
-                patch.object(urllib.request, "getproxies") as proxies, patch.object(urllib.request, "proxy_bypass", return_value=False):
+                patch.object(urllib.request, "getproxies_macosx_sysconf", create=True) as proxies, patch.object(urllib.request, "proxy_bypass", return_value=False):
             for bad in ("http://other:8888", "http://127.0.0.1:65536", "http://x@localhost:80"):
                 proxies.return_value = {"https": bad}
                 self.assertIsNone(p.follow.remote_env())
@@ -379,9 +391,10 @@ class Infrastructure(unittest.TestCase):
             self.assertEqual(p.follow.remote_env(), {"HTTPS_PROXY": "http://127.0.0.1:8888"})
             with patch.object(urllib.request, "proxy_bypass", return_value=True):
                 self.assertIsNone(p.follow.remote_env())
-            # 常驻工作台的 launchd 配置把代理变量设成空串，等于没设。
-            os.environ["HTTPS_PROXY"] = ""
-            self.assertEqual(p.follow.remote_env(), {"HTTPS_PROXY": "http://127.0.0.1:8888"})
+            # 常驻工作台的 launchd 配置：代理变量是空串，另外设了 NO_PROXY。两者都不算已选代理。
+            service = {"HTTPS_PROXY": "", "HTTP_PROXY": "", "NO_PROXY": "localhost,127.0.0.1,::1"}
+            with patch.dict(os.environ, service, clear=True):
+                self.assertEqual(p.follow.remote_env(), {**service, "HTTPS_PROXY": "http://127.0.0.1:8888"})
             os.environ["all_proxy"] = "configured"
             self.assertIsNone(p.follow.remote_env())
 
