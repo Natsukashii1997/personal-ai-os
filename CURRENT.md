@@ -2,6 +2,18 @@
 
 更新：2026-12-22。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## 全程一家：写和审可以用同一家的不同型号（2026-12-22，Claude，常浩要求「所有的流程都用 Claude，只是用的不同的 Claude」；已提交 claude/165-same-house，合并和上线见 PR）
+
+- 时间：开工 2026-12-22 20:30。#165。「不审自己」原来按哪一家算，写和审都选 Claude 会被拦下。
+- 改了哪些文件：`workflows/paios.ts`、`scripts/paios-lib.mjs` 改成按型号判断自审、返修和夜班取活；`workbench/execution.mjs`、`workbench/goal-evidence.mjs` 核对记录时同样看型号；`workbench/public/roles.js` 提示跟着改。已登记 DECIDED.md。
+- 测试：`tests/role-picks.test.mjs` 加 2 条，`tests/execution-evidence.test.mjs` 加 1 条。全量结果见 PR。
+- 验证环境：替身（假 T3 真跑工作流）。未在真实环境验证：合并后用一件真实小活验，结果写在 #165。
+- 外部前提与实测：无。
+- 截图：无，页签布局没变，只改一句提示。
+- 发布与回读：见 PR。拉齐前必须没有未结束的 paios-night、paios-dev、paios-task。回滚：退回本 PR，并在「负责人」页签把审查换成别家。
+- 遗留：接着做旧 PR 时没有记录之前的型号，全程一家的设置下接不了，会停下说明。
+- 本轮新坑：无。
+
 ## 负责人页签：在工作台自己选每个环节交给谁（2026-12-22，Claude，常浩看过预览回「就按这个做」；已提交 claude/161-role-settings，合并和上线见 PR）
 
 - 时间：开工 2026-12-22 20:05。#161。接 #160 的引擎，让常浩不改代码就能换人。
@@ -86,18 +98,6 @@
 - 验证环境：真实，37 份原报告和 7/30 天复盘无差异。五份报告两档 Chrome 通过。隔离重放日检首次耗时有增量，暂不扩展。
 - 外部前提与实测：本机 evidence/d3-joint-20261216-1659/ 下 index.html、joint.json、scope.json、visibility.json。仅以合并提交核对覆盖。
 - 发布与回读：无程序变动。两项 C2 自然场景及两轨后续复用待验，不派单或开班。
-- 本轮新坑：无。
-
-## 既有 PR 技术续办（2026-12-16，Codex，#129、PR #130，授权至开 PR 和独立审查）
-
-- 时间：开工 2026-12-16 12:56。原任务逐条核查或出本地候选。首轮返修增加 T3 原始运行核对和本机限次委托。复审 cfdc8aa 通过后，统一交待测候选，按真实父版本核对旧内容。
-- 改了哪些文件：`scripts/pr_followup.py` 查证，`workflows/paios.ts` 认领、复测、有限返工。测试见 tests 下 pr-followup、pr_followup_test、workflow-load 和 helpers/pr-origin。
-- 测试：`node --test tests/{pr-followup,paios-lib,workflow-load,contract}.test.mjs` 为 `ℹ pass 97` / `ℹ fail 0`，Python 单跑 10 项通过。截图超时已单测通过，完整结果见 CI。
-- 验证环境：真实 GitHub 原 43 项与隔离 Git 试合。T3 派活、复核和返工仅替身通过。
-- 外部前提与实测：本机合并官 #516、名册及 Git 对象。证据见 evidence/pr-followup-129-20261216/。
-- 截图：无界面改动。
-- 发布与回读：未启用。结果不明查原运行，回退停止调用、保留证据。
-- 范围外：不接管分支，不扩合并授权，不改夜班和正式装载。
 - 本轮新坑：无。
 
 ## 主线

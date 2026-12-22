@@ -110,6 +110,7 @@ export function stopSay(text, opts) {
     const late = /截止时间/.test(x);
     return { kind: late ? 'late' : 'cut', stage: m[1], say: late ? `到了收工时间，${m[1]}还没做完` : `${m[1]}${/^[\dA-Za-z]/.test(x) ? ' ' : ''}${x}` };
   }
+  if (/^没有独立的审查方（审查选的是/.test(t)) return { kind: 'review', say: '选来审查的都动过这个 PR，没人能独立审' };
   if (/^没有独立的审查方/.test(t)) return { kind: 'review', say: '几家都改过这个 PR，没有独立的一家来审' };
   if (/^合并执行器(判为例外|没按策略合)/.test(t)) {
     const f = t.match(/定方向文档：([^，。；\s]+)/)?.[1].split('/').pop();

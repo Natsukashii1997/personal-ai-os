@@ -32,6 +32,30 @@ test('最后一次返修后独立通过，合入同一版，主干通过，才�
   }
 });
 
+// 按负责人设置派的看型号（#165）。样例里写代码的是 Claude，把审查也换成 Claude
+test('同一家的另一个型号审，算独立审查；同型号、说不清型号的照旧不算', () => {
+  const pick = model => ({ who: 'claude', model }), only = model => ({ first: pick(model), backup: null });
+  const ok = (roles, change = () => {}) => {
+    const t = sample();
+    t.run.version = 8;
+    step(t, 'review-1-0').who = 'claude';
+    if (roles) t.steps.unshift({ name: 'roles', kind: 'step', status: 'completed', startedAt: t.run.startedAt, endedAt: t.run.startedAt, result: { why: '', roles } });
+    change(t);
+    return !JSON.stringify(buildWork(t)).includes('最后一轮不是独立审查');
+  };
+  const other = { plan: only('a'), impl: only('a'), review: only('b') };
+  assert.equal(ok(other), true);
+  assert.equal(ok({ ...other, review: only('a') }), false);
+  assert.equal(ok(null), false);
+  assert.equal(ok(other, t => { t.run.input.resume = { touched: ['claude'] }; }), false);
+  // 只认引擎真用过的那份：锁定的看输入，没锁定的看 roles 步骤，第 7 版从不看；不合规的当没有，不抛错
+  assert.equal(ok(null, t => { Object.assign(t.run.input, { rolesLocked: true, roles: other }); }), true);
+  assert.equal(ok(null, t => { t.run.input.roles = other; }), false);
+  assert.equal(ok(other, t => { t.run.input.rolesLocked = true; }), false);
+  assert.equal(ok(other, t => { t.run.version = 7; }), false);
+  for (const roles of ['坏的', { impl: only('a') }, { ...other, impl: { first: pick('a'), backup: pick('b') } }]) assert.equal(ok(null, t => { Object.assign(t.run.input, { rolesLocked: true, roles }); }), false);
+});
+
 for (const [title, change, reason] of [
   ['只留下返修', t => omit(t, /^review/), /审查.*记录/],
   ['先合并再审查', t => Object.assign(step(t, 'review-1-0'), { startedAt: at('0:34'), endedAt: at('0:35') }), /顺序/],

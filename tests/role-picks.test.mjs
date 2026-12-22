@@ -196,7 +196,7 @@ test("额度用完会记下恢复时间，有没有设置都一样；分步推�
 
 test("设置坏了就停下说明，不猜也不派", async () => {
   for (const [text, why] of [["{", "内容不完整"], ["", "内容不完整"], ['{"version":2,"roles":{}}', "格式不认识"], [file({ ...SET, review: pair(null) }), "「审查」的首选没选好"],
-    [file({ ...SET, impl: pair(AGY, AGY) }), "「写代码」的首选和备用是同一家"], [file({ ...SET, impl: pair(CLAUDE), review: pair(CLAUDE) }), "写代码的首选是 Claude，审查也只选了 Claude，没有别家能审"], [file({ ...SET, plan: pair({ who: "gpt", model: "x" }) }), "「拆解」的首选没选好"], [file({ ...SET, plan: pair(CLAUDE, { who: "codex", model: "a b" }) }), "「拆解」的备用没选好"]]) {
+    [file({ ...SET, impl: pair(AGY, AGY) }), "「写代码」的首选和备用是同一家"], [file({ ...SET, impl: pair(CLAUDE), review: pair(CLAUDE) }), "写代码的首选和审查只选了同一个型号（Claude claude-opus-5-6），自己不能审自己"], [file({ ...SET, plan: pair({ who: "gpt", model: "x" }) }), "「拆解」的首选没选好"], [file({ ...SET, plan: pair(CLAUDE, { who: "codex", model: "a b" }) }), "「拆解」的备用没选好"]]) {
     const w = world({ text });
     const r = await w.dev();
     assert.equal(r.outcome, "stopped");
@@ -348,6 +348,54 @@ test("核对脚本把等额度和收工分开认：等着的那几轮不算收�
   assert.deepEqual(e.pickSteps.map((x) => x.kind), ["wait", "item", "item", "done"]);
   assert.deepEqual(e.laneEndReasons.map((x) => x.why), ["队列做完了"]);
   assert.deepEqual(e.waitSteps.map((x) => [x.lane, x.why.slice(0, 5)]), [["a", "等额度恢复"]]);
+});
+
+// 全程一家（#165，常浩 2026-12-22：「都是 Claude，只是用的不同的 Claude」）
+const FABLE = { who: "claude", model: "claude-fable-5-2", level: "medium" };
+const ONE = { plan: pair(CLAUDE), impl: pair(CLAUDE), review: pair(FABLE) };
+test("全程 Claude：一个型号写，另一个型号审；退回后还是写的那个改、审的那个复审", async () => {
+  const w = world({ text: file(ONE), out: { "review-0-0": FIX } });
+  const r = await w.dev();
+  assert.equal(r.outcome, "completed", JSON.stringify(r));
+  assert.deepEqual(w.agents.map(([n, , m]) => `${n}:${m.model}`), ["impl-0:claude-opus-5-6", "review-0-0:claude-fable-5-2", "fix-0-0:claude-opus-5-6", "review-1-0:claude-fable-5-2"]);
+  assert.deepEqual(w.swaps(), []);
+  assert.deepEqual(L.roleWait(ONE, ["impl", "review"], {}), { at: 0, who: "" });
+  // 返修的那个也不行就停，不让审的那个去改
+  const x = world({ text: file(ONE), out: { "review-0-0": FIX, "fix-0-0": "连不上" } });
+  const rx = await x.dev();
+  assert.match(rx.reason, /返修失败/);
+  assert.equal(x.agents.length, 3);
+  // 返修换到备用以后不回头：写的那家和审的那家同名，也要记住写的那个型号已经不行
+  const z = world({ text: file({ ...ONE, impl: pair(CLAUDE, AGY) }), out: { "review-0-0": FIX, "fix-0-0": "连不上", "review-1-0": FIX } });
+  assert.equal((await z.dev()).outcome, "completed");
+  assert.deepEqual(z.who(), ["impl-0:claude", "review-0-0:claude", "fix-0-0:claude", "fix-0-1:antigravity", "review-1-0:claude", "fix-1-0:antigravity", "review-2-0:claude"]);
+  // 硬清单补核也由审的那个型号做
+  const e = world({ text: file(ONE), out: { "review-0-0": { ...PASS, hardList: true, hardKind: "identity", hardEvidence: [{ file: "web/index.html", line: "抄错的一行" }] }, "review-0-ev-0": { ...PASS, hardList: false } } });
+  await e.dev();
+  assert.deepEqual(e.agents.slice(0, 3).map(([n, , m]) => `${n}:${m.model}`), ["impl-0:claude-opus-5-6", "review-0-0:claude-fable-5-2", "review-0-ev-0:claude-fable-5-2"]);
+  // 同一家的额度一起算：在冷却就等它恢复
+  assert.deepEqual(L.roleWait(ONE, ["impl", "review"], { claude: 9 }), { at: 9, who: "claude" });
+});
+
+test("同一家按型号认人：同型号不能自审，换备用后也照算；接着做旧 PR 时没有型号记录，同一家不审", async () => {
+  assert.equal(L.parseRoles(file(ONE)).ok, true);
+  assert.equal(L.parseRoles(file({ ...ONE, review: pair({ ...CLAUDE, level: "low" }) })).ok, false);
+  // 审查首选就是写代码的那个型号：直接由备用来审
+  const w = world({ text: file({ ...ONE, review: pair(CLAUDE, AGY) }) });
+  assert.equal((await w.dev()).outcome, "completed");
+  assert.deepEqual(w.who(), ["impl-0:claude", "review-0-0:antigravity"]);
+  // 写代码换到备用 Claude Fable，审查选的也是它：没人能审，停下
+  const x = world({ text: file({ plan: pair(CLAUDE), impl: pair(AGY, FABLE), review: pair(FABLE) }), out: { "impl-0": "连不上" } });
+  assert.match((await x.dev()).reason, /没有独立的审查方/);
+  // 带进来的设置没过校验（同一环节两个 Claude）：停下，不能让备用型号写完又自己审
+  const bad = { ...ONE, impl: pair(CLAUDE, FABLE) };
+  const v = world({ text: null });
+  assert.match((await v.dev({ rolesLocked: true, roles: bad })).reason, /负责人设置用不了/);
+  assert.equal(v.agents.length, 0);
+  assert.equal(L.tookPart(bad, FABLE, ["claude"], []), true);
+  const y = world({ text: file(ONE) });
+  assert.match((await y.dev({ resume: { url: PR, id: "t1", touched: ["claude"] } })).reason, /没有独立的审查方/);
+  assert.equal(y.agents.length, 0);
 });
 
 test("工作台核对独立审查：没指定审查方时按开工锁定的负责人认，不在名单里的照旧不认", () => {

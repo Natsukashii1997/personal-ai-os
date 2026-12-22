@@ -44,6 +44,7 @@ test('停止原因：工作流写的每种句式都有一句固定的话，「�
   assert.equal(say('实现失败：3 小时没做完，停下了'), '实现 3 小时没做完，停下了');
   assert.equal(say('返修失败：做到一半中断了，PR #89 还留着'), '返修做到一半中断了');
   assert.equal(say('实现失败（已到当班截止时间（antigravity、claude、codex））'), '到了收工时间，实现还没做完');
+  assert.equal(say('没有独立的审查方（审查选的是 claude claude-fable-5-2，改过这个 PR 的有 claude），PR 保留 https://github.com/o/r/pull/7'), '选来审查的都动过这个 PR，没人能独立审');
   assert.equal(say('没有独立的审查方（改过这个 PR 的有 antigravity、claude），PR #53 还留着'), '几家都改过这个 PR，没有独立的一家来审');
   assert.equal(say('实现失败（首选和备用都用不了：Claude 额度用完，2026-12-23 03:00 恢复；Codex 调用失败）'), '实现选的首选和备用都没做成');
   assert.equal(say('审查失败（首选用不了，没设备用：Codex 到时限没做完），PR #7 还留着'), '审查选的人没做成');

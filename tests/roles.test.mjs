@@ -94,7 +94,7 @@ test('选不成的都拦下，原文件一个字不动', async t => {
   const { revision } = await w.post({ revision: 'none', roles: ROLES }), before = fs.readFileSync(w.file, 'utf8');
   const bad = [
     [undefined, /格式不认识/],
-    [{ ...ROLES, review: { first: AGY, backup: null } }, /写代码的首选是 Antigravity，审查也只选了 Antigravity，没有别家能审/],
+    [{ ...ROLES, review: { first: AGY, backup: null } }, /写代码的首选和审查只选了同一个型号（Antigravity gemini-4-neon），自己不能审自己/],
     [{ ...ROLES, plan: { first: CLAUDE, backup: CLAUDE } }, /首选和备用是同一家/],
     // 名字包成数组也不行：不然同一家既写又审查不出来
     [{ ...ROLES, impl: { first: { ...CLAUDE, who: ['claude'] }, backup: null }, review: { first: CLAUDE, backup: null } }, /「写代码」的首选没选好/],
@@ -185,8 +185,13 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   assert.equal(await p.run(`document.querySelector('[data-role="impl-backup-antigravity"]').disabled`), true);
   await role('review-first-antigravity');
   await role('review-backup-');
-  await has('现在没有别家可审');
+  await has('Antigravity Gemini 4 Neon 写的代码不能自己审');
   assert.equal(await off(), true);
+  // 同一家换个型号就能审，能保存
+  await pick('review-first-model', 'gemini-4-carbon');
+  await p.until('不再提示', async () => !(await p.text('#standards')).includes('不能自己审'));
+  assert.equal(await off(), false);
+  await pick('review-first-model', 'gemini-4-neon');
   await role('review-backup-codex');
   await has('平时会直接由备用 Codex 来审');
   await role('review-first-codex');
