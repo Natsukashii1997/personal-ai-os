@@ -60,6 +60,10 @@ const ONLY_REAL = [
   [792, '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'],
   [792, '#s3 .ms-item-r.b{color:var(--stop)}'],
   [792, '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}'], // 读取中
+  // 报告「怎么做完的」写型号：每个名字占一行，长名和多名用小一号的字（#169，登记表 2026-12-22）
+  [792, '#s4 .rp-ln .who>span:last-child{min-width:0}'],
+  [792, '#s4 .rp-ln .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'],
+  [792, '#s4 .rp-ln .nm.s{font-size:12px;line-height:16px}'],
 ];
 
 // 顶层规则逐条拆开（@media 这类连同里面的规则算一条），去掉注释；只改排版不改意思的写法规整成一样：

@@ -12,7 +12,7 @@ import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSa
 
 const KIND = { 'paios-dev': 'dev', 'paios-task': 'task' };
 export const WHO_NAME = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', sys: '工作台', you: '你' };
-// 型号编号换成页面上的短名，和「负责人」页签里的写法一致：claude-opus-5-6 → Opus 5.6，gpt-6.2-sol → GPT-6.2 Sol
+// 型号编号换成页面上的短名。T3 清单里有的用清单的叫法（和「负责人」页签一致），已经下架的照编号换：claude-opus-5-6 → Opus 5.6，gpt-6.2-sol → GPT-6.2 Sol
 export function modelName(id) {
   const [head, ...rest] = String(id).replace(/\[.*\]$/, '').replace(/-\d{8}$/, '').split('-').filter(Boolean);
   if (!rest.length) return String(id);
@@ -468,8 +468,8 @@ function handoffEvents(handoff, plan) {
 }
 
 // 过程页和报告页要的全部。prs：PR 链接（小写）→ github.mjs 查到的；questions：T3 现在等着答的；held：这次运行存下来的挂起项
-export function buildWork(tree, { prs = {}, questions = [], held = [], verify = null, models = {} } = {}) {
-  const nm = s => (s.who && models[s.threadId] ? modelName(models[s.threadId]) : undefined);
+export function buildWork(tree, { prs = {}, questions = [], held = [], verify = null, models = {}, names = {} } = {}) {
+  const nm = s => { const id = s.who && models[s.threadId]; return id ? names[id] ?? modelName(id) : undefined; };
   const { run } = tree;
   const plan = run.workflow === 'paios-task' ? taskSteps(run, tree.steps, tree.children) : null;
   const handoff = handoffEvidence(tree);

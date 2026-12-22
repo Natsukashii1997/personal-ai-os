@@ -1225,6 +1225,11 @@ export function createWorkbenchApi(options = {}) {
     try { return JSON.parse(await fs.readFile(path.join(dataDir, 'verify', `${date}.json`), 'utf8')); } catch { return null; }
   }
 
+  const roles = createRoles({
+    file: path.join(dataDir, 'workbench/roles.json'), cacheDir: path.join(homeDir, '.t3/caches'), HttpError,
+    // 版本记录读不了时由版本页去报，这里只影响默认分工怎么显示
+    writer: () => standards.read().then(c => c.dev.versions[c.dev.selected].implementer, () => 'claude'),
+  });
   // 一件工程的过程和报告。questions 为空时（T3 没开）等着答的那条照样显示，只是答不了
   async function loadWork(id, questions = []) {
     if (!/^[A-Za-z0-9_:-]{1,128}$/.test(id)) throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
@@ -1235,9 +1240,10 @@ export function createWorkbenchApi(options = {}) {
       return { tree, models: db.models?.([tree, ...tree.children].flatMap(n => n.steps.map(s => s.threadId))) ?? {}, held: heldOf(db.store(`paios/pending/${tree.run.input?.id ?? ''}`), tree), log: threadId ? db.activity(threadId).map(activityLine) : [] };
     });
     if (!tree) throw new HttpError(404, 'RUN_NOT_FOUND', '没有这件工程的记录');
-    const first = buildWork(tree, { questions, held, models });
+    const names = await roles.names();
+    const first = buildWork(tree, { questions, held, models, names });
     const [prs, verify, saved] = await Promise.all([github.prs(first.art.prs.map(p => p.url)), verifyOf(first.nightDate), marks.read()]);
-    const work = verify || Object.keys(prs).length ? buildWork(tree, { questions, held, prs, verify, models }) : first;
+    const work = verify || Object.keys(prs).length ? buildWork(tree, { questions, held, prs, verify, models, names }) : first;
     return { ...work, log, marks: saved.works[id] ?? {} };
   }
   // T3 自带的网页，线程地址是 /<环境编号>/<线程编号>；浏览器第一次打开要在 T3 里配对一次
@@ -1418,11 +1424,7 @@ export function createWorkbenchApi(options = {}) {
     },
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
     methods: { list: methods.list, change: methods.change, match: methods.match },
-    roles: createRoles({
-      file: path.join(dataDir, 'workbench/roles.json'), cacheDir: path.join(homeDir, '.t3/caches'), HttpError,
-      // 版本记录读不了时由版本页去报，这里只影响默认分工怎么显示
-      writer: () => standards.read().then(c => c.dev.versions[c.dev.selected].implementer, () => 'claude'),
-    }),
+    roles,
     thinking, results, comparisons: { list: comparisons.list, change: comparisons.change }, candidates: { list: candidates.list },
     // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
     goals: { list: () => withQueueLock(goals.list), change: body => withQueueLock(() => goals.change(body)) },

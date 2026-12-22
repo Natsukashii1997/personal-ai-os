@@ -119,7 +119,8 @@ function buildInspector(L, st) {
   } else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
   else {
     const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.raw ?? x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
-    now = hero(`${nameOf(st.a, st.nm)} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
+    // 这张小卡窄，写型号会把第几轮截掉；型号看左上的大标题
+    now = hero(`${nameOf(st.a)} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
   }
   // 产物四行，和定稿一样；还没有的写还没有；支持点击溯源定位
   const seen = k => L.some(k), a = w.art;

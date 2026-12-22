@@ -17,12 +17,12 @@ function recent(runs) {
 }
 
 // issues：GitHub 上「可以交给 AI」的待办，给任务推荐用；done：另外几件做完的工程 [{ id, project }]，拿来当底稿用。默认都没有
-export async function fakeWorkbench(t, { task = '三个页面都改一遍', issues = [], done: others = [] } = {}) {
+export async function fakeWorkbench(t, { task = '三个页面都改一遍', issues = [], done: others = [], liveModel } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-pages-'));
   const inRepo = r => ({ ...r, input: { ...r.input, project: REPO } });
   const job = nightRuns().find(r => r.id === 'job');
   const asking = { ...job, version: 3, parent: null, status: 'running', from: ago(9), to: undefined, result: null, input: { project: REPO, task, id: 'x', implementer: 'antigravity', autoloop: false }, steps: [['plan-0', 'agent', ago(9), ago(4), job.steps[0][4], { who: 'antigravity' }], ['ask-plan-ok-0', 'ask', ago(4)]] };
-  const live = { id: 'live', workflow: 'paios-dev', version: 8, status: 'running', from: ago(22), input: { project: REPO, task: '给导出按钮加上进度', id: 'y', implementer: 'claude', autoloop: false }, prs: [], steps: [['impl-0', 'agent', ago(22), null, null, { who: 'claude' }]] };
+  const live = { id: 'live', workflow: 'paios-dev', version: 8, status: 'running', from: ago(22), input: { project: REPO, task: '给导出按钮加上进度', id: 'y', implementer: 'claude', autoloop: false }, prs: [], steps: [['impl-0', 'agent', ago(22), null, null, { who: 'claude', model: liveModel }]] };
   const [done] = recent([inRepo(devRun())]);
   const parked = recent(nightRuns().filter(r => r.id !== 'night').map(r => ({ ...r, id: r.id.replace('job', 'old'), key: r.key?.replace('job', 'old'), parent: r.id === 'job' ? null : 'old' }))).map(r => (r.id === 'old' ? inRepo(r) : r));
   const skipped = recent([inRepo(devRun({ id: 'gap' }))])[0];

@@ -6,12 +6,12 @@
 
 - 时间：开工 2026-12-22 21:15。#169。全程一家时页面只写「Claude → Claude」，看不出谁写谁审。
 - 改了哪些文件：`workbench/t3-db.mjs` 另查线程的实际型号；`workbench/works.mjs`、`server.mjs` 写进事件和报告；`workbench/public/` 的 `process.js`、`report.js`、`ui.js` 显示。已登记 DECIDED.md。
-- 测试：新增 `tests/model-names.test.mjs` 6 条，含 1440 和 1280 真实点击。全量结果见 PR。
+- 测试：新增 `tests/model-names.test.mjs` 9 条，含 1440 和 1280 真实点击。全量结果见 PR。
 - 验证环境：真实 T3 记录只读打开 #166 那件，临时数据目录、无头 Chrome 截图。未在真实环境验证：常驻工作台合并后回看。
 - 外部前提与实测：型号读 T3 线程表 `payload_json.modelSelection.model`，本机 249 条派出记录都有；字段没了就退回写哪一家。
 - 截图：docs/design/workbench-model-names/ 的 before/、after/。
 - 发布与回读：未发布，合并后拉齐主目录并重启工作台生效。回滚：退回本 PR。
-- 遗留：飞书同步的文字、复盘和诊断报告仍只写哪一家，不在本次范围。
+- 遗留：复盘和诊断报告仍只写哪一家。从报告点「飞书同步」「打回返修」，带出去的导语会跟着写型号。名字格窄，「Gemini 4 Hydrogen」会截断，悬停看全名。
 - 本轮新坑：无。
 
 ## 负责人页签：设置损坏的原因不再被别的提示盖住（2026-12-22，Claude，常浩派工 #166；已提交 paios/t20261222-1cabc243，合并和上线见 PR）

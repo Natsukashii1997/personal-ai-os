@@ -9,7 +9,7 @@ import { readT3 } from '../workbench/t3-db.mjs';
 import { buildWork, modelName } from '../workbench/works.mjs';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
-import { at, devRun, makeT3Db } from './helpers/t3-db.mjs';
+import { at, devRun, makeT3Db, nightRuns } from './helpers/t3-db.mjs';
 
 const OPUS = { who: 'claude', model: 'claude-opus-5-6' }, FABLE = { who: 'claude', model: 'claude-fable-5-2' };
 // 把一件活的写和审换成指定的人；edit 改单独几步
@@ -17,11 +17,11 @@ const cast = (writer, reviewer) => devRun().steps.map(s => (s[1] !== 'agent' ? s
 // 同一家的两个型号互审要有负责人设置，核对时才认它是独立审查
 const pick = x => ({ first: x, backup: null });
 const solo = (over = {}) => devRun({ version: 8, steps: cast(OPUS, FABLE), ...over, input: { ...devRun().input, rolesLocked: true, roles: { plan: pick(OPUS), impl: pick(OPUS), review: pick(FABLE) } } });
-function open(t, run) {
+function open(t, run, runs = [run]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-models-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const file = makeT3Db(path.join(dir, 't3.sqlite'), { runs: [run] });
-  return { file, ...readT3(file, db => { const tree = db.work(run.id); return { tree, models: db.models(tree.steps.map(s => s.threadId)) }; }) };
+  const file = makeT3Db(path.join(dir, 't3.sqlite'), { runs });
+  return { file, ...readT3(file, db => { const tree = db.work(run.id); return { tree, models: db.models([tree, ...tree.children].flatMap(n => n.steps.map(s => s.threadId))) }; }) };
 }
 
 test('型号编号换成页面上的短名，和「负责人」页签一致；认不出的原样写', () => {
@@ -67,25 +67,70 @@ test('读不到型号就照旧写哪一家；型号不进步骤记录', t => {
   assert.deepEqual(readT3(named.file, x => x.models(['th-dev-ok-impl-0'])), {});
 });
 
+test('名字优先用 T3 清单里的叫法，和「负责人」页签一个样；清单里没有的照编号换', t => {
+  const { tree, models } = open(t, devRun({ steps: cast({ who: 'antigravity', model: 'gemini-pro-orchestrator' }, { who: 'codex', model: 'gpt-5-old' }) }));
+  const w = buildWork(tree, { models, names: { 'gemini-pro-orchestrator': 'Orchestrator (Carbon)' } });
+  assert.equal(w.events.find(e => e.k === 'ho').nm, 'Orchestrator (Carbon)');
+  assert.equal(w.events.find(e => e.k === 'ho').toNm, 'GPT-5 Old');
+});
+
+test('审查时拦下的写审查的型号，实现时停下的写实现的；认不出是谁的不写型号', t => {
+  const stopped = detail => { const x = open(t, solo({ status: 'stopped', detail, result: null, steps: cast(OPUS, FABLE).slice(0, 3) })); return buildWork(x.tree, { models: x.models }).report.pending[0].from; };
+  assert.equal(stopped('等常浩：审查方（claude）判定碰到了硬清单或要常浩定的事（导航）：P1：导航少了一项，PR 保留'), 'Fable 5.2 · 审查时拦下');
+  assert.equal(stopped('等常浩：要不要保留旧按钮'), 'Opus 5.6 · 实现时停下');
+  const x = open(t, solo({ steps: cast({ who: 'someone', model: 'claude-opus-5-6' }, FABLE) }));
+  assert.equal(buildWork(x.tree, { models: x.models }).events.find(e => e.ti === '实现做完').nm, undefined);
+});
+
+test('分步推进：拆解、看进度和每一步的子运行都写型号', t => {
+  const M = { claude: 'claude-opus-5-6', codex: 'gpt-6.2-sol', antigravity: 'gemini-4-neon' };
+  const runs = nightRuns().map(r => ({ ...r, steps: r.steps?.map(s => (s[1] === 'agent' ? [...s.slice(0, 5), { ...s[5], model: M[s[5].who] }] : s)) }));
+  const { tree, models } = open(t, runs.find(r => r.id === 'job'), runs), w = buildWork(tree, { models });
+  const NAME = { claude: 'Opus 5.6', codex: 'GPT-6.2 Sol', antigravity: 'Gemini 4 Neon' }, by = w.events.filter(e => NAME[e.a]);
+  assert.ok(by.some(e => e.ti === '拆解完成') && by.some(e => e.ti === '看了一眼整体进度') && by.some(e => e.ti === '实现做完' && e.s > 0), by.map(e => e.ti).join('、'));
+  for (const e of by) assert.equal(e.nm, NAME[e.a], e.ti);
+  for (const s of w.report.spans.filter(s => NAME[s.a])) assert.equal(s.nm, NAME[s.a]);
+});
+
 const skip = CHROME ? false : '本机没有 Chrome';
+const NEON = { who: 'antigravity', model: 'gemini-4-neon' }, SOL = { who: 'codex', model: 'gpt-6.2-sol' }, OUT = { failed: 'usage limit reached' };
+const agent = (name, from, to, who, value = null) => [name, 'agent', at(from), at(to), value, who];
+const pass = { verdict: 'pass', issues: [], summary: '没有新问题' }, made = { summary: '做完了', blocked: '' };
+const tail = devRun().steps.slice(6), after = (...head) => [...head, ...tail];
+// 放得最满的几种：一家两个长名、额度用完带小字、一家三个以上型号
+const FULL = {
+  long: after(agent('impl-0', '0:00', '0:08', { ...NEON, model: 'gemini-4-hydrogen' }, made), agent('review-0-0', '0:08', '0:16', { who: 'codex', model: 'gpt-6.3-astra' }, pass)),
+  pair: after(agent('impl-0', '0:00', '0:08', { ...NEON, model: 'gemini-4-carbon' }, made), agent('review-0-0', '0:08', '0:16', NEON, pass)),
+  quota: after(agent('impl-0', '0:00', '0:04', { ...OPUS, ...OUT }), agent('impl-1', '0:04', '0:10', SOL, made), agent('review-0-0', '0:10', '0:16', FABLE, pass)),
+  neon: after(agent('impl-0', '0:00', '0:04', { ...NEON, ...OUT }), agent('impl-1', '0:04', '0:10', SOL, made), agent('review-0-0', '0:10', '0:16', FABLE, pass)),
+  many: after(agent('impl-0', '0:00', '0:04', { ...OPUS, ...OUT }), agent('impl-1', '0:04', '0:10', { who: 'claude', model: 'claude-sonnet-5-6' }, made), agent('review-0-0', '0:10', '0:16', FABLE, pass)),
+};
 for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${width}：流程页和报告写型号，名字不挤不截断`, { skip }, async t => {
-  const LONG = [{ who: 'codex', model: 'gpt-6.3-astra' }, { who: 'antigravity', model: 'gemini-4-hydrogen' }];
-  const project = '/repo/paios', w = await fakeWorkbench(t, { done: [{ id: 'duo', project, run: solo({ id: 'duo' }) }, { id: 'long', project, run: { steps: cast(...LONG) } }] });
+  const project = '/repo/paios', w = await fakeWorkbench(t, { liveModel: 'claude-opus-5-6', done: [{ id: 'duo', project, run: solo({ id: 'duo' }) }, ...Object.entries(FULL).map(([id, steps]) => ({ id, project, run: { steps } }))] });
   const p = await openPage(t, { width, height });
   const names = () => p.run(`[...document.querySelectorAll('#s4 .rp-ln .who>span:last-child')].map(e => e.innerText)`);
-  // 名字整个落在自己那一格里，不压到右边的条，也不高出这一行
+  // 名字整个落在自己那一格里：不压到右边的条，不高出这一行；超宽的只许是写明的那几个
+  const cut = () => p.run(`[...document.querySelectorAll('#s4 .rp-ln .nm')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.title)`);
   const fits = () => p.run(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#s4 .rp-ln')].every(r => { const n = r.querySelector('.who>span:last-child').getBoundingClientRect(), t = r.querySelector('.trk').getBoundingClientRect(), b = r.getBoundingClientRect(); return n.right <= t.left && n.top >= b.top && n.bottom <= b.bottom; })`);
-  await p.go(`${w.url}#/duo/report`);
-  await p.until('报告出来', () => p.has('#s4 .rp-ln'));
+  const report = async id => { await p.go(`${w.url}#/${id}/report`); await p.until('报告出来', () => p.has('#s4 .rp-ln')); assert.ok(await fits(), id); };
+  await report('duo');
   assert.deepEqual(await names(), ['Opus 5.6\nFable 5.2']);
-  assert.ok(await fits());
+  assert.match(await p.run(`document.querySelector('#s4 .trk i').title`), /^Opus 5\.6 \d\d:\d\d–/);
   await p.click('#s4 [data-back]');
   await p.until('流程出来', () => p.has('#s3 .hoff'));
   assert.equal(await p.run(`document.querySelector('#s3 .hoff').innerText.replace(/\\s+/g, ' ').trim()`), 'Opus 5.6 Fable 5.2');
   assert.ok(await p.run('document.documentElement.scrollWidth <= innerWidth'));
-  await p.go(`${w.url}#/long/report`);
-  await p.until('报告出来', () => p.has('#s4 .rp-ln'));
-  assert.deepEqual(await names(), ['Gemini 4 Hydrogen', 'GPT-6.3 Astra']);
-  assert.ok(await fits());
+  for (const [id, want, over] of [
+    ['long', ['Gemini 4 Hydrogen', 'GPT-6.3 Astra'], ['Gemini 4 Hydrogen']], ['pair', ['Gemini 4 Carbon\nGemini 4 Neon'], []],
+    ['quota', ['Opus 5.6\nFable 5.2\n额度用完', 'GPT-6.2 Sol'], []], ['neon', ['Fable 5.2', 'Gemini 4 Neon\n额度用完', 'GPT-6.2 Sol'], []],
+    ['many', ['Opus 5.6\n等 3 个型号\n额度用完'], []]]) {
+    await report(id);
+    assert.deepEqual(await names(), want, id);
+    assert.deepEqual(await cut(), over, id);
+  }
+  // 在跑的：大标题写型号，右栏小卡放不下，写哪一家
+  await p.go(`${w.url}#/live`);
+  await p.until('大标题写型号', async () => (await p.text('#s3 .exec-h')) === 'Opus 5.6 在实现');
+  assert.equal(await p.text('#s3 .hr3 .h1 b'), 'Claude 在实现');
   assert.deepEqual(p.errors, []);
 });

@@ -1017,3 +1017,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s3 .ms-item-r.b{color:var(--stop)}
 /* 正在读记录、读不到 */
 #s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}
+/* 报告「怎么做完的」写型号（#169）：每个名字占一行，长名和多名用小一号的字，不高出这一行 */
+#s4 .rp-ln .who>span:last-child{min-width:0}
+#s4 .rp-ln .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#s4 .rp-ln .nm.s{font-size:12px;line-height:16px}

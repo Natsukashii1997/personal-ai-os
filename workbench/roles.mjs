@@ -86,6 +86,8 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     }
     return list();
   }
+  // 型号编号 → 页签里的叫法，流程页和报告照这个写，两处不会各叫各的
+  const names = async () => Object.fromEntries(Object.values(await people()).flatMap(x => x.models.map(m => [m.id, m.name])));
   // 核对和写入排成一队，两个窗口同时保存时后一个会看到前一个的结果
   let chain = Promise.resolve();
   function save(body) {
@@ -93,5 +95,5 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     chain = run.catch(() => {});
     return run;
   }
-  return { list, save };
+  return { list, save, names };
 }

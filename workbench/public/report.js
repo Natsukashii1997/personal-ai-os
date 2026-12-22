@@ -30,10 +30,12 @@ function chart(D, sum) {
   st.forEach(s => { if (s.n.length * 12 > W) s.n = `${s.n.slice(0, Math.floor(W / 12) - 1)}…`; });
   const head = st.map(s => `<span style="${s.x + s.n.length * 12 > W ? 'right:0' : `left:${s.x.toFixed(1)}px`}">${esc(s.n)}</span>`).join('');
   const grid = st.slice(1).map(s => `<i style="left:${(s.x - 5).toFixed(1)}px"></i>`).join('');
-  // 一家用过两个型号就上下各写一行；再多、或下面还有小字时放不下，写最先上手的和一共几个
+  // 每个名字只占一行。名字长、或者连小字超过两行时用小一号的字，一格最多三行；再多就写头一个和一共几个
   const label = (a, L) => {
     const n = [...new Set(L.map(s => nameOf(a, s.nm)))];
-    return n.length > (D.quota[a] ? 1 : 2) ? `<span title="${esc(n.join('、'))}">${esc(n[0])} 等 ${n.length} 个</span>` : n.map(esc).join('<br>');
+    const room = D.quota[a] ? 2 : 3, show = n.length > room ? [...n.slice(0, room - 1), `等 ${n.length} 个型号`] : n;
+    const tight = n.length + (D.quota[a] ? 1 : 0) > 2 || n.some(x => x.length > 11);
+    return show.map(x => `<span class="nm${tight ? ' s' : ''}" title="${esc(n.length > room ? n.join('、') : x)}">${esc(x)}</span>`).join('');
   };
   const rows = WHO.filter(a => sum[a] !== undefined).map(a => {
     const L = D.spans.filter(s => s.a === a), lo = Math.min(...L.map(s => x(s.from))), hi = Math.max(...L.map(s => x(s.to))), note = D.note[a];
