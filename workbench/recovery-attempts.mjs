@@ -33,6 +33,8 @@ function predict(sel, ctx) {
   const v = sel.result, { order, tried, used, waited, run } = ctx;
   const start = ms(sel.startedAt), end = ms(sel.endedAt);
   const due = ms(run.input.until);
+  // 2026-12-22 起步骤内也按 softUntil 收工。更早的记录带着它却不受限，只用来核对到点停下，不倒推旧派发有误。
+  const soft = Number.isFinite(due) ? due : ms(run.input.softUntil);
   if (!order.length || !Array.isArray(v?.avail) || !Number.isSafeInteger(v.waitMs) || v.waitMs<0 ||
       typeof v.stop !== 'string' || v.who !== (v.avail[0] ?? '') ||
       (run.input.until != null && !Number.isFinite(due))) return null;
@@ -41,8 +43,8 @@ function predict(sel, ctx) {
   if (v.stop) {
     const cause = stops.get(v.stop);
     if (!cause || v.who || v.waitMs || (cause==='halt' && !run.input.night) ||
-        (cause==='deadline' && !(due<=end)) ||
-        (cause==='limit' && (!left.length || !boundWait(Infinity,end,due,waited).giveUp))) return null;
+        (cause==='deadline' && !(soft<=end)) ||
+        (cause==='limit' && (!left.length || !boundWait(Infinity,end,soft,waited).giveUp))) return null;
     return { expected:'stop', cause };
   }
   if (due<=start) return null;

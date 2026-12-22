@@ -2,6 +2,17 @@
 
 从 CURRENT.md 原样挪来的旧交接，新的在上；只增不改。
 
+## C2 第三轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
+
+- 时间：开工 2026-12-16 13:56。自动模式不能凭一条等待记录就认定实际交回。
+- 改了哪些文件：recovery-progress 复用原计划和子任务身份检查，recovery-attempts 与 recovery 在判进度员候补前核对真实交回或零派发救援。更新测试和接口约定 5.19。
+- 测试：新增 19 项，上一版本在缺件和错序路径中 14 项失败。定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 原样结果 `ℹ pass 258` / `ℹ fail 0`。全量见 PR 推送记录。
+- 验证环境：真实，正式库 50 次运行和 26 个异常点只读对齐。另用模拟 T3 运行原工作流，子任务交回后换家与缺可做步骤时救援均通过。未派新工程。
+- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 pair-red.log、prog-trace.log、target4.log、audit.json、cost.json。旧诊断中位 15.39→14.60 毫秒，新报告 16.23 毫秒，每次一份快照。
+- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
+- 发布与回读：未发布。分步双向交接及同夜挂起后一件独立任务推进并核早报仍待自然验证。
+- 本轮新坑：无。
+
 ## C2 第二轮返修（2026-12-16，Codex，#127，按常浩授权处理复审，已提交，未发布）
 
 - 时间：开工 2026-12-16 13:41。夜班顺序与候补说明已复核通过，继续核对本人答复到实际派发的顺序。
