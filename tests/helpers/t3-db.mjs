@@ -11,7 +11,7 @@ export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
     CREATE TABLE workflow_steps (run_id TEXT, name TEXT, kind TEXT, status TEXT, detail TEXT, thread_id TEXT, started_at TEXT, ended_at TEXT, result_json TEXT);
     CREATE TABLE workflow_run_references (run_id TEXT, kind TEXT, title TEXT, url TEXT, state TEXT, noted_at TEXT);
     CREATE TABLE workflow_store (key TEXT PRIMARY KEY, value_json TEXT);
-    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, default_provider TEXT);
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, default_provider TEXT, payload_json TEXT);
     CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, type TEXT, status TEXT, ordinal INTEGER, payload_json TEXT);
   `);
   const json = v => (v === undefined || v === null ? null : JSON.stringify(v));
@@ -19,7 +19,7 @@ export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
     db.prepare('INSERT INTO workflow_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(r.id, r.workflow, r.version ?? 7, r.key ?? `${r.workflow}/${r.id}/`, r.title ?? r.id, r.status ?? 'completed', r.detail ?? null, json(r.result), json(r.input), r.from, r.to ?? r.from, r.to ?? null, r.parent ?? null, r.wait ?? null);
     for (const [name, kind, from, to, result, extra = {}] of r.steps ?? []) {
       const thread = kind === 'agent' ? `th-${r.id}-${name}` : null;
-      if (thread) db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?)').run(thread, PROVIDER[extra.who] ?? "unknown");
+      if (thread) db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?)').run(thread, PROVIDER[extra.who] ?? "unknown", json(extra.model && { modelSelection: { model: extra.model } }));
       db.prepare('INSERT INTO workflow_steps VALUES (?,?,?,?,?,?,?,?,?)').run(r.id, name, kind, extra.failed ? 'failed' : to ? 'completed' : 'running', extra.failed ?? null, thread, from, to ?? null, json(result));
     }
     for (const p of r.prs ?? []) db.prepare('INSERT INTO workflow_run_references VALUES (?,?,?,?,?,?)').run(r.id, 'pullRequest', p.title, p.url, 'open', p.at);
