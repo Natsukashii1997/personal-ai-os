@@ -51,7 +51,9 @@ export function rolesPanel(root, quota) {
   }
 
   function render(message = '', error = false) {
-    const h = hint(), changed = !same(now, data.roles), problem = data.problem && `负责人设置用不了（${data.problem}），派活会停下。下面是默认分工，选好后重新保存。`;
+    const h = hint(), changed = !same(now, data.roles), problem = data.problem && `负责人设置用不了（${data.problem}），派活会停下。`;
+    // 设置坏了就一定写原因，不让别的提示盖住（#166）；这时没有「那一份」可用，撤销回到的是默认分工
+    const notice = !problem ? message : problem + (message && changed ? '这里没保存的还在，点「保存」用这里选的，点「撤销改动」回到默认分工。' : '下面是默认分工，选好后重新保存。');
     const el = document.createElement('div');
     el.className = 'std-body role-body';
     el.innerHTML = `<section><div class="std-main"><div class="role-head"><div><h3>每个环节交给谁</h3>
@@ -59,7 +61,7 @@ export function rolesPanel(root, quota) {
       <div class="role-left">${IMPLEMENTERS.map(left).join('')}</div></div>
       ${ROWS.map(([k, name, does]) => `<div class="role-row"><div><h4>${name}</h4><p>${does}</p></div>${slot(k, 'first')}${slot(k, 'backup')}${k === 'review' && h.text ? `<div class="role-hint">${h.text}</div>` : ''}</div>`).join('')}</div>
       <footer><span>下一次派活生效，在跑的任务不变</span>${changed ? '<button data-do="undo">撤销改动</button>' : ''}<button class="primary" data-do="save-roles"${(changed || !data.saved) && !h.solo ? '' : ' disabled'}>保存</button></footer>
-      <div class="std-message${error || (!message && problem) ? ' error' : ''}" role="status">${esc(message || problem)}</div></section>`;
+      <div class="std-message${error || problem ? ' error' : ''}" role="status">${esc(notice)}</div></section>`;
     const old = root.querySelector('.std-body'), at = document.activeElement?.dataset;
     const focus = old.contains(document.activeElement) && (at.role ? `[data-role="${at.role}"]` : at.pick ? `[data-pick="${at.pick}"]` : '');
     const top = old.querySelector('.std-main')?.scrollTop ?? 0;

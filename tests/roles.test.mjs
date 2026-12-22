@@ -275,3 +275,53 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   assert.deepEqual(w.saved(), defaultRoles('claude'));
   assert.deepEqual(p.errors, []);
 });
+
+// #166：两件事撞在一起时，损坏原因不能被「别的窗口刚改过」盖住；只有一件时文案一个字不变
+for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${width}：有没保存的改动时设置文件坏了，原因和「没保存的还在」一起写出来`, { skip }, async t => {
+  const w = await bench(t), p = await openPage(t, { width, height });
+  const act = x => p.click(`#standards [data-do="${x}"]`);
+  const pickCodex = () => p.click('#standards [data-role="plan-first-codex"]');
+  const planned = who => p.run(`document.querySelector('[data-role="plan-first-${who}"]').getAttribute('aria-pressed') === 'true'`);
+  const notice = () => p.text('#standards .std-message');
+  const shows = text => p.until(text, async () => (await notice()) === text);
+  // 整条露在弹窗里、没有哪一层横向溢出，颜色是出错的那种
+  const whole = () => p.run(`(() => { const d = document.querySelector('#standards'), m = d.querySelector('.std-message'), box = d.getBoundingClientRect(), r = m.getBoundingClientRect();
+    return [document.documentElement, d, m, m.parentElement].every(e => e.scrollWidth <= e.clientWidth) && m.scrollHeight <= m.clientHeight && r.height > 0 && r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom && m.classList.contains('error'); })()`);
+  const away = async change => { await act('thinking'); await change(); await act('roles'); };
+  const BOTH = '负责人设置用不了（内容不完整），派活会停下。这里没保存的还在，点「保存」用这里选的，点「撤销改动」回到默认分工。';
+  const BROKEN = '负责人设置用不了（内容不完整），派活会停下。下面是默认分工，选好后重新保存。';
+  await w.post({ revision: 'none', roles: ROLES });
+  await p.go(w.url);
+  await p.mouse('mouseMoved', { x: 50, y: 450 });
+  await p.click('#navSettings');
+  await p.until('打开设置', () => p.has('#standards[open]'));
+  await act('roles');
+
+  // 切走期间文件坏了，没保存的选法还在
+  await pickCodex();
+  await away(() => w.put('坏的'));
+  await shows(BOTH);
+  assert.ok(await whole());
+  assert.equal(await planned('codex'), true);
+  // 撤销回到默认分工，只剩损坏这一件事，照原来的说法
+  await act('undo');
+  await shows(BROKEN);
+  assert.equal(await planned('claude'), true);
+  assert.ok(await whole());
+
+  // 点保存时才发现文件又变了而且是坏的：同样两句都写；再点一次就存进去
+  await pickCodex();
+  w.put('又坏了');
+  await act('save-roles');
+  await shows(BOTH);
+  assert.ok(await whole());
+  await act('save-roles');
+  await shows('已保存，下一次派活按这个来。');
+  assert.equal(w.saved().plan.first.who, 'codex');
+
+  // 只是别处存过、文件没坏：照原来的说法
+  await p.click('#standards [data-role="plan-first-claude"]');
+  await away(async () => w.post({ revision: (await w.get()).revision, roles: ROLES }));
+  await shows('别的窗口刚改过，这里没保存的还在。点「保存」用这里选的，点「撤销改动」用那一份。');
+  assert.deepEqual(p.errors, []);
+});
