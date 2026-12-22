@@ -26,15 +26,15 @@ const QUOTA = (iso) => JSON.stringify({ type: "error", status: "failed", title: 
 const SILENT = JSON.stringify({ type: "error", failure: { class: "transport_error", message: "Claude sent nothing for 10 minutes. The API or a gateway in front of it is not responding.", code: "claude_request_unanswered", retryable: false } });
 
 // script[步骤名] = 交回什么；字符串是失败原因；errors[步骤名] 是线程里的报错原文
-function world({ text = file(), out = {}, errors = {}, store = new Map(), clock = false } = {}) {
-  const w = { agents: [], state: "OPEN", head: "paios/t1", rounds: 0, text, files: {}, sent: [], t: Date.now(), answer: null };
+function world({ text = file(), out = {}, errors = {}, store = new Map(), clock = false, onSleep } = {}) {
+  const w = { agents: [], state: "OPEN", head: "paios/t1", rounds: 0, text, files: {}, sent: [], t: Date.now(), t0: Date.now(), answer: null, onAgent: null };
   const ok = (o) => ({ code: 0, out: o });
   const sha = () => (w.rounds ? String(w.rounds).repeat(40) : A);
   const script = {
     exists: (p) => p.endsWith("/workbench/roles.json") && w.text !== null,
     readFile: (p) => (p.endsWith("/workbench/roles.json") ? w.text : "x"),
     writeFile: (p, body) => { w.files[p.split("/").pop()] = body; },
-    ...(clock ? { now: () => w.t, sleep: (ms) => { w.t += ms; } } : {}),
+    ...(clock ? { now: () => w.t, sleep: (ms) => { w.t += ms; onSleep?.(w); } } : {}),
     ask: async () => w.answer,
     DatabaseSync: class {
       prepare() { return { get: (_run, name) => (errors[name] ? { p: errors[name] } : undefined) }; }
@@ -47,6 +47,7 @@ function world({ text = file(), out = {}, errors = {}, store = new Map(), clock 
       if (a.startsWith("pr view") && a.includes("url,state,baseRefName")) return ok(JSON.stringify({ url: PR, state: w.state, baseRefName: "main", headRefName: w.head, headRefOid: sha(), isCrossRepository: false, mergeCommit: w.state === "MERGED" ? { oid: "c".repeat(40) } : null }));
       if (a.startsWith("pr view")) return ok(`${"c".repeat(40)}\n`);
       if (a.startsWith("pr list")) return ok("[]");
+      if (a.includes("/compare/main...")) return ok("diff --git a/web/index.html b/web/index.html\n--- a/web/index.html\n+++ b/web/index.html\n@@ -1 +1 @@\n-<nav>旧</nav>\n+<nav>新</nav>\n");
       if (a.includes("check-runs")) return ok('{"s":"completed","c":"success"}\n');
       if (a.includes("/status")) return ok('{"state":"success","total":0}');
       if (a.includes("merge_act.py auto")) { w.state = "MERGED"; return ok("merged"); }
@@ -54,6 +55,7 @@ function world({ text = file(), out = {}, errors = {}, store = new Map(), clock 
     },
     agent: async (name, cfg) => {
       w.agents.push([name, cfg.model.instanceId === "claudeAgent" ? "claude" : cfg.model.instanceId, cfg.model]);
+      w.onAgent?.(name);
       const v = out[name] ?? (name.startsWith("impl") ? IMPL : name.startsWith("review") ? PASS : name.startsWith("fix") ? IMPL : assert.fail(name));
       if (name.startsWith("fix") && typeof v !== "string") w.rounds++;
       return typeof v === "string" ? { outcome: "failed", reason: v } : { outcome: "done", value: v };
@@ -194,7 +196,7 @@ test("额度用完会记下恢复时间，有没有设置都一样；分步推�
 
 test("设置坏了就停下说明，不猜也不派", async () => {
   for (const [text, why] of [["{", "内容不完整"], ["", "内容不完整"], ['{"version":2,"roles":{}}', "格式不认识"], [file({ ...SET, review: pair(null) }), "「审查」的首选没选好"],
-    [file({ ...SET, impl: pair(AGY, AGY) }), "「写代码」的首选和备用是同一家"], [file({ ...SET, plan: pair({ who: "gpt", model: "x" }) }), "「拆解」的首选没选好"], [file({ ...SET, plan: pair(CLAUDE, { who: "codex", model: "a b" }) }), "「拆解」的备用没选好"]]) {
+    [file({ ...SET, impl: pair(AGY, AGY) }), "「写代码」的首选和备用是同一家"], [file({ ...SET, impl: pair(CLAUDE), review: pair(CLAUDE) }), "写代码和审查都只选了 Claude，没有别家能审"], [file({ ...SET, plan: pair({ who: "gpt", model: "x" }) }), "「拆解」的首选没选好"], [file({ ...SET, plan: pair(CLAUDE, { who: "codex", model: "a b" }) }), "「拆解」的备用没选好"]]) {
     const w = world({ text });
     const r = await w.dev();
     assert.equal(r.outcome, "stopped");
@@ -336,7 +338,7 @@ test("核对脚本把等额度和收工分开认：等着的那几轮不算收�
   const w = await night({ n: 2, quota: [["paios/quota/antigravity", soon], ["paios/quota/codex", soon]], clock: true });
   const run = w.wf.records.find((r) => r.workflow === "paios-night");
   const steps = run.steps.map((s) => ({ name: s.name, kind: s.kind, status: "completed", result: s.result ?? null, started_at: s.from, ended_at: s.to }));
-  assert.equal(steps.find((s) => s.name === "apick-0").result.why, "等额度恢复");
+  assert.match(steps.find((s) => s.name === "apick-0").result.why, /^等额度恢复：/);
   // 替身的 sleep 不记步骤，真 T3 会记，按它的样子补上
   const at = steps.findIndex((s) => s.name === "apick-0");
   steps.splice(at + 1, 0, { name: "wait-a-0", kind: "sleep", status: "completed", result: null, started_at: steps[at].ended_at, ended_at: steps[at + 1].started_at });
@@ -344,7 +346,7 @@ test("核对脚本把等额度和收工分开认：等着的那几轮不算收�
   const e = extractNightEvidence({ parentRun: { runId: run.id, version: 5, status: "completed" }, dateKey: "2026-12-08", stepsByRun: new Map([[run.id, steps]]) });
   assert.deepEqual(e.pickSteps.map((x) => x.kind), ["wait", "item", "item", "done"]);
   assert.deepEqual(e.laneEndReasons.map((x) => x.why), ["队列做完了"]);
-  assert.deepEqual(e.waitSteps.map((x) => [x.lane, x.why]), [["a", "等额度恢复"]]);
+  assert.deepEqual(e.waitSteps.map((x) => [x.lane, x.why.slice(0, 5)]), [["a", "等额度恢复"]]);
 });
 
 test("工作台核对独立审查：没指定审查方时按开工锁定的负责人认，不在名单里的照旧不认", () => {
@@ -359,4 +361,77 @@ test("工作台核对独立审查：没指定审查方时按开工锁定的负�
   assert.doesNotMatch(JSON.stringify(facts("antigravity", SET)), /"engineering":"done"/);
   assert.match(JSON.stringify(facts("codex", null)), /"engineering":"done"/);
   assert.doesNotMatch(JSON.stringify(facts("claude", null)), /"engineering":"done"/);
+});
+
+const mins = (n) => new Date(Date.now() + n * 60_000).toISOString();
+
+test("夜班：审查首选没额度、备用正好要去写代码，也先不取，等能审的人恢复", async () => {
+  const roles = { plan: pair(CLAUDE), impl: pair(CLAUDE, AGY), review: pair(CODEX, CLAUDE) };
+  const w = await night({ text: file(roles), quota: [["paios/quota/codex", mins(120)]], clock: true });
+  assert.equal(w.report.counts.merged, 5, JSON.stringify(w.report.counts));
+  assert.deepEqual([...new Set(w.who())], ["impl-0:claude", "review-0-0:codex"]);
+  // 首选写不了、备用去写就没人审：等首选恢复，不硬来
+  const x = await night({ n: 1, text: file({ ...roles, review: pair(AGY) }), quota: [["paios/quota/claude", mins(50)]], clock: true });
+  assert.deepEqual(x.who(), ["impl-0:claude", "review-0-0:antigravity"]);
+  const now = Date.now();
+  assert.deepEqual(L.roleWait(roles, ["impl", "review"], {}), { at: 0, who: "" });
+  assert.deepEqual(L.roleWait(roles, ["impl", "review"], { claude: now + 5, codex: now + 9 }), { at: now + 9, who: "codex" });
+  assert.deepEqual(L.roleWait({ ...roles, plan: pair(CODEX) }, ["plan", "impl", "review"], { claude: now + 5, codex: now + 3 }), { at: now + 3, who: "codex" });
+});
+
+test("夜班等额度时每半小时醒一次：中途换了负责人，醒来就按新的接着做", async () => {
+  const only = { ...SET, review: pair(CODEX) };
+  const w = await night({ n: 1, text: file(only), quota: [["paios/quota/codex", mins(300)]], clock: true, onSleep: (x) => { x.text = file(); } });
+  assert.deepEqual(w.who(), ["impl-0:antigravity", "review-0-0:claude"]);
+  assert.equal(w.wf.log.filter((x) => x.startsWith("sleep wait-a-")).length, 1);
+  assert.ok(w.t - w.t0 <= 31 * 60_000, "睡了不到 31 分钟");
+});
+
+test("夜班等到收工额度也没恢复：到点就停，不越过收工；早报写明在等谁，队列都还在", async () => {
+  const w = await night({ text: file({ ...SET, review: pair(CODEX) }), quota: [["paios/quota/codex", mins(20 * 60)]], clock: true });
+  assert.deepEqual(w.agents, []);
+  assert.equal(w.left, 5);
+  assert.ok(w.t - w.t0 <= 7 * 3600_000 + 60_000);
+  assert.match(w.sent[0], /到点了，一直在等额度（Codex .* 恢复），没做的都还在队列里/);
+  assert.match(w.sent[0], /下一步建议：到工作台「设置 → 负责人」看一眼/);
+});
+
+test("审查名单在补核时用尽：不再白派一轮返修", async () => {
+  const HARD = { ...PASS, hardList: true, hardKind: "identity", hardEvidence: [{ file: "web/index.html", line: "抄错的一行" }] };
+  const w = world({ text: file({ ...SET, review: pair(CLAUDE) }), out: { "review-0-0": HARD, "review-0-ev-0": CUT } });
+  const r = await w.dev();
+  assert.deepEqual(w.who(), ["impl-0:antigravity", "review-0-0:claude", "review-0-ev-0:claude"], r.reason);
+  assert.match(r.reason, /审查选的人都用不了.*没有再返修/);
+  // 有备用时，补核首选失败由备用补
+  const x = world({ out: { "review-0-0": HARD, "review-0-ev-0": CUT, "review-0-ev-1": { ...PASS, hardList: false } } });
+  await x.dev();
+  assert.deepEqual(x.who().slice(0, 4), ["impl-0:antigravity", "review-0-0:claude", "review-0-ev-0:claude", "review-0-ev-1:codex"]);
+});
+
+test("返修连着换人，和首选中途恢复：都不回头", async () => {
+  const w = world({ out: { "review-0-0": FIX, "fix-0-0": CUT, "review-1-0": FIX, "fix-1-0": CUT } });
+  assert.match((await w.dev()).reason, /返修失败（首选和备用都用不了/);
+  assert.deepEqual(w.who().slice(-2), ["review-1-0:claude", "fix-1-0:codex"]);
+  const store = new Map([["paios/quota/claude", mins(60)]]);
+  const x = world({ store, out: { "review-0-0": FIX } }), agent = x.onAgent;
+  x.onAgent = (name) => { agent?.(name); if (name === "fix-0-0") store.delete("paios/quota/claude"); };
+  await x.dev();
+  assert.deepEqual(x.who(), ["impl-0:antigravity", "review-0-0:codex", "fix-0-0:antigravity", "review-1-0:codex"]);
+});
+
+test("单独审查和两条预检也认额度用完；分步推进拆解换了人，进度核对接着用他", async () => {
+  const iso = mins(300), S = (title) => ({ title, goal: "", acceptance: `${title}做完`, dependsOn: [] });
+  const row = { id: "k1", project: "/p", task: "做一件事", implementer: "codex", workflow: "dev", order: 1, addedAt: "2026-12-08T12:00:00Z" };
+  for (const [wf, input, step, value] of [["paios-review", { project: "/p", brief: "看", label: "x" }, "review", PASS], ["paios-precheck-assigned", {}, "pc-0", { questions: [] }], ["paios-precheck", { scheduledAt: mins(0) }, "precheck", { items: [] }]]) {
+    const store = new Map([["paios/queue/k1", row], ["paios/autoloop", { on: true, mode: "backlog", until: mins(60) }]]);
+    const w = world({ store, out: { [`${step}-0`]: CUT, [`${step}-1`]: value }, errors: { [`${step}-0`]: QUOTA(iso) } });
+    await w.wf.run(wf, input);
+    assert.equal(Date.parse(store.get("paios/quota/claude")), Date.parse(iso) + 60_000, wf);
+  }
+  const PROG = { finished: false, summary: "", decisions: [], adjust: false, steps: [] };
+  const w = world({ out: { "plan-0": CUT, "plan-1": { steps: [S("第一处"), S("第二处")], questions: [] }, "prog-0-0": PROG } });
+  const dev = w.wf.find("paios-dev", 8), fn = dev.fn;
+  dev.fn = (p, run) => { w.state = "OPEN"; w.head = `paios/${p.id}`; return fn(p, run); };
+  await w.wf.run("paios-task", { project: "/p", task: "改两处", id: "k1" });
+  assert.deepEqual(w.who().filter((x) => /^(plan|prog)/.test(x)), ["plan-0:claude", "plan-1:antigravity", "prog-0-0:antigravity"]);
 });

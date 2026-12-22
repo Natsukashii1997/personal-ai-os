@@ -9,7 +9,7 @@ const action = {continue:'继续',stop:'停止',wait:'等待',unknown:'待核对
 const cause = {failed:'调用失败',blocked:'交回受阻',missing:'记录缺失或不符',legacy:'旧版依据不足',
   spent:'候补已用完',deadline:'到达截止时间',limit:'达到原上限',quotaStop:'额度等待到限',
   halt:'停班或关闭托管',cooldown:'额度冷却',owner:'等本人答复',awaken:'等待后重选'};
-const shifts = {empty:'队列取空',halt:'整班停止',deadline:'到点收工',other:'旧版或非指派班次，单独保留',
+const shifts = {empty:'队列取空',halt:'整班停止',deadline:'到点收工',cooldown:'在等额度恢复',badRoles:'负责人设置用不了',other:'旧版或非指派班次，单独保留',
   active:'正在执行',owner:'等本人答复，后件也等',limit:'取活到限',unknown:'班次证据待核对'};
 const workflow = task => task?'分步推进':'一次做完';
 const cost = c => c.agents+' 步，已知 '+c.knownMs/1000+' 秒'+(c.unknownTime?'，另有 '+c.unknownTime+' 步时长未知':'');
