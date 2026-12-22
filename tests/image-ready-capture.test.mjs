@@ -217,6 +217,11 @@ test('丢过一帧后第 2 次截图不回应：截止时间从开始算，不�
   const took = Date.now() - t0;
   assert.ok(err instanceof ImageNotReady, err.message);
   assert.equal(err.reason, '超时');
+  // 截图途中到点也要写明此前丢帧的原因，和别处到点一样（#155：原来只写「截图函数没有回应」，
+  // 「每次截图都碰上节点被换」那条在截止时间碰巧落在截图途中时因此偶发失败）
+  for (const part of ['超时', '2000 毫秒', '截图函数没有回应', '截图期间', '.ico', '第 1 张', `${f.base}/ok/a`, '那一帧已丢弃']) assert.ok(err.message.includes(part), `报错里应该有「${part}」：${err.message}`);
+  assert.equal(err.index, 0);
+  assert.equal(err.src, `${f.base}/ok/a`);
   assert.equal(calls, 2, '第 1 帧应被丢弃、第 2 次截图才挂住');
   assert.ok(took >= 2_000 && took < 2_600, `应该在开始后约 2 秒报出，实际用了 ${took} 毫秒`);
 });
