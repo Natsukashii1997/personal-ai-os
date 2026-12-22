@@ -1,6 +1,18 @@
 # 当前状态
 
-更新：2026-12-16。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
+更新：2026-12-22。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
+
+## 夜班到点收工（2026-12-22，Claude，常浩回「按推荐」：收工后最多再给 30 分钟；已提交 claude/158-night-deadline，合并结果见 PR）
+
+- 时间：开工 2026-12-22 16:36。#158。12-08 晚过了 07:00 还在换执行方重开，早报 10:03 才写出来。
+- 改了哪些文件：`workflows/paios.ts` 步骤里换家、审查、返修、进度复核、等额度、等检查、等合并、提问都看收工时间，早报写明哪步到点没做完，防睡眠延到收工后 1 小时；`scripts/paios-lib.mjs` 同步纯函数；`workbench/diagnosis.mjs`、`workbench/recovery-attempts.mjs` 认得步骤里的到点停止。已登记 DECIDED.md。
+- 测试：新增 `tests/night-deadline.test.mjs` 9 条，旧代码 8 红 1 绿，改后全绿。全量结果见 PR。
+- 验证环境：替身（假 T3 重放 12-08 时间线）。未在真实环境验证：没有真夜班跑到过收工点，等下一次自然发生。
+- 外部前提与实测：T3 官方说明写明 `timeout` 到时会停掉在跑的一轮，崩溃后自动重来的那次重新计时。12-08 真实记录里 3 小时时限实际 3 小时 3 分停下。
+- 截图：无界面改动。
+- 发布与回读：见 PR。回滚：退回本 PR 后重建 `~/.t3/workflows/paios.ts` 软链。
+- 遗留：合并后盯主干、变红退回不受收工时间限制，最多约 40 分钟，退回更久。
+- 本轮新坑：L-10。
 
 ## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）
 
@@ -75,39 +87,6 @@
 - 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 ledger-all-red.log、ledger-all-green.log、target5.log、audit.json、cost.json。各一次快照。
 - 截图：同目录 local-1280-evidence.png、local-1440-first.png。
 - 发布与回读：未发布。双向交接与夜班挂起后继续待自然验证。
-- 本轮新坑：无。
-
-## C2 第三轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
-
-- 时间：开工 2026-12-16 13:56。自动模式不能凭一条等待记录就认定实际交回。
-- 改了哪些文件：recovery-progress 复用原计划和子任务身份检查，recovery-attempts 与 recovery 在判进度员候补前核对真实交回或零派发救援。更新测试和接口约定 5.19。
-- 测试：新增 19 项，上一版本在缺件和错序路径中 14 项失败。定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 原样结果 `ℹ pass 258` / `ℹ fail 0`。全量见 PR 推送记录。
-- 验证环境：真实，正式库 50 次运行和 26 个异常点只读对齐。另用模拟 T3 运行原工作流，子任务交回后换家与缺可做步骤时救援均通过。未派新工程。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 pair-red.log、prog-trace.log、target4.log、audit.json、cost.json。旧诊断中位 15.39→14.60 毫秒，新报告 16.23 毫秒，每次一份快照。
-- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
-- 发布与回读：未发布。分步双向交接及同夜挂起后一件独立任务推进并核早报仍待自然验证。
-- 本轮新坑：无。
-
-## C2 第二轮返修（2026-12-16，Codex，#127，按常浩授权处理复审，已提交，未发布）
-
-- 时间：开工 2026-12-16 13:41。夜班顺序与候补说明已复核通过，继续核对本人答复到实际派发的顺序。
-- 改了哪些文件：recovery-attempts、recovery 统一核对时间和同运行落盘次序，分步启动另核类型、状态和子运行编号。补接口约定 5.19 和 recovery 测试。
-- 测试：新增 11 项在 b1cf7a1 上全部失败，改后通过。定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 原样结果 `ℹ pass 239` / `ℹ fail 0`。全量见 PR 推送记录。
-- 验证环境：真实，分支只读正式记录，26 个异常点、6 条命令与原件一致。错序反例仅在隔离 SQLite，未更改正式记录。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 sort-red.log、sort-green.log、target3.log、audit.json、cost.json、recover.log。旧输出一致，原诊断中位 12.23→12.37 毫秒，新报告 12.97 毫秒，各一份快照。
-- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
-- 发布与回读：未发布，仍待分步双向实际交接及同班挂起后推进独立后件两个自然样本。
-- 本轮新坑：无。
-
-## C2 首轮返修（2026-12-16，Codex，#127，常浩授权重试、返修复审和通过后采用，已提交，未发布）
-
-- 时间：开工 2026-12-16 13:13。原信中断，同链重试收到两项阻断和两项建议。
-- 改了哪些文件：recovery、t3-db 按原夜班步骤时间与落盘顺序核对。recovery-attempts 在跨阶段取值前核对本人完整答复。报告说明候补名单的边界，补测试和接口约定 5.19。
-- 测试：新增 8 项在原提交 13b9794 全部失败，改后通过。定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 原样结果 `ℹ pass 228` / `ℹ fail 0`。全量见 PR 推送记录。
-- 验证环境：真实，分支按需只读正式记录。26 个异常点与独立 SQL 对齐，50 次运行、177 步，37 份旧报告和 9 项原输出无差异。逆序与缺答反例用隔离 SQLite。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 all-red.log、target2.log、audit.json、recover.log、cost.json。诊断中位 17.85→17.84 毫秒，恢复核对 18.48 毫秒，一份快照。
-- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
-- 发布与回读：未发布。分步两次实际派发与同班挂起后独立后件及早报仍缺自然场景，不补派。
 - 本轮新坑：无。
 
 ## 主线

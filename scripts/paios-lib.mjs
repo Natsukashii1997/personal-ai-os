@@ -65,6 +65,21 @@ function boundWait(waitMs, nowMs, deadlineMs, waitedMs) {
   return { ms: Math.max(15_000, Math.min(waitMs, left, toDeadline, 30 * 60_000)), giveUp: false };
 }
 
+// 到点收工（常浩 2026-12-22 定）：收工后不再派新一轮、不再发起合并；在跑的那一轮最多再给 30 分钟。
+const NIGHT_GRACE = 30 * 60_000;
+// 把一次派活或等待的时限收到 leftMs 以内，只往短里收，至少留 1 分钟
+function capTimeout(text, leftMs) {
+  return leftMs >= parseDurationMs(text) ? text : `${Math.max(60, Math.floor(leftMs / 1000))} seconds`;
+}
+// 停止原因是不是到了当班收工时间
+const cutByShift = (reason) => /已[到过]当班截止时间/.test(String(reason || ""));
+// 早报里到点没做完的：分步任务写第几步，一次做完的写任务名
+function shiftCuts(items) {
+  return (items || []).flatMap((it) => (it.kind === "task" && Array.isArray(it.steps) && it.steps.length
+    ? it.steps.filter((s) => s.status !== "replaced" && s.status !== "done" && cutByShift(s.reason)).map((s) => `第 ${s.n} 步「${s.title}」`)
+    : it.status !== "merged" && cutByShift(it.reason) ? [`「${it.title || it.id}」`] : []));
+}
+
 // 一个提交上的检查 → passing 通过 | failing 失败 | cancelled 取消 | pending 待定 | unknown 读取失败 | none 没有检查
 // input: { ok: 两个接口都读成功且解析成功, runs: [{ s: status, c: conclusion }], status: { state, total } }
 function classifyChecks(input) {
@@ -581,7 +596,8 @@ function nightHeadline(input) {
   const c = stepCounts(items);
   const m = Math.max(0, Math.round(Number(input.leftMinutes) || 0));
   const left = m > 0 ? `离收工还有${m >= 60 ? ` ${Math.floor(m / 60)} 小时` : ""} ${m % 60} 分` : "";
-  const cnt = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ""}。`;
+  const cuts = shiftCuts(items);
+  const cnt = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ""}。${cuts.length ? `到点没做完：${cuts.join("、")}。` : ""}`;
   if (c.done === 0) return `⚠ 这一晚没有产出：没有一步走完到确认合并（合没合以 PR 和主干为准）。${input.early ? `${left ? `${left}就` : "提前"}收工了，是因为队列里没有能接着做的，不是做完了。` : ""}${cnt}`;
   if (input.early && items.every((x) => x.status === "merged")) return `提前做完：队列里的任务都做完了，时间没到就收工，没有去做待办。${cnt}`;
   if (input.early) return `提前收工${left ? `（${left}）` : ""}：队列里没有能接着做的了，不是都做完了。${cnt}`;
@@ -653,4 +669,4 @@ function tunedMerged(it, step) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };
+export { NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };
