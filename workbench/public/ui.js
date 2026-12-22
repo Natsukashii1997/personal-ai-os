@@ -55,6 +55,8 @@ export const AG = {
   claude: { n: 'Claude', ic: '/icons/claude.svg', c: '#d97757' }, codex: { n: 'Codex', ic: '/icons/codex.png', c: '#6b5cf5' }, gpt: { n: 'GPT', ic: '/icons/gpt.svg', c: '#3c3c44' },
   antigravity: { n: 'Antigravity', ic: '/icons/antigravity.png', c: '#3b9ae8' }, sys: { n: '工作台', c: '#8e8e98' }, you: { n: '等你', c: '#b26a00' },
 };
+// 写了型号的用型号名，没有的写哪一家
+export const nameOf = (a, nm) => nm ?? AG[a].n;
 export const ex = (a, z = 24) => (!AG[a]?.ic ? `<span class="ex sys" style="--z:${z}px" title="工作台">${ic(I.git)}</span>`
   : `<span class="ex" style="--z:${z}px" title="${AG[a].n}"><img src="${AG[a].ic}" alt="${AG[a].n}"></span>`);
 

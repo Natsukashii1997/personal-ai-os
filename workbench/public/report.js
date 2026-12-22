@@ -5,7 +5,7 @@
 //   spans 谁从几点做到几点 · steps 步骤和开始时间 · miss 没走到的步骤 · gaps 跳过的步骤 · note 某一家的异常
 //   每条文字都是一句话，原文在 full / raw 里
 //   pending 等你定 · handled 已替你处理 · aside 放一边 · check 独立核对（右边是 null 表示没查到）· src 核对依据 · cmd 复核命令
-import { $, AG, I, ago, api, dur, en, esc, ex, glue, hm, ic, mascot, minsOf, motion, toast } from './ui.js';
+import { $, AG, I, ago, api, dur, en, esc, ex, glue, hm, ic, mascot, minsOf, motion, nameOf, toast } from './ui.js';
 import { autoTo, glide } from './process.js';
 import { projectOf } from './home.js';
 
@@ -30,15 +30,20 @@ function chart(D, sum) {
   st.forEach(s => { if (s.n.length * 12 > W) s.n = `${s.n.slice(0, Math.floor(W / 12) - 1)}…`; });
   const head = st.map(s => `<span style="${s.x + s.n.length * 12 > W ? 'right:0' : `left:${s.x.toFixed(1)}px`}">${esc(s.n)}</span>`).join('');
   const grid = st.slice(1).map(s => `<i style="left:${(s.x - 5).toFixed(1)}px"></i>`).join('');
+  // 一家用过两个型号就上下各写一行；再多、或下面还有小字时放不下，写最先上手的和一共几个
+  const label = (a, L) => {
+    const n = [...new Set(L.map(s => nameOf(a, s.nm)))];
+    return n.length > (D.quota[a] ? 1 : 2) ? `<span title="${esc(n.join('、'))}">${esc(n[0])} 等 ${n.length} 个</span>` : n.map(esc).join('<br>');
+  };
   const rows = WHO.filter(a => sum[a] !== undefined).map(a => {
     const L = D.spans.filter(s => s.a === a), lo = Math.min(...L.map(s => x(s.from))), hi = Math.max(...L.map(s => x(s.to))), note = D.note[a];
     const bars = L.map(s => {
       const o = L.filter(b => hit(s, b)), k = o.length ? (o.some(b => L.indexOf(b) < L.indexOf(s)) ? ' lo' : ' hi') : '';
-      return `<i class="${k}" style="left:${x(s.from).toFixed(1)}px;width:${Math.max(4, x(s.to) - x(s.from) - 2).toFixed(1)}px;${at(x(s.from))}" title="${hm(s.from)}–${hm(s.to)}"></i>`;
+      return `<i class="${k}" style="left:${x(s.from).toFixed(1)}px;width:${Math.max(4, x(s.to) - x(s.from) - 2).toFixed(1)}px;${at(x(s.from))}" title="${s.nm ? `${esc(s.nm)} ` : ''}${hm(s.from)}–${hm(s.to)}"></i>`;
     }).join('');
     // 说明放在条外面空的那一侧，两侧都放不下就不写（悬停在条上照样看得到时间）
     const room = Math.max(W - hi, lo), fits = note && room > note.length * 13 + 12;
-    return `<div class="rp-ln" style="--c:${a === 'you' ? '#ffd966' : AG[a].c}"><span class="who">${a === 'you' ? YOU : ex(a, 20)}<span>${a === 'you' ? '等你答复' : AG[a].n}${D.quota[a] ? `<small${/用完/.test(D.quota[a]) ? ' class="w"' : ''}>${esc(D.quota[a])}</small>` : ''}</span></span>
+    return `<div class="rp-ln" style="--c:${a === 'you' ? '#ffd966' : AG[a].c}"><span class="who">${a === 'you' ? YOU : ex(a, 20)}<span>${a === 'you' ? '等你答复' : label(a, L)}${D.quota[a] ? `<small${/用完/.test(D.quota[a]) ? ' class="w"' : ''}>${esc(D.quota[a])}</small>` : ''}</span></span>
       <span class="trk">${bars}${fits ? `<em style="${W - hi > lo ? `left:${(hi + 8).toFixed(1)}px` : `right:${(W - lo + 8).toFixed(1)}px`}">${esc(note)}</em>` : ''}</span><b>${sum[a] < 0.5 ? '<1' : Math.round(sum[a])} 分钟</b></div>`;
   }).join('');
   return `<div class="rp-chart num${RS.played || motion.off ? '' : ' wait'}"><div class="rp-steps">${head}</div><div class="rp-grid" aria-hidden="true">${grid}</div>${rows}<div class="rp-steps ft"><span style="left:0">${hm(D.t0)}</span><span style="right:0">${hm(D.t1)}</span></div></div>`;

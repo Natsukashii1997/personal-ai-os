@@ -1228,16 +1228,16 @@ export function createWorkbenchApi(options = {}) {
   // 一件工程的过程和报告。questions 为空时（T3 没开）等着答的那条照样显示，只是答不了
   async function loadWork(id, questions = []) {
     if (!/^[A-Za-z0-9_:-]{1,128}$/.test(id)) throw new HttpError(400, 'INVALID_RUN_ID', '运行编号格式不正确');
-    const { tree, held, log } = readDb(db => {
+    const { tree, held, log, models } = readDb(db => {
       const tree = db.work(id);
       if (!tree) return {};
       const threadId = isRunning(tree.run) ? nowOf(tree).threadId : null;
-      return { tree, held: heldOf(db.store(`paios/pending/${tree.run.input?.id ?? ''}`), tree), log: threadId ? db.activity(threadId).map(activityLine) : [] };
+      return { tree, models: db.models?.([tree, ...tree.children].flatMap(n => n.steps.map(s => s.threadId))) ?? {}, held: heldOf(db.store(`paios/pending/${tree.run.input?.id ?? ''}`), tree), log: threadId ? db.activity(threadId).map(activityLine) : [] };
     });
     if (!tree) throw new HttpError(404, 'RUN_NOT_FOUND', '没有这件工程的记录');
-    const first = buildWork(tree, { questions, held });
+    const first = buildWork(tree, { questions, held, models });
     const [prs, verify, saved] = await Promise.all([github.prs(first.art.prs.map(p => p.url)), verifyOf(first.nightDate), marks.read()]);
-    const work = verify || Object.keys(prs).length ? buildWork(tree, { questions, held, prs, verify }) : first;
+    const work = verify || Object.keys(prs).length ? buildWork(tree, { questions, held, prs, verify, models }) : first;
     return { ...work, log, marks: saved.works[id] ?? {} };
   }
   // T3 自带的网页，线程地址是 /<环境编号>/<线程编号>；浏览器第一次打开要在 T3 里配对一次

@@ -192,6 +192,15 @@ function reader(db) {
       const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);
       return row && WORK_WORKFLOWS.includes(row.workflow) ? trees([toRun(row)])[0] : null;
     },
+    // 线程编号 → 实际用的型号编号。只给流程页和报告写名字用，另外查、不并进步骤记录：步骤记录要算证据指纹。查不到就空着，页面照旧写哪一家
+    models: ids => {
+      const threads = [...new Set(ids.filter(Boolean))];
+      if (!threads.length) return {};
+      try {
+        return Object.fromEntries(db.prepare(`SELECT thread_id, payload_json FROM orchestration_v2_projection_threads WHERE thread_id IN (${marks(threads)})`).all(...threads)
+          .map(r => [r.thread_id, parse(r.payload_json)?.modelSelection?.model]).filter(([, m]) => typeof m === 'string' && m));
+      } catch { return {}; }
+    },
     // 所有「一次做完」的运行，连同分步推进派出的每一步：看哪个 PR 分支上有人在改
     devRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow = 'paios-dev'`).all().map(toRun),
     nights: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow = 'paios-night' ORDER BY started_at DESC`).all().map(toRun),

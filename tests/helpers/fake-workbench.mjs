@@ -27,7 +27,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
   const parked = recent(nightRuns().filter(r => r.id !== 'night').map(r => ({ ...r, id: r.id.replace('job', 'old'), key: r.key?.replace('job', 'old'), parent: r.id === 'job' ? null : 'old' }))).map(r => (r.id === 'old' ? inRepo(r) : r));
   const skipped = recent([inRepo(devRun({ id: 'gap' }))])[0];
   skipped.steps = skipped.steps.filter(([n]) => !/^(review|fix)/.test(n));
-  const runs = [asking, live, done, skipped, ...parked, ...others.flatMap(o => recent([{ ...devRun({ id: o.id }), input: { ...devRun().input, project: o.project } }]))];
+  const runs = [asking, live, done, skipped, ...parked, ...others.flatMap(o => recent([{ ...devRun({ id: o.id, ...o.run }), input: { ...devRun().input, ...o.run?.input, project: o.project } }]))];
   const db = makeT3Db(path.join(dir, 't3.sqlite'), { runs, items: [{ thread: 'th-live-impl-0', type: 'command_execution', status: 'running', payload: { input: "/bin/zsh -lc 'node --test tests/a.test.mjs'" } }] });
 
   const queued = (id, text, order) => [`paios/queue/${id}`, { id, project: REPO, task: text, implementer: 'claude', workflow: 'dev', order, addedAt: ago(60 - order) }];

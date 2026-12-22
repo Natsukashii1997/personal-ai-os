@@ -1,7 +1,7 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
-import { $, AG, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, put, toast } from './ui.js';
+import { $, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, nameOf, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, pulseTimer: null, pulsePhase: 0, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
@@ -18,10 +18,10 @@ const openOf = L => { const o = new Set(); L.forEach(e => { (e.op || []).forEach
 // 重播到一半时「正在做什么」：看下一件事是谁做成的
 function doing(nx, last) {
   if (!nx) return ['sys', '在收工'];
-  if (/^开了 PR/.test(nx.ti)) return [last.a, '在开 PR'];
+  if (/^开了 PR/.test(nx.ti)) return [last.a, '在开 PR', last.nm];
   const t = nx.verdict ? '在审查' : /^(实现做完|先做到)/.test(nx.ti) ? '在实现' : /条都修完/.test(nx.ti) ? '在修退回的意见' : /^拆解完成/.test(nx.ti) ? '在拆解'
     : nx.k === 'dg' || /整体进度/.test(nx.ti) ? '在看整体进度' : nx.ti === '已合并' ? '在合并' : /检查/.test(nx.ti) ? '在等检查' : nx.k === 'ho' ? '在交接' : isEnd(nx) ? '在收工' : '在做';
-  return [nx.k === 'cp' ? 'sys' : nx.a, nx.k === 'cp' ? '在整理确认项' : t];
+  return [nx.k === 'cp' ? 'sys' : nx.a, nx.k === 'cp' ? '在整理确认项' : t, nx.nm];
 }
 function stateOf(L) {
   const last = L.at(-1), w = RUN.w;
@@ -29,13 +29,13 @@ function stateOf(L) {
   if (isEnd(last)) return { k: 'end', s: last.s, last };
   if (last.k === 'cp' && last.st === 'wait') return { k: 'wait', s: last.s, last };
   const s = Math.max(0, ...L.map(e => e.s ?? 0));
-  if (atEnd() && w.now) return { k: 'run', s, last, a: w.now.a === 'you' ? 'sys' : w.now.a, t: w.now.t };
-  const [a, t] = doing(E()[L.length], last);
-  return { k: 'run', s, last, a, t };
+  if (atEnd() && w.now) return { k: 'run', s, last, a: w.now.a === 'you' ? 'sys' : w.now.a, nm: w.now.nm, t: w.now.t };
+  const [a, t, nm] = doing(E()[L.length], last);
+  return { k: 'run', s, last, a, nm, t };
 }
 const unseen = () => (RUN.w.workflow === 'dev' ? RUN.w.steps.filter(s => s.state === 'pend').map(s => s.n).join('、') : '');
 const END_TITLE = { unverified: '执行记录待核对', done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被打断了', fail: '没做成' };
-const titleOf = st => (st.k === 'wait' ? (st.last.ti === '拆解后确认' ? '等你确认拆法' : '等你确认') : st.k === 'end' ? (RUN.w.outcome === 'done' && unseen() ? `已经合并，${unseen()}没有记录` : END_TITLE[RUN.w.outcome]) : `${AG[st.a].n} ${st.t}`);
+const titleOf = st => (st.k === 'wait' ? (st.last.ti === '拆解后确认' ? '等你确认拆法' : '等你确认') : st.k === 'end' ? (RUN.w.outcome === 'done' && unseen() ? `已经合并，${unseen()}没有记录` : END_TITLE[RUN.w.outcome]) : `${nameOf(st.a, st.nm)} ${st.t}`);
 
 // 耗时：右缘那一列
 const took = e => (e.k === 'cp' && e.st === 'done' ? `等 ${dur(minsOf(e.t, e.at))}` : e.d !== undefined ? dur(Math.round(e.d / 60_000)) : '');
@@ -119,7 +119,7 @@ function buildInspector(L, st) {
   } else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
   else {
     const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.raw ?? x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
-    now = hero(`${AG[st.a].n} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
+    now = hero(`${nameOf(st.a, st.nm)} ${st.t}`, RUN.paused ? '已暂停' : '实时') + log;
   }
   // 产物四行，和定稿一样；还没有的写还没有；支持点击溯源定位
   const seen = k => L.some(k), a = w.art;
@@ -164,7 +164,7 @@ function view(L, st) {
     if (e.k === 'fork') body = `<div class="toks">${e.lanes.map(([a, n]) => `<span class="hoff">${ex(a, 20)}${esc(n)}</span>`).join('')}</div>`;
     else if (e.k === 'join') { const fk = L.find(z => z.op?.includes(e.cl[0])); body = fk ? `<div class="ad">并行 ${dur(minsOf(fk.t, e.t))}</div>` : ''; } else if (wait) body = card(e);
     else if (e.k === 'err') body = `${e.r ? `<div class="ad w"${e.full ? ` title="${esc(e.full)}"` : ''}>${ic(I.warn)}<span>${glue(esc(e.r))}</span></div>` : ''}${e.nx ? `<div class="ad">${ex(e.to, 20)}<span>${esc(e.nx)}</span></div>` : ''}`;
-    else if (e.k === 'ho') body = `<div class="toks"><span class="hoff">${ex(e.a, 20)}${AG[e.a].n}${ic(I.arrow)}${ex(e.to, 20)}${AG[e.to].n}</span>${e.gv.map(t => `<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
+    else if (e.k === 'ho') body = `<div class="toks"><span class="hoff">${ex(e.a, 20)}${esc(nameOf(e.a, e.nm))}${ic(I.arrow)}${ex(e.to, 20)}${esc(nameOf(e.to, e.toNm))}</span>${e.gv.map(t => `<span class="tok">${ic(tokIc(t))}${esc(t)}</span>`).join('')}</div>`;
     else {
       const sb = e.k === 'cp' ? `你选了「${esc(e.ans)}」` : esc(e.r || '');
       if (sb) body = `<div class="ad${e.warn ? ' w' : ''}"${e.full ? ` title="${esc(e.full)}"` : ''}>${e.warn ? ic(I.warn) : ['sys', 'you'].includes(e.a) || e.k === 'dg' ? '' : ex(e.a, 20)}<span>${glue(sb)}</span></div>`;
@@ -271,7 +271,7 @@ function pillOf(L,st,landed){
   const e=st.last,n=L.length,nx=E()[n],open=openOf(L).size>0,df=n>0&&diffOn(n);
   if(st.k==='wait')return {h:esc(titleOf(st)),c:'#e8930c',df};
   if(landed||st.k==='end')return {h:e.k==='dg'?`代你定了：${esc(e.dg)}`:mono(e.ti),c:e.k==='end'?GN:e.last?'#e8930c':e.ln>1?LC[e.ln-1]:DOTG,df,fin:e.k==='end'};
-  return {h:`${AG[st.a].n} ${mono(st.t)}…`,c:nx&&nx.k==='end'?GN:open&&nx&&nx.k!=='join'?(NL>2?LC[(nx.ln||1)-1]:IN):DOTG,df};
+  return {h:`${esc(nameOf(st.a,st.nm))} ${mono(st.t)}…`,c:nx&&nx.k==='end'?GN:open&&nx&&nx.k!=='join'?(NL>2?LC[(nx.ln||1)-1]:IN):DOTG,df};
 }
 
 /* 读一遍行高，得到每个节点的中心高度；行高变了再读 */
