@@ -1,6 +1,6 @@
 // 仅重放持久化步骤，不依赖展示节点、模型摘要或 GitHub 此刻的状态。
 // 缺证据与记录矛盾都需要核对，不能从缺记录推断当时违规。
-import { tookPart, rolePicks } from '../scripts/paios-lib.mjs';
+import { parseRoles, rolePicks, tookPart } from '../scripts/paios-lib.mjs';
 import { handoffEvidence } from './handoff-evidence.mjs';
 
 const done = s => s?.status === 'completed' && Date.parse(s.startedAt) <= Date.parse(s.endedAt);
@@ -12,9 +12,10 @@ export const mainCheck = steps => steps.findLast(s => /^main-check-\d+$/.test(s.
 export const mainState = s => done(s) ? (typeof s.result === 'string' ? s.result : s.result?.state) : null;
 
 // 最后一轮是不是自己审自己。按负责人设置派的看型号（#165）：同一家的另一个型号写的可以审。
-// 开工锁定的设置在 roles 步骤里，分步推进的子运行在输入里；没有设置、接着做之前动过的，同一家就算
+// 认设置的顺序和引擎一样：第 8 版起才有；锁定的只认输入里那份，否则只认 roles 步骤那份。没有、不合规、接着做之前动过的，同一家就算
 export function selfReviewed({ run, steps }, who, authors, prior) {
-  const roles = run.input?.roles ?? steps.find(s => s.name === 'roles' && done(s))?.result?.roles;
+  const used = !(run.version >= 8) ? null : run.input?.rolesLocked ? run.input.roles : steps.find(s => s.name === 'roles' && done(s))?.result?.roles;
+  const { roles } = parseRoles(JSON.stringify({ version: 1, roles: used ?? null }));
   const pick = roles && rolePicks(roles, 'review').find(x => x.who === who);
   return pick ? tookPart(roles, pick, authors, prior) : [...prior, ...authors].includes(who);
 }

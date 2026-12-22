@@ -112,7 +112,11 @@ const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean
 const samePick = (a, b) => a.who === b.who && a.model === b.model;
 const soloReview = (roles) => rolePicks(roles, "review").every((x) => samePick(x, roles.impl.first));
 // 审查选的 x 是不是动过这个 PR。touched 是这次运行里派过的（型号照设置里写代码那一行），prior 是接着做之前动过的：没记型号，同一家就算
-const tookPart = (roles, x, touched, prior) => prior.includes(x.who) || (touched.includes(x.who) && !rolePicks(roles, "impl").some((y) => y.who === x.who && y.model !== x.model));
+// 只有设置里这一家写代码的型号全都不是 x，才算没动过；对不上号的按动过算
+function tookPart(roles, x, touched, prior) {
+  const hands = rolePicks(roles, "impl").filter((y) => y.who === x.who);
+  return prior.includes(x.who) || (touched.includes(x.who) && (!hands.length || hands.some((y) => y.model === x.model)));
+}
 // 夜班取活前算这件活最早什么时候能走完。cold 是各家还在冷却的恢复时刻（毫秒）。
 // 返回 { at, who }：at 为 0 是现在就能做；否则是最早能做的时刻，who 是那时恢复的那家
 function roleWait(roles, kinds, cold) {

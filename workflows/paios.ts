@@ -304,7 +304,11 @@ const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean
 const samePick = (a, b) => a.who === b.who && a.model === b.model;
 const soloReview = (roles) => rolePicks(roles, "review").every((x) => samePick(x, roles.impl.first));
 // 审查选的 x 是不是动过这个 PR。touched 是这次运行里派过的（型号照设置里写代码那一行），prior 是接着做之前动过的：没记型号，同一家就算
-const tookPart = (roles, x, touched, prior) => prior.includes(x.who) || (touched.includes(x.who) && !rolePicks(roles, "impl").some((y) => y.who === x.who && y.model !== x.model));
+// 只有设置里这一家写代码的型号全都不是 x，才算没动过；对不上号的按动过算
+function tookPart(roles, x, touched, prior) {
+  const hands = rolePicks(roles, "impl").filter((y) => y.who === x.who);
+  return prior.includes(x.who) || (touched.includes(x.who) && (!hands.length || hands.some((y) => y.model === x.model)));
+}
 // 夜班取活前算这件活最早什么时候能走完。cold 是各家还在冷却的恢复时刻（毫秒）。
 // 返回 { at, who }：at 为 0 是现在就能做；否则是最早能做的时刻，who 是那时恢复的那家
 function roleWait(roles, kinds, cold) {
@@ -1178,7 +1182,7 @@ const rolesNow = (): { why: string; roles: any } => {
 };
 const readRoles = step("roles", { returns: RolesRead }, Effect.sync(rolesNow));
 const badRoles = (why: string) => `等常浩：负责人设置用不了（${why}），没有派活。到工作台「设置 → 负责人」重新保存一次`;
-const noReviewer = (roles: any, touched: readonly Who[], url: string) => `放一边：没有独立的审查方（${roles ? `审查选的是 ${rolePicks(roles, "review").map((x: any) => x.who).join("、")}，` : ""}改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${url}`;
+const noReviewer = (roles: any, touched: readonly Who[], url: string) => `放一边：没有独立的审查方（${roles ? `审查选的是 ${rolePicks(roles, "review").map((x: any) => `${x.who} ${x.model}`).join("、")}，` : ""}改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${url}`;
 const LEVEL_ID: Record<Who, string> = { claude: "effort", codex: "reasoningEffort", antigravity: "thought_level" };
 const modelOf = (x: Picked) => ({ instanceId: MODELS[x.who].instanceId, model: x.model, ...(x.level ? { options: [{ id: LEVEL_ID[x.who], value: x.level }] } : {}) });
 // 步骤失败原因里没有额度信息时，去 T3 线程记录里找供应方的报错原文。读不到就当没有
@@ -1826,7 +1830,8 @@ const devBody = (v: 7 | 8) =>
     const resume = v === 8 ? p.resume : undefined;
     const branch = `paios/${resume ? resume.id : p.id}`;
     yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
-    const rr = v === 8 && !p.rolesLocked ? yield* readRoles : { why: "", roles: v === 8 ? p.roles ?? null : null };
+    // 带进来的设置也要过一遍校验：派单的人可能手工拼，没校验过的会让同一个型号自己审自己
+    const rr = v !== 8 ? { why: "", roles: null } : !p.rolesLocked ? yield* readRoles : p.roles ? parseRoles(JSON.stringify({ version: 1, roles: p.roles })) : { why: "", roles: null };
     if (rr.why) return yield* stop(badRoles(rr.why));
     const roles: any = rr.roles;
     yield* tags(["paios-dev", roles ? roles.impl.first.who : implementer]);
