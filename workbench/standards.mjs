@@ -67,8 +67,9 @@ export function createStandards({ dir, now, HttpError, readDb, validateTaskInput
     return { catalog, flow, workflow, v };
   }
   async function save(body) {
-    const { catalog, workflow } = await lookup(body);
-    const data = fields(body);
+    const { catalog, workflow, flow, v } = await lookup(body);
+    // 负责人在「负责人」页签选（#161）。没带执行方就沿用所复制的那一版，没有设置过负责人时派单还要用它
+    const data = fields({ ...body, implementer: body.implementer ?? (v ?? flow.versions[flow.selected]).implementer });
     return append(catalog, { type: 'save', workflow, engine: ENGINE[workflow], dev: ENGINE.dev, ...data });
   }
   async function select(body) {

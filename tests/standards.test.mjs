@@ -42,6 +42,16 @@ test('两个服务同时保存只有一个能成功，重启可读，旧页面�
   }
 });
 
+test('保存新版不带执行方时沿用所复制的那一版，没有那一版就用当前选用的；带了照旧生效', async t => {
+  const w = await fakeWorkbench(t), { implementer, ...rest } = fields;
+  const a = await post(w, 'save', fields);
+  assert.equal(a.dev.versions[1].implementer, 'codex');
+  const b = await post(w, 'save', { ...rest, revision: a.revision, standard: a.dev.versions[1].key });
+  assert.equal(b.dev.versions[2].implementer, 'codex');
+  const c = await post(w, 'save', { ...rest, revision: b.revision });
+  assert.equal(c.dev.versions[3].implementer, 'claude');
+});
+
 test('预览校验项目和完整长度，不信客户端的核准与执行方，失败不派单也不改变当前版本', async t => {
   const w = await fakeWorkbench(t);
   const saved = await post(w, 'save', { ...fields, verified: true, project: '/private', task: '绝不能保存的任务' });
@@ -94,7 +104,8 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
     await p.click(`#standards [name="${k}"]`);
     await p.type(fields[k]);
   }
-  await p.click('[data-agent="codex"]');
+  // 执行方不在版本里选了（#161），沿用所复制那一版的
+  assert.equal(await p.has('#standards [data-agent]'), false);
   await click('save');
   await click('test');
   await p.click('#standards [name="task"]'); await p.type('核对接口');
@@ -120,11 +131,11 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   await p.go(w.url);
   await p.click('#send');
   await p.until('模版带版本', async () => (await p.text('#wfMeta')).includes('第 1 版'));
-  assert.match(await p.text('#wfMeta'), /Codex/);
+  assert.match(await p.text('#wfMeta'), /Claude/);
   await p.click('#start');
   await p.until('正常开始', () => w.sent('start').length === 2);
   const sent = w.sent('start')[1][2];
-  assert.equal(sent.implementer, 'codex');
+  assert.equal(sent.implementer, 'claude');
   assert.equal(sent.task, '原有草稿\n\n【本版验收要求】\n验证新旧输入');
   await p.go(w.url);
   await side();

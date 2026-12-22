@@ -1,0 +1,97 @@
+// 负责人设置（#161）：每个环节的首选和备用。工作台写，工作流开工时只读一次。模型和档位取本机 T3 的实时清单，不写死。
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { PEOPLE, ROLES, parseRoles, rolePicks } from '../scripts/paios-lib.mjs';
+import { hash } from './journal.mjs';
+
+// 没有设置时工作流照这套走，与 workflows/paios.ts 的 MODELS、IMPL_FALLBACK、REVIEW_ORDER 一致（tests/roles.test.mjs 对账）
+export const DEFAULTS = {
+  claude: { who: 'claude', model: 'claude-opus-5-5', level: 'high' },
+  codex: { who: 'codex', model: 'gpt-6.2-sol', level: 'high' },
+  antigravity: { who: 'antigravity', model: 'gemini-4-neon' },
+};
+export const FALLBACK = { claude: 'antigravity', antigravity: 'claude', codex: 'claude' };
+export const ORDER = ['codex', 'claude', 'antigravity'];
+// 默认顺序是三家排队，这里只取前两家。写代码的不审自己，所以审查要先去掉他
+export function defaultRoles(writer) {
+  const pair = (first, backup) => ({ first: DEFAULTS[first], backup: DEFAULTS[backup] });
+  const others = ORDER.filter(x => x !== writer);
+  return { plan: pair(writer, others[0]), impl: pair(writer, FALLBACK[writer]), review: pair(...others) };
+}
+
+const CACHE = { claude: 'claudeAgent', codex: 'codex', antigravity: 'antigravity' };
+const LEVEL_ID = { claude: 'effort', codex: 'reasoningEffort', antigravity: 'thought_level' };
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// Antigravity 的清单里混着 Claude 的模型，只列 Gemini，免得写和审其实是同一家
+const OWN = { antigravity: /^gemini-/ };
+const shortName = name => name.replace(/^Claude /, '').replace(/^(GPT-[\d.]+)-/, '$1 ');
+
+export function peopleOf(who, cache) {
+  const models = (Array.isArray(cache?.models) ? cache.models : [])
+    .filter(m => typeof m?.slug === 'string' && (OWN[who]?.test(m.slug) ?? true))
+    .map(m => {
+      const options = m.capabilities?.optionDescriptors?.find(o => o?.id === LEVEL_ID[who])?.options ?? [];
+      return { id: m.slug, name: shortName(String(m.name ?? m.slug)), levels: LEVELS.filter(x => options.some(o => o?.id === x)) };
+    });
+  return { ready: cache?.status === 'ready', models };
+}
+
+export function createRoles({ file, cacheDir, writer, HttpError }) {
+  const fail = (message, code = 'ROLES_INVALID', status = 400) => { throw new HttpError(status, code, message); };
+
+  // 损坏和没有是两回事：没有就照默认走，损坏时工作流会停下不派，页面要说清
+  async function load() {
+    let text;
+    try { text = await fs.readFile(file, 'utf8'); } catch (err) {
+      return err.code === 'ENOENT' ? { revision: 'none', roles: null, problem: '' } : { revision: 'unreadable', roles: null, problem: '文件读不出来' };
+    }
+    const { roles, why } = parseRoles(text);
+    return { revision: hash(text), roles, problem: why };
+  }
+  async function people() {
+    const read = async who => {
+      const cache = await fs.readFile(path.join(cacheDir, `${CACHE[who]}.json`), 'utf8').then(JSON.parse).catch(() => null);
+      return [who, peopleOf(who, cache)];
+    };
+    return Object.fromEntries(await Promise.all(Object.keys(PEOPLE).map(read)));
+  }
+  async function list() {
+    const [now, all] = await Promise.all([load(), people()]);
+    return { ...now, saved: Boolean(now.roles), roles: now.roles ?? defaultRoles(await writer()), people: all };
+  }
+
+  async function write(body) {
+    const now = await load();
+    if (body?.revision !== now.revision) fail('负责人设置在别处改过了', 'ROLES_CHANGED', 409);
+    const { roles, why } = parseRoles(JSON.stringify({ version: 1, roles: body.roles }));
+    if (!roles) fail(why);
+    const all = await people();
+    // 原来就存着的和默认的选法不拦：T3 一时读不到清单时，改别的环节、按默认重新保存都能成
+    const kept = [...Object.values(DEFAULTS), ...(now.roles ? ROLES.flatMap(k => rolePicks(now.roles, k)) : [])].map(x => JSON.stringify(x));
+    for (const x of ROLES.flatMap(k => rolePicks(roles, k))) {
+      if (kept.includes(JSON.stringify(x))) continue;
+      const model = all[x.who].models.find(m => m.id === x.model);
+      if (!model) fail(`${PEOPLE[x.who]} 现在没有 ${x.model} 这个模型，请重新选`);
+      if (x.level && !model.levels.includes(x.level)) fail(`${model.name} 没有这个档位，请重新选`);
+    }
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const temp = `${file}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temp, JSON.stringify({ version: 1, roles }, null, 1), { flag: 'wx', mode: 0o600, flush: true });
+      await fs.rename(temp, file);
+    } catch {
+      await fs.unlink(temp).catch(() => {});
+      fail('没有保存成功，请检查本机存储后再试', 'ROLES_WRITE', 500);
+    }
+    return list();
+  }
+  // 核对和写入排成一队，两个窗口同时保存时后一个会看到前一个的结果
+  let chain = Promise.resolve();
+  function save(body) {
+    const run = chain.then(() => write(body));
+    chain = run.catch(() => {});
+    return run;
+  }
+  return { list, save };
+}

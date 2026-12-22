@@ -22,6 +22,7 @@ import { createMethods } from './methods.mjs';
 import { createComparisons } from './comparisons.mjs';
 import { createCandidates } from './candidates.mjs';
 import { createResults } from './results.mjs';
+import { createRoles } from './roles.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
@@ -1417,6 +1418,11 @@ export function createWorkbenchApi(options = {}) {
     },
     handoff: createHandoff({ readDb, startRun, now, HttpError, loadProjects, withControlLock }),
     methods: { list: methods.list, change: methods.change, match: methods.match },
+    roles: createRoles({
+      file: path.join(dataDir, 'workbench/roles.json'), cacheDir: path.join(homeDir, '.t3/caches'), HttpError,
+      // 版本记录读不了时由版本页去报，这里只影响默认分工怎么显示
+      writer: () => standards.read().then(c => c.dev.versions[c.dev.selected].implementer, () => 'claude'),
+    }),
     thinking, results, comparisons: { list: comparisons.list, change: comparisons.change }, candidates: { list: candidates.list },
     // 读目标和发布本机日志共用原队列锁，避免读到只追加编号文件、还没更新头文件的瞬间。
     goals: { list: () => withQueueLock(goals.list), change: body => withQueueLock(() => goals.change(body)) },
@@ -1445,6 +1451,8 @@ export function createWorkbenchServer(options = {}) {
     if (is('GET', '/api/state')) return api.getState();
     if (is('GET', '/api/handoff')) return { rows: api.handoff.list() };
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
+    if (is('GET', '/api/roles')) return api.roles.list();
+    if (is('POST', '/api/roles')) return api.roles.save(await json());
     if (is('GET', '/api/goals')) return api.goals.list();
     if (is('POST', '/api/goals')) return api.goals.change(await json());
     if (is('GET', '/api/methods')) return api.methods.list();

@@ -1,8 +1,9 @@
 // 侧栏设置。工作流版本与首页草稿彼此独立，试跑要单独选项目、核对内容和确认。
 import { AG, api, esc, ex, fmt, I, ic } from './ui.js';
-import { IMPLEMENTERS, WORKFLOW_BY_ID } from './workflows.js';
+import { WORKFLOW_BY_ID } from './workflows.js';
 import { ENGINE, plan } from './standard-plan.js';
 import { handoffPanel } from './handoff.js';
+import { rolesPanel } from './roles.js';
 import { thinkingPanel } from './thinking.js';
 import { generateTaskId } from './time.js';
 
@@ -42,7 +43,6 @@ function details(kind, v, current, runId) {
 function edit(v) {
   return `<div class="std-main"><div class="std-caption">从${number(v)}复制 · 保留原版本</div><h3>保存新版本</h3>
     <label>版本名称<input name="name" maxlength="32" placeholder="例如，接口兼容性复核"></label>
-    <h4>首选执行方</h4><div class="std-agents">${IMPLEMENTERS.map(a => `<button data-agent="${a}" aria-pressed="${a === v.implementer}">${ex(a, 18)}${AG[a].n}</button>`).join('')}</div>
     <label>验收要求 · 每件任务都会附上，可留空<textarea name="acceptance" maxlength="1500" rows="3" placeholder="只写通用要求，具体项目和任务在开工时填">${esc(v.acceptance)}</textarea></label>
     <label>改动说明<input name="note" maxlength="200" placeholder="这版调整了什么，为什么"></label>
     </div><footer><span>保存不会派单。先试跑，核对通过后再选用。</span>${back}${button('save', '保存新版', true)}</footer>`;
@@ -66,7 +66,7 @@ function preview(kind, v, checked) {
     <footer><span>试跑结束后，回到这里核对报告</span>${button('test', '修改任务')}${button('confirm', '确认试跑', true)}</footer>`;
 }
 
-export async function openSettings({ projects, project, works, changed, show }) {
+export async function openSettings({ projects, project, works, quota, changed, show }) {
   if (document.querySelector('#standards')) return;
   const dlg = document.createElement('dialog');
   dlg.id = 'standards';
@@ -76,7 +76,7 @@ export async function openSettings({ projects, project, works, changed, show }) 
   const root = dlg.querySelector('.std-wrap');
   let c, kind = 'dev', index, screen = 'details', busy = false, draft, checked;
   const thinking = thinkingPanel(root);
-  const handoff = handoffPanel(root, id => { dlg.close(); return show(id); });
+  const panels = { thinking, handoff: handoffPanel(root, id => { dlg.close(); return show(id); }), roles: rolesPanel(root, quota) };
   let saved, review, panel;
   const current = () => c[kind].versions[c[kind].selected];
   const version = () => c[kind].versions[index];
@@ -86,7 +86,7 @@ export async function openSettings({ projects, project, works, changed, show }) 
     const v = version();
     const detail = screen === 'edit' ? edit(v) : screen === 'test' ? test(v, projects, project, draft)
       : screen === 'preview' ? preview(kind, v, checked) : details(kind, v, current(), trialRun(v));
-    root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}<button data-do="thinking" aria-pressed="false">思维评审</button><button data-do="handoff" aria-pressed="false">日夜接力</button></div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
+    root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}<button data-do="roles" aria-pressed="false">负责人</button><button data-do="thinking" aria-pressed="false">思维评审</button><button data-do="handoff" aria-pressed="false">日夜接力</button></div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
       <div class="std-body"><aside><div class="std-history"><h4>版本记录</h4>${button('new', '＋ 新版')}</div>
       <div class="std-list">${c[kind].versions.slice().reverse().map(x => `<button data-ver="${x.number}" aria-pressed="${x.number === index}"><span>${number(x)}<small>${badge(x, c[kind].selected)}</small></span><b>${esc(x.number ? x.name : '默认工作流')}</b></button>`).join('')}</div></aside>
       <section>${detail}<div class="std-message" role="status">${esc(message)}</div></section></div>`;
@@ -99,9 +99,9 @@ export async function openSettings({ projects, project, works, changed, show }) 
   const post = (action, body) => api(`/api/standards/${action}`, body);
   const navigate = target => { draft = checked = null; index = target; render(); };
   async function act(b) {
-    const { kind: tab, ver, agent, do: action } = b.dataset;
+    const { kind: tab, ver, do: action } = b.dataset;
     if (action === 'close') { dlg.close(); return; }
-    if (action === 'thinking' || action === 'handoff') {
+    if (Object.hasOwn(panels, action)) {
       if (panel === action) return;
       const rows = action === 'thinking' && review ? null : await api('/api/' + action);
       const body = root.querySelector('.std-body');
@@ -109,13 +109,12 @@ export async function openSettings({ projects, project, works, changed, show }) 
       if (panel === 'thinking') review = body;
       root.querySelectorAll('.std-tabs button').forEach(el => el.setAttribute('aria-pressed', el === b));
       panel = action;
-      if (panel === 'handoff') handoff.open(rows);
-      else if (review) body.replaceWith(review);
-      else thinking.open(rows);
+      if (panel === 'thinking' && review) body.replaceWith(review);
+      else panels[panel].open(rows);
       return;
     }
     if (saved) {
-      if (!tab) return (panel === 'thinking' ? thinking : handoff).act(b);
+      if (!tab) return panels[panel].act(b);
       const body = root.querySelector('.std-body');
       if (panel === 'thinking') review = body;
       body.replaceWith(saved);
@@ -125,18 +124,13 @@ export async function openSettings({ projects, project, works, changed, show }) 
     }
     if (tab) { kind = tab; navigate(c[kind].selected); return; }
     if (ver !== undefined) { navigate(Number(ver)); return; }
-    if (agent) {
-      root.querySelectorAll('[data-agent]').forEach(el => el.setAttribute('aria-pressed', el === b));
-      return;
-    }
     const v = version(), data = { workflow: kind, standard: v.key, revision: c.revision };
     switch (action) {
       case 'back': navigate(index); break;
       case 'new': render('edit'); break;
       case 'test': render('test'); break;
       case 'save':
-        c = await post('save', { ...data, name: value('name'), note: value('note'), acceptance: value('acceptance'),
-          implementer: root.querySelector('[data-agent][aria-pressed=true]').dataset.agent });
+        c = await post('save', { ...data, name: value('name'), note: value('note'), acceptance: value('acceptance') });
         navigate(c[kind].versions.length - 1);
         break;
       case 'preview':
@@ -174,6 +168,7 @@ export async function openSettings({ projects, project, works, changed, show }) 
       msg.textContent = err.message;
     } finally { busy = false; root.removeAttribute('aria-busy'); }
   });
+  root.addEventListener('change', e => { if (panel === 'roles') panels.roles.change(e.target); });
   try {
     c = await api('/api/standards');
     index = c[kind].selected;

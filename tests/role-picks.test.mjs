@@ -196,7 +196,7 @@ test("额度用完会记下恢复时间，有没有设置都一样；分步推�
 
 test("设置坏了就停下说明，不猜也不派", async () => {
   for (const [text, why] of [["{", "内容不完整"], ["", "内容不完整"], ['{"version":2,"roles":{}}', "格式不认识"], [file({ ...SET, review: pair(null) }), "「审查」的首选没选好"],
-    [file({ ...SET, impl: pair(AGY, AGY) }), "「写代码」的首选和备用是同一家"], [file({ ...SET, impl: pair(CLAUDE), review: pair(CLAUDE) }), "写代码和审查都只选了 Claude，没有别家能审"], [file({ ...SET, plan: pair({ who: "gpt", model: "x" }) }), "「拆解」的首选没选好"], [file({ ...SET, plan: pair(CLAUDE, { who: "codex", model: "a b" }) }), "「拆解」的备用没选好"]]) {
+    [file({ ...SET, impl: pair(AGY, AGY) }), "「写代码」的首选和备用是同一家"], [file({ ...SET, impl: pair(CLAUDE), review: pair(CLAUDE) }), "写代码的首选是 Claude，审查也只选了 Claude，没有别家能审"], [file({ ...SET, plan: pair({ who: "gpt", model: "x" }) }), "「拆解」的首选没选好"], [file({ ...SET, plan: pair(CLAUDE, { who: "codex", model: "a b" }) }), "「拆解」的备用没选好"]]) {
     const w = world({ text });
     const r = await w.dev();
     assert.equal(r.outcome, "stopped");
@@ -301,6 +301,7 @@ const night = async ({ n = 5, workflow = "dev", hours = 7, now, ...over }) => {
   const store = new Map([["paios/autoloop", { on: true, mode: "assigned", until }], ...(over.quota ?? [])]);
   for (let i = 1; i <= n; i++) store.set(`paios/queue/k${i}`, { id: `k${i}`, project: "/p", task: `第 ${i} 件`, implementer: "antigravity", workflow, order: i, addedAt: "2026-12-08T12:00:00Z" });
   const w = world({ ...over, store });
+  if (over.onAgent) w.onAgent = (name) => over.onAgent(w, name, store);
   const wf = w.wf.find("paios-dev", 8), fn = wf.fn;
   wf.fn = (p, run) => { w.state = "OPEN"; w.head = `paios/${p.id}`; return fn(p, run); };
   w.r = await w.wf.run("paios-night", { date: "2026-12-08", until, maxItems: 10, repos: ["o/r"], implementer: "claude" });
@@ -396,12 +397,27 @@ test("夜班等到收工额度也没恢复：到点就停，不越过收工；�
   assert.match(w.sent[0], /下一步建议：到工作台「设置 → 负责人」看一眼/);
 });
 
+test("做完过活再等额度等到收工、设置中途坏了：早报也写明在等谁，下一步建议带上换人", async () => {
+  const only = file({ ...SET, review: pair(CODEX) });
+  // 第一件做完以后 Codex 才没额度，后面的等到收工
+  const store = [], w = await night({ n: 3, text: only, clock: true, onAgent: (x, name, s) => { if (name.startsWith("review") && !store.length) { store.push(1); s.set("paios/quota/codex", mins(20 * 60)); } } });
+  assert.equal(w.report.items.length, 1);
+  assert.match(w.sent[0], /收工原因：到点了，一直在等额度（Codex .* 恢复），没做的都还在队列里。/);
+  assert.match(w.sent[0], /下一步建议：.*到工作台「设置 → 负责人」看一眼/);
+  const x = await night({ n: 3, text: file(), clock: true, onAgent: (y, name) => { if (name.startsWith("review")) y.text = "{"; } });
+  assert.match(x.sent[0], /收工原因：负责人设置用不了（内容不完整）/);
+  // 有放一边的活时，两句建议都在
+  const both = L.assignedReport({ date: "d", startedAt: "", endedAt: "", items: [{ id: "a", title: "甲", kind: "dev", status: "parked", reason: "放一边" }], ends: ["到点了，一直在等额度（Codex 03:00 恢复），没做的都还在队列里"] });
+  assert.match(both, /下一步建议：看一下放一边的原因，决定重做还是改任务。到工作台/);
+  assert.doesNotMatch(L.assignedReport({ date: "d", startedAt: "", endedAt: "", items: [{ id: "a", kind: "dev", status: "merged" }], ends: ["队列做完了"] }), /收工原因/);
+});
+
 test("审查名单在补核时用尽：不再白派一轮返修", async () => {
   const HARD = { ...PASS, hardList: true, hardKind: "identity", hardEvidence: [{ file: "web/index.html", line: "抄错的一行" }] };
   const w = world({ text: file({ ...SET, review: pair(CLAUDE) }), out: { "review-0-0": HARD, "review-0-ev-0": CUT } });
   const r = await w.dev();
   assert.deepEqual(w.who(), ["impl-0:antigravity", "review-0-0:claude", "review-0-ev-0:claude"], r.reason);
-  assert.match(r.reason, /审查选的人都用不了.*没有再返修/);
+  assert.match(r.reason, /审查选的人都用不了.*没有再返修，PR 保留 \S+。最后一轮意见：\S/);
   // 有备用时，补核首选失败由备用补
   const x = world({ out: { "review-0-0": HARD, "review-0-ev-0": CUT, "review-0-ev-1": { ...PASS, hardList: false } } });
   await x.dev();

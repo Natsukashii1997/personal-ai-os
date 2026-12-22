@@ -38,5 +38,18 @@ git config core.hooksPath scripts/hooks   # 每个克隆装一次提交、推送
 
 ## AI 接入
 
-页面的定稿在 `docs/DECIDED.md` 和 `docs/design/workbench-home-b/`，真页面在 `workbench/public/`。本项目自己就是 AI 编排：执行方和默认模型是 `workflows/paios.ts` 顶部的 `MODELS`（谁定的见 docs/DECIDED.md），全部经 T3 Code 调用，不直接调各家接口（`tests/entry-points.test.mjs`）。工作台做出设置页后，按 agent-kit `docs/AI接入规范.md` 把这一节补全。
+页面的定稿在 `docs/DECIDED.md` 和 `docs/design/workbench-home-b/`，真页面在 `workbench/public/`。本项目自己就是 AI 编排，全部经 T3 Code 调用（接入方式：本机 CLI，用本机登录的订阅），不直接调各家接口（`tests/entry-points.test.mjs`）。
+
+- 执行方：Claude、Codex、Antigravity（只用 Gemini）。在工作台侧栏「设置 → 负责人」选，保存后下一次派活生效，在跑的任务不变。没保存过时用 `workflows/paios.ts` 顶部的 `MODELS` 和默认顺序（谁定的见 docs/DECIDED.md）。
+- 换备用：首选额度用完、超时或调用失败才换，只换一次；备用也不行就放下并通知。备用可以不设。设置损坏就停下，不按默认猜。
+- 留痕：每一步实际由谁做、为什么换人，写在 T3 运行记录里，过程页和早报读它。
+
+| 功能 | 执行方 | 读什么 | 写到哪 |
+|---|---|---|---|
+| 拆解、核对进度 | 负责人「拆解」 | 任务正文、项目仓库、上一步结果 | T3 运行记录 |
+| 写代码、返修 | 负责人「写代码」 | 任务正文、项目仓库、审查意见 | 项目分支和 PR |
+| 审查 | 负责人「审查」，不审自己写的 | PR 差异、任务正文 | T3 运行记录 |
+| 思维评审 | 仅支持 ChatGPT（网页桥，经驿窗由原会话发起） | 当次送审的材料 | 工作台本机记录 |
+
+数据对象：各家余量和模型清单（来自 T3 本机缓存），只展示。对外开放：无。
 

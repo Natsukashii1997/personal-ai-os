@@ -1,4 +1,4 @@
-// 个人版只选首选执行方、附加验收要求。授权、替补和审查独立性仍由 T3 工作流决定。
+// 个人版只附加验收要求，执行方沿用所复制的那一版，换人在「负责人」页签。授权、替补和审查独立性仍由 T3 工作流决定。
 export const ENGINE = { dev: 8, task: 3 };
 export const FOOTER = '\n\n【本版验收要求】\n';
 export function plan(kind, implementer) {
