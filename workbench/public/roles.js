@@ -66,23 +66,25 @@ export function rolesPanel(root, quota) {
     if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
   }
 
-  // 没保存的改动切走再回来还在；没有改动就用刚读到的
+  // 没保存的改动切走再回来还在，这期间别处存过也要说一声；没有改动就用刚读到的
   function open(next) {
-    const draft = data && !same(now, data.roles) && next.revision === data.revision ? now : null;
+    const draft = data && !same(now, data.roles) && !same(now, next.roles) ? now : null, moved = draft && next.revision !== data.revision;
     data = next;
     now = draft ?? copy(next.roles);
-    render();
+    render(moved ? '别的窗口刚改过，这里没保存的还在。点「保存」用这里选的，点「撤销改动」用那一份。' : '', Boolean(moved));
   }
   async function save() {
+    const sent = copy(now);
     try {
-      data = await api('/api/roles', { revision: data.revision, roles: now });
+      data = await api('/api/roles', { revision: data.revision, roles: sent });
     } catch (err) {
       if (err.code !== 'ROLES_CHANGED') throw err;
       // 别处先存了一份：换成最新的版本号，保留这里的选法，由他决定盖掉还是用那一份
       data = await api('/api/roles');
       return render('别的窗口刚改过，这次没有保存。再点「保存」用这里选的，点「撤销改动」用那一份。', true);
     }
-    now = copy(data.roles);
+    // 保存途中又改了的留着，还没存进去
+    if (same(now, sent)) now = copy(data.roles);
     render('已保存，下一次派活按这个来。');
   }
   async function act(b) {

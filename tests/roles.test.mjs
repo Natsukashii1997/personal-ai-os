@@ -96,6 +96,8 @@ test('选不成的都拦下，原文件一个字不动', async t => {
     [undefined, /格式不认识/],
     [{ ...ROLES, review: { first: AGY, backup: null } }, /写代码的首选是 Antigravity，审查也只选了 Antigravity，没有别家能审/],
     [{ ...ROLES, plan: { first: CLAUDE, backup: CLAUDE } }, /首选和备用是同一家/],
+    // 名字包成数组也不行：不然同一家既写又审查不出来
+    [{ ...ROLES, impl: { first: { ...CLAUDE, who: ['claude'] }, backup: null }, review: { first: CLAUDE, backup: null } }, /「写代码」的首选没选好/],
     [{ ...ROLES, plan: { first: { ...CLAUDE, model: 'claude-none' }, backup: null } }, /Claude 现在没有 claude-none 这个模型/],
     [{ ...ROLES, impl: { first: { ...AGY, model: 'claude-opus-5-5' }, backup: null } }, /Antigravity 现在没有/],
     [{ ...ROLES, impl: { first: { ...AGY, model: 'gemini-4-carbon' }, backup: null } }, /Gemini 4 Carbon 没有这个档位/],
@@ -118,6 +120,11 @@ test('文件损坏：说明原因、显示默认分工，重新保存就好', as
   assert.equal((await w.post({ revision: 'none', roles: ROLES })).error.code, 'ROLES_CHANGED');
   assert.equal((await w.post({ revision: a.revision, roles: ROLES })).ok, true);
   assert.deepEqual((await w.get()).problem, '');
+  // 坏了又赶上读不到清单：按显示的默认分工重新保存也要成
+  w.put('坏的');
+  for (const name of Object.keys(CACHES)) w.cache(name, {});
+  const b = await w.get();
+  assert.equal((await w.post({ revision: b.revision, roles: b.roles })).ok, true);
 });
 
 // 用这份文件真跑一遍工作流，返回派了谁、哪个模型、什么档位
@@ -227,6 +234,28 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   await act('undo');
   assert.equal(await p.has('[data-do="undo"]'), false);
   assert.notDeepEqual(w.saved(), mine);
+
+  // 切走期间别处存了一份：回来时没保存的选法还在，并说一声
+  await role('plan-first-codex');
+  await act('thinking');
+  await w.post({ revision: (await w.get()).revision, roles: mine });
+  await act('roles');
+  await has('这里没保存的还在');
+  assert.equal(await p.run(`document.querySelector('[data-role="plan-first-codex"]').getAttribute('aria-pressed')`), 'true');
+  await act('undo');
+  assert.equal(await p.value('[data-pick="impl-first-model"]'), mine.impl.first.model);
+
+  // 保存途中又改了档位：存进去的是点保存那一刻的，后改的留在页面上等下次保存
+  await role('plan-first-codex');
+  await p.run(`(() => { const real = window.fetch; window.fetch = async (...a) => { await new Promise(r => { window.letGo = r; }); window.fetch = real; return real(...a); }; })()`);
+  await act('save-roles');
+  await p.until('保存在途', () => p.run('Boolean(window.letGo)'));
+  await pick('plan-first-level', 'low');
+  await p.run('window.letGo()');
+  await has('已保存');
+  assert.equal(await p.value('[data-pick="plan-first-level"]'), 'low');
+  assert.equal(w.saved().plan.first.level, 'high');
+  assert.equal(await p.has('[data-do="undo"]'), true);
 
   // 文件坏了：写明原因，保存一次就恢复
   w.put('坏的');

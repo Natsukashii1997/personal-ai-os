@@ -40,6 +40,7 @@ test('停止原因：工作流写的每种句式都有一句固定的话，「�
   assert.equal(say('审查方（codex）判定碰到了硬清单或要常浩定的事（PR #39 ）：P1：docs/审核.md:92 将圆角从 28px 改为 24px，超出授权。；P1：docs/审核.md:93 另一条'), '有一处该由你定：将圆角从 28px 改为 24px');
   assert.equal(stopSay('审查方（codex）判定碰到了硬清单或要常浩定的事（PR #39 ）：x').who, 'codex');
   assert.equal(say('返修 2 次仍未通过审查，PR #33 还留着。最后一轮意见：docs/a.md:14 很长'), '返修 2 次，审查还是没过');
+  assert.equal(say('审查选的人都用不了，返修完也没人能审，没有再返修，PR 保留 https://github.com/o/r/pull/7。最后一轮意见：docs/a.md:14 很长'), '选来审查的都用不了，返修完没人能审');
   assert.equal(say('实现失败：3 小时没做完，停下了'), '实现 3 小时没做完，停下了');
   assert.equal(say('返修失败：做到一半中断了，PR #89 还留着'), '返修做到一半中断了');
   assert.equal(say('实现失败（已到当班截止时间（antigravity、claude、codex））'), '到了收工时间，实现还没做完');

@@ -91,7 +91,7 @@ function parseRoles(text) {
   try { raw = JSON.parse(text); } catch { return no("内容不完整"); }
   if (!raw || raw.version !== 1 || !raw.roles || typeof raw.roles !== "object") return no("格式不认识");
   const pick = (v) => {
-    if (!v || !Object.hasOwn(PEOPLE, v.who) || typeof v.model !== "string" || !/^[\w.-]{1,80}$/.test(v.model)) return null;
+    if (!v || typeof v.who !== "string" || !Object.hasOwn(PEOPLE, v.who) || typeof v.model !== "string" || !/^[\w.-]{1,80}$/.test(v.model)) return null;
     if (v.level != null && !(typeof v.level === "string" && /^[a-z]{1,20}$/.test(v.level))) return null;
     return { who: v.who, model: v.model, ...(v.level ? { level: v.level } : {}) };
   };

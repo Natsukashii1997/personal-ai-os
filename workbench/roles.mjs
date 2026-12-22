@@ -67,8 +67,8 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     const { roles, why } = parseRoles(JSON.stringify({ version: 1, roles: body.roles }));
     if (!roles) fail(why);
     const all = await people();
-    // 原来就存着的选法不拦：T3 一时读不到清单时，改别的环节也能保存
-    const kept = now.roles ? ROLES.flatMap(k => rolePicks(now.roles, k)).map(x => JSON.stringify(x)) : [];
+    // 原来就存着的和默认的选法不拦：T3 一时读不到清单时，改别的环节、按默认重新保存都能成
+    const kept = [...Object.values(DEFAULTS), ...(now.roles ? ROLES.flatMap(k => rolePicks(now.roles, k)) : [])].map(x => JSON.stringify(x));
     for (const x of ROLES.flatMap(k => rolePicks(roles, k))) {
       if (kept.includes(JSON.stringify(x))) continue;
       const model = all[x.who].models.find(m => m.id === x.model);
