@@ -169,7 +169,8 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     },
     // 工作流代码碰到哪个 PR，真 T3 就把它记成这次运行关联的 PR（workflow_run_references）
     pullRequests: { wait: (name, pr, opts) => note(name, "wait", async () => { log.push(`wait ${name}`); touch(pr); const r = await script.prWait(name, pr, opts); return r ? some(r) : none; }), act: (pr, what) => eff(async () => { log.push(`act ${what}`); touch(pr); }) },
-    sleep: (name) => eff(async () => { log.push(`sleep ${name}`); }),
+    // Duration 是占位，睡多久只有给了 script.sleep 的测试才推进假时钟
+    sleep: (name, d) => eff(async () => { log.push(`sleep ${name}`); script.sleep?.(d?.ms ?? 0); }),
     every: P, daily: P, Tick: P,
   };
   const execFile = (cmd, args, _opts, cb) => {
@@ -180,7 +181,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
   };
   const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "").replace(/^export default /m, "");
   const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync", "Date", "DatabaseSync", "createHash", "resolve"];
-  new Function(...names, src)(T3, Schema, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", script.exists ?? (() => false), () => {}, script.readFile ?? (() => ""), script.writeFile ?? (() => {}), Clock, script.DatabaseSync, createHash, resolve);
+  new Function(...names, src)(T3, Schema, Effect, Option, script.sleep ? { millis: (ms) => ({ ms }) } : P, P, execFile, () => ({ unref() {} }), () => "/home/test", script.exists ?? (() => false), () => {}, script.readFile ?? (() => ""), script.writeFile ?? (() => {}), Clock, script.DatabaseSync, createHash, resolve);
   const find = (name, version) => registry.filter((w) => w.name === name && (version === undefined || w.version === version)).sort((a, b) => b.version - a.version)[0];
   return { log, threads, store, registry, records, started, find, run: (name, payload, version, key) => runWf(find(name, version), payload, { key }) };
 }

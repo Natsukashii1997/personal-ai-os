@@ -98,7 +98,9 @@ const validReview = v => ['pass', 'fix'].includes(v?.verdict) && typeof v.summar
 function standalone({ run, steps }, at) {
   const agents = sorted(steps).filter(s => s.kind === 'agent');
   const last = agents.at(-1), v = last?.result, p = run.input;
-  const allowed = p?.reviewers ?? ['codex', 'antigravity'];
+  // 没指定审查方时，按这次运行开工锁定的负责人设置（#160），没有设置才是原默认的两家
+  const picks = steps.find(s => s.name === 'roles' && done(s))?.result?.roles?.review;
+  const allowed = p?.reviewers ?? (picks ? [picks.first, picks.backup].filter(Boolean).map(x => x.who) : ['codex', 'antigravity']);
   const ok = run.workflow === 'paios-review' && [2, 3].includes(run.version) && done(run) && done(last) &&
     present(p?.project) && present(p.brief) && typeof p.label === 'string' &&
     Array.isArray(allowed) && allowed.every(knownAgent) && allowed.includes(last.who) &&

@@ -8,7 +8,7 @@ const person = who => WHO_NAME[who] ?? '身份待核对';
 const labels = {
   reviewFix: '最后一轮审查要求返修', failed: '调用失败', blocked: '执行方交回受阻', unknown: '停因待核对', finished: '已有交付记录',
   waiting: '有未结束的提问', active: '仍在运行', cooldown: '在等额度恢复',
-  halt: '停班拦下', deadline: '已到截止时间', quotaStop: '额度等待到限', owner: '当时留给本人处理',
+  halt: '停班拦下', deadline: '已到截止时间', quotaStop: '额度等待到限', noPick: '选的负责人都用不了', owner: '当时留给本人处理',
 };
 const guidance = {
   waiting: '回到原过程核对问题。已经提出的问题仍由本人答复，夜班接回后，后面的任务也要等。',
@@ -17,6 +17,7 @@ const guidance = {
   halt: '保留原进度，核对班次和停班记录。不要绕过停班继续。',
   deadline: '原时限已到，不能沿用本次时限继续。',
   quotaStop: '原等待已结束。先核对班次截止和累计等待，不能重置预算。',
+  noPick: '首选和备用都没做成，按设置不找第三家。看停止说明里各自的原因，换人或等额度恢复后再派。',
   finished: '按原报告核对交付范围。此前失败的调用仍计入投入。',
   owner: '这次运行已结束。请在原报告核对当时的本人事项和后续处理。',
 };

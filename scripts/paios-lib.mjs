@@ -107,20 +107,26 @@ function parseRoles(text) {
 }
 // 一个环节的候选：首选在前，备用在后
 const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean);
-// 返修：写这一版的人先来，写代码环节选的另一家当备用；审过这个 PR 的不去改它，免得没人能独立复审
-function fixPicks(roles, wrote, reviewedBy) {
-  const all = rolePicks(roles, "impl").filter((x) => x.who === wrote || x.who !== reviewedBy);
-  return [...all.filter((x) => x.who === wrote), ...all.filter((x) => x.who !== wrote)];
-}
+// 返修：写这一版的人先来，写代码环节选的另一家当备用
+const fixPicks = (roles, wrote) => rolePicks(roles, "impl").sort((a, b) => Number(b.who === wrote) - Number(a.who === wrote));
 // 一次没做成的原因，写给常浩看的短话
-const failWord = (reason, limited) => (limited ? "额度用完" : /not done after/.test(String(reason || "")) ? "到时限没做完" : /截止时间|停班|开关已关/.test(String(reason || "")) ? String(reason) : "调用失败");
-// T3 线程里供应方报错的原文 → { limit 是不是额度或限流, text }。步骤失败原因只写「cut short: failed」，额度信息只在这里
+const failWord = (reason, limited) => (limited ? "额度用完" : /not done after/.test(String(reason || "")) ? "到时限没做完" : "调用失败");
+// T3 线程里供应方报错的原文 → { limit 是不是额度或限流, text, resetAt, rate 是不是短时限流 }。步骤失败原因只写「cut short: failed」，额度信息只在这里
 function providerError(payload) {
+  const none = { limit: false, rate: false, text: "", resetAt: "" };
   let f;
-  try { f = JSON.parse(payload)?.failure; } catch { return { limit: false, text: "" }; }
-  if (!f) return { limit: false, text: "" };
-  const limit = /limit|quota/i.test(String(f.class ?? "")) || /EXHAUSTED|\b429\b/i.test(String(f.code ?? ""));
-  return { limit, text: `${f.message ?? ""}${f.resetAt ? ` reset at ${f.resetAt}` : ""}`.trim() };
+  try { f = JSON.parse(payload)?.failure; } catch { return none; }
+  if (!f) return none;
+  const text = String(f.message ?? ""), code = String(f.code ?? "");
+  return { limit: /limit|quota/i.test(String(f.class ?? "")) || /EXHAUSTED/i.test(code), rate: /429/.test(code) || /rate.?limit|too many requests/i.test(text), text, resetAt: String(f.resetAt ?? "") };
+}
+// 这次失败算不算额度用完、歇到什么时候。恢复时间照报错写的来；已经过了就不再歇。超时停下的不看线程里的旧报错
+function quotaOf(reason, err, nowMs) {
+  if (!err.limit || /not done after/.test(String(reason || ""))) return parseQuota(reason, nowMs);
+  const at = Date.parse(err.resetAt);
+  if (at <= nowMs) return { kind: "none", untilMs: 0 };
+  if (at > nowMs) return parseQuota(`quota reset at ${err.resetAt}`, nowMs);
+  return parseQuota(err.rate ? err.text : `quota ${err.text}`, nowMs);
 }
 
 // 一个提交上的检查 → passing 通过 | failing 失败 | cancelled 取消 | pending 待定 | unknown 读取失败 | none 没有检查
@@ -712,4 +718,4 @@ function tunedMerged(it, step) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { ROLES, ROLE_NAMES, PEOPLE, parseRoles, rolePicks, fixPicks, failWord, providerError, NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };
+export { ROLES, ROLE_NAMES, PEOPLE, parseRoles, rolePicks, fixPicks, failWord, providerError, quotaOf, NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };

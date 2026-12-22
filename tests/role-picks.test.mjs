@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { loadWorkflows } from "./helpers/fake-t3.mjs";
 import * as L from "../scripts/paios-lib.mjs";
+import { extractNightEvidence } from "../verify/check.mjs";
+import { goalFacts } from "../workbench/goal-evidence.mjs";
 
 const FILE = fileURLToPath(new URL("../workflows/paios.ts", import.meta.url));
 const A = "a".repeat(40), PR = "https://github.com/o/r/pull/7";
@@ -19,24 +21,28 @@ const AGY = { who: "antigravity", model: "gemini-4-neon" };
 const pair = (first, backup = null) => ({ first, backup });
 const SET = { plan: pair(CLAUDE, AGY), impl: pair(AGY, CODEX), review: pair(CLAUDE, CODEX) };
 const file = (roles = SET) => JSON.stringify({ version: 1, roles });
-// T3 线程里的真实报错原文（运行 07bee198、4e6aeea1 同类，2026-12-22 从运行库抄出，去掉编号）
+// T3 线程里的报错格式照真实运行抄（2026-12-22 从运行库取出，去掉编号）
 const QUOTA = (iso) => JSON.stringify({ type: "error", status: "failed", title: "Usage limit reached", failure: { class: "usage_limit", message: "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h34m18s.", code: "RESOURCE_EXHAUSTED", retryable: true, resetAt: iso } });
 const SILENT = JSON.stringify({ type: "error", failure: { class: "transport_error", message: "Claude sent nothing for 10 minutes. The API or a gateway in front of it is not responding.", code: "claude_request_unanswered", retryable: false } });
 
 // script[步骤名] = 交回什么；字符串是失败原因；errors[步骤名] 是线程里的报错原文
-function world({ text = file(), out = {}, errors = {}, store = new Map() } = {}) {
-  const w = { agents: [], state: "OPEN", head: "paios/t1", rounds: 0, text };
+function world({ text = file(), out = {}, errors = {}, store = new Map(), clock = false } = {}) {
+  const w = { agents: [], state: "OPEN", head: "paios/t1", rounds: 0, text, files: {}, sent: [], t: Date.now(), answer: null };
   const ok = (o) => ({ code: 0, out: o });
   const sha = () => (w.rounds ? String(w.rounds).repeat(40) : A);
   const script = {
     exists: (p) => p.endsWith("/workbench/roles.json") && w.text !== null,
-    readFile: () => w.text,
+    readFile: (p) => (p.endsWith("/workbench/roles.json") ? w.text : "x"),
+    writeFile: (p, body) => { w.files[p.split("/").pop()] = body; },
+    ...(clock ? { now: () => w.t, sleep: (ms) => { w.t += ms; } } : {}),
+    ask: async () => w.answer,
     DatabaseSync: class {
       prepare() { return { get: (_run, name) => (errors[name] ? { p: errors[name] } : undefined) }; }
       close() {}
     },
     sh: (_cmd, args) => {
       const a = args.join(" ");
+      if (a.includes("+messages-send")) { w.sent.push(args[args.indexOf("--text") + 1]); return ok("{}"); }
       if (a.includes("remote get-url")) return ok("https://github.com/o/r.git\n");
       if (a.startsWith("pr view") && a.includes("url,state,baseRefName")) return ok(JSON.stringify({ url: PR, state: w.state, baseRefName: "main", headRefName: w.head, headRefOid: sha(), isCrossRepository: false, mergeCommit: w.state === "MERGED" ? { oid: "c".repeat(40) } : null }));
       if (a.startsWith("pr view")) return ok(`${"c".repeat(40)}\n`);
@@ -110,7 +116,7 @@ test("首选和备用都不行就放下：不派第三家，不回头再试，�
 test("没选备用：首选不行就放下", async () => {
   const w = world({ text: file({ ...SET, impl: pair(AGY) }), out: { "impl-0": "cut short: failed" } });
   const r = await w.dev();
-  assert.match(r.reason, /首选用不了，没有可换的备用：Antigravity 调用失败/);
+  assert.match(r.reason, /首选用不了，没设备用：Antigravity 调用失败/);
   assert.deepEqual(w.who(), ["impl-0:antigravity"]);
 });
 
@@ -128,7 +134,7 @@ test("写代码的不审自己：首选改过这个 PR 就由备用审并写明�
   const w = world({ text: file({ ...SET, impl: pair(CLAUDE), review: pair(CLAUDE, CODEX) }) });
   await w.dev();
   assert.deepEqual(w.who(), ["impl-0:claude", "review-0-0:codex"]);
-  assert.deepEqual(w.swaps(), ["原定 Claude，换备用 Codex：Claude 改过这个 PR，不能自审"]);
+  assert.deepEqual(w.swaps(), ["原定 Claude，换备用 Codex：Claude 派去写过这个 PR，不能自审"]);
   const x = world({ text: file({ ...SET, impl: pair(CLAUDE, CODEX), review: pair(CLAUDE, CODEX) }), out: { "impl-0": "cut short: failed" } });
   const r = await x.dev();
   assert.equal(r.outcome, "stopped");
@@ -141,21 +147,49 @@ test("返修先找写这一版的人；他不行才换写代码的另一家，�
   const r = await w.dev();
   assert.equal(r.outcome, "completed", JSON.stringify(r));
   assert.deepEqual(w.who(), ["impl-0:antigravity", "review-0-0:claude", "fix-0-0:antigravity", "review-1-0:claude"]);
-  assert.deepEqual(L.fixPicks(SET, "codex", "claude").map((x) => x.who), ["codex", "antigravity"]);
-  assert.deepEqual(L.fixPicks({ ...SET, impl: pair(CLAUDE, CODEX) }, "claude", "codex").map((x) => x.who), ["claude"]);
+  assert.deepEqual(L.fixPicks(SET, "codex").map((x) => x.who), ["codex", "antigravity"]);
 });
 
-test("真实报错回归：两条额度原文都认得出并记下恢复时间；没回应和网络拦截不算额度", async () => {
+// 07bee198、4e6aeea1 两次运行的 impl-0：[失败时刻, 原文]
+const REAL = [
+  ["2026-12-02T03:38:30Z", "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h9m41s.", "2026-12-02T04:48:09.529Z"],
+  ["2026-12-08T16:37:00Z", "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h13m21s.", "2026-12-08T18:50:19.001Z"],
+];
+const usage = (message, resetAt, code = "RESOURCE_EXHAUSTED") => JSON.stringify({ type: "error", status: "failed", title: "Usage limit reached", failure: { class: "usage_limit", message, code, retryable: true, ...(resetAt ? { resetAt } : {}) } });
+const CUT = "the agent's turn was cut short: failed";
+
+test("真实报错回归：两次额度用完的原文都认得出，恢复时间照原文；没回应和网络拦截不算额度", () => {
+  for (const [at, msg, reset] of REAL) {
+    const q = L.quotaOf(CUT, L.providerError(usage(msg, reset)), Date.parse(at));
+    assert.deepEqual([q.kind, q.untilMs], ["exhausted", Date.parse(reset) + 60_000], msg);
+  }
+  const now = Date.now();
+  for (const e of [SILENT, "不是 JSON", JSON.stringify({ failure: { class: "provider_error", message: "API Error: Request blocked before it reached Anthropic's API (HTTP 403)" } })])
+    assert.equal(L.quotaOf(CUT, L.providerError(e), now).kind, "none");
+});
+
+test("短时限流只歇几分钟；恢复时间已过的、因超时停下的，都不再记冷却", () => {
+  const now = Date.now(), old = new Date(now - 3600_000).toISOString();
+  const short = L.quotaOf(CUT, L.providerError(usage("Claude API rate limit reached. Try again later.", "", "api_error_429")), now);
+  assert.deepEqual([short.kind, short.untilMs - now], ["short", 300_000]);
+  assert.equal(L.quotaOf(CUT, L.providerError(usage(REAL[0][1], old)), now).kind, "none", "已经恢复了");
+  assert.equal(L.quotaOf("the agent's turn was stopped: it was not done after 3h", L.providerError(usage(REAL[0][1], new Date(now + 3600_000).toISOString())), now).kind, "none", "这次是超时，不是额度");
+  assert.equal(L.quotaOf("usage limit reached, try again in 30m", L.providerError(""), now).kind, "exhausted", "原因里写明的照旧认");
+});
+
+test("额度用完会记下恢复时间，有没有设置都一样；分步推进的拆解也认", async () => {
   const iso = new Date(Date.now() + 5 * 3600_000).toISOString();
-  for (const text of [file(), null]) { // 有没有设置都要认得出
+  for (const text of [file(), null]) {
     const store = new Map();
-    const w = world({ text, store, out: { "impl-0": "the agent's turn was cut short: failed" }, errors: { "impl-0": QUOTA(iso) } });
+    const w = world({ text, store, out: { "impl-0": CUT }, errors: { "impl-0": QUOTA(iso) } });
     await w.dev({ implementer: "antigravity" });
     assert.equal(Date.parse(store.get("paios/quota/antigravity")), Date.parse(iso) + 60_000);
   }
-  assert.equal(L.providerError(SILENT).limit, false);
-  assert.equal(L.providerError("不是 JSON").limit, false);
-  assert.equal(L.providerError(JSON.stringify({ failure: { class: "provider_error", message: "API Error: Request blocked before it reached Anthropic's API (HTTP 403)" } })).limit, false);
+  const store = new Map();
+  const w = world({ store, out: { "plan-0": CUT, "plan-1": { steps: [], questions: [] }, "plan-2-0": { steps: [], questions: [] } }, errors: { "plan-0": QUOTA(iso) } });
+  await w.wf.run("paios-task", { project: "/p", task: "改两处", id: "k1" });
+  assert.deepEqual(w.who(), ["plan-0:claude", "plan-1:antigravity", "plan-2-0:antigravity"]);
+  assert.equal(Date.parse(store.get("paios/quota/claude")), Date.parse(iso) + 60_000);
 });
 
 test("设置坏了就停下说明，不猜也不派", async () => {
@@ -190,4 +224,139 @@ test("查报错原文的语句能在 T3 的表结构上跑：只取这次运行�
   db.exec("INSERT INTO orchestration_v2_projection_turn_items VALUES('t1',1,'error','completed','恢复过'),('t1',2,'error','failed','旧'),('t1',3,'error','failed','新'),('t2',9,'error','failed','别人的')");
   assert.equal(db.prepare(sql).get("r1", "impl-0").p, "新");
   assert.equal(db.prepare(sql).get("r1", "impl-1"), undefined);
+});
+
+test("换到备用以后，同一件活里这个环节都由他做，不再回头派首选", async () => {
+  // 审查：第一轮 Claude 失败换 Codex，返修后第二轮直接派 Codex
+  const w = world({ out: { "review-0-0": CUT, "review-0-1": FIX } });
+  assert.equal((await w.dev()).outcome, "completed");
+  assert.deepEqual(w.who(), ["impl-0:antigravity", "review-0-0:claude", "review-0-1:codex", "fix-0-0:antigravity", "review-1-0:codex"]);
+  // 写代码：首选失败、备用写完，返修时备用也不行就放下，不去找失败过的首选
+  const x = world({ out: { "impl-0": CUT, "review-0-0": FIX, "fix-0-0": CUT } });
+  const r = await x.dev();
+  assert.deepEqual(x.who(), ["impl-0:antigravity", "impl-1:codex", "review-0-0:claude", "fix-0-0:codex"]);
+  assert.match(r.reason, /返修失败（首选和备用都用不了：Codex 调用失败；Antigravity 调用失败/);
+  // 白天答完问题重做，接着用交回问题的那一家
+  const y = world({ out: { "impl-0": CUT, "impl-1": { ...IMPL, prUrl: "", question: "用哪种？", recommendation: "第一种" } } });
+  y.answer = { choice: "按推荐" };
+  await y.dev({ autoloop: false });
+  assert.deepEqual(y.who().slice(0, 3), ["impl-0:antigravity", "impl-1:codex", "impl-q1-0:codex"]);
+});
+
+test("返修换了人以后，下一次返修先找新改的人", async () => {
+  const w = world({ out: { "review-0-0": FIX, "fix-0-0": CUT, "review-1-0": FIX } });
+  await w.dev();
+  assert.deepEqual(w.who(), ["impl-0:antigravity", "review-0-0:claude", "fix-0-0:antigravity", "fix-0-1:codex", "review-1-0:claude", "fix-1-0:codex", "review-2-0:claude"]);
+  assert.deepEqual(w.swaps(), ["写这一版的 Antigravity 做不了，换 Codex：Antigravity 调用失败"]);
+});
+
+test("停下时写清备用为什么不能用", async () => {
+  const w = world({ text: file({ ...SET, impl: pair(CLAUDE), review: pair(CODEX, CLAUDE) }), out: { "review-0-0": CUT } });
+  assert.match((await w.dev()).reason, /审查失败（首选和备用都用不了：Codex 调用失败；Claude 派去写过这个 PR，不能自审/);
+  const x = world({ text: file({ ...SET, impl: pair(CLAUDE, CODEX), review: pair(CODEX, AGY) }), out: { "review-0-0": FIX, "fix-0-0": CUT } });
+  assert.match((await x.dev()).reason, /返修失败（首选和备用都用不了：Claude 调用失败；Codex 审过这个 PR，不能去改/);
+});
+
+test("接着做已有 PR：选的审查方都动过它，开工前就停下，不白跑一轮", async () => {
+  const w = world();
+  w.head = "paios/old";
+  const r = await w.dev({ resume: { url: PR, id: "old", touched: ["claude", "codex"] } });
+  assert.match(r.reason, /没有独立的审查方/);
+  assert.deepEqual(w.agents, []);
+});
+
+test("分步推进开工时没有设置：中途才保存（或存坏）也不影响这一件", async () => {
+  const S = (title) => ({ title, goal: "", acceptance: `${title}做完`, dependsOn: [] });
+  for (const later of [file(), "{"]) {
+    const w = world({ text: null, out: { "plan-0": { steps: [S("第一处"), S("第二处")], questions: [] }, "prog-0-0": { finished: false, summary: "", decisions: [], adjust: false, steps: [] } } });
+    const wf = w.wf.find("paios-dev", 8), fn = wf.fn;
+    wf.fn = (p, run) => { w.state = "OPEN"; w.head = `paios/${p.id}`; if (p.id.endsWith("-s2")) w.text = later; return fn(p, run); };
+    const r = await w.wf.run("paios-task", { project: "/p", task: "改两处", id: "k1", implementer: "claude" });
+    assert.deepEqual(r.value.steps.map((s) => s.status), ["done", "done"], JSON.stringify(r.value));
+    assert.deepEqual(w.who().filter((x) => /^(impl|review)/.test(x)), ["impl-0:claude", "review-0-0:codex", "impl-0:claude", "review-0-0:codex"]);
+  }
+});
+
+test("单独审查和两条预检也按设置派；指定了审查方的照指定来，不看设置", async () => {
+  const ask = { "review-0": PASS, "precheck-0": { items: [] }, "pc-0-0": { questions: [] } };
+  const w = world({ out: ask });
+  await w.wf.run("paios-review", { project: "/p", brief: "看一眼", label: "x" });
+  w.text = "{";
+  assert.equal((await w.wf.run("paios-review", { project: "/p", brief: "看一眼", label: "y", reviewers: ["codex"] })).outcome, "completed");
+  assert.match((await w.wf.run("paios-review", { project: "/p", brief: "看一眼", label: "z" })).reason, /负责人设置用不了/);
+  assert.deepEqual(w.who(), ["review-0:claude", "review-0:codex"]);
+  const row = { id: "k1", project: "/p", task: "做一件事", implementer: "codex", workflow: "dev", order: 1, addedAt: "2026-12-08T12:00:00Z" };
+  const until = new Date(Date.now() + 3600_000).toISOString();
+  const x = world({ out: ask, store: new Map([["paios/queue/k1", row], ["paios/autoloop", { on: true, mode: "backlog", until }]]) });
+  await x.wf.run("paios-precheck-assigned", {});
+  await x.wf.run("paios-precheck", { scheduledAt: new Date().toISOString() });
+  assert.deepEqual(x.who(), ["pc-0-0:claude", "precheck-0:claude"]);
+});
+
+// 指派模式的夜班：队列里 n 件「一次做完」
+const night = async ({ n = 5, workflow = "dev", hours = 7, now, ...over }) => {
+  const t0 = now ?? Date.now(), until = new Date(t0 + hours * 3600_000).toISOString();
+  const store = new Map([["paios/autoloop", { on: true, mode: "assigned", until }], ...(over.quota ?? [])]);
+  for (let i = 1; i <= n; i++) store.set(`paios/queue/k${i}`, { id: `k${i}`, project: "/p", task: `第 ${i} 件`, implementer: "antigravity", workflow, order: i, addedAt: "2026-12-08T12:00:00Z" });
+  const w = world({ ...over, store });
+  const wf = w.wf.find("paios-dev", 8), fn = wf.fn;
+  wf.fn = (p, run) => { w.state = "OPEN"; w.head = `paios/${p.id}`; return fn(p, run); };
+  w.r = await w.wf.run("paios-night", { date: "2026-12-08", until, maxItems: 10, repos: ["o/r"], implementer: "claude" });
+  assert.equal(w.r.outcome, "completed", JSON.stringify(w.r));
+  w.report = JSON.parse(w.files["2026-12-08.json"]);
+  w.left = [...store.keys()].filter((k) => k.startsWith("paios/queue/")).length;
+  return w;
+};
+
+test("夜班遇到坏设置：一件都不取，队列原样留着，早报写明原因", async () => {
+  for (const workflow of ["dev", "task"]) {
+    const w = await night({ text: "{", workflow });
+    assert.deepEqual(w.agents, []);
+    assert.equal(w.left, 5);
+    assert.ok(![...w.wf.store.keys()].some((k) => k.includes("/claimed/")), "没有认领，修好后还能取");
+    assert.match(w.sent[0], /负责人设置用不了（内容不完整）/);
+    assert.doesNotMatch(w.sent[0], /提前做完/);
+  }
+});
+
+test("夜班遇到首选和备用都没额度：不取活、不算失败，睡到恢复再接着做完", async () => {
+  const soon = new Date(Date.now() + 25 * 60_000).toISOString();
+  const w = await night({ quota: [["paios/quota/antigravity", soon], ["paios/quota/codex", soon]], clock: true });
+  assert.equal(w.agents.filter(([n]) => n === "impl-0").length, 5);
+  assert.equal(w.report.counts.merged, 5);
+  assert.equal(w.left, 0);
+  assert.ok(!w.wf.store.has("paios/night/2026-12-08/halt"));
+  // 审查那边都没额度也一样先不取
+  const x = await night({ n: 1, quota: [["paios/quota/claude", soon], ["paios/quota/codex", soon]], clock: true });
+  assert.deepEqual(x.who(), ["impl-0:antigravity", "review-0-0:claude"]);
+});
+
+test("核对脚本把等额度和收工分开认：等着的那几轮不算收工，醒来取的活算取到", async () => {
+  const soon = new Date(Date.now() + 25 * 60_000).toISOString();
+  const w = await night({ n: 2, quota: [["paios/quota/antigravity", soon], ["paios/quota/codex", soon]], clock: true });
+  const run = w.wf.records.find((r) => r.workflow === "paios-night");
+  const steps = run.steps.map((s) => ({ name: s.name, kind: s.kind, status: "completed", result: s.result ?? null, started_at: s.from, ended_at: s.to }));
+  assert.equal(steps.find((s) => s.name === "apick-0").result.why, "等额度恢复");
+  // 替身的 sleep 不记步骤，真 T3 会记，按它的样子补上
+  const at = steps.findIndex((s) => s.name === "apick-0");
+  steps.splice(at + 1, 0, { name: "wait-a-0", kind: "sleep", status: "completed", result: null, started_at: steps[at].ended_at, ended_at: steps[at + 1].started_at });
+  assert.ok(w.wf.log.includes("sleep wait-a-0"));
+  const e = extractNightEvidence({ parentRun: { runId: run.id, version: 5, status: "completed" }, dateKey: "2026-12-08", stepsByRun: new Map([[run.id, steps]]) });
+  assert.deepEqual(e.pickSteps.map((x) => x.kind), ["wait", "item", "item", "done"]);
+  assert.deepEqual(e.laneEndReasons.map((x) => x.why), ["队列做完了"]);
+  assert.deepEqual(e.waitSteps.map((x) => [x.lane, x.why]), [["a", "等额度恢复"]]);
+});
+
+test("工作台核对独立审查：没指定审查方时按开工锁定的负责人认，不在名单里的照旧不认", () => {
+  const at = (m) => new Date(Date.parse("2026-12-22T10:00:00Z") + m * 60_000).toISOString();
+  const facts = (who, roles) => {
+    const value = { verdict: "pass", issues: [], summary: "通过" };
+    const step = (name, kind, over) => ({ runId: "r1", name, kind, status: "completed", startedAt: at(1), endedAt: at(2), ordinal: 1, ...over });
+    const run = { runId: "r1", workflow: "paios-review", version: 3, status: "completed", key: "review/x", startedAt: at(0), endedAt: at(9), input: { project: "/p", brief: "看", label: "x" }, result: { ...value, reviewer: who } };
+    return goalFacts({ nodes: [], nights: [], reviews: [{ run, steps: [step("roles", "step", { result: { why: "", roles } }), step("review-0", "agent", { startedAt: at(3), endedAt: at(8), ordinal: 2, who, threadId: "t", result: value })] }] }, Date.parse(at(10)));
+  };
+  assert.match(JSON.stringify(facts("claude", SET)), /"engineering":"done"/);
+  assert.doesNotMatch(JSON.stringify(facts("antigravity", SET)), /"engineering":"done"/);
+  assert.match(JSON.stringify(facts("codex", null)), /"engineering":"done"/);
+  assert.doesNotMatch(JSON.stringify(facts("claude", null)), /"engineering":"done"/);
 });

@@ -101,6 +101,8 @@ export function stopSay(text, opts) {
   if (m) return { kind: 'hard', who: m[1], say: (x => (x ? `有一处该由你定：${x}` : '碰到了该由你定的内容'))(issueSay(m[2].split(/；(?=P\d[：:])/)[0])) };
   m = t.match(/^返修 (\d+) 次仍未通过审查/);
   if (m) return { kind: 'review', say: `返修 ${m[1]} 次，审查还是没过` };
+  m = t.match(/^(实现|返修|审查|拆解)失败（首选(和备用都)?用不了/);
+  if (m) return { kind: 'cut', stage: m[1], say: `${m[1]}选的${m[2] ? '首选和备用都' : '人'}没做成` };
   m = t.match(/^(实现|返修|审查|拆解)失败[：（]\s*([\s\S]*)$/);
   if (m) {
     const x = plain(m[2].replace(/，PR #\d+ 还留着$/, '').replace(/）$/, ''), 30);
