@@ -80,6 +80,49 @@ function shiftCuts(items) {
     : it.status !== "merged" && cutByShift(it.reason) ? [`「${it.title || it.id}」`] : []));
 }
 
+// 负责人设置（#160，常浩 2026-12-22 定）：流程固定，每个环节由谁做可以选。每个环节一个首选、一个备用（可以不设），只换一次。
+// plan 管拆解、进度核对和预检，impl 管写代码和返修，review 管审查
+const ROLES = ["plan", "impl", "review"];
+const ROLE_NAMES = { plan: "拆解", impl: "写代码", review: "审查" };
+const PEOPLE = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+function parseRoles(text) {
+  const no = (why) => ({ ok: false, why, roles: null });
+  let raw;
+  try { raw = JSON.parse(text); } catch { return no("内容不完整"); }
+  if (!raw || raw.version !== 1 || !raw.roles || typeof raw.roles !== "object") return no("格式不认识");
+  const pick = (v) => {
+    if (!v || !Object.hasOwn(PEOPLE, v.who) || typeof v.model !== "string" || !/^[\w.-]{1,80}$/.test(v.model)) return null;
+    if (v.level != null && !(typeof v.level === "string" && /^[a-z]{1,20}$/.test(v.level))) return null;
+    return { who: v.who, model: v.model, ...(v.level ? { level: v.level } : {}) };
+  };
+  const roles = {};
+  for (const k of ROLES) {
+    const first = pick(raw.roles[k]?.first), wanted = raw.roles[k]?.backup ?? null, backup = wanted ? pick(wanted) : null;
+    if (!first) return no(`「${ROLE_NAMES[k]}」的首选没选好`);
+    if (wanted && !backup) return no(`「${ROLE_NAMES[k]}」的备用没选好`);
+    if (backup && backup.who === first.who) return no(`「${ROLE_NAMES[k]}」的首选和备用是同一家`);
+    roles[k] = { first, backup };
+  }
+  return { ok: true, why: "", roles };
+}
+// 一个环节的候选：首选在前，备用在后
+const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean);
+// 返修：写这一版的人先来，写代码环节选的另一家当备用；审过这个 PR 的不去改它，免得没人能独立复审
+function fixPicks(roles, wrote, reviewedBy) {
+  const all = rolePicks(roles, "impl").filter((x) => x.who === wrote || x.who !== reviewedBy);
+  return [...all.filter((x) => x.who === wrote), ...all.filter((x) => x.who !== wrote)];
+}
+// 一次没做成的原因，写给常浩看的短话
+const failWord = (reason, limited) => (limited ? "额度用完" : /not done after/.test(String(reason || "")) ? "到时限没做完" : /截止时间|停班|开关已关/.test(String(reason || "")) ? String(reason) : "调用失败");
+// T3 线程里供应方报错的原文 → { limit 是不是额度或限流, text }。步骤失败原因只写「cut short: failed」，额度信息只在这里
+function providerError(payload) {
+  let f;
+  try { f = JSON.parse(payload)?.failure; } catch { return { limit: false, text: "" }; }
+  if (!f) return { limit: false, text: "" };
+  const limit = /limit|quota/i.test(String(f.class ?? "")) || /EXHAUSTED|\b429\b/i.test(String(f.code ?? ""));
+  return { limit, text: `${f.message ?? ""}${f.resetAt ? ` reset at ${f.resetAt}` : ""}`.trim() };
+}
+
 // 一个提交上的检查 → passing 通过 | failing 失败 | cancelled 取消 | pending 待定 | unknown 读取失败 | none 没有检查
 // input: { ok: 两个接口都读成功且解析成功, runs: [{ s: status, c: conclusion }], status: { state, total } }
 function classifyChecks(input) {
@@ -669,4 +712,4 @@ function tunedMerged(it, step) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };
+export { ROLES, ROLE_NAMES, PEOPLE, parseRoles, rolePicks, fixPicks, failWord, providerError, NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };

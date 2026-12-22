@@ -491,7 +491,7 @@ const threadProblems = (raw) => {
   // 调用处：要么直接写全，要么展开一份配置后只补 model（怎么换行、带不带末尾逗号不管）；派活只有 agent.try 一个入口
   for (const m of mask.matchAll(/\bagent\.try\(/g)) {
     const [a, b] = span(mask.indexOf("{", mask.indexOf(",", m.index))), arg = mask.slice(a, b), flat = src.slice(a, b).replace(/\s+/g, " ").replace(/,\s*\}$/, " }");
-    const fine = arg.includes("...") ? /^\{ \.\.\.\w+\([\w[\].]+\), model: MODELS\[[\w[\].]+\] \}$/.test(flat) : /[{,]\s*brief: /.test(arg) && /[{,]\s*returns: /.test(arg);
+    const fine = arg.includes("...") ? /^\{ \.\.\.\w+\([\w[\].]+\), model: (?:MODELS|models)\[[\w[\].]+\] \}$/.test(flat) : /[{,]\s*brief: /.test(arg) && /[{,]\s*returns: /.test(arg);
     if (!fine) out.push(`调用处展开之后只许补 model：${flat.slice(0, 90)}`);
   }
   for (const m of mask.matchAll(/\bagent\.(?!try\()\w+\(|(?<![.\w])agent\(/g)) out.push(`派活只许走 agent.try：${m[0]}`);
@@ -522,8 +522,8 @@ test("反例：漏写权限、换权限、不开 worktree、改写共用配置�
   assert.match(bad(DEF, `${DEF} const note = \`看这里 \${Object.assign(ws, { baseRef: "HEAD" })} 完\`;`), /ws 只许定义后原样交给 workspace/);
   assert.match(bad(DEF, `${DEF} const u = "https://example.test/a"; ws.baseRef = "HEAD";`), /ws 只许定义后原样交给 workspace/);
   // #80 审查第 2 轮：配置对象本身没问题，调用处展开之后再覆盖
-  const main = readFileSync(T, "utf8"), site = "{ ...mk(who), model: MODELS[who] }";
-  const over = (extra) => bad(site, `{ ...mk(who), model: MODELS[who], ${extra} }`, main);
+  const main = readFileSync(T, "utf8"), site = "{ ...mk(who), model: models[who] }";
+  const over = (extra) => bad(site, `{ ...mk(who), model: models[who], ${extra} }`, main);
   assert.match(over('workspace: { type: "project" }'), /workspace 只许交从.*\n调用处展开之后只许补 model/);
   assert.match(over("workspace: here"), /workspace 只许交从/);
   assert.match(over('"workspace": { type: "project" }'), /workspace 只许交从.*\n调用处展开之后只许补 model/);
@@ -537,7 +537,7 @@ test("反例：漏写权限、换权限、不开 worktree、改写共用配置�
   const renamed = (def) => threadProblems(src.replace(DEF, def).replaceAll("workspace: ws", "workspace: worktree")).out.join("\n");
   assert.equal(renamed('const worktree = Object.freeze({ type: "worktree" as const, baseRef: "origin/main" });'), "");
   assert.equal(renamed('const worktree: Readonly<Workspace> = Object.freeze({\n      type: "worktree",\n      baseRef: "origin/main",\n    });'), "");
-  assert.equal(bad(site, "{\n        ...mk(who),\n        model: MODELS[who],\n      }", main), "");
+  assert.equal(bad(site, "{\n        ...mk(who),\n        model: models[who],\n      }", main), "");
   assert.equal(bad(DEF, `// workspace 必须用独立 worktree，runtimeMode 必须给全\n    ${DEF} // workspace 就是它`), "");
   assert.equal(bad(DEF, `${DEF} const note = "runtimeMode is full access"; const tip = 'workspace: use a worktree'; const t = \`workspace 和 runtimeMode 都别动，ws 也别动\`;`), "");
 });

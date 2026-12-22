@@ -180,7 +180,7 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
   };
   const src = stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import .*$/gm, "").replace(/^export default /m, "");
   const names = ["T3", "Schema", "Effect", "Option", "Duration", "Schedule", "execFile", "spawn", "homedir", "existsSync", "mkdirSync", "readFileSync", "writeFileSync", "Date", "DatabaseSync", "createHash", "resolve"];
-  new Function(...names, src)(T3, Schema, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", () => false, () => {}, script.readFile ?? (() => ""), script.writeFile ?? (() => {}), Clock, script.DatabaseSync, createHash, resolve);
+  new Function(...names, src)(T3, Schema, Effect, Option, P, P, execFile, () => ({ unref() {} }), () => "/home/test", script.exists ?? (() => false), () => {}, script.readFile ?? (() => ""), script.writeFile ?? (() => {}), Clock, script.DatabaseSync, createHash, resolve);
   const find = (name, version) => registry.filter((w) => w.name === name && (version === undefined || w.version === version)).sort((a, b) => b.version - a.version)[0];
   return { log, threads, store, registry, records, started, find, run: (name, payload, version, key) => runWf(find(name, version), payload, { key }) };
 }

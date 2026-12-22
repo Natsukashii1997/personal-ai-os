@@ -11,8 +11,9 @@ const stops = new Map([
   ['等额度恢复已超过上限（6 小时或当班截止时间）','limit'],
 ]);
 
-function roster(run, phase, previous) {
+function roster(run, phase, previous, picked) {
   const p = run.input, first = p.implementer ?? 'claude';
+  if (picked) return []; // 按负责人设置派的（#160）不适用旧的候补顺序，留作待核对
   if (!people.includes(first)) return [];
   if (run.workflow === 'paios-task') return /^(plan|prog)/.test(phase) ? [...new Set([first,...people])] : [];
   if (phase.startsWith('impl')) return [...new Set([first, first === 'claude' ? 'antigravity' : 'claude', ...people])];
@@ -146,9 +147,9 @@ function entryAllowed(run,phase,gap,prev,entry,end) {
   return a?.choice==='按这个拆'; // 是否应派出、是否已交回，在进入进度员阶段前另核。
 }
 
-function replay(run, r, phase, entries, previous, incidents, end, verified) {
+function replay(run, r, phase, entries, previous, incidents, end, verified, picked) {
   const events = [];
-  const ctx = {run,order:roster(run,phase,previous),tried:new Set(),used:0,waited:0};
+  const ctx = {run,order:roster(run,phase,previous,picked),tried:new Set(),used:0,waited:0};
   let prev = previous.at(-1) ?? {endedAt:run.startedAt,ordinal:0}, failed;
   let i = 0;
   const stop = (step,cause) => {
@@ -210,6 +211,7 @@ export function attemptsOf({run,steps}, report, at, children=[]) {
   const end = run.endedAt ? ms(run.endedAt) : at;
   const ordered = steps.toSorted((a,b)=>ms(a.startedAt)-ms(b.startedAt)||a.ordinal-b.ordinal);
   const calls = ordered.filter(s=>s.kind==='agent');
+  const picked = !!run.input.roles || ordered.some(s=>s.name==='roles' && s.result?.roles);
   r.lastCall = calls.at(-1)?.name;
   // 第 2 版（b210008）只给实现失败一次固定候补，不读取新版可用集合。
   if (r.kind==='dev' && run.version===2 && issues.get('impl')?.kind==='failed') {
@@ -246,7 +248,7 @@ export function attemptsOf({run,steps}, report, at, children=[]) {
         continue;
       }
       const after = ordered.slice(last+1).some(s=>['agent','ask'].includes(s.kind) || s.name.endsWith('/start'));
-      const checked = replay(run,{...r,after},phase,entries,before,issues,end,verified);
+      const checked = replay(run,{...r,after},phase,entries,before,issues,end,verified,picked);
       if (reportable) events.push(...checked);
       if (prog && after && (!verified.has(entries.at(-1)) || !entries.at(-1).endedAt ||
           checked.some(e=>!e.agree))) allowed = false;
