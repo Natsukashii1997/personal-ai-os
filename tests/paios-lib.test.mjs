@@ -346,18 +346,18 @@ test("拆解问题：只挡某几步的把那几步标成等常浩，依赖它�
   assert.equal(L.applyPlanQuestions(base, []).whole, false);
 });
 
-test("指派模式修复点：分步的每一步和指派的一次做完都不带截止时间（开工门已查过），拆解问题不再按推荐记成代定", () => {
+test("指派模式修复点：分步的每一步和指派的一次做完都带上收工时间（2026-12-22 改，原来做到底不收工），拆解问题不再按推荐记成代定", () => {
   const t = readFileSync(T, "utf8");
   const task = t.slice(t.indexOf('"paios-task",'), t.indexOf("// ───────────────────────── paios-precheck-assigned"));
   assert.match(task, /invoke\(`step-\$\{s\.n\}`, v === 3 \? dev : devV7, \{[^}]*\}/);
-  assert.doesNotMatch(task.match(/invoke\(`step-\$\{s\.n\}`, v === 3 \? dev : devV7, \{[^}]*\}/)[0], /until/);
-  assert.match(task, /lastGate\(haltDate, p\.night !== undefined, p\.until\)/); // 截止只管开不开下一步
-  assert.match(task, /returns: ProgressOut[^\n]*\n\s*\}\), \{ halt: p\.night \}\)/); // 进度复核也不受截止限制
+  assert.match(task, /fixes: fixBudget\(steps, s\.n\), softUntil: p\.until,/);
+  assert.match(task, /lastGate\(haltDate, p\.night !== undefined, p\.until\)/); // 开下一步之前先看截止
+  assert.match(task, /returns: ProgressOut[^\n]*\n\s*\}\), opts\)/); // 进度复核也到点收工
   assert.doesNotMatch(task, /按推荐（已问过）/);
   assert.match(task, /applyPlanQuestions\(raw, qs\)/);
   const night = t.slice(t.indexOf("const runAssigned"), t.indexOf("const assignedLane"));
   const devCall = night.match(/invoke\(`item-\$\{it\.id\}`, dev, \{[^}]*\}/)[0];
-  assert.doesNotMatch(devCall, /until/);
+  assert.match(devCall, /softUntil: p\.until/);
   // 预检第 2 版定义保留且没有定时触发
   assert.match(t, /"paios-precheck",\n  \{ version: 2, payload: Tick \}/);
 });

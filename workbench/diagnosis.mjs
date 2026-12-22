@@ -54,7 +54,7 @@ function gate(s) {
   const v = s.result;
   let reason;
   if (/^(?:impl(?:-q\d+)?|review-\d+(?:-ev)?|fix-\d+|plan(?:-r?\d+)?|prog-\d+)-avail-\d+$/.test(s.name) && v?.who === '' && Array.isArray(v.avail) && !v.avail.length) reason = v.stop;
-  if (/^tgate-\d+$/.test(s.name) && v?.go === false) reason = v.why;
+  if (/^(?:tgate-\d+|due-\d+-\d+)$/.test(s.name) && v?.go === false) reason = v.why;
   if (s.name === 'merge-executor' && v?.merged === false) {
     if (v.code === 3) return 'owner';
     if (v.code === 9) reason = v.out;
