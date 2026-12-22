@@ -547,7 +547,8 @@ async function framed(page, selector, shown, capture, opts) {
       Promise.resolve().then(capture).then(v => ({ v }), err => { throw new CaptureFailed(err); }),
       new Promise(ok => { timer = setTimeout(() => ok(null), Math.max(0, end - Date.now())); }),
     ]).finally(() => clearTimeout(timer));
-    if (!frame) throw new ImageNotReady('超时', `图片超时：等了 ${timeout} 毫秒，截图函数没有回应（选择器 ${shown}）`, { selector: shown });
+    // 截图途中到点：和别处到点一样补上此前丢帧的原因（#155：原来漏写，截止时间碰巧落在截图途中时报错里没有「截图期间」）
+    if (!frame) throw late(`截图函数没有回应`);
     const now = await ask(page, `(${RESTAMP})(${JSON.stringify(selector)}, ${win})`, Math.max(0, end - Date.now()) + 200, null);
     const same = now && !now.swapped && now.doc === stamp.doc && now.items.length === stamp.items.length && now.items.every((x, k) => x === stamp.items[k]);
     // 截完核对到截止时间之后才有结论：这一帧不采用，报超时（截止时间不因核对延长）
