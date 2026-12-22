@@ -63,6 +63,7 @@ function gate(s) {
   if (/^夜班已停班(?:（|$)|^夜班开关已关$/.test(reason)) return 'halt';
   if (/^已[到过]当班截止时间$/.test(reason)) return 'deadline';
   if (reason === '等额度恢复已超过上限（6 小时或当班截止时间）') return 'quotaStop';
+  if (/^首选(?:和备用都)?用不了/.test(reason)) return 'noPick';
   return null;
 }
 

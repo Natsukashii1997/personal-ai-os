@@ -204,6 +204,22 @@ test('单件挂起后才能继续下一件，最后取空、停班和截止分�
   }
 });
 
+test('夜班等过额度再接着做也核得出；还在等、设置坏了各有说法（#160）',async t=>{
+  const wait=(n,i,to)=>[['apick-'+i,'step',tick(n),tick(n),{item:null,why:'等额度恢复：Codex 03:00 恢复',waitMs:60000}],['wait-a-'+i,'sleep',tick(n),to,null]];
+  const list=shift();
+  const last=list[0].steps.pop();
+  list[0].steps.push(...wait(24,2,tick(25)),['apick-3',...last.slice(1)]);
+  const a=await fixture(t,list);
+  assert.deepEqual((({state,items})=>[state,items.length])((await a.api.recovery()).nights[0]),['empty',2]);
+  const bad=shift('负责人设置用不了（内容不完整），没有取活');
+  const b=await fixture(t,bad);
+  assert.equal((await b.api.recovery()).nights[0].state,'badRoles');
+  const lost=shift(); const end=lost[0].steps.pop();
+  lost[0].steps.push(wait(24,2,tick(25))[0],['apick-3',...end.slice(1)]);
+  const c=await fixture(t,lost);
+  assert.equal((await c.api.recovery()).nights[0].state,'unknown','没有睡眠记录就不认');
+});
+
 test('错班、错原件、并行偷跑、缺收尾、错门和重复取活无法证明挂起后继续',async t=>{
   for (const change of [
     (n,a)=>a.parent='other',(n,a)=>a.input.task+='改动',(n,a,b)=>b.from=tick(4),

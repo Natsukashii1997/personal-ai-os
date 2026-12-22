@@ -2,6 +2,28 @@
 
 从 CURRENT.md 原样挪来的旧交接，新的在上；只增不改。
 
+## C2 第五轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
+
+- 时间：开工 2026-12-16 14:44。救援后连续派出多件须核对每一件的交回。
+- 改了哪些文件：recovery-progress 去掉逐件猜测，用同一份计划逐轮配对。recovery-attempts 核对进度员和末件在途。补测试及接口约定 5.19，归档 D1 旧交接。
+- 测试：`node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 结果 `ℹ pass 297` / `ℹ fail 0`。新增 19 项，旧版 16 项失败。全量见 PR。
+- 验证环境：真实，50 次运行、26 点只读对齐。模拟 T3 执行原脚本，救援后连续派发两步通过，删去中间交回后待核对。
+- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 serial-all-red.log、serial-all-green.log、target6.log、audit.json、cost.json。
+- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
+- 发布与回读：未发布。分步双向交接与同夜挂起后派出独立后件仍待自然验证。
+- 本轮新坑：无。
+
+## C2 第四轮返修（2026-12-16，Codex，#127，按常浩授权返修和复审，已提交，未发布）
+
+- 时间：开工 2026-12-16 14:25。补核父记录缺失而子运行仍在的情况。
+- 改了哪些文件：recovery-progress 逐轮登记配对，排除有独立启动依据的后续派发。recovery-attempts 沿用原顺序核对。补充测试与接口约定 5.19。
+- 测试：定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 结果 `ℹ pass 278` / `ℹ fail 0`。新增 20 项，旧版 16 项失败。全量见 PR。
+- 验证环境：真实，既有 50 次运行、26 点对齐，旧报告及 9 项输出一致。新反例用临时 SQLite，不派工程。
+- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 ledger-all-red.log、ledger-all-green.log、target5.log、audit.json、cost.json。各一次快照。
+- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
+- 发布与回读：未发布。双向交接与夜班挂起后继续待自然验证。
+- 本轮新坑：无。
+
 ## C2 第三轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
 
 - 时间：开工 2026-12-16 13:56。自动模式不能凭一条等待记录就认定实际交回。

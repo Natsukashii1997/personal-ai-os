@@ -80,6 +80,69 @@ function shiftCuts(items) {
     : it.status !== "merged" && cutByShift(it.reason) ? [`「${it.title || it.id}」`] : []));
 }
 
+// 负责人设置（#160，常浩 2026-12-22 定）：流程固定，每个环节由谁做可以选。每个环节一个首选、一个备用（可以不设），只换一次。
+// plan 管拆解、进度核对和预检，impl 管写代码和返修，review 管审查
+const ROLES = ["plan", "impl", "review"];
+const ROLE_NAMES = { plan: "拆解", impl: "写代码", review: "审查" };
+const PEOPLE = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+function parseRoles(text) {
+  const no = (why) => ({ ok: false, why, roles: null });
+  let raw;
+  try { raw = JSON.parse(text); } catch { return no("内容不完整"); }
+  if (!raw || raw.version !== 1 || !raw.roles || typeof raw.roles !== "object") return no("格式不认识");
+  const pick = (v) => {
+    if (!v || !Object.hasOwn(PEOPLE, v.who) || typeof v.model !== "string" || !/^[\w.-]{1,80}$/.test(v.model)) return null;
+    if (v.level != null && !(typeof v.level === "string" && /^[a-z]{1,20}$/.test(v.level))) return null;
+    return { who: v.who, model: v.model, ...(v.level ? { level: v.level } : {}) };
+  };
+  const roles = {};
+  for (const k of ROLES) {
+    const first = pick(raw.roles[k]?.first), wanted = raw.roles[k]?.backup ?? null, backup = wanted ? pick(wanted) : null;
+    if (!first) return no(`「${ROLE_NAMES[k]}」的首选没选好`);
+    if (wanted && !backup) return no(`「${ROLE_NAMES[k]}」的备用没选好`);
+    if (backup && backup.who === first.who) return no(`「${ROLE_NAMES[k]}」的首选和备用是同一家`);
+    roles[k] = { first, backup };
+  }
+  if (soloReview(roles)) return no(`写代码和审查都只选了 ${PEOPLE[roles.impl.first.who]}，没有别家能审`);
+  return { ok: true, why: "", roles };
+}
+// 一个环节的候选：首选在前，备用在后
+const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean);
+// 写代码的不能审自己：写代码的首选去写时，审查名单里得还有别家
+const soloReview = (roles) => rolePicks(roles, "review").every((x) => x.who === roles.impl.first.who);
+// 夜班取活前算这件活最早什么时候能走完。cold 是各家还在冷却的恢复时刻（毫秒）。
+// 返回 { at, who }：at 为 0 是现在就能做；否则是最早能做的时刻，who 是那时恢复的那家
+function roleWait(roles, kinds, cold) {
+  const free = (x, t) => (cold[x.who] ?? 0) <= t;
+  const fits = (t) => {
+    const writer = rolePicks(roles, "impl").find((x) => free(x, t));
+    return kinds.every((k) => (k === "impl" ? writer : rolePicks(roles, k).some((x) => free(x, t) && (k !== "review" || x.who !== writer?.who))));
+  };
+  const at = [0, ...Object.values(cold)].sort((a, b) => a - b).find(fits) ?? 0;
+  return { at, who: Object.keys(cold).find((x) => cold[x] === at) ?? "" };
+}
+// 返修：写这一版的人先来，写代码环节选的另一家当备用
+const fixPicks = (roles, wrote) => rolePicks(roles, "impl").sort((a, b) => Number(b.who === wrote) - Number(a.who === wrote));
+// 一次没做成的原因，写给常浩看的短话
+const failWord = (reason, limited) => (limited ? "额度用完" : /not done after/.test(String(reason || "")) ? "到时限没做完" : "调用失败");
+// T3 线程里供应方报错的原文 → { limit 是不是额度或限流, text, resetAt, rate 是不是短时限流 }。步骤失败原因只写「cut short: failed」，额度信息只在这里
+function providerError(payload) {
+  const none = { limit: false, rate: false, text: "", resetAt: "" };
+  let f;
+  try { f = JSON.parse(payload)?.failure; } catch { return none; }
+  if (!f) return none;
+  const text = String(f.message ?? ""), code = String(f.code ?? "");
+  return { limit: /limit|quota/i.test(String(f.class ?? "")) || /EXHAUSTED/i.test(code), rate: /429/.test(code) || /rate.?limit|too many requests/i.test(text), text, resetAt: String(f.resetAt ?? "") };
+}
+// 这次失败算不算额度用完、歇到什么时候。恢复时间照报错写的来；已经过了就不再歇。超时停下的不看线程里的旧报错
+function quotaOf(reason, err, nowMs) {
+  if (!err.limit || /not done after/.test(String(reason || ""))) return parseQuota(reason, nowMs);
+  const at = Date.parse(err.resetAt);
+  if (at <= nowMs) return { kind: "none", untilMs: 0 };
+  if (at > nowMs) return parseQuota(`quota reset at ${err.resetAt}`, nowMs);
+  return parseQuota(err.rate ? err.text : `quota ${err.text}`, nowMs);
+}
+
 // 一个提交上的检查 → passing 通过 | failing 失败 | cancelled 取消 | pending 待定 | unknown 读取失败 | none 没有检查
 // input: { ok: 两个接口都读成功且解析成功, runs: [{ s: status, c: conclusion }], status: { state, total } }
 function classifyChecks(input) {
@@ -654,7 +717,7 @@ function assignedReport(input) {
   const waiting = i.items.some((x) => x.status === "waiting-owner");
   const parked = i.items.some((x) => x.status === "parked" || x.status === "skipped");
   const more = pend.length ? `「等你确认」里还有 ${pend.length} 项。` : "";
-  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : "无需动作。"}`);
+  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : (i.ends || []).some((x) => /负责人设置用不了|一直在等额度/.test(x)) ? "到工作台「设置 → 负责人」看一眼，换人或重新保存，队列里的活都还在。" : "无需动作。"}`);
   return lines.join("\n");
 }
 // 早报里一处「代你改的已定内容」合没合并：分步任务看它所在那一步是否已合并，一次做完的看整件是否已合并
@@ -669,4 +732,4 @@ function tunedMerged(it, step) {
 const prLink = (s) => (s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/) ?? [""])[0];
 // @paios-lib-end
 
-export { NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };
+export { ROLES, ROLE_NAMES, PEOPLE, parseRoles, rolePicks, soloReview, roleWait, fixPicks, failWord, providerError, quotaOf, NIGHT_GRACE, capTimeout, prLink, lowerRepo, parseResetAt, parseDurationMs, parseQuota, laterIso, boundWait, classifyChecks, mainDecision, mergeGate, parsePrUrl, prIdentity, independentReviewers, MAX_STEPS, MAX_ADJUST, MAX_FIXES, MAX_FIXES_BLOCKER, validateSteps, planProblems, nextStep, adjustBlock, applyAdjust, stepResult, taskPending, fixBudget, stateSig, needProgress, needRescue, applyProgress, reviewInit, reviewMode, unchangedReview, reviewRestart, parseDiff, hardCheck, hardAssume, mergedCheck, reviewNext, reviewAfter, extraFixOk, composeStepTask, sortQueue, taskOutcome, applyPlanQuestions, CONFIRM_POINTS, CONFIRM_SWITCH, confirmPoints, confirmRules, stepCounts, nightHeadline, tunedMerged, assignedReport };

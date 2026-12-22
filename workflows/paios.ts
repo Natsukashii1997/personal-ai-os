@@ -272,6 +272,69 @@ function shiftCuts(items) {
     : it.status !== "merged" && cutByShift(it.reason) ? [`「${it.title || it.id}」`] : []));
 }
 
+// 负责人设置（#160，常浩 2026-12-22 定）：流程固定，每个环节由谁做可以选。每个环节一个首选、一个备用（可以不设），只换一次。
+// plan 管拆解、进度核对和预检，impl 管写代码和返修，review 管审查
+const ROLES = ["plan", "impl", "review"];
+const ROLE_NAMES = { plan: "拆解", impl: "写代码", review: "审查" };
+const PEOPLE = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+function parseRoles(text) {
+  const no = (why) => ({ ok: false, why, roles: null });
+  let raw;
+  try { raw = JSON.parse(text); } catch { return no("内容不完整"); }
+  if (!raw || raw.version !== 1 || !raw.roles || typeof raw.roles !== "object") return no("格式不认识");
+  const pick = (v) => {
+    if (!v || !Object.hasOwn(PEOPLE, v.who) || typeof v.model !== "string" || !/^[\w.-]{1,80}$/.test(v.model)) return null;
+    if (v.level != null && !(typeof v.level === "string" && /^[a-z]{1,20}$/.test(v.level))) return null;
+    return { who: v.who, model: v.model, ...(v.level ? { level: v.level } : {}) };
+  };
+  const roles = {};
+  for (const k of ROLES) {
+    const first = pick(raw.roles[k]?.first), wanted = raw.roles[k]?.backup ?? null, backup = wanted ? pick(wanted) : null;
+    if (!first) return no(`「${ROLE_NAMES[k]}」的首选没选好`);
+    if (wanted && !backup) return no(`「${ROLE_NAMES[k]}」的备用没选好`);
+    if (backup && backup.who === first.who) return no(`「${ROLE_NAMES[k]}」的首选和备用是同一家`);
+    roles[k] = { first, backup };
+  }
+  if (soloReview(roles)) return no(`写代码和审查都只选了 ${PEOPLE[roles.impl.first.who]}，没有别家能审`);
+  return { ok: true, why: "", roles };
+}
+// 一个环节的候选：首选在前，备用在后
+const rolePicks = (roles, k) => [roles[k].first, roles[k].backup].filter(Boolean);
+// 写代码的不能审自己：写代码的首选去写时，审查名单里得还有别家
+const soloReview = (roles) => rolePicks(roles, "review").every((x) => x.who === roles.impl.first.who);
+// 夜班取活前算这件活最早什么时候能走完。cold 是各家还在冷却的恢复时刻（毫秒）。
+// 返回 { at, who }：at 为 0 是现在就能做；否则是最早能做的时刻，who 是那时恢复的那家
+function roleWait(roles, kinds, cold) {
+  const free = (x, t) => (cold[x.who] ?? 0) <= t;
+  const fits = (t) => {
+    const writer = rolePicks(roles, "impl").find((x) => free(x, t));
+    return kinds.every((k) => (k === "impl" ? writer : rolePicks(roles, k).some((x) => free(x, t) && (k !== "review" || x.who !== writer?.who))));
+  };
+  const at = [0, ...Object.values(cold)].sort((a, b) => a - b).find(fits) ?? 0;
+  return { at, who: Object.keys(cold).find((x) => cold[x] === at) ?? "" };
+}
+// 返修：写这一版的人先来，写代码环节选的另一家当备用
+const fixPicks = (roles, wrote) => rolePicks(roles, "impl").sort((a, b) => Number(b.who === wrote) - Number(a.who === wrote));
+// 一次没做成的原因，写给常浩看的短话
+const failWord = (reason, limited) => (limited ? "额度用完" : /not done after/.test(String(reason || "")) ? "到时限没做完" : "调用失败");
+// T3 线程里供应方报错的原文 → { limit 是不是额度或限流, text, resetAt, rate 是不是短时限流 }。步骤失败原因只写「cut short: failed」，额度信息只在这里
+function providerError(payload) {
+  const none = { limit: false, rate: false, text: "", resetAt: "" };
+  let f;
+  try { f = JSON.parse(payload)?.failure; } catch { return none; }
+  if (!f) return none;
+  const text = String(f.message ?? ""), code = String(f.code ?? "");
+  return { limit: /limit|quota/i.test(String(f.class ?? "")) || /EXHAUSTED/i.test(code), rate: /429/.test(code) || /rate.?limit|too many requests/i.test(text), text, resetAt: String(f.resetAt ?? "") };
+}
+// 这次失败算不算额度用完、歇到什么时候。恢复时间照报错写的来；已经过了就不再歇。超时停下的不看线程里的旧报错
+function quotaOf(reason, err, nowMs) {
+  if (!err.limit || /not done after/.test(String(reason || ""))) return parseQuota(reason, nowMs);
+  const at = Date.parse(err.resetAt);
+  if (at <= nowMs) return { kind: "none", untilMs: 0 };
+  if (at > nowMs) return parseQuota(`quota reset at ${err.resetAt}`, nowMs);
+  return parseQuota(err.rate ? err.text : `quota ${err.text}`, nowMs);
+}
+
 // 一个提交上的检查 → passing 通过 | failing 失败 | cancelled 取消 | pending 待定 | unknown 读取失败 | none 没有检查
 // input: { ok: 两个接口都读成功且解析成功, runs: [{ s: status, c: conclusion }], status: { state, total } }
 function classifyChecks(input) {
@@ -846,7 +909,7 @@ function assignedReport(input) {
   const waiting = i.items.some((x) => x.status === "waiting-owner");
   const parked = i.items.some((x) => x.status === "parked" || x.status === "skipped");
   const more = pend.length ? `「等你确认」里还有 ${pend.length} 项。` : "";
-  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : "无需动作。"}`);
+  lines.push(`下一步建议：${waiting ? `先回工作台处理「等你」的事。${more}` : parked ? `看一下放一边的原因，决定重做还是改任务。${more}` : pend.length ? "看一下「等你确认」，要执行的回对应那句话。" : tuned.length ? "看一眼「代你改的已定内容」的改前改后截图，不要的照撤回办法撤。" : (i.ends || []).some((x) => /负责人设置用不了|一直在等额度/.test(x)) ? "到工作台「设置 → 负责人」看一眼，换人或重新保存，队列里的活都还在。" : "无需动作。"}`);
   return lines.join("\n");
 }
 // 早报里一处「代你改的已定内容」合没合并：分步任务看它所在那一步是否已合并，一次做完的看整件是否已合并
@@ -1093,14 +1156,50 @@ const dueGate = (name: string, until: string | undefined) => Effect.gen(function
   }));
 });
 
+// 负责人设置存在工作台目录，由工作台写、这里只读。开工时读一次锁定，在跑的任务不受之后的改动影响；没有这个文件就照 MODELS 和 REVIEW_ORDER 走
+const ROLES_FILE = `${DATA}/workbench/roles.json`;
+const Pick = Schema.Struct({ who: WHO, model: Schema.String, level: Schema.optional(Schema.String) });
+const Pair = Schema.Struct({ first: Pick, backup: Schema.NullOr(Pick) });
+const Roles = Schema.Struct({ plan: Pair, impl: Pair, review: Pair });
+const RolesRead = Schema.Struct({ why: Schema.String, roles: Schema.NullOr(Roles) });
+type Picked = { who: Who; model: string; level?: string };
+const rolesNow = (): { why: string; roles: any } => {
+  if (!existsSync(ROLES_FILE)) return { why: "", roles: null };
+  let text = "";
+  try { text = readFileSync(ROLES_FILE, "utf8"); } catch { return { why: "文件读不出来", roles: null }; }
+  const r: any = parseRoles(text);
+  return { why: r.why, roles: r.roles };
+};
+const readRoles = step("roles", { returns: RolesRead }, Effect.sync(rolesNow));
+const badRoles = (why: string) => `等常浩：负责人设置用不了（${why}），没有派活。到工作台「设置 → 负责人」重新保存一次`;
+const noReviewer = (roles: any, touched: readonly Who[], url: string) => `放一边：没有独立的审查方（${roles ? `审查选的是 ${rolePicks(roles, "review").map((x: any) => x.who).join("、")}，` : ""}改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${url}`;
+const LEVEL_ID: Record<Who, string> = { claude: "effort", codex: "reasoningEffort", antigravity: "thought_level" };
+const modelOf = (x: Picked) => ({ instanceId: MODELS[x.who].instanceId, model: x.model, ...(x.level ? { options: [{ id: LEVEL_ID[x.who], value: x.level }] } : {}) });
+// 步骤失败原因里没有额度信息时，去 T3 线程记录里找供应方的报错原文。读不到就当没有
+const threadError = (runId: string | undefined, name: string) => {
+  if (!runId) return providerError("");
+  const row: any = modeDb((db) => db.prepare(`SELECT i.payload_json AS p FROM workflow_steps s JOIN orchestration_v2_projection_turn_items i ON i.thread_id = s.thread_id
+    WHERE s.run_id = ? AND s.name = ? AND i.type = 'error' AND i.status = 'failed' ORDER BY i.ordinal DESC LIMIT 1`).get(runId, name));
+  return providerError(row?.p ?? "");
+};
+
 // 按顺序试，每次派遣前重读额度；候选都在冷却就有界等待（单次 ≤30 分钟，累计 ≤6 小时，不超过 opts.deadline；opts.halt 给夜班日期时停班即停）。
 // 给了 opts.deadline 时，每一轮的时限也收到收工后 30 分钟以内（NIGHT_GRACE），到时由 T3 停掉。
 // 同一家非额度失败只试一次；最多真跑 3 次。返回 { r, who }
-const tryAgents = (name: string, order: Who[], base: (who: Who) => any, opts: { deadline?: string; halt?: string; before?: (point: string) => any } = {}) =>
+// list 是负责人设置里选的人（带模型）时按常浩定的规则走：首选不行换备用，只换一次，不等额度、不找第三家；换了人在 avail 步骤的 swap 里写明。
+// bar 记这件活里这个环节不能再用的人和原因（失败过的会写进去，所以换到备用以后不回头）；lead 是首位的说法；run 是运行编号，用来查报错原文
+const tryAgents = (name: string, list: readonly (Who | Picked)[], base: (who: Who) => any, opts: { deadline?: string; halt?: string; before?: (point: string) => any; run?: string; bar?: Partial<Record<Who, string>>; lead?: string } = {}) =>
   Effect.gen(function* () {
+    const picked = list.filter((x): x is Picked => typeof x !== "string");
+    const once = picked.length > 0;
+    const models: Record<Who, any> = { ...MODELS };
+    for (const x of picked) models[x.who] = modelOf(x);
+    const order = list.map((x) => (typeof x === "string" ? x : x.who));
+    const bar = opts.bar ?? {};
     const uniq = order.filter((w, i) => order.indexOf(w) === i);
-    const Sel = Schema.Struct({ avail: Schema.Array(WHO), who: Schema.String, waitMs: Schema.Number, stop: Schema.String, leftMs: Schema.optional(Schema.Number) });
-    const tried: Who[] = [];
+    const whyOf = (extra: Partial<Record<Who, string>> = {}) => uniq.flatMap((x) => bar[x] ?? extra[x] ? [`${PEOPLE[x]} ${bar[x] ?? extra[x]}`] : []).join("；");
+    const Sel = Schema.Struct({ avail: Schema.Array(WHO), who: Schema.String, waitMs: Schema.Number, stop: Schema.String, leftMs: Schema.optional(Schema.Number), swap: Schema.optional(Schema.String) });
+    const tried: Who[] = once ? uniq.filter((x) => bar[x]) : [];
     const dispatched: Who[] = []; // 真正派过活的执行方（失败的也算：可能已经在分支上留下提交）
     let waited = 0;
     let ran = 0;
@@ -1116,18 +1215,21 @@ const tryAgents = (name: string, order: Who[], base: (who: Who) => any, opts: { 
         }
         if (opts.deadline && now >= new Date(opts.deadline).getTime()) return { avail: [], who: "", waitMs: 0, stop: "已到当班截止时间" };
         const free: Who[] = [];
+        const cooling: Partial<Record<Who, string>> = {};
         let earliest = Infinity;
         for (const x of uniq) {
           if (tried.includes(x)) continue;
           const q = yield* quotaEntry(x).get;
           const at = Option.isSome(q) ? new Date(q.value).getTime() : 0;
-          if (at > now) earliest = Math.min(earliest, at); else free.push(x);
+          if (at > now) { earliest = Math.min(earliest, at); cooling[x] = `额度用完，${bj(new Date(at))} 恢复`; } else free.push(x);
         }
-        if (free.length || earliest === Infinity) return { avail: free, who: free[0] ?? "", waitMs: 0, stop: "", ...(opts.deadline ? { leftMs: new Date(opts.deadline).getTime() + NIGHT_GRACE - now } : {}) };
+        if (once && !free.length) return { avail: [], who: "", waitMs: 0, stop: `${uniq.length > 1 ? "首选和备用都用不了" : "首选用不了，没设备用"}：${whyOf(cooling)}` };
+        const swap = once && free[0] !== uniq[0] ? { swap: `${opts.lead ? `${opts.lead} ${PEOPLE[uniq[0]]} 做不了，换` : `原定 ${PEOPLE[uniq[0]]}，换备用`} ${PEOPLE[free[0]]}：${whyOf(cooling)}` } : {};
+        if (free.length || earliest === Infinity) return { avail: free, who: free[0] ?? "", waitMs: 0, stop: "", ...swap, ...(opts.deadline ? { leftMs: new Date(opts.deadline).getTime() + NIGHT_GRACE - now } : {}) };
         const bw = boundWait(earliest - now, now, opts.deadline ? new Date(opts.deadline).getTime() : NaN, waited);
         return { avail: [], who: "", waitMs: bw.ms, stop: bw.giveUp ? "等额度恢复已超过上限（6 小时或当班截止时间）" : "" };
       }));
-      if (sel.stop) { last = { outcome: "failed", reason: `${sel.stop}（${uniq.join("、")}）` }; break; }
+      if (sel.stop) { last = { outcome: "failed", reason: /^首选/.test(sel.stop) ? sel.stop : `${sel.stop}（${uniq.join("、")}）` }; break; }
       if (!sel.who) {
         if (sel.waitMs <= 0) break;
         yield* T3.sleep(`${name}-quota-wait-${n}`, Duration.millis(sel.waitMs));
@@ -1136,9 +1238,11 @@ const tryAgents = (name: string, order: Who[], base: (who: Who) => any, opts: { 
       }
       if (ran >= 3) break;
       const who = sel.who as Who;
+      // 换到备用以后不再回头找首选
+      if (once) for (const x of uniq.slice(0, uniq.indexOf(who) + 1)) if (!tried.includes(x)) { tried.push(x); if (x !== who) bar[x] ??= "额度用完"; }
       if (opts.before) yield* opts.before(`${name}-${n}`);
       const mk = (w: Who) => { const cfg = base(w); return { ...cfg, timeout: capTimeout(cfg.timeout, sel.leftMs ?? Infinity) }; };
-      const r = yield* agent.try(`${name}-${n}`, { ...mk(who), model: MODELS[who] });
+      const r = yield* agent.try(`${name}-${n}`, { ...mk(who), model: models[who] });
       ran++;
       lastWho = who;
       if (!dispatched.includes(who)) dispatched.push(who);
@@ -1146,14 +1250,15 @@ const tryAgents = (name: string, order: Who[], base: (who: Who) => any, opts: { 
       last = r;
       const reason = String(r.reason);
       const limited = yield* step(`${name}-${n}-quota`, { returns: Schema.Boolean }, Effect.gen(function* () {
-        const q = parseQuota(reason, Date.now());
+        const q = quotaOf(reason, threadError(opts.run, `${name}-${n}`), Date.now());
         if (q.kind === "none") return false;
         const until = new Date(q.untilMs).toISOString();
         // 同一家并发失败只推后不提前
         yield* quotaEntry(who).update((c: any) => laterIso(Option.isSome(c) ? c.value : "", until));
         return true;
       }));
-      if (!limited) tried.push(who);
+      if (!limited && !tried.includes(who)) tried.push(who);
+      if (once) bar[who] = failWord(reason, limited);
     }
     return { r: last, who: lastWho, ran: dispatched };
   });
@@ -1698,6 +1803,7 @@ workflow("paios-handoff", {
 // 第 8 版多一个可省的 resume：接着一个还开着的 PR 做。url 是那个 PR，id 是它的来源分支 paios/<id> 里的编号，touched 是动过它的执行方（审查时排除）
 const DevPayloadV8 = Schema.Struct({ ...devFields,
   handoff: Schema.optional(Schema.Boolean), handoffRoot: Schema.optional(Schema.String), handoffUntil: Schema.optional(Schema.String),
+  roles: Schema.optional(Roles), rolesLocked: Schema.optional(Schema.Boolean), // 分步推进开工时锁定的负责人（没有设置也算锁定），每一步沿用；单独派的不带，自己读
   resume: Schema.optional(Schema.Struct({ url: Schema.String, id: Schema.String, touched: Schema.Array(WHO) })) });
 const resumeBrief = (brief: string, branch: string, prUrl: string) => brief
   .replace("完成下面的任务，开一个 PR，交回结果。", `完成下面的任务，接着已经开着的 PR ${prUrl} 做，交回结果。`)
@@ -1714,7 +1820,10 @@ const devBody = (v: 7 | 8) =>
     const resume = v === 8 ? p.resume : undefined;
     const branch = `paios/${resume ? resume.id : p.id}`;
     yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
-    yield* tags(["paios-dev", implementer]);
+    const rr = v === 8 && !p.rolesLocked ? yield* readRoles : { why: "", roles: v === 8 ? p.roles ?? null : null };
+    if (rr.why) return yield* stop(badRoles(rr.why));
+    const roles: any = rr.roles;
+    yield* tags(["paios-dev", roles ? roles.impl.first.who : implementer]);
     const ws = { type: "worktree" as const, baseRef: "origin/main" };
     const full = yield* step("repo-full", { returns: Schema.String }, repoOf(p.project));
     if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
@@ -1724,11 +1833,12 @@ const devBody = (v: 7 | 8) =>
       const was = yield* step("resume-pr", { returns: PrInfo }, readPr(resume.url, full, branch));
       if (!was.ok || was.state !== "OPEN") return yield* stop(`放一边：要接着做的 PR ${resume.url} 接不了（${was.ok ? `已是 ${was.state}` : was.why}），没有动它，也没有另开`);
       resumeUrl = resume.url;
+      if (roles && !rolePicks(roles, "review").some((x: any) => !resume.touched.includes(x.who))) return yield* stop(noReviewer(roles, resume.touched, resume.url));
     }
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
     // 分步推进和夜班用 softUntil 传收工时间：到点不再派新一轮（含换家、审查、返修），不再发起合并
     const stopAt: string | undefined = p.until ?? p.softUntil;
-    const opts = { deadline: stopAt, halt: p.night };
+    const opts = { deadline: stopAt, halt: p.night, run: run.id };
     const startedMs = yield* step("started-at", { returns: Schema.Number }, Effect.sync(() => Date.now()));
     // 这次运行挂起、等常浩确认的事存在 paios/pending/<编号>：这一步不管怎么结束，分步推进和夜班都读得到。
     // 同一个编号上一次运行留下的先清掉，免得被当成这一次的
@@ -1747,15 +1857,18 @@ const devBody = (v: 7 | 8) =>
     let task = p.task;
     let im: any;
     let impl: any;
+    // 这件活里每个环节已经不行的人：换到备用以后，后面几轮都不再回头派首选
+    const lostImpl: Partial<Record<Who, string>> = {};
+    const lostReview: Partial<Record<Who, string>> = {};
     const touched: Who[] = [...(resume?.touched ?? [])]; // 派过实现的执行方（含失败、换家前可能留下提交的，接着做时连同之前动过的）；审查方要排除他们全部
     const briefOf = (auto: boolean) => {
       const b = implBriefFor(task, p.id, branch, auto);
       return resumeUrl ? resumeBrief(b, branch, resumeUrl) : b;
     };
     for (let q = 0; q < 4; q++) {
-      im = yield* tryAgents(q === 0 ? "impl" : `impl-q${q}`, [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
+      im = yield* tryAgents(q === 0 ? "impl" : `impl-q${q}`, roles ? rolePicks(roles, "impl") : [implementer, IMPL_FALLBACK[implementer], ...REVIEW_ORDER], (who) => ({
         project: p.project, brief: briefOf(implAuto) + (v === 8 ? reportBrief : ""), returns: v === 8 ? ImplV8 : ImplV7, workspace: ws, runtimeMode: "full-access", timeout: "3 hours",
-      }), relay ? { ...opts, before } : opts);
+      }), { ...opts, bar: lostImpl, ...(relay ? { before } : {}) });
       for (const x of im.ran ?? []) if (!touched.includes(x)) touched.push(x);
       impl = im.r;
       if (impl.outcome === "failed") return yield* stop(`放一边：实现失败（${impl.reason}）`);
@@ -1804,6 +1917,11 @@ const devBody = (v: 7 | 8) =>
       const pending = allPending();
       return { prUrl, verdict, merged, implementer: who, reviewer: rev, ...(pending.length ? { pending } : {}), ...(report ? { report } : {}) };
     };
+    // 审查方：负责人设置或默认顺序里，没派去写过这个 PR 的
+    const reviewersOf = (): (Who | Picked)[] => (roles ? rolePicks(roles, "review").filter((x: any) => !touched.includes(x.who)) : independentReviewers(REVIEW_ORDER, touched));
+    const reviewList = (): (Who | Picked)[] => (roles ? rolePicks(roles, "review") : reviewersOf());
+    const reviewOpts = () => { for (const x of touched) lostReview[x] = "派去写过这个 PR，不能自审"; return { ...opts, bar: lostReview }; };
+    let wrote: Who = who; // 最近一次改这个 PR 的执行方，返修先找他
     let verdict = "未审";
     let reviewedBy = "";
     let approved = "";
@@ -1818,11 +1936,11 @@ const devBody = (v: 7 | 8) =>
       if (mode === "unchanged") {
         rvv = unchangedReview(state);
       } else {
-        const reviewers = independentReviewers(REVIEW_ORDER, touched);
-        if (reviewers.length === 0) return yield* stop(`放一边：没有独立的审查方（改过这个 PR 的有 ${touched.join("、")}），PR 保留 ${prUrl}`);
-        const rvx = yield* tryAgents(`review-${r}`, reviewers, () => ({
+        const reviewers = reviewersOf();
+        if (reviewers.length === 0) return yield* stop(noReviewer(roles, touched, prUrl));
+        const rvx = yield* tryAgents(`review-${r}`, reviewList(), () => ({
           project: p.project, brief: reviewBriefV7(prUrl, task, h0.sha, { ...(mode === "recheck" ? { prev: state.lastIssues, prevSha: state.prevSha } : {}), hardHits: state.hardHits.map((h: any) => `${h.file}：${h.line}`) }), returns: ReviewV7, workspace: ws, runtimeMode: "full-access", timeout: "45 minutes",
-        }), opts);
+        }), reviewOpts());
         if (rvx.r.outcome === "failed") return yield* stop(`放一边：审查失败（${rvx.r.reason}），PR 保留 ${prUrl}`);
         reviewedBy = rvx.who;
         rvv = rvx.r.value;
@@ -1839,10 +1957,10 @@ const devBody = (v: 7 | 8) =>
       let hc = hardCheck(rvv, state, files, diffOk);
       // 审查方写的 B 类代号成立、证据却没给或对不上：不直接放行，让审查方照 diff 补核一次。补核没做成就保守按碰着算
       if (hc.verify) {
-        const reviewers2 = independentReviewers(REVIEW_ORDER, touched);
-        const ev = yield* tryAgents(`review-${r}-ev`, reviewers2.length ? reviewers2 : [reviewedBy as Who], () => ({
+        const reviewers2 = reviewersOf();
+        const ev = yield* tryAgents(`review-${r}-ev`, reviewers2.length ? reviewList() : [reviewedBy as Who], () => ({
           project: p.project, brief: evidenceBrief(prUrl, h0.sha, rvv), returns: ReviewV7, workspace: ws, runtimeMode: "full-access", timeout: "30 minutes",
-        }), opts);
+        }), reviewOpts());
         if (ev.r.outcome === "done") {
           rvv = { ...rvv, hardList: ev.r.value.hardList, hardKind: ev.r.value.hardKind ?? rvv.hardKind, hardEvidence: ev.r.value.hardEvidence };
           hc = hardCheck(rvv, state, files, diffOk, undefined, true);
@@ -1872,10 +1990,13 @@ const devBody = (v: 7 | 8) =>
         return yield* stop(`放一边：返修 ${fixesBefore} 次仍未通过审查，PR 保留 ${prUrl}。${extraWhy ? `${extraWhy}，没有再加返修。` : ""}最后一轮意见：${nx.issues.join("；")}`);
       }
       if (nx.action === "fix") {
-        const fx = yield* tryAgents(`fix-${r}`, [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
+        if (roles && !rolePicks(roles, "review").some((x: any) => !touched.includes(x.who) && !lostReview[x.who as Who])) return yield* stop(`放一边：审查选的人都用不了，返修完也没人能审，没有再返修，PR 保留 ${prUrl}`);
+        const fixBar: Partial<Record<Who, string>> = { [reviewedBy]: "审过这个 PR，不能去改", ...lostImpl };
+        const fx = yield* tryAgents(`fix-${r}`, roles ? fixPicks(roles, wrote) : [...touched, ...REVIEW_ORDER.filter((x) => !touched.includes(x) && x !== reviewedBy), reviewedBy], () => ({
           project: p.project, workspace: ws, runtimeMode: "full-access", timeout: "2 hours", returns: v === 8 ? FixV8 : FixV7,
           brief: fixBriefV7(task, branch, prUrl, reviewedBy, nx.issues, nx.hard) + (v === 8 ? `${reportBrief}\n返修没有改变使用者看得到的结果时，report 不用交。` : ""),
-        }), opts);
+        }), roles ? { ...opts, bar: fixBar, lead: "写这一版的" } : opts);
+        for (const x of Object.keys(fixBar) as Who[]) if (x !== reviewedBy) lostImpl[x] = fixBar[x];
         if (fx.r.outcome === "failed") return yield* stop(`放一边：返修失败（${fx.r.reason}），PR 保留 ${prUrl}`);
         if ((fx.r.value.pending ?? []).length) {
           for (const x of fx.r.value.pending ?? []) reported.push(x);
@@ -1883,6 +2004,7 @@ const devBody = (v: 7 | 8) =>
         }
         if (fx.r.value.report) report = fx.r.value.report;
         for (const x of [...(fx.ran ?? []), fx.who]) if (!touched.includes(x)) touched.push(x);
+        wrote = fx.who;
         if (fx.r.value.blocked) return yield* stop(`等常浩：PR ${prUrl} 。${fx.r.value.blocked}`);
         continue;
       }
@@ -2402,9 +2524,10 @@ const night = workflow(
     const assignedLane = Effect.gen(function* () {
       const out: any[] = [];
       let end = "取活次数用完（200 次）";
+      let waiting = ""; // 最近一轮是在等谁的额度
       for (let k = 0; k < 200; k++) {
         // 取活：开关、停班、截止、认领在一个步骤里；认领结果按 run.id + 轮次存一份，步骤重跑先返回原结果
-        const pk = yield* step(`apick-${k}`, { returns: Schema.Struct({ item: Schema.NullOr(Item), why: Schema.String }) }, Effect.gen(function* () {
+        const pk = yield* step(`apick-${k}`, { returns: Schema.Struct({ item: Schema.NullOr(Item), why: Schema.String, waitMs: Schema.optional(Schema.Number) }) }, Effect.gen(function* () {
           const memo = store.entry(`paios/night/${p.date}/pick/${run.id}/a-${k}`, Schema.String);
           const prev = yield* memo.get;
           if (Option.isSome(prev)) return JSON.parse(prev.value);
@@ -2413,10 +2536,22 @@ const night = workflow(
           if (Option.isNone(sw) || !sw.value.on) return { item: null, why: "开关已关" };
           const h = yield* halt.get;
           if (Option.isSome(h)) return { item: null, why: `已停班：${h.value}` };
+          // 负责人设置坏了就收工，队列原样留着；要用的环节首选和备用都没额度时先不取活，睡到恢复再接着做（12-02 常浩：额度一恢复就要接着干）
+          const set = rolesNow();
+          if (set.why) return { item: null, why: `负责人设置用不了（${set.why}），没有取活，队列都还在。到工作台「设置 → 负责人」重新保存一次` };
+          const cold: Partial<Record<Who, number>> = {};
+          if (set.roles) for (const x of ["claude", "codex", "antigravity"] as Who[]) {
+            const q = yield* quotaEntry(x).get;
+            if (Option.isSome(q) && new Date(q.value).getTime() > Date.now()) cold[x] = new Date(q.value).getTime();
+          }
           const rows = sortQueue((yield* store.entries("paios/queue/", QueueItem)).map((x) => x.value));
           const claimedPrefix = `paios/night/${p.date}/claimed/`;
           for (const value of rows) {
             const it = { id: `q-${value.id}`, project: value.project, task: value.task, source: "queue" as const, issue: "", implementer: value.implementer ?? p.implementer, wf: value.workflow === "task" ? "task" : "dev", answers: value.answers ?? "", ...(value.handoff && { handoff: true }) };
+            if (Option.isSome(yield* store.entry(`${claimedPrefix}${it.id}`, Schema.String).get)) continue;
+            const back = set.roles ? roleWait(set.roles, it.wf === "task" ? ["plan", "impl", "review"] : ["impl", "review"], cold) : { at: 0, who: "" };
+            // 单次最多睡 30 分钟：中途换了负责人、关了开关，醒来就认
+            if (back.at) return { item: null, why: `等额度恢复：${PEOPLE[back.who as Who]} ${bj(new Date(back.at))} 恢复`, waitMs: Math.max(60_000, Math.min(back.at - Date.now(), untilMs - Date.now(), 30 * 60_000)) };
             const res = yield* store.transaction(Effect.gen(function* () {
               const hh = yield* halt.get;
               if (Option.isSome(hh)) return `halt:${hh.value}`;
@@ -2431,7 +2566,9 @@ const night = workflow(
           }
           return { item: null, why: "队列做完了" };
         }));
-        if (!pk.item) { end = pk.why; break; }
+        if (!pk.item && pk.waitMs) { waiting = pk.why; yield* T3.sleep(`wait-a-${k}`, Duration.millis(pk.waitMs)); continue; }
+        if (!pk.item) { end = waiting && pk.why === "到点了" ? `到点了，一直在等额度（${waiting.replace("等额度恢复：", "")}），没做的都还在队列里` : pk.why; break; }
+        waiting = "";
         out.push(yield* runAssigned(pk.item));
       }
       return { out, end };
@@ -2533,13 +2670,15 @@ workflow(
 workflow(
   "paios-review",
   { version: 3, payload: Schema.Struct({ project: Schema.String, brief: Schema.String, reviewers: Schema.optional(Schema.Array(WHO)), label: Schema.String }) },
-  Effect.fn(function* (p) {
+  Effect.fn(function* (p, run) {
     yield* title(`审查 ${p.label}`);
     yield* tags(["paios-review"]);
-    const r = yield* tryAgents("review", [...(p.reviewers ?? ["codex", "antigravity"])], () => ({
+    const { why, roles } = p.reviewers ? { why: "", roles: null } : yield* readRoles;
+    if (why) return yield* stop(badRoles(why));
+    const r = yield* tryAgents("review", roles ? rolePicks(roles, "review") : [...(p.reviewers ?? ["codex", "antigravity"])], () => ({
       project: p.project, brief: p.brief, returns: Review,
       workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
-    }));
+    }), { run: run.id });
     if (r.r.outcome === "failed") return yield* stop(`审查失败：${r.r.reason}`);
     return { ...r.r.value, reviewer: r.who };
   }),
@@ -2617,7 +2756,7 @@ workflow(
 workflow(
   "paios-precheck",
   { version: 3, payload: Tick, triggers: [daily("21:30")] },
-  Effect.fn(function* (tick) {
+  Effect.fn(function* (tick, run) {
     const plan = yield* step("candidates", { returns: Schema.Struct({ go: Schema.Boolean, why: Schema.String, date: Schema.String, items: Schema.Array(Item) }) }, Effect.gen(function* () {
       const sw = yield* autoloop.get;
       if (Option.isNone(sw) || !sw.value.on) return { go: false, why: "开关关着", date: "", items: [] };
@@ -2638,10 +2777,12 @@ workflow(
     if (!plan.go) return yield* skip(plan.why);
     yield* title(`睡前预检 ${plan.date}（${plan.items.length} 件）`);
     yield* tags(["paios-precheck"]);
-    const r = yield* tryAgents("precheck", ["antigravity", "claude", "codex"], () => ({
+    const { why, roles } = yield* readRoles;
+    if (why) return yield* stop(badRoles(why));
+    const r = yield* tryAgents("precheck", roles ? rolePicks(roles, "plan") : ["antigravity", "claude", "codex"], () => ({
       project: `${WORK}/personal-ai-os`, brief: precheckBrief(plan.items), returns: PrecheckOut,
       workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
-    }));
+    }), { run: run.id });
     if (r.r.outcome === "failed") return yield* stop(`预检没做成：${r.r.reason}`);
     const asks = r.r.value.items.filter((x) => x.needsOwner && plan.items.some((it) => it.id === x.id));
     yield* step("mark", { returns: Schema.Void }, Effect.gen(function* () {
@@ -2765,11 +2906,14 @@ const taskBody = (v: 2 | 3) =>
     const relay = v === 3 && p.handoff === true;
     if (relay) auto = yield* modePoint(_run.id, p.id, "open", { host: auto, limit: p.until ?? "" });
     yield* title(`${p.id} 分步：${p.task.split("\n")[0].slice(0, 70)}`);
-    yield* tags(["paios-task", implementer]);
+    const rr = v === 3 ? yield* readRoles : { why: "", roles: null };
+    if (rr.why) return yield* stop(badRoles(rr.why));
+    const roles: any = rr.roles;
+    yield* tags(["paios-task", roles ? roles.plan.first.who : implementer]);
     const ws = { type: "worktree" as const, baseRef: "origin/main" };
     const haltDate = p.night ?? (yield* step("halt-date", { returns: Schema.String }, Effect.sync(() => nightDate(new Date()))));
-    const opts = { deadline: p.until, halt: p.night };
-    const order: Who[] = [implementer, ...REVIEW_ORDER.filter((x) => x !== implementer)];
+    const opts = { deadline: p.until, halt: p.night, run: _run.id, bar: {} as Partial<Record<Who, string>> };
+    const order: (Who | Picked)[] = roles ? rolePicks(roles, "plan") : [implementer, ...REVIEW_ORDER.filter((x) => x !== implementer)];
     const full = yield* step("repo-full", { returns: Schema.String }, repoOf(p.project));
     if (!full) return yield* stop("放一边：读不到项目的 GitHub 仓库地址");
     const decisions: string[] = [];
@@ -2895,7 +3039,7 @@ const taskBody = (v: 2 | 3) =>
       if (relay) auto = yield* modePoint(_run.id, p.id, `step-${s.n}`);
       const res = yield* invoke(`step-${s.n}`, v === 3 ? dev : devV7, {
         project: p.project, task: composeStepTask(task, steps, s, ""), id: `${p.id}-s${s.n}`, implementer, merge: true, night: p.night, autoloop: auto, fixes: fixBudget(steps, s.n), softUntil: p.until,
-        ...(relay && { handoffRoot: _run.id }),
+        ...(relay && { handoffRoot: _run.id }), ...(v === 3 && { rolesLocked: true, ...(roles && { roles }) }),
       }, { key: `dev/${p.id}-s${s.n}/` });
       // 没做成时，这一步的 PR 按它自己的分支查（停止原因里先出现的链接可能是它引用的别的 PR），查不到就留空；
       // 它挂起的事读它运行时存下来的那一份（步骤停下也不丢）。做成的随返回值带回
@@ -2943,7 +3087,7 @@ ${it.task}${it.answers ? `\n\n常浩已经答复过：\n${it.answers}（已答�
 workflow(
   "paios-precheck-assigned",
   { version: 1, payload: Schema.Struct({ ids: Schema.optional(Schema.Array(Schema.String)) }) },
-  Effect.fn(function* (p) {
+  Effect.fn(function* (p, run) {
     const items = yield* step("load", { returns: Schema.Array(Item) }, Effect.gen(function* () {
       const rows = sortQueue((yield* store.entries("paios/queue/", QueueItem)).map((x) => x.value));
       return rows
@@ -2953,13 +3097,15 @@ workflow(
     if (items.length === 0) return yield* skip("队列里没有要预检的任务");
     yield* title(`指派预检（${items.length} 件）`);
     yield* tags(["paios-precheck-assigned"]);
+    const { why, roles } = yield* readRoles;
+    if (why) return yield* stop(badRoles(why));
     const done: { id: string; questions: number }[] = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      const r = yield* tryAgents(`pc-${i}`, ["antigravity", "claude", "codex"], () => ({
+      const r = yield* tryAgents(`pc-${i}`, roles ? rolePicks(roles, "plan") : ["antigravity", "claude", "codex"], () => ({
         project: it.project, brief: assignedPrecheckBrief(it), returns: AssignedPrecheckOut,
         workspace: { type: "worktree", baseRef: "origin/main" }, runtimeMode: "full-access", timeout: "1 hour",
-      }));
+      }), { run: run.id });
       if (r.r.outcome === "failed") return yield* stop(`预检没做成（${it.id}）：${r.r.reason}`);
       const qs = r.r.value.questions;
       yield* step(`write-${i}`, { returns: Schema.Void }, store.entry(`paios/precheck/${it.id}`, PrecheckRow).set({ questions: qs }));

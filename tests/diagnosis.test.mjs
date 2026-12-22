@@ -198,6 +198,8 @@ test('在途动作与提问冲突、超时和已结束的问题不能当作当�
     ['stopped',at('0:20'),[[...question,at('0:19'),null]],'unknown'],
     ['stopped',at('0:20'),[['impl-avail-0','step',at('0:01'),at('0:01'),
       {who:'',avail:[],waitMs:0,stop:'等额度恢复已超过上限（6 小时或当班截止时间）'}]],'quotaStop'],
+    ['stopped',at('0:20'),[['impl-avail-0','step',at('0:01'),at('0:01'),
+      {who:'',avail:[],waitMs:0,stop:'首选和备用都用不了：Claude 额度用完；Codex 调用失败'}]],'noPick'],
   ]) {
     const {api} = await fixture(t,[stopped({status,to,steps})]);
     assert.equal((await api.diagnosis()).runs[0].state,want);

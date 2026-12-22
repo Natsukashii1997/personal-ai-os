@@ -110,11 +110,11 @@ test("派活的最终参数：真跑一遍，每次交给执行方的都是 full
   assert.equal(ok.r.outcome, "completed", JSON.stringify(ok.r));
   assert.ok(ok.wf.threads.length >= 2, "实现和审查至少各派一次");
   for (const t of ok.wf.threads) assert.deepEqual([t.runtimeMode, t.workspace], ["full-access", { type: "worktree", baseRef: "origin/main" }], t.name);
-  const src = readFileSync(FILE, "utf8"), site = "{ ...mk(who), model: MODELS[who] }";
+  const src = readFileSync(FILE, "utf8"), site = "{ ...mk(who), model: models[who] }";
   assert.ok(src.includes(site), site);
   for (const [extra, re] of [['workspace: { type: "project" }', /派活参数不对（impl-0）.*"project"/], ['runtimeMode: "approval-required"', /派活参数不对（impl-0）.*approval-required/], ["workspace: undefined", /派活参数不对（impl-0）/]]) {
     const file = join(mkdtempSync(join(tmpdir(), "paios-thread-")), "paios.ts");
-    writeFileSync(file, src.replace(site, `{ ...mk(who), model: MODELS[who], ${extra} }`));
+    writeFileSync(file, src.replace(site, `{ ...mk(who), model: models[who], ${extra} }`));
     await assert.rejects(go(file), re, extra);
   }
   // 调用处不动，把共用的 worktree 配置在定义之后改掉（#80 审查第 3 轮）

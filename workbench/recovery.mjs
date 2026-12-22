@@ -12,6 +12,7 @@ const inside = (s,time) => ms(s.startedAt)<=ms(time) && ms(time)<=ms(s.endedAt);
 const endReason = (why,now,due) => {
   if (why==='到点了' && now>=due) return 'deadline';
   if (now<due && why==='队列做完了') return 'empty';
+  if (now<due && /^负责人设置用不了/.test(why)) return 'badRoles';
   if (why==='开关已关' || /^已停班：/.test(why)) return 'halt';
   return null;
 };
@@ -31,7 +32,16 @@ export function checkNight(night, children, runs, at) {
   for (let i=0;i<picks.length;i++) {
     const pick = byName.get('apick-'+i);
     if (!follows(pick,prior) || !completed(pick,start,end) || !pick.result || state) return missing;
-    const {item,why} = pick.result;
+    const {item,why,waitMs} = pick.result;
+    // 等额度恢复（#160）：睡醒接着看下一轮，不是收工
+    if (item===null && waitMs>0) {
+      const nap = byName.get('wait-a-'+i);
+      if (nap?.kind!=='sleep' || !follows(nap,pick)) return missing;
+      if (!nap.endedAt) { if (night.endedAt || i!==picks.length-1) return missing; state = 'cooldown'; break; }
+      if (nap.status!=='completed' || !(ms(nap.startedAt)<=ms(nap.endedAt) && ms(nap.endedAt)<=end)) return missing;
+      prior = nap;
+      continue;
+    }
     if (item===null) {
       state = endReason(why,why==='到点了'?ms(pick.endedAt):ms(pick.startedAt),due);
       if (!state || (failures>=3 && state==='empty')) return missing;

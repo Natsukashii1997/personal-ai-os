@@ -1988,7 +1988,7 @@ export function extractNightEvidence({
       continue;
     }
 
-    // 第 4 版指派模式单线取活：apick-<轮>，结果 { item | null, why }
+    // 第 4 版指派模式单线取活：apick-<轮>，结果 { item | null, why }；带 waitMs 的是等额度恢复，不是收工（#160）
     const apickMatch = s.name.match(/^apick-(\d+)$/);
     if (apickMatch) {
       sawAssignedPick = true;
@@ -1996,11 +1996,13 @@ export function extractNightEvidence({
       const res = s.status === 'completed' && s.result && typeof s.result === 'object' && 'item' in s.result ? s.result : null;
       const itemId = typeof res?.item?.id === 'string' && res.item.id.trim() ? res.item.id.trim() : null;
       const validCompleted = Boolean(res) && (Boolean(itemId) || res.item === null);
-      const kind = validCompleted ? (itemId ? 'item' : 'done') : null;
+      const waitMs = validCompleted && !itemId && Number.isFinite(res.waitMs) && res.waitMs > 0 ? res.waitMs : 0;
+      const kind = validCompleted ? (itemId ? 'item' : waitMs ? 'wait' : 'done') : null;
       const why = validCompleted && typeof res?.why === 'string' ? res.why : '';
-      pickSteps.push({ name: s.name, lane: 'a', round, status: s.status, valid: validCompleted, kind, itemId, waitMs: 0, why });
+      pickSteps.push({ name: s.name, lane: 'a', round, status: s.status, valid: validCompleted, kind, itemId, waitMs, why });
       if (validCompleted) {
         if (itemId) pickedIds.add(itemId);
+        if (kind === 'wait') pickWaitByKey.set(`a-${round}`, { waitMs, why });
         if (kind === 'done') {
           laneEndReasons.push({ lane: 'a', round, why });
           completedDoneLanes.add('a');
@@ -2042,11 +2044,11 @@ export function extractNightEvidence({
       continue;
     }
 
-    const waitMatch = s.name.match(/^wait-(\d+)-(\d+)$/);
+    const waitMatch = s.name.match(/^wait-(\d+|a)-(\d+)$/);
     if (waitMatch) {
       const w = {
         name: s.name,
-        lane: Number(waitMatch[1]),
+        lane: waitMatch[1] === 'a' ? 'a' : Number(waitMatch[1]),
         round: Number(waitMatch[2]),
         kind: s.kind ?? null,
         status: s.status ?? null,

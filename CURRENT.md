@@ -2,6 +2,18 @@
 
 更新：2026-12-22。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
 
+## 负责人可选：每个环节选首选和备用（2026-12-22，Claude，常浩定核心逻辑并回「自动换备用」；已提交 claude/160-role-picks，设置界面待常浩看预览、未上线）
+
+- 时间：开工 2026-12-22 17:50。#160。流程固定、负责人可换是底座的核心逻辑，原来审查顺序、替补和模型都写死在代码里。
+- 改了哪些文件：`workflows/paios.ts`、`scripts/paios-lib.mjs` 开工时读负责人设置并锁定，首选不行换备用、只换一次，额度从 T3 线程报错认，夜班取活前先看设置和额度；`workbench/` 的恢复、诊断、独立审查核对、停止说法和 `verify/check.mjs` 认得新情况；`docs/design/workbench-roles/` 是设置界面预览。已登记 DECIDED.md 两行。
+- 测试：新增 `tests/role-picks.test.mjs`。`node --test tests/*.test.mjs` 全量结果见 PR。
+- 验证环境：替身（假 T3 真跑工作流）。额度识别用真实 T3 运行库只读核对：历史 8 次额度用完全部认出。未在真实环境验证：没有用这份设置派过真任务，Antigravity 的档位参数要真派一次才能确认。
+- 外部前提与实测：依赖 T3 把供应方报错写进 `orchestration_v2_projection_turn_items`（type 为 error，failure 带 class、resetAt），2026-12-22 在本机库核对过。
+- 截图：无，界面未上线。预览 https://claude.ai/artifact/C7McNAPgHKmuogya2fUbfC 。
+- 发布与回读：见 PR。没有 `roles.json` 时照原默认顺序。新增了步骤但没升版本号，拉齐前必须没有未结束的 paios-night、paios-dev、paios-task。回滚：退回本 PR；或删掉 `roles.json` 就回到默认顺序。
+- 遗留：设置界面待选定后另做；从待办取活的测试模式仍走 paios-dev 第 5 版，不看这份设置。
+- 本轮新坑：无。
+
 ## 合并官定时巡视续办（2026-12-16 Codex 实施，2026-12-22 Claude 变基，#135、PR #136，常浩授权到开 PR 和独立审查，未合并、未发布）
 
 - 时间：开工 2026-12-16 22:47。复用工作台定时检查，只读核查与具名委托分开。
@@ -86,28 +98,6 @@
 - 截图：同目录 local-1280-original.png、live-1440-first.png、live-1280-evidence.png。
 - 发布与回读：执行器合并 e13ddbf，主目录快进。原件备份验证、空闲后切换一次，正式回读通过。撤回按授权走 `merge_act.py revert personal-ai-os#128`，不用迁移数据。
 - 遗留：同一分步交出与接回后都实际派出、同夜挂起后推进独立任务并核早报均仅隔离正例。自然发生时再核，连同末件仅启动的在途记录。未声明节省量。
-- 本轮新坑：无。
-
-## C2 第五轮返修（2026-12-16，Codex，#127，按常浩授权继续复审，已提交，未发布）
-
-- 时间：开工 2026-12-16 14:44。救援后连续派出多件须核对每一件的交回。
-- 改了哪些文件：recovery-progress 去掉逐件猜测，用同一份计划逐轮配对。recovery-attempts 核对进度员和末件在途。补测试及接口约定 5.19，归档 D1 旧交接。
-- 测试：`node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 结果 `ℹ pass 297` / `ℹ fail 0`。新增 19 项，旧版 16 项失败。全量见 PR。
-- 验证环境：真实，50 次运行、26 点只读对齐。模拟 T3 执行原脚本，救援后连续派发两步通过，删去中间交回后待核对。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 serial-all-red.log、serial-all-green.log、target6.log、audit.json、cost.json。
-- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
-- 发布与回读：未发布。分步双向交接与同夜挂起后派出独立后件仍待自然验证。
-- 本轮新坑：无。
-
-## C2 第四轮返修（2026-12-16，Codex，#127，按常浩授权返修和复审，已提交，未发布）
-
-- 时间：开工 2026-12-16 14:25。补核父记录缺失而子运行仍在的情况。
-- 改了哪些文件：recovery-progress 逐轮登记配对，排除有独立启动依据的后续派发。recovery-attempts 沿用原顺序核对。补充测试与接口约定 5.19。
-- 测试：定向 `node --test tests/{diagnosis*,recovery*,delivery-cost,goals,goal-*,handoff*,night-*,execution-evidence}.test.mjs` 结果 `ℹ pass 278` / `ℹ fail 0`。新增 20 项，旧版 16 项失败。全量见 PR。
-- 验证环境：真实，既有 50 次运行、26 点对齐，旧报告及 9 项输出一致。新反例用临时 SQLite，不派工程。
-- 外部前提与实测：evidence/c2-recovery-20261216-1155/ 下 ledger-all-red.log、ledger-all-green.log、target5.log、audit.json、cost.json。各一次快照。
-- 截图：同目录 local-1280-evidence.png、local-1440-first.png。
-- 发布与回读：未发布。双向交接与夜班挂起后继续待自然验证。
 - 本轮新坑：无。
 
 ## 主线
