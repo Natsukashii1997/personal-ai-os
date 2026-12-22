@@ -2658,6 +2658,11 @@ function checkAssignedReport({ report, parent, evidence, parentSteps, findChildF
 
   const c = { total: 0, done: 0, waiting: 0, parked: 0, skipped: 0, pending: 0 };
   let complete = known, allMerged = true;
+  // 到点没做完的，照 T3 的停止原因重算；标题取自取活步骤里任务说明的第一行
+  const cuts = [];
+  const isCut = reason => /已[到过]当班截止时间/.test(String(reason ?? ''));
+  const titles = new Map(parentSteps.filter(s => s.status === 'completed' && /^apick-\d+$/.test(s.name ?? '') && s.result?.item?.id)
+    .map(s => [s.result.item.id, String(s.result.item.task ?? '').split('\n')[0].slice(0, 40)]));
   const count = status => {
     if (typeof status !== 'string' || status === 'total' || !Object.hasOwn(c, status)) { complete = false; return; }
     c[status]++;
@@ -2678,8 +2683,13 @@ function checkAssignedReport({ report, parent, evidence, parentSteps, findChildF
     // 未开工的整件、没拆出步骤的任务、一次做完，各只计一步。被替换的旧步骤不计。
     const live = task?.steps.filter(s => s?.status !== 'replaced') ?? [];
     if (live.length) {
-      for (const step of live) count(step?.status);
+      for (const step of live) {
+        count(step?.status);
+        if (step?.status !== 'done' && isCut(step?.reason)) cuts.push(`第 ${step.n} 步「${step.title}」`);
+      }
     } else {
+      const reason = task ? task.ended : resolveTerminalReason(child, entry);
+      if (!['merged', 'skipped'].includes(status) && isCut(reason)) cuts.push(`「${titles.get(id) || id}」`);
       count(({ merged: 'done', 'waiting-owner': 'waiting', parked: 'parked', skipped: 'pending' })[status]);
     }
     if (task && stepValue && child?.result && !isDeepStrictEqual(stepValue.steps, child.result.steps)) {
@@ -2709,13 +2719,13 @@ function checkAssignedReport({ report, parent, evidence, parentSteps, findChildF
   check('stepCounts', numbersOk, complete
     ? (numbersOk ? '步骤计数与 T3 一致' : '步骤计数缺失或有误，T3 核得 ' + JSON.stringify(c))
     : '任务或步骤证据不完整，无法核实步骤计数');
-  const titleOk = complete && early !== null && assignedHeadlineMatches(report.headline, c, allMerged, early, parent, evidence.reportStep);
-  check('headline', titleOk, titleOk ? '报告首句与 T3 的收工情况和步骤计数一致' : '报告首句缺失，或收工结论、剩余时间、步骤数字无法与 T3 对上');
+  const titleOk = complete && early !== null && assignedHeadlineMatches(report.headline, c, allMerged, early, parent, evidence.reportStep, cuts);
+  check('headline', titleOk, titleOk ? '报告首句与 T3 的收工情况和步骤计数一致' : '报告首句缺失，或收工结论、剩余时间、步骤数字、到点没做完的清单无法与 T3 对上');
 }
 
-function assignedHeadlineMatches(text, c, allMerged, early, parent, reportStep) {
+function assignedHeadlineMatches(text, c, allMerged, early, parent, reportStep, cuts) {
   if (!c.total) return text === '';
-  const suffix = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ''}。`;
+  const suffix = `按步骤算：共 ${c.total} 步，合并 ${c.done}，等你 ${c.waiting}，放一边 ${c.parked}，跳过 ${c.skipped}${c.pending ? `，没开始 ${c.pending}` : ''}。${cuts.length ? `到点没做完：${cuts.join('、')}。` : ''}`;
   if (typeof text !== 'string' || !text.endsWith(suffix)) return false;
   const lead = text.slice(0, -suffix.length);
   const warning = '⚠ 这一晚没有产出：没有一步走完到确认合并（合没合以 PR 和主干为准）。';

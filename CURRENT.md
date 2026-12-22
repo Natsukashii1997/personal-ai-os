@@ -5,13 +5,13 @@
 ## 夜班到点收工（2026-12-22，Claude，常浩回「按推荐」：收工后最多再给 30 分钟；已提交 claude/158-night-deadline，合并结果见 PR）
 
 - 时间：开工 2026-12-22 16:36。#158。12-08 晚过了 07:00 还在换执行方重开，早报 10:03 才写出来。
-- 改了哪些文件：`workflows/paios.ts` 步骤里换家、审查、返修、进度复核、等额度、等检查、等合并、提问都看收工时间，早报写明哪步到点没做完，防睡眠延到收工后 1 小时；`scripts/paios-lib.mjs` 同步纯函数；`workbench/diagnosis.mjs`、`workbench/recovery-attempts.mjs` 认得步骤里的到点停止。已登记 DECIDED.md。
-- 测试：新增 `tests/night-deadline.test.mjs` 9 条，旧代码 8 红 1 绿，改后全绿。全量结果见 PR。
+- 改了哪些文件：`workflows/paios.ts` 步骤里换家、审查、返修、进度复核、等额度、等检查、等合并、提问都看收工时间，早报写明哪步到点没做完，防睡眠延到收工后 1 小时；`scripts/paios-lib.mjs` 同步纯函数；`workbench/diagnosis.mjs`、`workbench/recovery-attempts.mjs` 认得步骤里的到点停止；`verify/check.mjs` 照 T3 停止原因重算到点没做完的清单（独立审查 P1-01）。已登记 DECIDED.md。
+- 测试：新增 `tests/night-deadline.test.mjs` 10 条（先写的 9 条在旧代码上 8 红 1 绿），`tests/night-report-evidence.test.mjs` 加 1 条，改后全绿。全量结果见 PR。
 - 验证环境：替身（假 T3 重放 12-08 时间线）。未在真实环境验证：没有真夜班跑到过收工点，等下一次自然发生。
 - 外部前提与实测：T3 官方说明写明 `timeout` 到时会停掉在跑的一轮，崩溃后自动重来的那次重新计时。12-08 真实记录里 3 小时时限实际 3 小时 3 分停下。
 - 截图：无界面改动。
-- 发布与回读：见 PR。回滚：退回本 PR 后重建 `~/.t3/workflows/paios.ts` 软链。
-- 遗留：合并后盯主干、变红退回不受收工时间限制，最多约 40 分钟，退回更久。
+- 发布与回读：见 PR。新增了步骤但没升工作流版本号，拉齐前必须没有未结束的 paios-night、paios-dev、paios-task（暂停的也算）。回滚：退回本 PR 后重建 `~/.t3/workflows/paios.ts` 软链。
+- 遗留：执行方一轮中途崩溃时 T3 会自动重来一次并重新计时，那一轮可能超过 30 分钟宽限，官方选项里没有关掉它的开关。合并后盯主干、变红退回不受收工时间限制，最多约 40 分钟，退回更久。
 - 本轮新坑：L-10。
 
 ## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）

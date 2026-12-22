@@ -49,10 +49,10 @@ function fixture() {
   return { report: structuredClone(report), runs, steps };
 }
 
-function compare({ report, runs, steps }) {
+function compare({ report, runs, steps, taskSteps = [] }) {
   return compareWithReport({
     dateKey: date, reportText: JSON.stringify(report), t3Status: 'ok',
-    runsById: new Map(runs.map(r => [r.runId, r])), stepsByRun: new Map([['night', steps]]),
+    runsById: new Map(runs.map(r => [r.runId, r])), stepsByRun: new Map([['night', steps], ['task', taskSteps]]),
     mergedPrList: [{ url: pr, mergedAtBeijing: '2026-12-13 02:00:00' }],
     runGh: async () => { throw new Error('测试不访问网络'); },
   });
@@ -203,4 +203,35 @@ test('指派班分步结果需要明确空数组，父子任一漏存都不能�
     const result = await compare(f);
     assert.equal(result.checks.some(c => c.status === '不一致' && /pending/.test(c.target)), missing !== 'none', missing);
   }
+});
+
+test('到点没做完的清单照 T3 停止原因核对：写对算一致，漏写、写错、多写都要发现（#158）', async () => {
+  const reason = '放一边：实现失败（已到当班截止时间（antigravity、claude、codex））';
+  const cutFixture = () => {
+    const f = fixture();
+    const parentTask = f.steps.find(s => s.name === 'item-q-b').result.value;
+    for (const t of [parentTask, f.runs[1].result, f.report.items[0]]) Object.assign(t.steps[2], { status: 'parked', reason });
+    f.runs.push({ runId: 'fourth', workflow: 'paios-dev', parentRunId: 'task', parentWait: 'step-4', status: 'stopped', detail: reason });
+    f.taskSteps = [{ name: 'pr-4', status: 'completed', result: { prUrl: '', pending: [] }, started_at: at, ended_at: at }];
+    f.steps.find(s => s.name === 'apick-1').result.item.task = '精修设置页\n第二行不进标题';
+    f.steps.find(s => s.name === 'item-q-a').result.reason = f.runs[3].detail = f.report.items[1].reason = reason;
+    f.report.items[1].title = '精修设置页';
+    f.steps.find(s => s.name === 'apick-2').result.why = '到点了';
+    f.runs[0].input.until = at;
+    f.report.early = false;
+    f.report.stepCounts = { total: 4, done: 1, waiting: 1, parked: 2, skipped: 0, pending: 0 };
+    f.report.headline = '按步骤算：共 4 步，合并 1，等你 1，放一边 2，跳过 0。到点没做完：第 4 步「装机」、「精修设置页」。';
+    f.steps.at(-1).result = '夜班报告\n' + f.report.headline;
+    return f;
+  };
+  const good = await compare(cutFixture());
+  assert.deepEqual(good.checks.filter(c => c.status !== '一致'), []);
+  for (const [from, to] of [['到点没做完：第 4 步「装机」、「精修设置页」。', ''], ['第 4 步', '第 3 步'], ['、「精修设置页」', ''], ['「精修设置页」。', '「精修设置页」、「别的」。']]) {
+    const f = cutFixture();
+    f.report.headline = f.report.headline.replace(from, to);
+    assert.deepEqual((await compare(f)).checks.filter(c => c.status !== '一致').map(c => c.target), ['headline'], from);
+  }
+  const plain = fixture();
+  plain.report.headline += '到点没做完：第 4 步「装机」。';
+  assert.equal((await compare(plain)).status, '不一致');
 });

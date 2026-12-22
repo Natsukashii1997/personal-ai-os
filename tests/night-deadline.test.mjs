@@ -33,6 +33,7 @@ function world(at, takes, over = {}) {
       if (a.startsWith("pr view") && a.includes("url,state,baseRefName")) return ok(JSON.stringify({ url: PR, state: w.state, baseRefName: "main", headRefName: w.head, headRefOid: A, isCrossRepository: false, mergeCommit: w.state === "MERGED" ? { oid: "c".repeat(40) } : null }));
       if (a.startsWith("pr view")) return ok(`${"c".repeat(40)}\n`);
       if (a.startsWith("pr list")) return ok("[]");
+      if (a.includes("/compare/main...")) return ok("diff --git a/web/index.html b/web/index.html\n--- a/web/index.html\n+++ b/web/index.html\n@@ -1 +1 @@\n-<nav>旧</nav>\n+<nav>新</nav>\n");
       if (a.includes("check-runs")) return ok('{"s":"completed","c":"success"}\n');
       if (a.includes("/status")) return ok('{"state":"success","total":0}');
       if (a.includes("merge_act.py auto")) { if (!over.slowMerge) w.state = "MERGED"; return ok("merged"); }
@@ -113,13 +114,22 @@ test("在跑的一轮在宽限里做完：PR 留着，不派审查；审查在�
   }
 });
 
+test("审查方说碰到硬清单、补核却到点没派出：写到点没核完，不写成等常浩", async () => {
+  const claim = { verdict: "pass", issues: [], summary: "导航改了", hardList: true, hardKind: "identity", hardEvidence: [] };
+  const w = world("06:00", [["impl", 50, IMPL], ["review", 15, claim]], { store: openNight() });
+  const r = await dev(w);
+  assert.deepEqual(w.agents.map((x) => x.name), ["impl-0", "review-0-0"]);
+  assert.match(r.reason, /^放一边：审查失败（已到当班截止时间.*没核完：导航改了.*PR 保留 https:/);
+});
+
 test("等检查只等到收工；已交出去的合并最多再等 30 分钟", async () => {
   const a = world("06:00", [["impl", 20, IMPL], ["review", 10, PASS]], { store: openNight(), stuck: true });
   const ra = await dev(a);
   assert.match(ra.reason, /已到当班截止时间/);
   assert.ok(a.t <= T("07:01"), new Date(a.t).toISOString());
   const b = world("06:00", [["impl", 40, IMPL], ["review", 10, PASS]], { store: openNight(), slowMerge: true });
-  await dev(b);
+  const rb = await dev(b);
+  assert.match(rb.reason, /没合上（已到当班截止时间，已登记/);
   assert.equal(b.waits.at(-1).name, "merged");
   assert.ok(b.t <= T("07:31"), new Date(b.t).toISOString());
 });
