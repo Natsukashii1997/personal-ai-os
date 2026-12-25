@@ -1,5 +1,5 @@
-// 用本机的 Chrome 打开真页面来测：无头运行，经调试端口发真实的鼠标和键盘事件，不装任何依赖。
-// 找不到 Chrome 就返回 null，测试跳过；CI 上必须有（见 pages.test.mjs），免得悄悄不跑。
+// 用无头浏览器打开真页面来测：经调试端口发真实的鼠标和键盘事件，不装任何依赖。
+// 找不到就返回 null，测试跳过，并提示怎么装；CI 上必须有（见 pages.test.mjs），免得悄悄不跑。
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -7,8 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { LOAD_BINDING, pageRecorder } from './image-ready.mjs';
 
-// 首选不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell）：用日常那个 Chrome 时，
-// 测试漏关的无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里。
+// 只用不是日常 Chrome 的无头内核（Playwright 装过的 chrome-headless-shell），macOS 上找不到也不退回日常 Chrome：用日常那个时，
+// 无头实例会被系统当成「正在运行的 Chrome」，之后点链接都送进这个看不见的实例里，它退出时还会弹「已不能再打开」（agent-kit 全局坑 G-55）。
+// /usr/bin 下的两个给 Linux 的 CI 用。
 // 缓存位置照 Playwright 的规则：设了 PLAYWRIGHT_BROWSERS_PATH 就只看它（0 表示装在项目依赖里，本仓库没有依赖，不看）；
 // 否则按系统只看一处：macOS 看 ~/Library/Caches，其他看 XDG_CACHE_HOME（默认 ~/.cache），免得在 Linux 上挑中别的系统的缓存。
 const playwrightRoots = () => {
@@ -26,7 +27,8 @@ const headlessShell = () => {
   }
   return null;
 };
-export const CHROME = [process.env.CHROME_BIN, headlessShell(), '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
+export const CHROME = [process.env.CHROME_BIN, headlessShell(), '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && fs.existsSync(p)) ?? null;
+if (!CHROME) console.error('找不到无头浏览器，页面测试会跳过。先运行 npx playwright install chromium-headless-shell，或用 CHROME_BIN 指定');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const PREFIX = 'paios-chrome-';
 // chrome-headless-shell 本身就是无头的另一套实现，不认 --headless=new；只有完整 Chrome 才加这个参数
