@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { createWorkbenchServer } from '../workbench/server.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { at, devRun, makeT3Db, PR } from './helpers/t3-db.mjs';
-import { openPage } from './helpers/chrome.mjs';
+import { CHROME, openPage } from './helpers/chrome.mjs';
+
+const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 
 const stopped = (over = {}) => devRun({
   id: 'root', key: 'dev/job/', version: 8, status: 'stopped',
@@ -136,7 +138,7 @@ test('读取失败不报告零受阻，不泄露路径，保留原记录', async
   assert.equal(await readFile(file,'utf8'),'私人内容');
 });
 
-for (const [width,height] of [[1440,900],[1280,800]]) test('诊断报告真实点击、刷新、重开和错态 · '+width, async t=>{
+for (const [width,height] of [[1440,900],[1280,800]]) test('诊断报告真实点击、刷新、重开和错态 · '+width, { skip }, async t=>{
   const {url,file} = await fixture(t,[stopped()]);
   const p = await openPage(t,{width,height});
   const open = async () => {
