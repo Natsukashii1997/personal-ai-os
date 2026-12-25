@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { createWorkbenchServer } from '../workbench/server.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { at, devRun, makeT3Db } from './helpers/t3-db.mjs';
-import { openPage } from './helpers/chrome.mjs';
+import { CHROME, openPage } from './helpers/chrome.mjs';
+
+const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 
 const stopped = (over = {}) => devRun({
   id: 'root', key: 'dev/job/', version: 8, status: 'stopped',
@@ -147,7 +149,7 @@ test('旧版固定实现候补和不认识的版本分开，旧版不套用新�
   }
 });
 
-for (const [width,height] of [[1440,900],[1280,800]]) test('恢复核对展开、刷新、重开与错态 · '+width,async t=>{
+for (const [width,height] of [[1440,900],[1280,800]]) test('恢复核对展开、刷新、重开与错态 · '+width,{ skip },async t=>{
   const {url,file,reads}=await fixture(t,[stopped({steps:[...first(),...second()]})]);
   const p=await openPage(t,{width,height});
   const open=async()=>{
