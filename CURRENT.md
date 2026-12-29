@@ -1,6 +1,17 @@
 # 当前状态
 
-更新：2026-12-22。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
+更新：2026-12-29。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
+
+## 首页主标题改为「最好的偷懒方式是一次性做好」（2026-12-29，Claude，常浩点名改；已提交 claude/174-home-title，合并和上线见 PR）
+
+- 时间：开工 2026-12-29 12:38。#174。「一次性做好」沿用原来「没有意义」的灰色渐变和联动。
+- 改了哪些文件：`workbench/public/` 的 `index.html`、`styles.css` 和定稿 `docs/design/workbench-home-b/index.html` 同批改；`tests/decided-ui.test.mjs` 换定稿指纹，删掉一条空隙样式后位置编号减 1。已登记 DECIDED.md。
+- 测试：全量结果见 PR。
+- 验证环境：替身（假工作台，无头浏览器）。1280、1440、1920 三种宽度都不换行、不溢出、居中。上线后的真页面核对写在 PR。
+- 外部前提与实测：无。
+- 截图：docs/design/workbench-home-title/ 的 before/、after/。
+- 发布与回读：见 PR。回滚：退回本 PR。
+- 本轮新坑：无。
 
 ## 流程页和报告写明实际用的型号（2026-12-22，Claude，常浩回「写明型号」；已验收）
 
@@ -82,17 +93,6 @@
 - 发布与回读：见 PR。新增了步骤但没升工作流版本号，拉齐前必须没有未结束的 paios-night、paios-dev、paios-task（暂停的也算）。回滚：退回本 PR 后重建 `~/.t3/workflows/paios.ts` 软链。
 - 遗留：执行方一轮中途崩溃时 T3 会自动重来一次并重新计时，那一轮可能超过 30 分钟宽限，官方选项里没有关掉它的开关。合并后盯主干、变红退回不受收工时间限制，最多约 40 分钟，退回更久。
 - 本轮新坑：L-10。
-
-## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）
-
-- 时间：开工 2026-12-18 10:40。#146。应用图标与新字标已随 #145 进 main，本单只做应用与改名。
-- 改了哪些文件：新增 desktop/macos/NXTAIOS.swift、scripts/build-mac-app.sh、tests/mac-app.test.mjs；工作台页面、定稿源码、五份报告页、workbench-service.sh 的页面标记改名为 NXT AIOS，定稿指纹同批更新；README 加用法；已登记 DECIDED.md 两行。
-- 测试：node --test tests/*.test.mjs，ℹ pass 900 / ℹ fail 0。
-- 验证环境：真实。~/Applications/NXT AIOS.app 打开直连常驻 4317，未另起进程；菜单「重新载入」实点生效。兜底拉起用临时端口 4399、隔离 HOME 实测 /api/health 回 200。未验：常驻服务停掉后 kickstart 这条，需停真实服务。
-- 外部前提与实测：依赖 launchd 任务 cn.personal-ai-os.workbench 与本机 swiftc。图标与 docs/design/app-icon/ 原件逐字节相同。
-- 截图：本机 evidence/nxt-app-20261218/。
-- 发布与回读：未合并。页面改名要等 #147 合入、主目录拉齐、常驻服务重启后才在应用里看到。回滚：删 ~/Applications/NXT AIOS.app；页面改名回退本 PR。
-- 本轮新坑：无。
 
 ## 主线
 

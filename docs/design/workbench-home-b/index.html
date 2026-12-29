@@ -299,11 +299,10 @@ html[data-v="b"] .steps::before{box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 2px 6px
 html[data-v="b"] .hero h1{font-weight:700;white-space:nowrap}
 html[data-v="b"] .hero-sub{margin-top:8px;font-size:16px;line-height:24px;font-weight:400;color:#68686d}
 html[data-v="b"] .entry{margin-top:calc(59*var(--u) - 8px)}
-/* 主标题「我需要 一些没有意义的时间」：「我需要」后留一段空隙；「没有意义」从墨色淡到浅灰、字距放开 */
-.h-gap{display:inline-block;width:.42em}
+/* 主标题「最好的偷懒方式是一次性做好」：「一次性做好」从墨色淡到浅灰、字距放开；它在句尾，右边收回末字多出的字距，整句才居中 */
 html[data-v="b"] .mark{padding-inline:0}
 html[data-v="b"] .mark-art{display:none}
-html[data-v="b"] .mark-word{--mw-head:#1d1d1f;--mw-stop:15%;--mw-tail:#c2c4cb;display:inline-block;margin-inline:.04em 0;letter-spacing:.08em;color:transparent;background:linear-gradient(90deg,var(--mw-head) 0%,var(--mw-head) var(--mw-stop),var(--mw-tail) 100%);-webkit-background-clip:text;background-clip:text;transition:opacity .24s var(--ease)}
+html[data-v="b"] .mark-word{--mw-head:#1d1d1f;--mw-stop:15%;--mw-tail:#c2c4cb;display:inline-block;margin-inline:.04em -.08em;letter-spacing:.08em;color:transparent;background:linear-gradient(90deg,var(--mw-head) 0%,var(--mw-head) var(--mw-stop),var(--mw-tail) 100%);-webkit-background-clip:text;background-clip:text;transition:opacity .24s var(--ease)}
 html[data-v="b"] .cmp-surface{border:1px solid rgba(0,0,0,.11);background:#fff;animation:none;box-shadow:0 1px 2px rgba(0,0,0,.03),0 10px 28px -14px rgba(0,0,0,.10);transition:border-color .2s var(--ease),box-shadow .24s var(--ease)}
 html[data-v="b"] .cmp-in{padding:14px 12px 12px 12px}
 html[data-v="b"] #ta,html[data-v="b"] .ghost{font-size:16px;line-height:24px}
@@ -1082,7 +1081,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
   <!-- ① 交代 -->
   <section class="s1 hero" id="s1">
     <div class="col">
-      <h1><span class="h-lead">我需要</span><span class="h-gap" aria-hidden="true"> </span>一些<span class="mark"><span class="mark-word">没有意义</span><svg class="mark-art" viewBox="0 0 200 113" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M38 20C78 10 150 9 178 24C196 34 197 74 176 88C146 104 62 106 30 91C8 80 5 44 24 29C40 17 76 13 104 15"/></svg></span>的时间</h1>
+      <h1>最好的偷懒方式是<span class="mark"><span class="mark-word">一次性做好</span><svg class="mark-art" viewBox="0 0 200 113" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M38 20C78 10 150 9 178 24C196 34 197 74 176 88C146 104 62 106 30 91C8 80 5 44 24 29C40 17 76 13 104 15"/></svg></span></h1>
       <p class="hero-sub">交给多 Agent 协同推进、审查并安全合入</p>
       <div class="entry">
         <div class="composer" id="composer">
@@ -1275,7 +1274,7 @@ function renderRecs(){
 function hasText(){return ta.value.length>0||composing;}
 function stopGhost(){gen++;ghost.hidden=true;ghost.classList.remove('idle','ready');gtext.textContent='';}
 
-/* 创意 2：「没有意义」四字的活态渐隐（输入越多明显向白纸化淡 + 鼠标掠过轻波随动） */
+/* 创意 2：「一次性做好」五字的活态渐隐（输入越多明显向白纸化淡 + 鼠标掠过轻波随动） */
 const markWord=$('.mark-word'),heroH1=$('#s1 h1');
 let markHoverShift=0;
 function updateMarkFade(){
