@@ -19,8 +19,8 @@ export const stopGhost = () => { gen += 1; ghost.hidden = true; ghost.classList.
 function updateMarkFade() {
   if (!markWord) return;
   const p = Math.min(1, ta.value.trim().length / 22);
-  const stop = Math.max(0, Math.min(34, 15 - p * 15 + markHoverShift));
-  const h = Math.round(29 + p * 122), t = Math.round(194 + p * 44);
+  const stop = Math.max(0, Math.min(34, 8 - p * 8 + markHoverShift));
+  const h = Math.round(62 + p * 89), t = Math.round(200 + p * 38);
   markWord.style.setProperty('--mw-head', `rgb(${h},${h},${h + 4})`);
   markWord.style.setProperty('--mw-stop', `${stop.toFixed(1)}%`);
   markWord.style.setProperty('--mw-tail', `rgb(${t},${t + 1},${Math.min(246, t + 6)})`);

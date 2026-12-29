@@ -286,10 +286,10 @@ html[data-v="b"] .steps::before{box-shadow:0 0 0 .75px rgba(0,0,0,.06),0 2px 6px
 html[data-v="b"] .hero h1{font-weight:700;white-space:nowrap}
 html[data-v="b"] .hero-sub{margin-top:8px;font-size:16px;line-height:24px;font-weight:400;color:#68686d}
 html[data-v="b"] .entry{margin-top:calc(59*var(--u) - 8px)}
-/* 主标题「最好的偷懒方式是一次性做好」：「一次性做好」从墨色淡到浅灰、字距放开；它在句尾，右边收回末字多出的字距，整句才居中 */
+/* 主标题「最好的偷懒方式是一次性做好」：「一次性做好」从「一」起带一点灰，往后逐字变淡到浅灰、字距放开；它在句尾，右边收回末字多出的字距，整句才居中 */
 html[data-v="b"] .mark{padding-inline:0}
 html[data-v="b"] .mark-art{display:none}
-html[data-v="b"] .mark-word{--mw-head:#1d1d1f;--mw-stop:15%;--mw-tail:#c2c4cb;display:inline-block;margin-inline:.04em -.08em;letter-spacing:.08em;color:transparent;background:linear-gradient(90deg,var(--mw-head) 0%,var(--mw-head) var(--mw-stop),var(--mw-tail) 100%);-webkit-background-clip:text;background-clip:text;transition:opacity .24s var(--ease)}
+html[data-v="b"] .mark-word{--mw-head:#3e3e42;--mw-stop:8%;--mw-tail:#c8c9ce;display:inline-block;margin-inline:.04em -.08em;letter-spacing:.08em;color:transparent;background:linear-gradient(90deg,var(--mw-head) 0%,var(--mw-head) var(--mw-stop),var(--mw-tail) 100%);-webkit-background-clip:text;background-clip:text;transition:opacity .24s var(--ease)}
 html[data-v="b"] .cmp-surface{border:1px solid rgba(0,0,0,.11);background:#fff;animation:none;box-shadow:0 1px 2px rgba(0,0,0,.03),0 10px 28px -14px rgba(0,0,0,.10);transition:border-color .2s var(--ease),box-shadow .24s var(--ease)}
 html[data-v="b"] .cmp-in{padding:14px 12px 12px 12px}
 html[data-v="b"] #ta,html[data-v="b"] .ghost{font-size:16px;line-height:24px}
