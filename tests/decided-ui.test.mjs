@@ -24,7 +24,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': '55d3d93c534bbc0c9e7561518206ffdfa16fb8c7f2fa3ab15df83dc7470fa8f6',
+  'index.html': '025f4df111d542eb5518a4d83732bf15984633e509a0a756bd12b56f6f406cc9',
   'bg-field.js': '231d1095a6ede474f9e20f5c18dd6d165b56e2f23faee68c2c893ff161735fa2',
   '../../../workbench/public/meiqiu.js': 'd8a119897e01d948b336722f65930474d0635a069252da0276b51494088a94e0',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
@@ -36,34 +36,34 @@ const DESIGN_SHA = {
 // 样式：定稿里的规则真页面 styles.css 要逐字都有、先后一样。下面是两边已知的、有理由的不同，按在各自文件里的先后写，
 // 每条前面的数字是它前头有几条两边共有的规则（锁住它插在哪：同优先级后写的盖前写的）。多一条、少一条、挪了位置都要改这里并写明理由
 const ONLY_DESIGN = [
-  [242, 'html[data-v="a"] .cmp-frame{display:none}'], // 定稿同一页面带着没选的 A 版，真页面只有 B 版
-  [683, '#s4 .rp-qb p{margin:8px 0 0}'], // 真页面同一处这条加了 text-wrap:pretty（见下面），真数据的长句不在行尾剩一个字
+  [241, 'html[data-v="a"] .cmp-frame{display:none}'], // 定稿同一页面带着没选的 A 版，真页面只有 B 版
+  [682, '#s4 .rp-qb p{margin:8px 0 0}'], // 真页面同一处这条加了 text-wrap:pretty（见下面），真数据的长句不在行尾剩一个字
 ];
 const ONLY_REAL = [
   // 真数据的文字比定稿的示例长：断行、截断（#72）
-  [523, '#s3 .ad>span{text-wrap:pretty}'],
-  [665, '#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}'],
-  [683, '#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}'],
+  [522, '#s3 .ad>span{text-wrap:pretty}'],
+  [664, '#s4 .rp-h :is(h2,span){flex:none;white-space:nowrap}'],
+  [682, '#s4 .rp-qb p{margin:8px 0 0;text-wrap:pretty}'],
   // 以下都追加在样式表最后：「定稿以外只有这几条：真数据里会出现、定稿示例里没有的状态」（#66）
-  [792, '.nav-item[aria-disabled]{cursor:pointer}'], // 侧栏「结果」「设置」去掉了链接，手形照定稿留着（登记表 2026-12-10）
-  [792, '.sys-dot.off{background:var(--stop);box-shadow:none}'], // T3 停了
-  [792, '#s3 .cpa .cown{display:none;gap:8px;margin-top:12px}'], // 拆解后要写理由的答复框
-  [792, '#s3 .cpa .cown.show{display:flex}'],
-  [792, '#s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}'],
-  [792, '#s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}'],
-  [792, '#s3 .stl .cb{color:var(--stop)}'], // 漏了的步骤
-  [792, '#s3 .ms-dot.k-stop::after{background:#e8930c}'], // 停下
-  [792, '#s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}'],
-  [792, '#s3 .ms-dot.k-gap::after{display:none}'],
-  [792, '#s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}'], // 跳过的步骤
-  [792, '#s3 .ms-dot.k-skip::after{display:none}'],
-  [792, '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'],
-  [792, '#s3 .ms-item-r.b{color:var(--stop)}'],
-  [792, '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}'], // 读取中
+  [791, '.nav-item[aria-disabled]{cursor:pointer}'], // 侧栏「结果」「设置」去掉了链接，手形照定稿留着（登记表 2026-12-10）
+  [791, '.sys-dot.off{background:var(--stop);box-shadow:none}'], // T3 停了
+  [791, '#s3 .cpa .cown{display:none;gap:8px;margin-top:12px}'], // 拆解后要写理由的答复框
+  [791, '#s3 .cpa .cown.show{display:flex}'],
+  [791, '#s3 .cpa .cown input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;color:var(--p-ink)}'],
+  [791, '#s3 .cpa .cown input:focus{outline:none;box-shadow:0 0 0 1.5px var(--p-ink)}'],
+  [791, '#s3 .stl .cb{color:var(--stop)}'], // 漏了的步骤
+  [791, '#s3 .ms-dot.k-stop::after{background:#e8930c}'], // 停下
+  [791, '#s3 .ms-dot.k-gap{background:none;box-shadow:inset 0 0 0 2px var(--stop)}'],
+  [791, '#s3 .ms-dot.k-gap::after{display:none}'],
+  [791, '#s3 .ms-dot.k-skip{background:none;box-shadow:inset 0 0 0 2px #dcdce0}'], // 跳过的步骤
+  [791, '#s3 .ms-dot.k-skip::after{display:none}'],
+  [791, '#s3 .ms-item>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'],
+  [791, '#s3 .ms-item-r.b{color:var(--stop)}'],
+  [791, '#s3 .load{padding:120px 0;text-align:center;color:var(--ink-3)}'], // 读取中
   // 报告「怎么做完的」写型号：每个名字占一行，长名和多名用小一号的字（#169，登记表 2026-12-22）
-  [792, '#s4 .rp-ln .who>span:last-child{min-width:0}'],
-  [792, '#s4 .rp-ln .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'],
-  [792, '#s4 .rp-ln .nm.s{font-size:12px;line-height:16px}'],
+  [791, '#s4 .rp-ln .who>span:last-child{min-width:0}'],
+  [791, '#s4 .rp-ln .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'],
+  [791, '#s4 .rp-ln .nm.s{font-size:12px;line-height:16px}'],
 ];
 
 // 顶层规则逐条拆开（@media 这类连同里面的规则算一条），去掉注释；只改排版不改意思的写法规整成一样：
