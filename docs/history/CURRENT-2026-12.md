@@ -1,16 +1,28 @@
-# 交接归档（2026-12-02 ～ 2026-12-16）
+# 交接归档（2026-12-02 ～ 2026-12-18）
 
 从 CURRENT.md 原样挪来的旧交接，新的在上；只增不改。
 
-## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；已提交 claude/146-nxt-aios、未合并，应用已装本机）
+## 夜班到点收工（2026-12-22，Claude，常浩回「按推荐」：收工后最多再给 30 分钟；已提交 claude/158-night-deadline，合并结果见 PR）
+
+- 时间：开工 2026-12-22 16:36。#158。12-08 晚过了 07:00 还在换执行方重开，早报 10:03 才写出来。
+- 改了哪些文件：`workflows/paios.ts` 步骤里换家、审查、返修、进度复核、等额度、等检查、等合并、提问都看收工时间，早报写明哪步到点没做完，防睡眠延到收工后 1 小时；`scripts/paios-lib.mjs` 同步纯函数；`workbench/diagnosis.mjs`、`workbench/recovery-attempts.mjs` 认得步骤里的到点停止；`verify/check.mjs` 照 T3 停止原因重算到点没做完的清单（独立审查 P1-01）。已登记 DECIDED.md。
+- 测试：新增 `tests/night-deadline.test.mjs` 10 条（先写的 9 条在旧代码上 8 红 1 绿），`tests/night-report-evidence.test.mjs` 加 1 条，改后全绿。全量结果见 PR。
+- 验证环境：替身（假 T3 重放 12-08 时间线）。未在真实环境验证：没有真夜班跑到过收工点，等下一次自然发生。
+- 外部前提与实测：T3 官方说明写明 `timeout` 到时会停掉在跑的一轮，崩溃后自动重来的那次重新计时。12-08 真实记录里 3 小时时限实际 3 小时 3 分停下。
+- 截图：无界面改动。
+- 发布与回读：见 PR。新增了步骤但没升工作流版本号，拉齐前必须没有未结束的 paios-night、paios-dev、paios-task（暂停的也算）。回滚：退回本 PR 后重建 `~/.t3/workflows/paios.ts` 软链。
+- 遗留：执行方一轮中途崩溃时 T3 会自动重来一次并重新计时，那一轮可能超过 30 分钟宽限，官方选项里没有关掉它的开关。合并后盯主干、变红退回不受收工时间限制，最多约 40 分钟，退回更久。
+- 本轮新坑：L-10。
+
+## NXT AIOS 命名与本地应用（2026-12-18，Claude，常浩要求命名、搭本地应用并「页面也改名」；常浩说「你自己审查，审完合并」；已合入 44e553b、主目录已拉齐、服务已重启）
 
 - 时间：开工 2026-12-18 10:40。#146。应用图标与新字标已随 #145 进 main，本单只做应用与改名。
 - 改了哪些文件：新增 desktop/macos/NXTAIOS.swift、scripts/build-mac-app.sh、tests/mac-app.test.mjs；工作台页面、定稿源码、五份报告页、workbench-service.sh 的页面标记改名为 NXT AIOS，定稿指纹同批更新；README 加用法；已登记 DECIDED.md 两行。
 - 测试：node --test tests/*.test.mjs，ℹ pass 900 / ℹ fail 0。
-- 验证环境：真实。~/Applications/NXT AIOS.app 打开直连常驻 4317，未另起进程；菜单「重新载入」实点生效。兜底拉起用临时端口 4399、隔离 HOME 实测 /api/health 回 200。未验：常驻服务停掉后 kickstart 这条，需停真实服务。
-- 外部前提与实测：依赖 launchd 任务 cn.personal-ai-os.workbench 与本机 swiftc。图标与 docs/design/app-icon/ 原件逐字节相同。
-- 截图：本机 evidence/nxt-app-20261218/。
-- 发布与回读：未合并。页面改名要等 #147 合入、主目录拉齐、常驻服务重启后才在应用里看到。回滚：删 ~/Applications/NXT AIOS.app；页面改名回退本 PR。
+- 验证环境：真实。~/Applications/NXT AIOS.app 打开直连常驻 4317，未另起进程；菜单「重新载入」实点生效。兜底拉起用 4399、隔离 HOME 实测通过。未验：常驻服务停掉后 kickstart 这条，需停真实服务。
+- 外部前提与实测：依赖 launchd 任务 cn.personal-ai-os.workbench 与本机 swiftc。
+- 截图：evidence/nxt-app-20261218/。
+- 发布与回读：合入 44e553b。Codex 未提交的三份交接先备份（evidence/nxt-app-20261218/codex-uncommitted-backup/），拉齐后三方合并放回、仍未提交。服务已重启，4317 返回新标题。回滚：删 ~/Applications/NXT AIOS.app；页面改名回退本 PR。
 - 本轮新坑：无。
 
 ## 截图途中到点的超时报错补上丢帧原因（2026-12-18，Claude，按原会话派活修偶发失败测试，不合并；已提交，无需发布）
@@ -25,14 +37,158 @@
 - 遗留：那几条测试的耗时上限（如 took < 2100）在机器很忙时仍可能超，本次未见、未改。
 - 本轮新坑：无。
 
-## C2 工程验收与 D3 联合核对（2026-12-16，Codex，常浩授权，纯记录无需发布）
+## T03 第三轮技术复审通过（2026-12-18，Codex，本人已准互传、禁止合并；未提交、未发布）
 
-- 时间：开工 2026-12-16 16:59。对照 4498740 与 e2d4a37。
-- 改了哪些文件：CURRENT.md、docs/DECIDED.md。
-- 测试：node --test 定向 ℹ pass 370 / ℹ fail 0 / ℹ skipped 0。
-- 验证环境：真实，37 份原报告和 7/30 天复盘无差异。五份报告两档 Chrome 通过。隔离重放日检首次耗时有增量，暂不扩展。
-- 外部前提与实测：本机 evidence/d3-joint-20261216-1659/ 下 index.html、joint.json、scope.json、visibility.json。仅以合并提交核对覆盖。
-- 发布与回读：无程序变动。两项 C2 自然场景及两轨后续复用待验，不派单或开班。
+- 时间：开工 2026-12-18 12:46。回复 m-a0457d3268b8 对应 m-fa8fb607f1a2，累计第 3/10 轮。
+- 改了哪些文件：本地 CURRENT.md 及 docs/history/CURRENT-2026-12.md，归档旧交接。未改候选。
+- 测试：新主干 c5b1ac6 加候选两文件，隔离执行 node --test tests/*.test.mjs，ℹ pass 940 / ℹ fail 0。
+- 验证环境：真实驿窗往返和 GitHub 回读，算法用隔离样例。未验真实上游、采用及本人验收。
+- 外部前提与实测：#143 仍为 596f635，原 CI 重跑通过。建议 D 留接入前核实，产物版不明不可标为完整。见 evidence/t03-20261218-0135/pair-142-r3-m-fa8fb607f1a2/verified-m-a0457d3268b8/。
+- 截图：无。
+- 发布与回读：未发布。等本人另行决定是否解除禁合并，未开 T04。
+- 本轮新坑：无。
+
+## T03 #142 协作对生效（2026-12-18，Codex，本人确认至停用；未提交、未发布）
+
+- 时间：开工 2026-12-18 12:37。仅与登记的 Claude 8f90ad76 会话互传审查报告和返修说明，禁止合并。
+- 改了哪些文件：CURRENT.md 及 docs/history/CURRENT-2026-12.md，原样归档旧交接。
+- 测试：node --test tests/handoff*.test.mjs，ℹ pass 35 / ℹ fail 0。
+- 验证环境：真实驿窗，双方身份与[登记](https://github.com/Natsukashii1997/personal-ai-os/issues/142#issuecomment-7830264554)相符。未动运行数据。
+- 外部前提与实测：labelled，m-fa8fb607f1a2 delivered=true，started。见 evidence/t03-20261218-0135/pair-142-r3-m-fa8fb607f1a2/receipt.json。
+- 截图：无。
+- 发布与回读：未发布。草稿 #143 仍为 596f635。收到第 3/10 轮复审先核完整 SHA、登记和停用状态。不开 T04。
+- 本轮新坑：无。
+
+## T03 第二次返修（2026-12-18，Codex，常浩授权原分支推送、更新草稿和 CI，不合并）
+
+- 时间：开工 2026-12-18 11:51。复现 24b1f1a 同单终结冲突导致误放行，A–C 已核。
+- 改了哪些文件：workbench/goal-next.mjs、tests/goal-next.test.mjs。反证先核，子运行须有对应原件，防止另一单晚交掩盖未结单。
+- 测试：node --test tests/*.test.mjs，ℹ pass 938 / ℹ fail 0。联合 88/88，57 处改错均检出。
+- 验证环境：替身（封存、构造、隔离日志）。未验真实运行或采用。
+- 外部前提与实测：[CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50221680088) 首跑截图计时少 1ms 失败，未改代码。同版重跑 937 过，Linux 跳过 plutil，本机通过。
+- 截图：无。
+- 发布与回读：未发布。草稿 #143 自动合并关闭。evidence/t03-20261218-0135/review2-143-1151/ 见验收与复审单。
+- 下一步：Claude 复审 596f6352be21dbbb3e092e9963a81da616ef0d90。禁止合并，不开 T04。
+- 本轮新坑：无。
+
+## T03 第一次返修（2026-12-18，Codex，常浩授权原分支推送、更新草稿和 CI，不合并）
+
+- 时间：开工 2026-12-18 09:52。Claude 复核 e6b5637 的四项阻断均复现，三条建议已逐项核实。
+- 改了哪些文件：workbench/goal-next.mjs、tests/goal-next.test.mjs。缺省独立性先核实。撤回、换版保留原单，终结与交付分开。预算累计。
+- 测试：node --test tests/*.test.mjs，ℹ pass 931 / ℹ fail 0。c18856e 先红 10 项，修后专项 35/35、联合 81/81，41 处故意改错均检出。
+- 验证环境：替身（封存、构造、隔离日志）。新 6400 组和旧 3825 组通过，四份旧结果三版相同。未验真实运行、采用或本人验收。
+- 外部前提与实测：[CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50206761646) 同版 930 过，跳过 plutil，本机通过。#143 草稿，自动合并关闭。
+- 截图：无。
+- 发布与回读：未发布。evidence/t03-20261218-0135/repair-143-0952/ 下验收和复审任务单。未启动 T04。
+- 下一步：Claude 复审 24b1f1a21761cfd13249c02adeabc4321eaca072。真实终结原件供给后续核实。
+- 本轮新坑：无。
+
+## T02 合并与 T03 工程候选（2026-12-18，Codex）
+
+- 时间：开工 2026-12-18 01:35。常浩授权合 T02，核主干后开 T03，步骤重试不打断连续耗尽，已登记 docs/DECIDED.md。
+- 改了哪些文件：T02 经 Hermes 合入 4c1262c。T03 仅新增 workbench/goal-next.mjs、tests/goal-next.test.mjs。只读建议，未接入派发。
+- 测试：node --test tests/*.test.mjs，主干 ℹ pass 896 / ℹ fail 0，T03 ℹ pass 920 / ℹ fail 0。联合 70/70，22 处故意改错均检出，3825 组组合通过，旧四份报告相同。
+- 验证环境：替身（分时样例、构造权限）。真实环境只核 GitHub 和本机仓库，未运行真实任务。
+- 外部前提与实测：主目录拉齐。[同版 CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50119073336) 919 过，Linux 跳过 plutil，本机通过。草稿 #143 自动合并关闭。
+- 截图：无。
+- 发布与回读：未发布。evidence/t03-20261218-0135/ 下 T03-验收与交接.md、Claude-T03-独立复核任务单.md。
+- 下一步：Claude 独立复核 e6b5637d74859f79811574b1daf6f498858fe457。禁止合并 T03，不开 T04。
+- 本轮新坑：无。
+
+## T02 第三轮复审核实（2026-12-18，Codex，常浩要求先不合并，未改代码、未发布）
+
+- 时间：开工 2026-12-18 01:26。Claude 受审版本 635d9b859bc1b74c3e67c16b3ebdabe29ae4c701，出口「通过」。同版 A–D 通过，六条建议未发现需返修的阻断。
+- 改了哪些文件：仅本地交接。T02 可合并，仍保持草稿。主干落地及回读前不开 T03。
+- 测试：node --test tests/*.test.mjs，ℹ pass 896 / ℹ fail 0。专项 46/46，旧四类主干和本版各 100/100，5 处改错分别 3、2、1、1、3 败，恢复通过。
+- 验证环境：替身（脱敏样例、隔离日志实写、固定时钟四份结果逐字相等）。未做真实 T3、采用、本人验收或收益评估。
+- 外部前提与实测：[同版 CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50110428048) 成功，895 过、0 败，Linux 跳过 plutil，本机通过。主干 3522648，草稿 #141，自动合并关闭。
+- 截图：无。
+- 发布与回读：未发布。evidence/t02-20261218-0009/review3-141-0126/ 下有核实报告与 T03-输入与验收交接.md。
+- 遗留：T03 同看原始可见证据与汇总。非开发补原件用新引用。区分步骤重试与独立非耗尽运行，来源不明先核。
+- 本轮新坑：无。
+
+## T02 第二次返修（2026-12-18，Codex，常浩授权修复与复验，已提交、未发布）
+
+- 时间：开工 2026-12-18 01:00。Claude 复审 26c7fba 需返修。新版本 635d9b859bc1b74c3e67c16b3ebdabe29ae4c701。
+- 改了哪些文件：outcome-evidence.mjs 和两份测试。按故障区间处理迟报，日志追加原件恢复完整，补追溯原因、待核引用。
+- 测试：专项先 10 败、12 败，再 46/46。23 组故意改错均拦下。原四类 100/100。本机 node --test tests/*.test.mjs，ℹ pass 896 / ℹ fail 0。
+- 验证环境：真实只读快照与非空隔离样例的四份旧报告分别与主干一致。新判断为隔离验证，未采用、未代验、收益未验。
+- 外部前提与实测：[同版 CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50110428048) 895 过、0 败，Linux 跳过 plutil，本机通过。身份和故障时段仍需上游核实。
+- 截图：无。
+- 发布与回读：未发布。#141 草稿、未合并，自动合并关闭。
+- 交接：evidence/t02-20261218-0009/review2-141-0100/ 有核实报告和 Claude 复审任务单。待 A–D 同版复审，未开 T03。
+- 本轮新坑：无。
+
+## T02 返修（2026-12-18，Codex，待独立复审）
+
+- 时间：开工 2026-12-18 00:39。旧版 6e100a6，先交失败测试 f7de5fa，修复 26c7fba281094d7a3963b6724d73053cf400afb6。
+- 改了哪些文件：仅两个 T02 模块和一份测试。撤回后新开工只计投入，质量核观察时段，未核投入标不完整，重复取最早可见时间，确认前只留线索。原件身份仍由上游核实。
+- 测试：专项先 9 败后 39/39；17 组故意改错均拦下。原四类 100/100，本机全量 889/889。
+- 验证环境：真实只读快照与非空隔离样例的四份旧报告分别与主干一致。新判断为隔离验证，未采用、未代验、收益未验。
+- 外部前提与实测：[同版 CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50105004897) 888 过、0 败，Linux 跳过 plutil，Mac 同项通过。#141 仍为草稿，自动合并关闭。
+- 交接：evidence/t02-20261218-0009/repair-141-0039/ 下有 T02-返修核实与验收.md 和 Claude-T02-返修复审任务单.md。仅复核 1–6 和直接影响。未启动 T03。
+- 本轮新坑：无。
+
+## T01 合并与 T02 工程候选（2026-12-18，Codex）
+
+- 时间：开工 2026-12-18 00:09。T01 #139 按本人授权合入 3522648，主目录已快进。主干 CI 通过后 00:17 启动 T02。
+- 改了哪些文件：T02 新增 objectives、outcome-evidence 及三份测试，核对目标版本、逐项结果和历史投入。原入口与 T01 未改。
+- 测试：专项 33/33，旧功能 100/100。8 组故意改错均被拦下，恢复全过。本机全量 883/883。同版 CI 882 过、0 败，Linux 跳过的 plutil 已在 Mac 通过。
+- 验证环境：真实只读快照的四份旧报告深比较一致，23 件、50 次运行。新判断和日志为隔离样例，未正式采用、未代验，收益未验。
+- 外部前提与实测：[草稿 #141](https://github.com/Natsukashii1997/personal-ai-os/pull/141) 的 HEAD 为 6e100a6aa8405d6cbfcc6b00963d3b038581104e，未合并，自动合并关闭。evidence/t02-20261218-0009/ 下有 T02-验收与交接.md 和 Claude-T02-独立复核任务单.md。
+- 发布与回读：未发布，未派发。只请 Claude 核对同版，未开 T03。
+- 本轮新坑：无。
+
+## T01 复审（2026-12-18，Codex，先不合并）
+
+- 时间：开工 2026-12-18 00:02。保留 76c2eef。
+- 测试：本机全量 867/867，专项 17/17，故意改错 5 败，恢复全过。
+- 验证环境：真实原库只读、隔离副本。
+- 外部前提与实测：CI 成功。evidence/t01-20261217-2229/review2-20261218-0002/T01-第二轮复审结论.md
+- 本轮新坑：无。
+
+## T01 返修（2026-12-17，Codex，常浩授权修复与复验，已推原草稿、未合并）
+
+- 时间：开工 2026-12-17 23:33。原审 62b4686，先交失败测试 2d76a36，再交 76c2eeff5a6c47cb070360c955eb49e77efd914a。
+- 改了哪些文件：tests 下核算辅助函数、专项测试和样例 README。全部 JSON 未动。按事实去重、分项判断暂停，禁派约定从计算结果移出。旧交接原样归档。
+- 测试：专项 17/17，父完误判触发 5 败，恢复两次 17/17。`node --test tests/*.test.mjs` 本机 `ℹ pass 867` / `ℹ fail 0` / `ℹ skipped 0`。
+- 验证环境：真实 T3 只读与本机隔离副本。[CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50091026117) 通过，866 过、0 败，Linux 仅跳过 plutil，Mac 同项已过。
+- 外部前提与实测：[PR #139](https://github.com/Natsukashii1997/personal-ai-os/pull/139) 仍为草稿，自动合并关闭。evidence/t01-20261217-2229/repair-139-2333/T01-返修验收与交接.md。
+- 发布与回读：未采用、未代验。原 Claude 意见仅对应旧版，当前仅 Codex 独立复测。
+- 本轮新坑：无。
+
+## T01 公开交付（2026-12-17，Codex，常浩授权至 CI，未合并）
+
+- 时间：开工 2026-12-17 23:02。建 [#138](https://github.com/Natsukashii1997/personal-ai-os/issues/138)，推送 `codex/138-t01-cases`，开[草稿 #139](https://github.com/Natsukashii1997/personal-ai-os/pull/139)。固定 62b4686b11fbd2341c5a10ec55369070ead89e9e。
+- 测试：推送前 `node --test tests/*.test.mjs` 原样 `ℹ pass 863` / `ℹ fail 0` / `ℹ skipped 0`。同版 CI check SUCCESS，862 过、0 败，Linux 仅跳过 plutil，Mac 同项通过。
+- 验证环境：真实 GitHub。仅 11 个脱敏测试文件，PR 仍为草稿，自动合并关闭。未采用、未验收。
+- 外部前提与实测：[CI](https://github.com/Natsukashii1997/personal-ai-os/actions/runs/50083772559)。本机 evidence/t01-20261217-2229/public-138/ 存复核单、pr-final.json、ci-final.json。
+- 本轮新坑：无。
+
+## T01 分时原件、答案与失败对照（2026-12-17，Codex，常浩授权开工，本地已提交，未发布）
+
+- 时间：开工 2026-12-17 22:29。只做统一路线 §03–04 T01 和 §06 六类构造。主线在下方。
+- 改了哪些文件：独立工作区 `~/.codex/worktrees/t01-20261217/personal-ai-os` 下 tests/fixtures/objectives/、tests/helpers/objective-cases.mjs、tests/objective-cases.test.mjs。主目录只更新交接及原样归档两节。
+- 测试：`node --test tests/*.test.mjs` 原样 `ℹ pass 863` / `ℹ fail 0` / `ℹ skipped 0`。副本故意将父完成判成功，`ℹ fail 4`，还原连续两次 `ℹ pass 13` / `ℹ fail 0`。跨链、跳段回归已补齐。
+- 验证环境：真实 T3 只读 3 案，替身为脱敏时间片与构造反例，干净副本 13/13。无真实重派、正式使用、本人验收或收益验证。T04 的全量与抽核未做。
+- 外部前提与实测：本机 `~/Library/Application Support/personal-ai-os/evidence/t01-20261217-2229/T01-验收与交接.md`。23 目标、50 运行汇总前后一致。独立预期见 independent.md，正式异方审查未做。
+- 截图：无界面改动。
+- 发布与回读：仅本地 `codex/t01-cases`，提交 `62b4686b11fbd2341c5a10ec55369070ead89e9e`，父版 `bd810282cfdf38e472cfd7fbb529bac8c1ea1251`。无 issue、PR、推送或合并。不合入即可撤回。交接不产生额外授权。
+- 本轮新坑：无。
+
+## 路线 2026-12-17
+- 时间：开工 2026-12-17 17:59
+- 测试：交接5/5
+- 验证环境：真实
+- 外部前提与实测：见主线
+- 本轮新坑：无
+
+## D3 第三轮隔离验证已验收（2026-12-16，Codex，常浩决定保留正式版，无需发布）
+
+- 时间：开工 2026-12-16 22:18。已登记 DECIDED.md。
+- 测试：node --test tests/handoff-format.test.mjs ℹ pass 5 / ℹ fail 0。
+- 验证环境：真实，50 次工程无新增，16 条候选各 1 件，复用 0。
+- 外部前提与实测：本机 evidence/d3-natural-20261216-2218/。沿用日检，不补派或加资源。
 - 本轮新坑：无。
 
 ## 原任务自动交接（2026-12-16，#133）
@@ -41,6 +197,16 @@
 - 测试：定向 105 通过。已登记 DECIDED.md。
 - 验证环境：真实，43 项可提请 6，未派发。
 - 外部前提与实测：Git、GitHub、T3，见 #134，未发布。
+- 本轮新坑：无。
+
+## C2 工程验收与 D3 联合核对（2026-12-16，Codex，常浩授权，纯记录无需发布）
+
+- 时间：开工 2026-12-16 16:59。对照 4498740 与 e2d4a37。
+- 改了哪些文件：CURRENT.md、docs/DECIDED.md。
+- 测试：node --test 定向 ℹ pass 370 / ℹ fail 0 / ℹ skipped 0。
+- 验证环境：真实，37 份原报告和 7/30 天复盘无差异。五份报告两档 Chrome 通过。隔离重放日检首次耗时有增量，暂不扩展。
+- 外部前提与实测：本机 evidence/d3-joint-20261216-1659/ 下 index.html、joint.json、scope.json、visibility.json。仅以合并提交核对覆盖。
+- 发布与回读：无程序变动。两项 C2 自然场景及两轨后续复用待验，不派单或开班。
 - 本轮新坑：无。
 
 ## 既有 PR 技术续办（2026-12-16，Codex，#129、PR #130，授权至开 PR 和独立审查）
