@@ -2,15 +2,15 @@
 
 更新：2026-12-29。原五阶段、A1、A2、B1、B2、C1、D1 和 C2 工程部分已验收。D3 联合核对，缺自然复用和收益证据。旧交接见 docs/history/CURRENT-2026-12.md。
 
-## 首页主标题改为「最好的偷懒方式是一次性做好」（2026-12-29，Claude，常浩点名改；已提交 claude/174-home-title，合并和上线见 PR）
+## 首页主标题改为「最好的偷懒方式是一次性做好」，「一次性做好」从「一」起就是灰的（2026-12-29，Claude，常浩点名改；文字已上线，灰度已提交 claude/176-title-gray，合并和上线见 PR）
 
-- 时间：开工 2026-12-29 12:38。#174。「一次性做好」沿用原来「没有意义」的灰色渐变和联动。
-- 改了哪些文件：`workbench/public/` 的 `index.html`、`styles.css` 和定稿 `docs/design/workbench-home-b/index.html` 同批改；`tests/decided-ui.test.mjs` 换定稿指纹，删掉一条空隙样式后位置编号减 1。已登记 DECIDED.md。
-- 测试：全量结果见 PR。
-- 验证环境：替身（假工作台，无头浏览器）。1280、1440、1920 三种宽度都不换行、不溢出、居中。上线后的真页面核对写在 PR。
+- 时间：开工 2026-12-29 12:38（文字，#174）；14:16（灰度，#176）。常浩看过线上后要求「再灰的明显一点，从一就开始」。
+- 改了哪些文件：`workbench/public/` 的 `index.html`、`styles.css`、`home.js` 和定稿 `docs/design/workbench-home-b/index.html` 同批改；`tests/decided-ui.test.mjs` 换定稿指纹。已登记 DECIDED.md 两行。
+- 测试：全量结果见各自 PR。
+- 验证环境：文字在常驻工作台 1440 宽核对过。灰度为替身（假工作台，无头浏览器），1280、1440、1920 三种宽度不换行、不溢出、居中，上线后的核对写在 PR。
 - 外部前提与实测：无。
-- 截图：docs/design/workbench-home-title/ 的 before/、after/。
-- 发布与回读：见 PR。回滚：退回本 PR。
+- 截图：docs/design/workbench-home-title/ 的 before/、after/（文字）、gray/（灰度）。
+- 发布与回读：文字 PR #175 已合并 `35ac4d3`，主干检查通过，主目录已拉齐。灰度见 PR。回滚：退回对应 PR。
 - 本轮新坑：无。
 
 ## 流程页和报告写明实际用的型号（2026-12-22，Claude，常浩回「写明型号」；已验收）
