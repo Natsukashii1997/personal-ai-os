@@ -50,7 +50,7 @@ function edit(v) {
 
 function test(v, projects, project, draft) {
   const options = projects.filter(p => p.writeAllowed).map(p => `<option value="${esc(p.path)}" ${p.path === (draft?.project ?? project) ? 'selected' : ''}>${esc(p.name)}</option>`);
-  return `<div class="std-main"><div class="std-caption">${esc(title(v))} · 在场协作</div><h3>选一件小活试跑</h3>
+  return `<div class="std-main"><div class="std-caption">${esc(title(v))} · 在场</div><h3>选一件小活试跑</h3>
     <p>用一个可验证、允许合并的小改动。先检查，确认后才交给 T3。</p>
     <label>项目<select name="project"><option value="">请选择允许写入的项目</option>${options.join('')}</select></label>
     <label>试跑任务<textarea name="task" rows="4" maxlength="20000" placeholder="填写这一次要做的事">${esc(draft?.task)}</textarea></label>
@@ -59,7 +59,7 @@ function test(v, projects, project, draft) {
 }
 
 function preview(kind, v, checked) {
-  return `<div class="std-main"><div class="std-caption">${esc(title(v))} · 在场协作</div><h3>确认试跑内容</h3>
+  return `<div class="std-main"><div class="std-caption">${esc(title(v))} · 在场</div><h3>确认试跑内容</h3>
     <p class="std-warn">确认后会实际修改项目、开 PR，审查和检查通过后按原授权合并。</p>
     ${section('项目', checked.project)}${section('交给执行方的完整任务', checked.task)}
     ${steps(kind, checked.implementer)}</div>

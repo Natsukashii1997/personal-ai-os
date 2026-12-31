@@ -568,7 +568,7 @@
     const line = () => {
       if (S.ready === false) return '没读到工作台的状态';
       if (!S.online) return 'T3 Code 没在运行，看不到新消息';
-      return [S.wait && `${S.wait} 件等你定`, S.fresh && (S.fresh === 'ok' ? '有一份做成了的报告没看' : '有一份停下来的报告没看'), S.run && `${S.run} 件进行中`, S.host && '夜班在跑', S.low].filter(Boolean).join('，') || '没有在做的，也没有等你的';
+      return [S.wait && `${S.wait} 件等你定`, S.fresh && (S.fresh === 'ok' ? '有一份做成了的报告没看' : '有一份停下来的报告没看'), S.run && `${S.run} 件进行中`, S.host && '托管在跑', S.low].filter(Boolean).join('，') || '没有在做的，也没有等你的';
     };
     const bothHeld = () => !!(S.wait && S.fresh);
     const held = () => { const l = [S.wait && 'wait', S.fresh && 'report'].filter(Boolean); return l.length < 2 ? l[0] : 'both'; };

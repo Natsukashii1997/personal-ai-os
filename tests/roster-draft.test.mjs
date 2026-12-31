@@ -146,19 +146,13 @@ for (const [scene, after] of SCENES) {
       await p.until('设置页', () => p.has('#s2.show'));
       await mode(p, m);
       await p.click('#start');
-      const api = m === 'host' ? '/api/host' : '/api/dispatch';
+      const api = m === 'host' ? '/api/booked' : '/api/dispatch';
       await p.until(`${M}请求发出并有回答`, async () => r.posts.some(x => x.path === api));
       const sent = r.posts.filter(x => x.project !== null);
       assert.deepEqual(sent, [{ path: api, project: B.path, task: ISSUE.title, status: 201, error: null }], '只发了一件，项目是 B，正文是输入框里的字');
-      if (m === 'host') {
-        await p.until('排进托管', () => p.has('.exec-pill.queue'));
-        const queued = w.sent('set').filter(([, k]) => k.startsWith('paios/queue/')).map(x => x[2]);
-        assert.deepEqual(queued.map(q => [q.project, q.task]), [[B.path, ISSUE.title]]);
-      } else {
-        await p.until('在场派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
-        const dev = w.sent('start').filter(([, wf]) => wf === 'paios-dev').map(x => x[2]);
-        assert.deepEqual(dev.map(x => [x.project, x.task]), [[B.path, ISSUE.title]]);
-      }
+      await p.until('派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
+      const dev = w.sent('start').filter(([, wf]) => wf === 'paios-dev').map(x => x[2]);
+      assert.deepEqual(dev.map(x => [x.project, x.task, x.autoloop]), [[B.path, ISSUE.title, m === 'host']]);
       assert.deepEqual(p.errors, []);
     });
   }
@@ -207,19 +201,13 @@ for (const [m, M] of MODES) {
     const task = (await stored(p, 'idea')).task;
     await mode(p, m);
     await p.click('#start');
-    const api = m === 'host' ? '/api/host' : '/api/dispatch';
+    const api = m === 'host' ? '/api/booked' : '/api/dispatch';
     await p.until(`${M}请求发出并有回答`, async () => r.posts.some(x => x.path === api));
     assert.deepEqual(r.posts.filter(x => x.project !== null), [{ path: api, project: A.path, task, status: 201, error: null }]);
-    if (m === 'host') {
-      await p.until('排进托管', () => p.has('.exec-pill.queue'));
-      const [queued] = w.sent('set').filter(([, k]) => k.startsWith('paios/queue/')).map(x => x[2]);
-      assert.deepEqual([queued.project, queued.task], [A.path, task]);
-      assert.equal(w.store.get('paios/autoloop').on, true, '托管开关照常打开');
-    } else {
-      await p.until('在场派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
-      const [, , input] = w.sent('start').find(([, wf]) => wf === 'paios-dev');
-      assert.deepEqual([input.project, input.task], [A.path, task]);
-    }
+    await p.until('派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
+    const [, , input] = w.sent('start').find(([, wf]) => wf === 'paios-dev');
+    assert.deepEqual([input.project, input.task, input.autoloop, !!input.handoffUntil], [A.path, task, m === 'host', m === 'host']);
+    assert.equal(w.sent('set').some(([, k]) => k === 'paios/autoloop'), false, '只托管这一件，不碰夜班开关');
     assert.deepEqual(p.errors, []);
   });
 }

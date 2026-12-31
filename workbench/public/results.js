@@ -2,7 +2,7 @@
 import { api, esc, I, ic, dur } from './ui.js';
 import { formatBeijingDate, formatBeijingDateTime } from './time.js';
 
-const modes = { on: '在场', mixed: '曾交出托管', host: '托管', night: '夜班派出', unknown: '模式未知' };
+const modes = { on: '在场', mixed: '曾交出托管', host: '托管', night: '整晚托管', unknown: '模式未知' };
 const types = { dev: '一次做完', task: '分步推进', thinking: '思维评审' };
 const paths = { first: '首发', resume: '续办', trial: '试跑' };
 const outcomes = { done: '已核准', unverified: '待核对', review: '只审不合', stop: '已停止',
@@ -34,8 +34,8 @@ function overview(r, track) {
   const a = r.totals;
   const host = track === 'host';
   const stats = host ?
-    stat('曾托管的运行', a.hosted, `其中夜班派出 ${a.nightRuns} 次`) +
-    stat('夜班运行', a.nights, `${a.uncertainNights} 次待核对`) +
+    stat('曾托管的运行', a.hosted, `其中整晚托管 ${a.nightRuns} 次`) +
+    stat('整晚托管', a.nights, `${a.uncertainNights} 次待核对`) +
     stat('实际交给托管', a.sent, `${a.changed} 次调整截止时间`) +
     stat('主动接回', a.back, `另有 ${a.expired} 次到期回在场`) :
     stat('工程运行', a.runs, `首发 ${a.first} · 续办 ${a.resumes} · 试跑 ${a.trials}`) +

@@ -26,6 +26,8 @@ import { createRoles } from './roles.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
+import { createBooked } from './booked.mjs';
+import { titleSay } from './say.mjs';
 import { namedFiles } from './named-files.mjs';
 import { createFeishu, createWatch } from './notify.mjs';
 import { createPrPatrol } from './pr-patrol.mjs';
@@ -382,6 +384,19 @@ export function createWorkbenchApi(options = {}) {
   const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, github });
   const thinking = createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError });
   const marks = createMarks(path.join(dataDir, 'workbench/marks.json'));
+  const booked = createBooked({ file: path.join(dataDir, 'workbench/booked.json'), now, HttpError, lock: withQueueLock,
+    prepare: body => standards.prepare(body), validate: validateTaskInput,
+    // 约的时候就核对有没有同一件在排队、在推进；真要开工时派单还会再核对一次
+    clash: async (input, items) => {
+      const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
+      if ([...extractQueueItems(queue), ...items].some(x => sameTask(x, input))) throw taskActive();
+      findDispatch(runs, input.id, input);
+    },
+    start: async (input, until) => {
+      const result = await dispatchLocked(input, {}, until);
+      await goals.remember(result.payload, result.workflow, result.run.runId, null);
+      return result;
+    } });
   const goals = createGoals({ dir: path.join(dataDir, 'workbench/goals'), now, HttpError, readDb, thinking, marks, withQueueLock });
   const candidates = createCandidates({ dir: path.join(dataDir, 'workbench/candidates'), now, HttpError, goals });
   const comparisons = createComparisons({ dir: path.join(dataDir,'workbench/comparisons'),
@@ -690,19 +705,22 @@ export function createWorkbenchApi(options = {}) {
       return result;
     });
   }
-  async function dispatchLocked({ task, project, implementer, workflow, id, reserve, handoff }, extra) {
+  // until 有值就是本人直接托管这一件：要选的事按推荐定，到这个时间回到在场
+  async function dispatchLocked({ task, project, implementer, workflow, id, reserve, handoff }, extra, until = null) {
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
     if (handoff) payload.handoff = true;
+    if (until) Object.assign(payload, { autoloop: true, handoffUntil: until });
     const listed = await fetchAllRuns();
     const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
     for (const item of extractQueueItems(queue)) {
       if (item.id === id || item.key === `paios/queue/${id}`) throw idConflict();
       if (sameTask(item, payload)) throw taskActive();
     }
+    if ((await booked.read()).some(x => (x.id === id ? !until : sameTask(x, payload)))) throw taskActive();
     const known = new Map(listed.map(r => [r.runId, r]));
     for (const r of runs) known.set(r.runId, r);
     const dup = findDispatch(known.values(), id, payload, workflowName);
@@ -741,7 +759,7 @@ export function createWorkbenchApi(options = {}) {
       findDispatch(readDb(dispatchRuns), id, { id, task, project });
       // 排在队尾。升级前留下的队列项没有 order（排序时它们排在有 order 的后面）：先按当前顺序给它们依次补上，再让新任务排在最后
       const current = extractQueueItems(entries);
-      if (current.some(item => sameTask(item, { id, task, project }))) throw taskActive();
+      if ([...current, ...await booked.read()].some(item => sameTask(item, { id, task, project }))) throw taskActive();
       let order = Math.max(0, ...current.map(x => x.order).filter(x => x !== null));
       for (const it of current) {
         if (it.order !== null) continue;
@@ -1218,7 +1236,7 @@ export function createWorkbenchApi(options = {}) {
     return {
       now: now().toISOString(), t3: { online: t3.online, message: t3.message ?? '' },
       projects: projects.projects, projectsWarning: projects.warning,
-      works, queue, precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors,
+      works, queue, booked: await booked.read().catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors,
     };
   }
 
@@ -1425,6 +1443,7 @@ export function createWorkbenchApi(options = {}) {
     const own = id => trees.find(t => runIds(t).includes(id));
     return {
       online: t3.online,
+      missed: (await booked.read()).filter(x => x.missed > since).map(x => ({ id: `${x.id.slice(-12)}-${Date.parse(x.missed)}`, text: `约好的托管没有开工：${titleSay(originalTask(x))}\n原因：${x.problem}。任务还留着，到工作台左侧点开它，可以现在开始或重新约。` })),
       questions: t3.questions.filter(q => own(q.runId)).map(q => ({ ...q, from: summarizeWork(own(q.runId)).title })),
       finished: trees.filter(t => !t.night && !isRunning(t.run) && t.run.endedAt > since).map(t => ({ id: t.run.runId, text: reportText(buildWork(t)) })),
     };
@@ -1456,6 +1475,7 @@ export function createWorkbenchApi(options = {}) {
       trial: body => dispatchNow(body, {}, true),
       verify: standards.verify,
     },
+    booked: { host: booked.host, remove: booked.remove, startNow: booked.startNow, tick: booked.tick },
     dispatchNow, enqueueTask, hostTask, moveQueueItem, deleteQueueItem,
     startPrecheck, getPrecheck, startAssigned, closeHosting, answerQuestion,
   };
@@ -1499,6 +1519,9 @@ export function createWorkbenchServer(options = {}) {
     if (is('POST', '/api/files')) return api.saveFile(query.get('name'), await readBody(req, MAX_FILE_BYTES, '20MB'));
     if (is('POST', '/api/dispatch')) return api.dispatchNow(await json());
     if (is('POST', '/api/host')) return api.hostTask(await json());
+    if (is('POST', '/api/booked')) return api.booked.host(await json());
+    if (req.method === 'POST' && (id = arg(pathname, /^\/api\/booked\/([^/]+)\/start$/))) return api.booked.startNow(id);
+    if (req.method === 'DELETE' && (id = arg(pathname, /^\/api\/booked\/([^/]+)$/))) return api.booked.remove(id);
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/queue\/([^/]+)\/move$/))) return api.moveQueueItem(id, await json());
     if (req.method === 'DELETE' && (id = arg(pathname, /^\/api\/queue\/([^/]+)$/))) return api.deleteQueueItem(id);
     if (is('POST', '/api/precheck')) return api.startPrecheck();
@@ -1563,6 +1586,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const tick = createWatch({ look: since => server.api.look(since), send: server.api.sendFeishu, file });
     const patrol = createPrPatrol();
     const check = () => {
+      void server.api.booked.tick().catch(err => console.error(`约好的托管：${err.message}`));
       void tick();
       void server.api.results.daily().catch(() => console.error('自动复盘未完成'));
       patrol();

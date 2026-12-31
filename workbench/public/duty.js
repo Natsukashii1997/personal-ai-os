@@ -30,6 +30,6 @@ export function dutyLitter({ page, S, work }) {
     const left = own.at ? own.at[1] - own.at[0] + 1 : 0;
     return { n: left ? Math.min(3, left) : 1, busy: own.outcome === 'run', text: left ? `分步推进：还剩 ${left} 步` : '分步推进：正在拆步骤' };
   }
-  if (S.hosting.nightActive) return { n: Math.min(3, 1 + S.queue.length), busy: true, text: S.queue.length ? `夜班在跑，后面还排着 ${S.queue.length} 件` : '夜班在跑' };
+  if (S.hosting.nightActive) return { n: Math.min(3, 1 + S.queue.length), busy: true, text: S.queue.length ? `托管在跑，后面还排着 ${S.queue.length} 件` : '托管在跑' };
   return null;
 }

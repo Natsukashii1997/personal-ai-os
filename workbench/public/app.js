@@ -3,15 +3,17 @@ import { $, ago, all, api, byPlace, en, esc, fmt, folder, keep, mascot, motion, 
 import { PROJECT_LOST, clearDraft, draft, fill, focusDraft, initHome, loadIdeas, nudge, projectOf, renderProjOptions, run, setProjects, stopGhost, syncS2Project, update } from './home.js';
 import { originalTask } from './standard-plan.js';
 import { reloadStandards, enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
-import { autoTo, enterProcess, glide, initProcess, leaveProcess, showWork } from './process.js';
+import { autoTo, enterProcess, glide, initProcess, leaveProcess, refreshHead, showWork } from './process.js';
+import { initRelay } from './relay.js';
 import { initReport, showReport } from './report.js';
 import { UNSURE } from './workflows.js';
-import { queueView } from './queue.js';
+import { bookedView, queueView } from './queue.js';
 import { dutyLitter, dutyStatus, firstSeen, freshOf } from './duty.js';
 
-// view：正在看哪一件。id 为空是还没发出去的新活；queue-<编号> 是排在今晚队列里的
+// view：正在看哪一件。id 为空是还没发出去的新活；queue-<编号> 是约好了还没开工的（以前排进夜班队列的也是）
 const view = { step: 1, id: null, work: null };
 let S = null, seq = 0, timer = 0, said = '';
+const waiting = id => S?.booked.find(q => q.id === id) ?? S?.queue.find(q => q.id === id);
 const queueId = () => (view.id?.startsWith('queue-') ? view.id.slice(6) : null);
 
 /* ───── 换页 ───── */
@@ -80,7 +82,7 @@ function pickStep(n) {
   if (n === 3) { toProcess(); return; }
   if (n === 4) { toReport(); return; }
   if (view.id) {
-    const it = view.work ?? S.queue.find(q => q.id === queueId());
+    const it = view.work ?? waiting(queueId());
     if (it?.task) fill(it.originalTask ?? originalTask(it), it.project, { focus: false });
     view.id = null;
     view.work = null;
@@ -105,6 +107,7 @@ const openProj = new Set(keep.get('folders', []));
 const steps = w => (w.at ? w.at.join('/') : '进行中');
 const tipOf = w => [w.wfName, w.mode === 'host' ? '托管' : '在场', fmt(w.startedAt)].join(' · ');
 const nameOf = path => en(projectOf(path)?.name);
+const titleOf = q => originalTask(q).split('\n')[0];
 function runRow({ id, title, st, dot, tip }) {
   const cur = view.id === id;
   return `<button class="si" data-work="${esc(id)}" ${cur ? 'aria-current="page"' : ''} title="${esc(tip)}"><span class="sd"><i class="${dot}"></i></span><span class="t">${esc(title)}</span><span class="st ${cur ? '' : 'run'}">${esc(st)}</span></button>`;
@@ -116,9 +119,10 @@ function renderSide() {
   const title = draft.text.trim();
   const mine = view.step === 2 && !view.id && title ? `<button class="si" aria-current="page" title="${esc(`${nameOf(draft.project)} · — · — · ${fmt(new Date())}`)}"><span class="sd"><i class="idle"></i></span><span class="t">${esc(title.length > 16 ? `${title.slice(0, 16)}…` : title)}</span><span class="st ">选模版中</span></button>` : '';
   const live = S.works.filter(w => ['run', 'wait'].includes(w.outcome)).map(w => runRow({ id: w.id, title: w.title, st: w.outcome === 'wait' ? '等你确认' : steps(w), dot: w.outcome === 'wait' ? 'w' : '', tip: `${nameOf(w.project)} · ${tipOf(w)}` }));
-  const opens = !host?.armed ? '没开托管' : host.from ? when(host.from) : S.hosting.nightActive ? '今晚' : '马上开工';
-  const queued = S.queue.map(q => runRow({ id: `queue-${q.id}`, title: q.task.split('\n')[0], st: opens, dot: '', tip: `${nameOf(q.project)} · 托管 · ${opens}` }));
-  put($('#runSide'), [mine, ...live, ...queued].join(''));
+  const opens = !host?.armed ? '没开托管' : host.from ? when(host.from) : S.hosting.nightActive ? '排队中' : '马上开工';
+  const queued = S.queue.map(q => runRow({ id: `queue-${q.id}`, title: titleOf(q), st: opens, dot: '', tip: `${nameOf(q.project)} · 托管 · ${opens}` }));
+  const booked = S.booked.map(q => runRow({ id: `queue-${q.id}`, title: titleOf(q), st: q.missed ? '没开工' : when(q.from), dot: q.missed ? 'w' : '', tip: `${nameOf(q.project)} · 托管 · ${q.missed ? '错过了约好的时间' : `${when(q.from)} 开工`}` }));
+  put($('#runSide'), [mine, ...live, ...booked, ...queued].join(''));
   put($('#projSide'), S.projects.filter(p => p.writeAllowed || S.works.some(w => w.project === p.path)).sort(byPlace).map(p => {
     const own = S.works.filter(w => w.project === p.path && END[w.outcome]), on = openProj.has(p.id);
     return `<button class="si" data-p="${esc(p.id)}" aria-expanded="${on}"><span class="sd">${folder(p.id, 17)}</span><span class="t">${esc(en(p.name))}</span><svg class="i pchev" viewBox="0 0 16 16"><path d="M6 4.5 9.5 8 6 11.5"/></svg></button>`
@@ -151,12 +155,18 @@ function syncCorners() {
     pill.dataset.dest = 'run';
     pill.dataset.workId = activeWork.id;
     pill.innerHTML = `<i class="bp-dot"></i><span class="bp-t">${esc(activeWork.title)}</span><span class="bp-s num">${esc(activeWork.outcome === 'wait' ? '等你确认' : steps(activeWork))}</span>`;
+  } else if (S?.booked.length) {
+    const next = S.booked.find(x => !x.missed) ?? S.booked[0];
+    pill.hidden = false;
+    pill.dataset.dest = 'run';
+    pill.dataset.workId = `queue-${next.id}`;
+    pill.innerHTML = `<i class="bp-dot host"></i><span class="bp-t">${esc(titleOf(next))}</span><span class="bp-s num">${esc(next.missed ? '没开工' : when(next.from))}</span>`;
   } else if (S?.hosting?.willStart || S?.hosting?.nightActive) {
     pill.hidden = false;
     pill.dataset.dest = 'host';
     delete pill.dataset.workId;
     const cnt = S.queue?.length || 0;
-    pill.innerHTML = `<i class="bp-dot host"></i><span class="bp-t">${S.hosting.nightActive ? '夜班运行中' : '今晚托管'}</span><span class="bp-s num">${cnt} 件</span>`;
+    pill.innerHTML = `<i class="bp-dot host"></i><span class="bp-t">${S.hosting.nightActive ? '托管进行中' : '已约托管'}</span><span class="bp-s num">${cnt} 件</span>`;
   } else {
     pill.hidden = true;
   }
@@ -197,9 +207,9 @@ async function byRec(list) {
 
 /* ───── 弹层 ───── */
 
-const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn']];
+const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn'], ['#relayPop', '#relayBtn'], ['#whenPop', '#hostOpt']];
 function closeAll() {
-  pops.forEach(([p, b]) => { $(p).classList.remove('show'); $(b).setAttribute('aria-expanded', 'false'); });
+  pops.forEach(([p, b]) => { $(p).classList.remove('show'); $(b)?.setAttribute('aria-expanded', 'false'); });
   $('#side').classList.remove('open');
 }
 function openPop(id, btn, align = 'left', dir = 'down') {
@@ -234,12 +244,12 @@ function openPop(id, btn, align = 'left', dir = 'down') {
 }
 
 function renderStatus() {
-  const h = S.hosting, on = S.t3.online;
+  const h = S.hosting, on = S.t3.online, next = S.booked.find(x => !x.missed);
   $('#stT3').lastChild.textContent = on ? '在线' : '没在运行';
   $('#stT3 .sys-dot').classList.toggle('off', !on);
   $('#stRunCnt').textContent = `${S.works.filter(w => ['run', 'wait'].includes(w.outcome)).length} 个`;
   const span = t => when(t).replace(/^\S+ /, '');
-  $('#stHostTxt').textContent = h.nightActive ? `在跑，到${when(h.until)}` : h.willStart ? `已排入今晚（${h.from ? span(h.from) : '现在'}–${span(h.until)}）` : '未开';
+  $('#stHostTxt').textContent = h.nightActive ? `在跑，到${when(h.until)}` : h.willStart ? `已排队（${h.from ? span(h.from) : '现在'}–${span(h.until)}）` : next ? `约了 ${S.booked.length} 件，${when(next.from)} 开工` : '没有约';
   const cells = [...$('#stQuota').children];
   ['claude', 'codex', 'antigravity'].forEach((a, i) => {
     const left = S.quota[a];
@@ -248,17 +258,18 @@ function renderStatus() {
   });
 }
 
-/* ───── 排在今晚的一件（还没开工） ───── */
+/* ───── 约好的一件（还没开工） ───── */
 
 function renderQueue(extra = '') {
   if (view.step !== 3 || !queueId() || !S) return;
-  const item = S.queue.find(q => q.id === queueId());
+  const item = waiting(queueId());
   // 开工以后它就从队列变成一件在跑的工程：自动接过去
   if (!item) {
     const w = S.works.find(x => x.queueId === queueId());
-    if (w) openWork(w.id); else $('#s3live').innerHTML = '<p class="load">这一件已经不在今晚的队列里了</p>';
+    if (w) openWork(w.id); else $('#s3live').innerHTML = '<p class="load">这一件已经不在约好的任务里了</p>';
     return;
   }
+  if (S.booked.includes(item)) { put($('#s3live'), bookedView(item)); return; }
   put($('#s3live'), queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, problem: extra || S.hosting.problem }));
 }
 
@@ -304,7 +315,7 @@ initHome({
   openProj: () => openPop('#projPop', $('#projBtn')),
   closePop: closeAll,
 });
-initSetup({
+initSetup({ open: openPop, close: closeAll,
   // 设置页那张预检卡里答的
   answer: async (w, how, ok) => { try { await answerPre(w, how); toast(ok); } catch (err) { toast(err.message, 5000); } await refresh(); },
   started: async r => {
@@ -312,11 +323,9 @@ initSetup({
     setMode(false);
     await refresh();
     await openWork(r.runId ?? `queue-${r.queueId}`, 3);
-    if (r.problem) renderQueue(r.problem);
-    // 排好以后在后台看看有没有要他睡前定的事，有就进「待处理」和设置页那张卡；看不成不影响开工
-    else if (r.queueId) api('/api/precheck', {}).catch(() => {});
   },
 });
+initRelay({ onChange: refreshHead, open: openPop, close: closeAll });
 initProcess({ finished: toReport, answered: refresh, gotoReport: toReport });
 initReport({ process: toProcess, refresh, setup: () => {
   if (!view.work || !projectOf(view.work.project)?.writeAllowed) { toast(PROJECT_LOST); return; }
@@ -377,7 +386,32 @@ $('#waitList').addEventListener('click', async e => {
   const el = $(w.kind === 'report' ? '#rpPend' : '#s3 .cpa');
   if (el) glide(el.getBoundingClientRect().top + scrollY - 110, 650);
 });
-// 排着的这一件不等今晚了，现在就开
+// 约好的这一件：不等了现在就开，或者取消（任务文字放回输入框，改了可以重新约）
+$('#s3').addEventListener('click', async e => {
+  const b = e.target.closest('[data-bk]'), id = queueId();
+  if (!b || !id) return;
+  all('[data-bk]').forEach(x => { x.disabled = true; });
+  try {
+    if (b.dataset.bk === 'start') {
+      const { run: started } = await api(`/api/booked/${id}/start`, {});
+      await refresh();
+      await openWork(started.runId, 3);
+    } else if (draft.text.trim() && !b.dataset.sure) {
+      // 输入框已经有别的内容，任务文字放不回去：先说清楚，再点一次才取消
+      b.dataset.sure = '1';
+      b.textContent = '确定取消，文字不保留';
+      toast('输入框里还有没发出去的任务，这一件的文字放不回去', 5000);
+    } else {
+      const keepDraft = draft.text.trim(), got = await api(`/api/booked/${id}`, undefined, { method: 'DELETE' });
+      await refresh();
+      view.id = null;
+      toast(keepDraft ? '约定已取消' : '约定已取消，任务放回来了');
+      if (keepDraft) await toHome(); else { fill(got.task, got.project, { focus: false }); setMode(true); await toSetup({ wf: got.workflow }); }
+    }
+  } catch (err) { toast(err.message, 6000); }
+  all('[data-bk]').forEach(x => { x.disabled = false; });
+});
+// 以前排进夜班队列的一件，现在就开
 $('#s3').addEventListener('click', async e => {
   const b = e.target.closest('[data-ff]');
   if (!b) return;

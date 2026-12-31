@@ -650,6 +650,10 @@ html[data-s2-wide="1"] .s2{--s2-wfl:320px}
 #s3 .hq-go{width:100%;height:38px;margin-top:14px;padding:0 18px;border-radius:999px;background:#1d1d1f;color:#ffffff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s}
 #s3 .hq-go:hover{background:#34343a}
 #s3 .hq-go svg.i{width:14px;height:14px}
+#s3 .hq-acts{display:flex;gap:8px;margin-top:16px}
+#s3 .hq-acts button{flex:1;margin:0;padding:0 12px;white-space:nowrap}
+#s3 .hq-off{height:38px;border-radius:999px;background:var(--soft);color:#1d1d1f;font-size:14px;font-weight:500;transition:background .15s}
+#s3 .hq-off:hover{background:#e6e6ea}
 #s3 .hq-meta{margin:0;padding:0 6px;display:grid;gap:8px;font-size:13px}
 #s3 .hq-meta div{display:flex;justify-content:space-between;color:#68686d}
 #s3 .hq-meta dd{margin:0;color:#1d1d1f;font-weight:500}
@@ -1009,6 +1013,39 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 @media (prefers-reduced-motion:reduce){*{transition-duration:0s!important;animation-duration:.01ms!important;animation-delay:0s!important;transition-delay:0s!important}}
 /* 减少动态效果时整页切换不滑：只有一瞬的动画偶尔停在起点，页面会低 38 像素，等下一次操作才跳回来 */
 @media (prefers-reduced-motion:reduce){.s2.show,.s3.show,.s4.show{animation:none!important}}
+/* 托管的入口和选时间（#186）：模版页选什么时候开始，流程页选托管到几点 */
+#s3 .ctrl-btn.off{color:#a1a1a6;cursor:default}
+.s2b-sum[hidden],.s2b-when[hidden]{display:none}
+.s2b-when{display:flex;gap:4px;margin-right:auto}
+.s2b-when button{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px 0 12px;border-radius:999px;color:var(--p-ink);white-space:nowrap;transition:background .15s}
+.s2b-when button+button{color:var(--p-sub)}
+.s2b-when button:hover{background:rgba(0,0,0,.05)}
+.s2b-when svg.i{width:14px;height:14px;color:var(--p-sub)}
+#whenPop{width:404px;padding:16px}
+#whenPop.end{width:300px}
+#relayPop{width:300px;padding:16px}
+.tp-act{display:flex;gap:8px;margin-top:16px}
+.tp-now{flex:1;height:40px;border-radius:999px;background:var(--soft);font-size:14px;font-weight:500;color:#1d1d1f;transition:background .14s}
+.tp-now:hover{background:#e6e6ea}
+.tp-or{margin:0 0 12px;font-size:13px;color:#68686d}
+.tp{display:flex;gap:16px;height:208px}
+.tp-cal{flex:1;min-width:0}
+.tp-grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:13px}
+.tp-grid i{height:28px;line-height:28px;font-style:normal;font-size:12px;color:#8c8c90}
+.tp-grid button{height:36px;border-radius:8px;color:#1d1d1f}
+.tp-days{flex:1;display:flex;flex-direction:column;gap:6px}
+.tp-days button{height:44px;padding:0 12px;border-radius:10px;text-align:left;font-size:14px;color:#1d1d1f}
+.tp-col{flex:none;width:48px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;-webkit-mask:linear-gradient(transparent,#000 20px calc(100% - 20px),transparent);mask:linear-gradient(transparent,#000 20px calc(100% - 20px),transparent);padding:88px 0}
+.tp-col::-webkit-scrollbar{display:none}
+.tp-hm{display:flex;gap:4px;padding-left:16px;border-left:1px solid rgba(0,0,0,.08)}
+.tp-col button{display:block;width:48px;height:32px;border-radius:8px;font-size:14px;color:#1d1d1f}
+.tp-grid button:hover,.tp-col button:hover,.tp-days button:hover{background:var(--soft)}
+.tp button[aria-pressed=true]{background:#141418;color:#fff;font-weight:500}
+.tp button:disabled{color:#c7c7cc;pointer-events:none}
+.tp-ok,#relayPop .rl-go{height:40px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500}
+.tp-ok{flex:2}
+.tp-ok:hover,#relayPop .rl-go:hover{background:#3a3a3e}
+#relayPop .rl-what{margin:12px 0;padding:12px 0 0 16px;border-top:1px solid rgba(0,0,0,.08);font-size:13px;line-height:20px;color:#68686d}
 </style>
 </head>
 <body>
@@ -1140,7 +1177,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
             <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
             <div class="wfd-stage">
               <div class="wfv" id="wfViz" role="img"></div>
-              <!-- 选夜间托管时出现：嵌入右岛的冷灰预检卡 -->
+              <!-- 选托管时出现：嵌入右岛的冷灰预检卡 -->
               <div class="host" id="host">
                 <p class="q-title">改到工作台的样式时，沿用现有浅色细线风，还是按新首页的风格？</p>
                 <div class="q-act">
@@ -1157,10 +1194,11 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
             </div>
             <div class="s2b-bar">
               <div class="mode-seg" role="radiogroup" aria-label="协作方式">
-                <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
-                <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
+                <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场</button>
+                <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">托管</button>
               </div>
               <span class="s2b-sum num" id="footHint"></span>
+              <div class="s2b-when num" id="whenBtn" hidden></div>
               <button type="button" class="s2b-go" id="start">开始推进</button>
             </div>
           </section>
@@ -1818,7 +1856,7 @@ function renderWfDetail(){
   const activeList=h?[]:w.cps.filter((_,qi)=>isCpOn(w,qi));
   const end=activeList.length&&activeList.every(c=>c.after===w.flow.length-1);
   if(!totalCps)$('#wfSay').textContent='全程自动，不用等你';
-  else if(h)$('#wfSay').textContent='夜里不等你，代你定的写进早报';
+  else if(h)$('#wfSay').textContent='不停下等你，代你定的写进报告';
   else if(!activeCps)$('#wfSay').textContent='全程自动，已全部设为代你定';
   else $('#wfSay').textContent=`${end?'最后':'中途'}等你确认 ${activeCps} 次`;
   /* 选中的那条被搜索筛掉时，左边看不到名字，在这里补上 */
@@ -1850,8 +1888,10 @@ function renderWfGallery(){
 }
 function syncS2Footer(){
   const h=WF_UI.mode==='host';
-  $('#footHint').textContent=h?'今晚 23:00 到明早 07:00，排在第 2 件':'';
-  $('#start').innerHTML=(h?'排入今晚托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
+  $('#footHint').hidden=h;$('#whenBtn').hidden=!h;
+  /* 点开选时间的弹层在真页面 workbench/public/when.js */
+  $('#whenBtn').innerHTML=['现在开始','最晚到明早 07:00'].map(t=>`<button type="button">${t}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join('');
+  $('#start').innerHTML=(h?'开始托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
   $('#start').disabled=false;
 }
 function selectWorkflow(id,focus){WF_UI.selected=id;renderWfGallery();if(focus)$(`.wfr[data-wf="${id}"]`)?.focus();}
@@ -1869,7 +1909,7 @@ function setMode(h,silent=false){
 }
 function toggleCheckpoint(qi){
   const w=getSelWf(),cpObj=w.cps[qi];if(!cpObj)return;
-  if(WF_UI.mode==='host'){toast('当前为夜间托管，切回「在场协作」可单独指定确认点');return;}
+  if(WF_UI.mode==='host'){toast('当前为托管，切回「在场」可单独指定确认点');return;}
   if(!WF_UI.bypass[w.id])WF_UI.bypass[w.id]={};
   const nextOff=!WF_UI.bypass[w.id][cpObj.after];
   WF_UI.bypass[w.id][cpObj.after]=nextOff;
@@ -2121,7 +2161,7 @@ function report(D){
       <div class="rp-ask">${cur?'<div class="rp-sel"></div>':''}${ask}</div></section>
 `;
   return `<article class="rp" style="--c:${tone[0]};--d:${tone[1]}">
-    <header class="rp-top"><span>工程报告 · ${D.wf} · ${D.host?'夜间托管':'在场协作'}</span>
+    <header class="rp-top"><span>工程报告 · ${D.wf} · ${D.host?'托管':'在场'}</span>
       <button type="button" data-toast="将在飞书打开这份报告" data-k="fs">飞书同步${ic(I.ext)}</button><button type="button" data-back-proc data-k="bp">回看流程${ic('<path d="M3 8h10M9 4l4 4-4 4"/>')}</button></header>
     <div class="rp-st"><i></i><b>${D.st}</b><span class="num">${hm(D.t0)}–${hm(D.t1)}，用了 ${dur(lasts(D.t0,D.t1))}</span>${left.length&&D.ok?`<button type="button" class="rp-jump num" data-goto-pend data-k="jp"><i></i>${left.length} 件等你定${ic('<path d="M8 3v10M4 9l4 4 4-4"/>')}</button>`:''}</div>
     <h1>${esc(D.h[0])}<br>${esc(D.h[1])}<em>${esc(D.h[2])}</em></h1>
@@ -2374,7 +2414,7 @@ function rA(L,st){
         <span class="exec-pill ${pillCls}${st.k==='wait'?' clickable':''}"${st.k==='wait'?' data-jump-cpa title="滚到时间轴确认卡"':''}>${pillIco}${pillTxt}</span>
       </div>
       <div class="exec-sub">
-        <span><b>${esc(w.name)}</b> · ${RUN.mode==='host'?'夜间托管':'在场协作'}</span>
+        <span><b>${esc(w.name)}</b> · ${RUN.mode==='host'?'托管':'在场'}</span>
         <span class="sep">·</span>
         <span class="num">第 <b>${Math.min(cs,5)+1}</b> / 6 步 · ${STEPS[Math.min(st.s,5)].n}</span>
       </div>
@@ -2700,7 +2740,7 @@ async function advance(from,cls,to){
 
 const CP3={0:'拆解后',4:'合并前'};
 const plan3=()=>{const rows=STEPS.map((s,i)=>`<div class="hq-row"><span class="hq-dot${i===0?' first':''}"></span><span class="hq-name">${s.n}</span><span class="hq-who">${s.who.map(a=>ex(a,18)).join('')}</span>${CP3[i]!=null?`<span class="hq-cp"><i></i>确认点（${CP3[i]}）· 按推荐代定</span>`:'<span></span>'}</div>`).join('');
-  return `<div class="hq-grid"><div class="hq-plan"><div class="ph"><span>今晚会这样走 · 分步推进 6 步</span><span class="num">预计 45 分钟</span></div><div class="hq-rows">${rows}</div></div>
+  return `<div class="hq-grid"><div class="hq-plan"><div class="ph"><span>会这样走 · 分步推进 6 步</span><span class="num">预计 45 分钟</span></div><div class="hq-rows">${rows}</div></div>
     <aside class="hq-side"><div class="hq-card"><b>托管队列第 2 件</b><p>前面 1 件做完即于 ${hm('20:05')} 自动开工；2 处确认点按推荐代定，明早收报告即可。</p><button type="button" class="hq-go" data-ff>快进到开工${ic(I.arrow)}</button></div>
     <dl class="hq-meta"><div><dt>托管时段</dt><dd class="num">23:00–07:00</dd></div><div><dt>确认点策略</dt><dd>2 处自动代定</dd></div><div><dt>通知渠道</dt><dd>完成后发飞书</dd></div></dl></aside></div>`;};
 
@@ -2768,7 +2808,7 @@ function renderRun(isNew){
   if(RUN.phase===1){
     stopClock();RUN.cpaInView=false;
     const w=getSelWf();
-    box.innerHTML=`<div class="exec-head"><div class="exec-hl"><div class="exec-title-row"><h2 class="exec-h">今晚 ${hm('20:05')} 自动开工</h2><span class="exec-pill hostq"><span class="dot"></span>已排入今晚队列</span></div><div class="exec-sub"><span><b>${esc(w.name)}</b> · 夜间托管</span><span class="sep">·</span><span>托管队列第 2 件 · 确认点按推荐自动代定</span></div></div></div>${plan3()}`;
+    box.innerHTML=`<div class="exec-head"><div class="exec-hl"><div class="exec-title-row"><h2 class="exec-h">今晚 ${hm('20:05')} 自动开工</h2><span class="exec-pill hostq"><span class="dot"></span>已约好</span></div><div class="exec-sub"><span><b>${esc(w.name)}</b> · 夜间托管</span><span class="sep">·</span><span>托管队列第 2 件 · 确认点按推荐自动代定</span></div></div></div>${plan3()}`;
     chrome();return;
   }
   const rows=paint(box,L,st,isNew==='new');
@@ -2824,7 +2864,7 @@ async function startRun(instant=false){
   $('#start').disabled=true;
   if(mine){mine[2]=w.name;mine[3]=host?'托管':'在场';}
   $('#stRunCnt').textContent='2 个';
-  $('#stHostTxt').textContent=host?'已排入今晚（23:00–07:00）':'未开';
+  $('#stHostTxt').textContent=host?'约了 2 件，今晚 23:00 开工':'没有约';
   if(!instant&&!reduce&&$('#s2').classList.contains('show')){
     WF_UI.hoverNode=null;WF_UI.hoverAgent='';applyWfInspect();
     $('#s2Panel')?.classList.add('launching');$('#wfViz')?.classList.add('launching');

@@ -1650,20 +1650,20 @@ const validMode = (s: any, root: string, taskId: string) => {
     (s.target ? Number.isFinite(Date.parse(s.until)) && (!a.limit || Date.parse(s.until) <= Date.parse(a.limit)) : s.until === "");
 };
 
-const modePoint = (root: string, taskId: string, point: string, initial?: { host: boolean; limit: string }, child?: string) =>
+const modePoint = (root: string, taskId: string, point: string, initial?: { host: boolean; limit: string; until?: string }, child?: string) =>
   Effect.gen(function* () {
     const entry = modeEntry(root);
     const result = yield* step(`relay-${point}`, { returns: Schema.NullOr(Selection) }, store.transaction(Effect.gen(function* () {
       const prior = yield* entry.get;
       const at = new Date().toISOString();
       let approval = "";
-      let turn = 1, revision = 0, request = "", limit = initial?.limit ?? "", until = limit, host = initial?.host ?? false;
+      let turn = 1, revision = 0, request = "", limit = initial?.limit ?? "", until = initial?.until || limit, host = initial?.host ?? false;
       if (Option.isSome(prior)) {
         const s = prior.value;
         if (!validMode(s, root, taskId)) return null;
         if (!modeDb(db => {
           const t = activeRoot(db, s);
-          if (!t || !authorizedMode(db, s, t.project)) return false;
+          if (!t || !authorizedMode(db, s, t)) return false;
           if (!child) return true;
           const kid = db.prepare(`SELECT parent_wait,input_json,idempotency_key FROM workflow_runs
             WHERE run_id=? AND parent_run_id=? AND workflow='paios-dev' AND version=8`).get(child, root);
@@ -1678,7 +1678,7 @@ const modePoint = (root: string, taskId: string, point: string, initial?: { host
         turn = s.turn + 1;
         ({ revision, request, until, target: host } = s);
         limit = s.selection.limit;
-      } else if (!initial || (host ? !Number.isFinite(Date.parse(limit)) : limit !== "")) return null;
+      } else if (!initial || (host ? !Number.isFinite(Date.parse(until)) || (!limit && Date.parse(until) > Date.parse(at) + 86_400_000) : until !== "")) return null;
       if (host && Date.parse(at) >= Date.parse(until)) { host = false; until = ""; }
       const next = { root, taskId, turn, revision, request, until, target: host };
       const selection = { ...next, point, at, limit, host };
@@ -1717,9 +1717,10 @@ const activeRoot = (db: DatabaseSync, s: any) => {
   if (!r) return;
   const t = JSON.parse(String(r.input_json)), dev = r.workflow === "paios-dev";
   if (dev ? r.version !== 8 || t.merge !== true : r.workflow !== "paios-task" || r.version !== 3) return;
-  const night = !!r.parent_run_id, limit = (dev ? t.handoffUntil : t.until) ?? "";
+  // 没有上级夜班却按托管开的，是本人直接托管的这一件：期限写在 handoffUntil，不受哪一班的收工时间约束，所以 limit 为空
+  const night = !!r.parent_run_id, own = !night && t.autoloop === true, limit = night ? (dev ? t.handoffUntil : t.until) ?? "" : "";
   if (r.idempotency_key !== `${dev ? "dev" : "task"}/${s.taskId}/` || t.id !== s.taskId || /^(?:night-\d{4}-\d\d-\d\d-q-)?try-[1-9]\d*-[a-f0-9]{32}$/.test(t.id) ||
-      t.handoff !== true || t.handoffRoot != null || t.resume != null || t.autoloop !== night ||
+      t.handoff !== true || t.handoffRoot != null || t.resume != null || t.autoloop !== (night || own) ||
       limit !== s.selection.limit || typeof t.project !== "string") return;
   if (night) {
     const parent = db.prepare(`SELECT input_json FROM workflow_runs WHERE run_id=? AND workflow='paios-night'
@@ -1727,16 +1728,17 @@ const activeRoot = (db: DatabaseSync, s: any) => {
     const n = parent && JSON.parse(String(parent.input_json)), prefix = `night-${t.night}-`;
     if (!n || n.date !== t.night || n.until !== limit || !Number.isFinite(Date.parse(limit)) ||
         !t.id.startsWith(prefix + "q-") || r.parent_wait !== "item-" + t.id.slice(prefix.length)) return;
-  } else if (t.night != null || limit) return;
+  } else if (t.night != null || (!dev && t.until != null) || (own ? !Number.isFinite(Date.parse(t.handoffUntil)) : !!t.handoffUntil)) return;
   return t;
 };
 
 // 只认原请求所属命令的本人验证。不能用已撤销的旧请求、复制的摘要或别件的验证结果代替。
-const authorizedMode = (db: DatabaseSync, s: any, project: string) => {
+const authorizedMode = (db: DatabaseSync, s: any, t: any) => {
+  const project: string = t.project;
   const latest = db.prepare(`SELECT r.run_id FROM workflow_runs r JOIN workflow_steps c ON c.run_id=r.run_id
     WHERE r.workflow='paios-handoff' AND r.idempotency_key GLOB ? AND c.name='change-mode'
       AND c.status='completed' AND c.result_json='true' ORDER BY c.rowid DESC LIMIT 1`).get(`handoff/${s.root}/*`);
-  if (s.revision === 0) return !latest && !s.approval && (!s.target || !!s.selection.limit && s.until === s.selection.limit);
+  if (s.revision === 0) return !latest && !s.approval && (!s.target || s.until === (s.selection.limit || t.handoffUntil));
   const r = db.prepare(`SELECT r.idempotency_key, r.input_json, r.status, a.result_json, a.ended_at, c.status AS change_status
     FROM workflow_runs r JOIN workflow_steps a ON a.run_id=r.run_id
     LEFT JOIN workflow_steps c ON c.run_id=r.run_id AND c.name='change-mode'
@@ -1779,7 +1781,7 @@ const eligible = (s: any, p: any, runId: string) => modeDb(db => {
       !Number.isSafeInteger(p.expires) || !(now < p.expires && p.expires <= now + 300_000) || p.request !== handoffId(p) ||
       (p.target ? !(end > now && end <= now + 86_400_000 && (!s.selection.limit || end <= Date.parse(s.selection.limit))) : p.until !== "")) return;
   const t = activeRoot(db, s);
-  if (!t || !authorizedMode(db, s, t.project) || (p.target && !writableProject(t.project))) return;
+  if (!t || !authorizedMode(db, s, t) || (p.target && !writableProject(t.project))) return;
   const cmd = db.prepare("SELECT idempotency_key FROM workflow_runs WHERE run_id=? AND workflow='paios-handoff'").get(runId);
   if (cmd?.idempotency_key !== handoffKey(p) || /[\p{Cc}\p{Cf}]/u.test(t.project + p.taskId)) return;
   return t.project as string;
@@ -1860,7 +1862,7 @@ const devBody = (v: 7 | 8) =>
     const auto = p.autoloop !== false;
     const relay = v === 8 && !resume && (p.handoff === true || p.handoffRoot);
     const root = p.handoffRoot ?? run.id, taskId = p.handoffRoot ? p.id.replace(/-s\d+$/, "") : p.id;
-    if (relay && !p.handoffRoot) yield* modePoint(root, taskId, "open", { host: auto, limit: p.handoffUntil ?? "" });
+    if (relay && !p.handoffRoot) yield* modePoint(root, taskId, "open", p.night ? { host: auto, limit: p.handoffUntil ?? "" } : { host: auto, limit: "", until: p.handoffUntil ?? "" });
     let implAuto = auto;
     const before = (name: string) => Effect.gen(function* () {
       implAuto = yield* modePoint(root, taskId, p.handoffRoot ? `${p.id}-${name}` : name, undefined, p.handoffRoot ? run.id : undefined);
@@ -2860,6 +2862,7 @@ const TaskPayload = Schema.Struct({
   id: Schema.String,
   implementer: Schema.optional(WHO),
   until: Schema.optional(Schema.String),
+  handoffUntil: Schema.optional(Schema.String), // 本人直接托管这一件时，托管到几点（ISO）：到点回到在场，任务接着做
   night: Schema.optional(Schema.String),
   autoloop: Schema.optional(Schema.Boolean), // 缺省 true：要选的事按推荐定并记下；false：停下来问常浩
 });
@@ -2919,7 +2922,7 @@ const taskBody = (v: 2 | 3) =>
     const implementer: Who = p.implementer ?? "claude";
     let auto = p.autoloop !== false;
     const relay = v === 3 && p.handoff === true;
-    if (relay) auto = yield* modePoint(_run.id, p.id, "open", { host: auto, limit: p.until ?? "" });
+    if (relay) auto = yield* modePoint(_run.id, p.id, "open", p.night ? { host: auto, limit: p.until ?? "" } : { host: auto, limit: "", until: p.handoffUntil ?? "" });
     yield* title(`${p.id} 分步：${p.task.split("\n")[0].slice(0, 70)}`);
     const rr = v === 3 ? yield* readRoles : { why: "", roles: null };
     if (rr.why) return yield* stop(badRoles(rr.why));
