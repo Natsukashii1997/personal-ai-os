@@ -91,9 +91,40 @@ test('到点派不出去：写明原因，每分钟再试；回包丢了也不�
   m.down = null;
   m.lose = true;
   await m.api.booked.tick();
-  assert.equal((await m.list()).length, 1, '没有回音就先留着');
+  assert.deepEqual([m.runs.length, await m.list()], [1, []], '当场认回已经开工的那一件');
   await m.api.booked.tick();
+  assert.equal(m.runs.length, 1);
+});
+
+test('回包丢了但已经开工：现在开始认得回来；取消如实说没取消；过了最晚时间也不报没开工', async t => {
+  const m = machine(t);
+  await m.api.booked.host({ ...job, from: FROM, until: UNTIL });
+  m.lose = true;
+  assert.equal((await m.api.booked.startNow(job.id)).run.runId, 'run-1');
   assert.deepEqual([m.runs.length, await m.list()], [1, []]);
+
+  // 丢了回包又没认回来（T3 随后也连不上），约定还在
+  for (const [id, after] of [['second', '取消'], ['third', '过点']]) {
+    await m.api.booked.host({ ...job, id, task: `任务 ${id}`, from: FROM, until: UNTIL });
+    m.runs.push({ runId: `run-${id}`, workflow: 'paios-dev', status: 'running', startedAt: START, idempotencyKey: `dev/${id}/`, input: { ...job, id, task: `任务 ${id}`, implementer: 'claude', merge: true, autoloop: true, handoff: true, handoffUntil: UNTIL } });
+    m.down = 'T3 没在运行';
+    if (after === '取消') await assert.rejects(m.api.booked.remove(id), { code: 'BOOK_STARTED' });
+    else { m.at('2027-01-04T09:00:00+08:00'); await m.api.booked.tick(); }
+    assert.deepEqual(await m.list(), [], `${after}：约定清掉，没有留下「没开工」`);
+    assert.deepEqual((await m.api.look(START)).missed, []);
+    m.down = null;
+  }
+  assert.equal(m.runs.length, 3, '没有多派');
+});
+
+test('读不了 T3 的运行记录时不敢说取消成功，约定留着', async t => {
+  const m = machine(t);
+  await m.api.booked.host({ ...job, from: FROM, until: UNTIL });
+  const works = m.runs;
+  m.runs = null;
+  await assert.rejects(m.api.booked.remove(job.id));
+  m.runs = works;
+  assert.equal((await m.list()).length, 1);
 });
 
 test('醒来时还没过最晚时间就照常开工；过了就不开，留着写明原因，通知一次', async t => {
@@ -137,6 +168,7 @@ test('约定记录坏了：不当成空的，不覆盖，也不拦别的数据',
   const state = await m.api.getState();
   assert.deepEqual(state.booked, []);
   assert.match(state.errors.booked, /读不了约好的托管/);
+  assert.deepEqual((await m.api.look(START)).missed, [], '别的通知照发');
   await assert.rejects(m.api.booked.host({ ...job, id: 'second', task: '另一件', from: FROM }));
   assert.equal(fs.readFileSync(file, 'utf8'), '{坏');
 });

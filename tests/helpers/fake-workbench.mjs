@@ -34,7 +34,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
 
   const queued = (id, text, order) => [`paios/queue/${id}`, { id, project: REPO, task: text, implementer: 'claude', workflow: 'dev', order, addedAt: ago(60 - order) }];
   const store = new Map([queued('k1', '清掉旧的临时工作区', 1), queued('k2', '把核对脚本的摘要缩短', 2)]);
-  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, stopped: new Set(), feishu: [], opened: [] };
+  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, failStart: 0, stopped: new Set(), feishu: [], opened: [] };
   const out = value => ({ stdout: JSON.stringify(value) });
   const entries = prefix => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }));
   const runT3 = async args => {
@@ -49,6 +49,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
     }
     if (verb === 'cancel') { fake.log.push(['cancel', sub]); fake.stopped.add(sub); return out({}); }
     if (verb === 'start') {
+      if (fake.failStart > 0) { fake.failStart -= 1; throw Object.assign(new Error('调用 t3 超时（15000ms）'), { code: 'T3_TIMEOUT' }); }
       const input = JSON.parse(args[4]);
       fake.log.push(['start', sub, input]);
       for (const id of input.ids ?? []) store.set(`paios/precheck/${id}`, { questions: [{ q: '清掉的范围包不包括还没合并的分支？', recommendation: '不包括' }, { q: '清完要不要列一份清单？', recommendation: '要' }] });

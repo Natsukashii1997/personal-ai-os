@@ -662,7 +662,7 @@ test("直接托管：分步推进从拆解起不停下问，报告核对得上�
   } finally { m.clean(); }
 });
 
-test("直接托管：中途能接回，也能再交出去；到了时间下一步回在场问你", async () => {
+test("直接托管：中途能接回，也能再交出去", async () => {
   const m = await machine(), plan = pauseOnce();
   try {
     m.hooks.plan = plan.pause;
@@ -681,6 +681,25 @@ test("直接托管：中途能接回，也能再交出去；到了时间下一�
     await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
     await m.idle();
     assert.deepEqual(m.t3.records.filter(r => r.workflow === "paios-dev").map(k => k.input.autoloop), [true, true]);
+    assert.equal((await m.wb.getWork(run.runId)).work.report?.ok, true);
+  } finally { plan.release(); m.clean(); }
+});
+
+test("直接托管：到了最晚时间没有接回，任务接着做，下一步回在场问你", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.finish = true;
+    const { run } = await m.wb.booked.host({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    assert.equal(m.wb.handoff.list()[0].host, true);
+    m.advance(24 * 3600_000);
+    plan.release();
+    const q = await m.question();
+    assert.equal(q.wait, "ask-plan-ok-0");
+    assert.equal(m.wb.handoff.list()[0].host, false);
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
     assert.equal((await m.wb.getWork(run.runId)).work.report?.ok, true);
   } finally { plan.release(); m.clean(); }
 });

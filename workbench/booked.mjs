@@ -7,7 +7,7 @@ import { defaultHostUntil, normalizeBeijingUntil } from './public/time.js';
 
 const DAY = 86_400_000, MAX_AHEAD = 31 * DAY;
 
-export function createBooked({ file, now, HttpError, lock, prepare, validate, clash, start }) {
+export function createBooked({ file, now, HttpError, lock, prepare, validate, clash, start, started }) {
   const fail = (code, message, status = 400) => { throw new HttpError(status, code, message); };
   async function read() {
     try { return JSON.parse(await fs.readFile(file, 'utf8')).items; } catch (err) {
@@ -51,14 +51,25 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
   });
   const remove = id => lock(async () => {
     const items = await read(), item = find(items, id);
+    if (await settled(item)) fail('BOOK_STARTED', '这一件刚才已经开工，没有取消。请到流程页看它的进度', 409);
     await save(items.filter(x => x !== item));
     return { removed: id, task: originalTask(item), project: item.project, workflow: item.workflow };
   });
+  const drop = async id => save((await read()).filter(x => x.id !== id));
   async function launch(item, until) {
     const { task, project, implementer, workflow, id } = await validate(item);
-    const got = await start({ task, project, implementer, workflow, id, handoff: true }, until);
-    await save((await read()).filter(x => x.id !== id));
+    const go = () => start({ task, project, implementer, workflow, id, handoff: true }, until);
+    let got;
+    // 回包丢了不等于没开工：T3 里已经有这一件，就再认领一次，拿回它的运行编号
+    try { got = await go(); } catch (err) { if (!started(id)) throw err; got = await go(); }
+    await drop(id);
     return got;
+  }
+  // T3 里已经在做的，这条约定就作废：认领上再清掉，不能当成没开工。读不了 T3 的记录会直接报错，不当成没有
+  async function settled(item) {
+    if (!started(item.id)) return false;
+    try { await launch(item, item.until); } catch { await drop(item.id); }
+    return true;
   }
   // 不等了，现在就开。原来的结束时间离现在超过一天，或者已经过了，就换成默认的
   const startNow = id => lock(async () => {
@@ -79,7 +90,10 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
           const items = await read(), item = items.find(x => x.id === id);
           if (!item || !due(item)) return;
           const note = async x => { if (x.problem !== item.problem || x.missed) await save(items.map(y => (y === item ? { ...item, ...x } : y))); };
-          if (Date.parse(item.until) <= now().getTime()) return note({ missed: now().toISOString(), problem: item.problem ?? '到点时电脑没醒着，或者工作台没开' });
+          if (Date.parse(item.until) <= now().getTime()) {
+            if (!await settled(item)) await note({ missed: now().toISOString(), problem: item.problem ?? '到点时电脑没醒着，或者工作台没开' });
+            return;
+          }
           try { await launch(item, item.until); } catch (err) { await note({ problem: err.message }); }
         });
       }

@@ -95,6 +95,12 @@ for (const [width, height] of SIZES) {
     await p.click('#whenPop [data-ok]');
     await p.click('#start');
     await p.until('又约好', () => p.has('[data-bk="start"]'));
+    // 头一次点没成：写明原因，约定还在，能接着点
+    w.failStart = 1;
+    await p.click('[data-bk="start"]');
+    await p.until('写明超时', async () => /超时/.test(await p.text('#toast')));
+    await p.until('按钮能再点', () => p.has('[data-bk="start"]:not([disabled])'));
+    assert.equal((await state()).booked.length, 1);
     await p.click('[data-bk="start"]');
     await p.until('派出', () => w.sent('start').some(([, wf]) => wf === 'paios-task'));
     await p.until('约定清掉', async () => !(await state()).booked.length);

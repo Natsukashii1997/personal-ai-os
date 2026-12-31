@@ -392,6 +392,7 @@ export function createWorkbenchApi(options = {}) {
       if ([...extractQueueItems(queue), ...items].some(x => sameTask(x, input))) throw taskActive();
       findDispatch(runs, input.id, input);
     },
+    started: id => readDb(dispatchRuns).some(r => runTaskId(r) === id),
     start: async (input, until) => {
       const result = await dispatchLocked(input, {}, until);
       await goals.remember(result.payload, result.workflow, result.run.runId, null);
@@ -1443,7 +1444,8 @@ export function createWorkbenchApi(options = {}) {
     const own = id => trees.find(t => runIds(t).includes(id));
     return {
       online: t3.online,
-      missed: (await booked.read()).filter(x => x.missed > since).map(x => ({ id: `${x.id.slice(-12)}-${Date.parse(x.missed)}`, text: `约好的托管没有开工：${titleSay(originalTask(x))}\n原因：${x.problem}。任务还留着，到工作台左侧点开它，可以现在开始或重新约。` })),
+      // 约定记录读不了时页面会说；这里不能连累 T3 停了、等你定这些通知
+      missed: (await booked.read().catch(() => [])).filter(x => x.missed > since).map(x => ({ id: `${x.id.slice(-12)}-${Date.parse(x.missed)}`, text: `约好的托管没有开工：${titleSay(originalTask(x))}\n原因：${x.problem}。任务还留着，到工作台左侧点开它，可以现在开始或重新约。` })),
       questions: t3.questions.filter(q => own(q.runId)).map(q => ({ ...q, from: summarizeWork(own(q.runId)).title })),
       finished: trees.filter(t => !t.night && !isRunning(t.run) && t.run.endedAt > since).map(t => ({ id: t.run.runId, text: reportText(buildWork(t)) })),
     };

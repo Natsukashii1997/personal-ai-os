@@ -6,7 +6,7 @@
 
 - 时间：开工 2026-12-31 16:40。#186。托管原来只能排「今晚 23:00」，中途交出的按钮藏在设置里找不到。
 - 改了哪些文件：新增 `workbench/booked.mjs`（约时间、到点派出、取消）、`public/when.js`（选时间）、`public/relay.js`（流程页交出、接回）；`workflows/paios.ts` 和 `handoff-evidence.mjs` 认本人直接托管的一件；`server.mjs`、`notify.mjs` 接口、每分钟检查和错过通知；`queue.js`、`app.js`、`setup.js` 等页面；定稿源码同批改。约定见接口约定 5.12，已登记 DECIDED.md。
-- 测试：新增 `tests/booked.test.mjs` 8 条、`tests/contract.test.mjs` 3 条（真工作流），改 `tests/pages.test.mjs` 等因换接口和换叫法受影响的几处。全量结果见 PR。
+- 测试：新增 `tests/booked.test.mjs` 10 条、`tests/contract.test.mjs` 4 条（真工作流），改 `tests/pages.test.mjs` 等因换接口和换叫法受影响的几处。全量结果见 PR。
 - 验证环境：替身（假 T3 跑真工作流、无头 Chrome 点 1440 和 1280）。真实环境的结果见 PR 上线回读。
 - 外部前提与实测：到点开工靠常驻工作台每分钟检查，电脑睡眠时不走，醒来后补上；睡眠这一条没有真的让电脑睡一次来验。
 - 截图：本机 evidence/host-now-20261231/。

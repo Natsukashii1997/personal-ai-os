@@ -408,7 +408,7 @@ $('#s3').addEventListener('click', async e => {
       toast(keepDraft ? '约定已取消' : '约定已取消，任务放回来了');
       if (keepDraft) await toHome(); else { fill(got.task, got.project, { focus: false }); setMode(true); await toSetup({ wf: got.workflow }); }
     }
-  } catch (err) { toast(err.message, 6000); }
+  } catch (err) { toast(err.message, 6000); await refresh(); }
   all('[data-bk]').forEach(x => { x.disabled = false; });
 });
 // 以前排进夜班队列的一件，现在就开

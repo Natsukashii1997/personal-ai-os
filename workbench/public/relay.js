@@ -50,10 +50,12 @@ async function send(host) {
   const { root, observed, turn, revision } = relay.row;
   relay.busy = true;
   try {
-    relay.row = await api('/api/handoff', { root, observed, turn, revision, host, until: host ? relay.pick : '' });
-    closePop();
+    const row = await api('/api/handoff', { root, observed, turn, revision, host, until: host ? relay.pick : '' });
+    // 等回音的工夫已经切到别的任务，就不动眼前这一件
+    if (relay.root === root) { relay.row = row; closePop(); }
     toast('请在系统窗口验证本人', 5000);
   } catch (err) { toast(err.message, 6000); }
+  if (relay.root !== root) return;
   relay.busy = false;
   changed();
   loadRelay({ id: root });
@@ -65,7 +67,7 @@ export function initRelay({ onChange, open, close }) {
     const b = e.target.closest('[data-relay]');
     if (!b || relay.busy) return;
     e.stopPropagation();
-    if (b.dataset.relay === 'none') toast('已经进入审查，后面不会再停下问你，不用交');
+    if (b.dataset.relay === 'none') toast('现在交不了：刚开工的稍等几秒；进了审查的后面不会再问你，不用交');
     else if (b.dataset.relay === 'wait') toast('请在系统窗口验证本人');
     else if (b.dataset.relay === 'back') send(false);
     else { render(); openPop('#relayPop', b, 'right'); showPicked($('#relayPop')); }
