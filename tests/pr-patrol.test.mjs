@@ -24,7 +24,7 @@ test('巡视入口只在正式端口监听成功后复用现有的每分钟检�
       console: { log() {} }, DEFAULT_PORT: 4317,
       createWorkbenchServer: () => ({
         listen: (p, host, ready) => { listen = ready; },
-        api: { results: { daily: async () => events.push('daily') } },
+        api: { results: { daily: async () => events.push('daily') }, booked: { tick: async () => events.push('booked') } },
       }),
       createWatch: () => () => events.push('notify'),
       createPrPatrol: () => () => events.push('patrol'),
@@ -34,7 +34,7 @@ test('巡视入口只在正式端口监听成功后复用现有的每分钟检�
     listen();
     assert.equal(ticks.length, port === 4317 ? 1 : 0);
     ticks[0]?.();
-    const once = ['notify', 'daily', 'patrol'];
+    const once = ['booked', 'notify', 'daily', 'patrol'];
     assert.deepEqual(events, port === 4317 ? [...once, ...once] : []);
   }
 });

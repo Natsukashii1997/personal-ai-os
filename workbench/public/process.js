@@ -2,6 +2,7 @@
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
 import { projectOf } from './home.js';
+import { loadRelay, relayButton, relayLabel } from './relay.js';
 import { $, I, api, c01, dur, en, esc, ex, glue, hm, ic, imeKey, minsOf, motion, nameOf, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, pulseTimer: null, pulsePhase: 0, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
@@ -211,12 +212,13 @@ function view(L, st) {
     <div class="exec-hl">
       <div class="exec-title-row"><h2 class="exec-h">${esc(titleOf(st))}</h2><span class="exec-pill ${pillCls}${st.k === 'wait' ? ' clickable' : ''}"${st.k === 'wait' ? ' data-jump-cpa title="滚到时间轴确认卡"' : ''}>${pillIco}${pillTxt}</span></div>
       <div class="exec-sub">
-        <span><b>${esc(w.wfName)}</b> · ${esc(w.modeLabel ?? (w.mode === 'host' ? '夜间托管' : '在场协作'))}</span>
+        <span><b>${esc(w.wfName)}</b> · ${esc(relayLabel(w) || w.modeLabel || (w.mode === 'host' ? '托管' : '在场'))}</span>
         <span class="sep">·</span>
         <span class="num">第 <b>${st.s + 1}</b> / ${w.steps.length} 步 · ${esc(w.steps[st.s]?.n)}</span>
       </div>
     </div>
     <div class="exec-ctrl">
+      ${RUN.replay ? '' : relayButton(w)}
       ${st.k === 'run' ? `<button type="button" class="ctrl-btn" data-toggle-play>${ic(RUN.paused ? I.play : I.pause)}${RUN.paused ? '继续' : '暂停'}</button>` : ''}
       <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播</button>
       <div class="spd-seg" role="group" aria-label="回放速度">${[1, 3].map(n => `<button type="button" data-spd="${n}" aria-pressed="${RUN.speed === n}">${n}×</button>`).join('')}</div>
@@ -634,6 +636,7 @@ const mark = e => `${e.t}|${e.ti}|${e.st ?? ''}`;
 export function showWork(work) {
   const old = RUN.w, same = old?.id === work.id;
   RUN.w = work;
+  if (!same || old.events.length !== work.events.length || old.endedAt !== work.endedAt) loadRelay(work);
   if (!same) {
     clearTimeout(RUN.timer);
     Object.assign(RUN, { n: work.events.length, replay: false, paused: false, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, follow: true, seen: null, pct: undefined, own: false, busy: false });
@@ -674,6 +677,9 @@ async function answer(choice, reason = '', done = '') {
   RUN.busy = false;
   if (RUN.on) renderRun(false);
 }
+
+// 托管状态变了只换顶上那一条
+export const refreshHead = () => { if (RUN.on && RUN.w) renderChrome(); };
 
 export function initProcess({ finished, answered, gotoReport }) {
   onFinished = finished;

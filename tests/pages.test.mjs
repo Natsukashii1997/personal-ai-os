@@ -12,7 +12,7 @@ const SIZES = [[1440, 900], [1280, 800]];
 const noSideScroll = async (p, where) => assert.ok(await p.run('document.documentElement.scrollWidth <= innerWidth'), `${where}不能横向滚动`);
 
 for (const [width, height] of SIZES) {
-  test(`页面 ${width}：交代 → 设置 → 排入今晚，队列和开关都落到后台，预检的问题在设置页答`, { skip }, async t => {
+  test(`页面 ${width}：交代 → 设置 → 约时间托管，取消能放回来，现在开始只派一件，预检的问题在设置页答`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
     await noSideScroll(p, '交代');
@@ -53,30 +53,66 @@ for (const [width, height] of SIZES) {
     assert.equal(w.sent('start').length, 0);
     await p.click('.wfr[data-wf="task"]');
     await p.click('.mode-opt[data-m="host"]');
-    assert.equal(await p.text('#wfSay'), '夜里不等你，代你定的写进早报');
+    assert.equal(await p.text('#wfSay'), '不停下等你，代你定的写进报告');
     await noSideScroll(p, '设置');
 
-    assert.match(await p.text('#footHint'), /到(明早|今天) 07:00，排在第 3 件$/);
-
-    // 头一次点超时：任务其实已经放进去了。再点一次用的是同一个编号，不会排成两件
-    w.failList = 1;
+    // 点「托管」直接弹出选时间；默认现在开始，选了日期时间才是约
+    await p.until('选时间', () => p.has('#whenPop.show'));
+    assert.match(await p.text('#whenBtn'), /^现在开始\s*最晚到/);
+    const days = await p.run(`[...document.querySelectorAll('#whenPop [data-day]:enabled')].map(b => b.dataset.day)`);
+    assert.ok(days.length >= 28, '今天起四周都能选');
+    await p.click(`#whenPop [data-day="${days[2]}"]`);
+    await p.run(`document.querySelector('#whenPop [data-h="14"]').click(); document.querySelector('#whenPop [data-m="30"]').click()`);
+    await p.click('#whenPop [data-ok]');
+    assert.ok(!await p.has('#whenPop.show'), '选好就收起');
+    assert.match(await p.text('#whenBtn'), /14:30 开始\s*最晚到.* 07:00/);
+    // 最晚到几点单独能改
+    await p.click('[data-when="end"]');
+    await p.until('选结束', () => p.has('#whenPop.end.show'));
+    await p.run(`document.querySelector('#whenPop [data-h="09"]')?.click() ?? document.querySelector('#whenPop [data-h="9"]').click()`);
+    await p.click('#whenPop [data-ok]');
+    assert.match(await p.text('#whenBtn'), /14:30 开始\s*最晚到.* 09:00/);
+    await noSideScroll(p, '约时间');
     await p.click('#start');
-    await p.until('写明超时', async () => /超时/.test(await p.text('#toast')));
-    await p.click('#start');
-    await p.until('排队页', () => p.has('.exec-pill.queue'));
-    const added = w.sent('set').filter(([, k, v]) => k.startsWith('paios/queue/') && v.task === typed);
-    assert.equal(added.length, 1);
-    assert.deepEqual([added[0][2].workflow, added[0][2].implementer, added[0][2].project], ['task', 'claude', '/repo/paios']);
-    const sw = w.store.get('paios/autoloop');
-    assert.deepEqual([sw.on, sw.mode], [true, 'assigned']);
-    assert.match(await p.text('.queue b'), /托管队列第 3 件/);
-    const id = added[0][2].id;
-    await p.go(`${w.url}#/queue-${id}`);
+    await p.until('约好的页面', () => p.has('.exec-pill.queue'));
+    assert.match(await p.text('.exec-h'), /14:30 自动开工/);
+    const state = async () => (await fetch(`${w.url}api/state`)).json();
+    const [item] = (await state()).booked;
+    assert.deepEqual([item.task, item.workflow, item.project, item.from, item.until.slice(10)], [typed, 'task', '/repo/paios', `${days[2]}T14:30:00+08:00`, 'T09:00:00+08:00']);
+    assert.equal(w.sent('start').length, 0, '没到点不开工');
+    assert.equal(w.sent('set').length, 0, '不进夜班队列，也不动夜班开关');
+    await p.go(`${w.url}#/queue-${item.id}`);
     await p.until('刷新以后停在原处', () => p.has('.exec-pill.queue'));
+    await noSideScroll(p, '约好的一件');
 
-    // 排好以后后台自动预检，问出来的在设置页那张卡上答，答完写进排着的那件
+    // 取消：任务文字放回输入框，回到模版重新约
+    await p.click('[data-bk="cancel"]');
+    await p.until('回到模版', () => p.has('#s2.show'));
+    assert.equal(await p.value('#ta'), typed);
+    assert.deepEqual((await state()).booked, []);
+    // 再约一次，这回不等了：现在开始，只派一件，期限在 24 小时内
+    await p.click('[data-when="at"]');
+    await p.click('#whenPop [data-ok]');
+    await p.click('#start');
+    await p.until('又约好', () => p.has('[data-bk="start"]'));
+    // 头一次点没成：写明原因，约定还在，能接着点
+    w.failStart = 1;
+    await p.click('[data-bk="start"]');
+    await p.until('写明超时', async () => /超时/.test(await p.text('#toast')));
+    await p.until('按钮能再点', () => p.has('[data-bk="start"]:not([disabled])'));
+    assert.equal((await state()).booked.length, 1);
+    await p.click('[data-bk="start"]');
+    await p.until('派出', () => w.sent('start').some(([, wf]) => wf === 'paios-task'));
+    await p.until('约定清掉', async () => !(await state()).booked.length);
+    const runs = w.sent('start').filter(([, wf]) => wf === 'paios-task').map(x => x[2]);
+    assert.equal(runs.length, 1);
+    assert.deepEqual([runs[0].task, runs[0].autoloop, runs[0].handoff, runs[0].until, runs[0].night], [typed, true, true, undefined, undefined]);
+    const left = Date.parse(runs[0].handoffUntil) - Date.now();
+    assert.ok(left > 0 && left <= 86_400_000);
+
+    // 以前排进夜班队列的，预检问出来的仍在设置页那张卡上答，答完写进排着的那件
+    await p.run(`fetch('/api/precheck', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })`);
     await p.until('后台跑了预检', () => w.sent('start').some(([, wf]) => wf === 'paios-precheck-assigned'));
-    assert.equal(w.sent('start').filter(([, wf]) => wf === 'paios-precheck-assigned').length, 1, '头一次超时、第二次成功，预检只启动一次');
     await p.go(w.url);
     await p.click('#ta');
     await p.type('再来一件');
@@ -84,7 +120,7 @@ for (const [width, height] of SIZES) {
     await p.until('设置页', () => p.has('#s2.show'));
     await p.click('.mode-opt[data-m="host"]');
     await p.until('预检卡', () => p.has('#host.show'));
-    assert.match(await p.text('#hostSub'), /^推荐不包括。可以不答，早上再问你$/);
+    assert.match(await p.text('#hostSub'), /^推荐不包括。可以不答，到时再问你$/);
     await p.click('#ansRec');
     await p.until('换成下一条', async () => /要不要列一份清单/.test(await p.text('#hostQ')));
     await p.click('#ansCustomBtn');

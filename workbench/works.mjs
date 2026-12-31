@@ -445,7 +445,8 @@ export function summarizeWork(tree, { waiting = new Set(), plan = null, handoff 
     ...(issues.length ? { issues } : {}),
     at: outcome === 'run' ? stepAt(kind, plan, tree.steps) : null,
     startedAt: run.startedAt, endedAt: run.endedAt,
-    queueId: night ? String(run.input?.id ?? '').replace(`night-${nightDateOf(night)}-`, '').replace(/^q-/, '') : null,
+    // 约好的一件开工以后，页面凭任务编号接过去；夜班排队的凭队列编号
+    queueId: !night ? run.input?.id ?? null : String(run.input?.id ?? '').replace(`night-${nightDateOf(night)}-`, '').replace(/^q-/, ''),
   };
 }
 

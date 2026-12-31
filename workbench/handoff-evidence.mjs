@@ -10,14 +10,16 @@ const reason = answer => typeof answer.reason === 'string' && answer.reason.trim
 const choice = answer => answer.choice === '按推荐' || (answer.choice === '换个做法' && reason(answer));
 
 // 交接入口和交付核对共用任务身份。这里只验来源，已收工的运行也能照原来的夜班回读。
-const limitOf = run => (run.workflow === 'paios-task' ? run.input?.until : run.input?.handoffUntil) ?? '';
+// 夜班派出的以当班收工时间为限；本人直接托管的一件没有班次，期限单独写在 handoffUntil。
+const limitOf = run => run.input?.night == null ? '' : (run.workflow === 'paios-task' ? run.input.until : run.input.handoffUntil) ?? '';
 export function isHandoffRoot({ run, night }) {
   const p = run.input, kind = run.workflow === 'paios-task' ? 'task' : 'dev';
   if (!run.runId || run.workflow !== 'paios-' + kind || run.version !== HANDOFF_VERSION[kind] ||
-      p?.handoff !== true || p.handoffRoot != null || p.resume != null || p.autoloop !== Boolean(night) ||
+      p?.handoff !== true || p.handoffRoot != null || p.resume != null || typeof p.autoloop !== 'boolean' || (night && !p.autoloop) ||
       typeof p.id !== 'string' || !p.id || /^(?:night-\d{4}-\d\d-\d\d-q-)?try-[1-9]\d*-[a-f0-9]{32}$/.test(p.id) || run.key !== `${kind}/${p.id}/` ||
       (kind === 'dev' && p.merge !== true)) return false;
-  if (!night) return !run.parentRunId && p.night == null && limitOf(run) === '';
+  if (!night) return !run.parentRunId && p.night == null && (kind === 'dev' || p.until == null) &&
+    (p.autoloop ? iso(p.handoffUntil) : !p.handoffUntil);
   const prefix = `night-${p.night}-`;
   return night.workflow === 'paios-night' && night.runId === run.parentRunId && typeof p.night === 'string' &&
     night.input?.date === p.night && iso(limitOf(run)) && night.input.until === limitOf(run) &&
@@ -79,7 +81,7 @@ function replay(tree, result) {
   const task = run.workflow === 'paios-task';
   const limit = limitOf(run);
   check(isHandoffRoot(tree));
-  let prior = { turn: 0, revision: 0, request: '', host: p.autoloop, until: limit };
+  let prior = { turn: 0, revision: 0, request: '', host: p.autoloop, until: limit || (p.handoffUntil ?? '') };
   const seen = new Set();
   // 取到模式以后仍可能停班、派发失败或被中断。先核对取值，再由实际派出的记录确认生效。
   function read(c, point) {
@@ -122,7 +124,9 @@ function replay(tree, result) {
   }
 
   const c = cursor(tree);
-  apply(read(c, 'open'));
+  const open = read(c, 'open');
+  check(limit || !open.host || Date.parse(open.until) <= Date.parse(open.at) + 86_400_000);
+  apply(open);
   if (!task) return implement(c, run, 0);
   // 拆解问题、最终采用拆法、派出子运行是三个独立时点。要求重拆后仍须本人再次确认。
   const plan = prefix => {
@@ -209,6 +213,6 @@ export function handoffEvidence(tree) {
     if (e === conflict || (run.status === 'completed' && (run.workflow === 'paios-dev' || run.result?.outcome === 'done')))
       return { issue: '交接记录缺失或与实际派发不符', modeLabel: '交接待核对', last: result.last, changes: result.changes };
   }
-  const modeLabel = !result.last ? '交接待核对' : result.last.host ? (result.last.limit ? '夜间托管' : '托管') : '在场协作';
+  const modeLabel = !result.last ? '交接待核对' : result.last.host ? '托管' : '在场';
   return { ...result, modeLabel };
 }

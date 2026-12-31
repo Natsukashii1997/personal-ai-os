@@ -636,6 +636,10 @@ html[data-s2-wide="1"] .s2{--s2-wfl:320px}
 #s3 .hq-go{width:100%;height:38px;margin-top:14px;padding:0 18px;border-radius:999px;background:#1d1d1f;color:#ffffff;font-size:14px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s}
 #s3 .hq-go:hover{background:#34343a}
 #s3 .hq-go svg.i{width:14px;height:14px}
+#s3 .hq-acts{display:flex;gap:8px;margin-top:16px}
+#s3 .hq-acts button{flex:1;margin:0;padding:0 12px;white-space:nowrap}
+#s3 .hq-off{height:38px;border-radius:999px;background:var(--soft);color:#1d1d1f;font-size:14px;font-weight:500;transition:background .15s}
+#s3 .hq-off:hover{background:#e6e6ea}
 #s3 .hq-meta{margin:0;padding:0 6px;display:grid;gap:8px;font-size:13px}
 #s3 .hq-meta div{display:flex;justify-content:space-between;color:#68686d}
 #s3 .hq-meta dd{margin:0;color:#1d1d1f;font-weight:500}
@@ -1026,3 +1030,36 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 #s3 .cpa .csrc>*{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;background:#f0f0f3;color:var(--p-ink);font-size:13px;text-decoration:none}
 #s3 .cpa .csrc>:hover{background:#e6e6ea}
 #s3 .cpa .cthen{margin:8px 0 0;font-size:13px;color:var(--p-sub)}
+/* 托管的入口和选时间（#186）：模版页选什么时候开始，流程页选托管到几点 */
+#s3 .ctrl-btn.off{color:#a1a1a6;cursor:default}
+.s2b-sum[hidden],.s2b-when[hidden]{display:none}
+.s2b-when{display:flex;gap:4px;margin-right:auto}
+.s2b-when button{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px 0 12px;border-radius:999px;color:var(--p-ink);white-space:nowrap;transition:background .15s}
+.s2b-when button+button{color:var(--p-sub)}
+.s2b-when button:hover{background:rgba(0,0,0,.05)}
+.s2b-when svg.i{width:14px;height:14px;color:var(--p-sub)}
+#whenPop{width:404px;padding:16px}
+#whenPop.end{width:300px}
+#relayPop{width:300px;padding:16px}
+.tp-act{display:flex;gap:8px;margin-top:16px}
+.tp-now{flex:1;height:40px;border-radius:999px;background:var(--soft);font-size:14px;font-weight:500;color:#1d1d1f;transition:background .14s}
+.tp-now:hover{background:#e6e6ea}
+.tp-or{margin:0 0 12px;font-size:13px;color:#68686d}
+.tp{display:flex;gap:16px;height:208px}
+.tp-cal{flex:1;min-width:0}
+.tp-grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:13px}
+.tp-grid i{height:28px;line-height:28px;font-style:normal;font-size:12px;color:#8c8c90}
+.tp-grid button{height:36px;border-radius:8px;color:#1d1d1f}
+.tp-days{flex:1;display:flex;flex-direction:column;gap:6px}
+.tp-days button{height:44px;padding:0 12px;border-radius:10px;text-align:left;font-size:14px;color:#1d1d1f}
+.tp-col{flex:none;width:48px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;-webkit-mask:linear-gradient(transparent,#000 20px calc(100% - 20px),transparent);mask:linear-gradient(transparent,#000 20px calc(100% - 20px),transparent);padding:88px 0}
+.tp-col::-webkit-scrollbar{display:none}
+.tp-hm{display:flex;gap:4px;padding-left:16px;border-left:1px solid rgba(0,0,0,.08)}
+.tp-col button{display:block;width:48px;height:32px;border-radius:8px;font-size:14px;color:#1d1d1f}
+.tp-grid button:hover,.tp-col button:hover,.tp-days button:hover{background:var(--soft)}
+.tp button[aria-pressed=true]{background:#141418;color:#fff;font-weight:500}
+.tp button:disabled{color:#c7c7cc;pointer-events:none}
+.tp-ok,#relayPop .rl-go{height:40px;border-radius:999px;background:#141418;color:#fff;font-size:14px;font-weight:500}
+.tp-ok{flex:2}
+.tp-ok:hover,#relayPop .rl-go:hover{background:#3a3a3e}
+#relayPop .rl-what{margin:12px 0;padding:12px 0 0 16px;border-top:1px solid rgba(0,0,0,.08);font-size:13px;line-height:20px;color:#68686d}

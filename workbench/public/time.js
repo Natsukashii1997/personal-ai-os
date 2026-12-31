@@ -89,6 +89,12 @@ export function defaultAutoloopUntil(now = new Date()) {
   return `${y}-${m}-${d}T07:00:00+08:00`;
 }
 
+// 托管没指定做到几点时：开始以后的下一个早上 7 点；离开始不到 4 小时就给 8 小时
+export function defaultHostUntil(from = new Date()) {
+  const until = defaultAutoloopUntil(from);
+  return Date.parse(until) - from.getTime() < 4 * 3_600_000 ? formatBeijingIso(new Date(from.getTime() + 8 * 3_600_000)) : until;
+}
+
 // 接收 YYYY-MM-DDTHH:mm（无时区按北京时间）或带时区的 ISO 字符串，统一输出北京时间 ISO（+08:00）
 export function normalizeBeijingUntil(input) {
   if (typeof input !== 'string') return null;

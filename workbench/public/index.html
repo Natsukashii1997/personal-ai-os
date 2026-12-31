@@ -140,7 +140,7 @@
             <div class="wfd-head" aria-live="polite"><h3 id="wfSay"></h3><span class="wfd-meta num" id="wfMeta"></span></div>
             <div class="wfd-stage">
               <div class="wfv" id="wfViz" role="img"></div>
-              <!-- 选夜间托管时，预检有没答的问题才出现 -->
+              <!-- 选托管时，预检有没答的问题才出现 -->
               <div class="host" id="host">
                 <p class="q-title" id="hostQ"></p>
                 <div class="q-act">
@@ -157,10 +157,11 @@
             </div>
             <div class="s2b-bar">
               <div class="mode-seg" role="radiogroup" aria-label="协作方式">
-                <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场协作</button>
-                <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host">夜间托管</button>
+                <button type="button" class="mode-opt" role="radio" aria-checked="true" data-m="on">在场</button>
+                <button type="button" class="mode-opt" role="radio" aria-checked="false" tabindex="-1" data-m="host" id="hostOpt" aria-haspopup="dialog" aria-expanded="false">托管</button>
               </div>
               <span class="s2b-sum num" id="footHint"></span>
+              <div class="s2b-when num" id="whenBtn" hidden></div>
               <button type="button" class="s2b-go" id="start">开始推进</button>
             </div>
           </section>
@@ -186,6 +187,8 @@
 <!-- 弹层 -->
 <div class="pop" id="projPop" role="listbox" aria-label="项目空间"><div class="pop-head"><h3 class="pop-h">项目空间</h3></div><div id="projList"></div></div>
 <div class="pop" id="waitPop" role="dialog" aria-label="待处理" style="width:400px"><div class="pop-head"><h3 class="pop-h">需要你定的事</h3><button type="button" class="pop-batch" id="waitAllRec" hidden>全部按推荐</button></div><div id="waitList"></div></div>
+<div class="pop up" id="whenPop" role="dialog" aria-label="什么时候开始"></div>
+<div class="pop" id="relayPop" role="dialog" aria-label="交给托管"></div>
 <div class="pop up" id="statusPop" role="dialog" aria-label="账户与运行状态" style="width:316px">
   <div class="pop-head"><h3 class="pop-h">当前登录</h3><span style="font-size:12px;color:var(--ink-2);font-weight:500">常浩 · 本机 CLI 订阅</span></div>
   <div class="hr"></div>

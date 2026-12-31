@@ -54,19 +54,15 @@ async function fire(w, r, p, m) {
   await p.click(`.mode-opt[data-m="${m}"]`);
   await p.until(`切到${m}`, () => p.has(`.mode-opt[data-m="${m}"][aria-checked="true"]`));
   await p.click('#start');
-  const api = m === 'host' ? '/api/host' : '/api/dispatch';
+  const api = m === 'host' ? '/api/booked' : '/api/dispatch';
   await p.until('请求发出并有回答', async () => r.posts.some(x => x.path === api));
   const sent = r.posts.filter(x => x.project !== null);
   assert.equal(sent.length, 1, '只发了一件');
   assert.equal(sent[0].status, 201, `派单成功：${sent[0].error}`);
   let got;
-  if (m === 'host') {
-    await p.until('排进托管', () => p.has('.exec-pill.queue'));
-    got = w.sent('set').filter(([, k]) => k.startsWith('paios/queue/')).map(x => x[2]);
-  } else {
-    await p.until('在场派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
-    got = w.sent('start').filter(([, wf]) => wf === 'paios-dev').map(x => x[2]);
-  }
+  await p.until('派出', () => w.sent('start').some(([, wf]) => wf === 'paios-dev'));
+  got = w.sent('start').filter(([, wf]) => wf === 'paios-dev').map(x => x[2]);
+  assert.equal(got[0]?.autoloop, m === 'host', '托管和在场分得清');
   assert.equal(got.length, 1, '编的 T3 只收到一件');
   return { post: sent[0], t3: { project: got[0].project, task: got[0].task } };
 }

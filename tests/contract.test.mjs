@@ -644,6 +644,79 @@ test("日夜接力：夜班接回恢复拆解确认，不能延长班次，交�
   } finally { plan.release(); m.clean(); }
 });
 
+// 不经夜班，本人直接托管一件（#186）：两条工作流都从头按托管走，到点回在场接着做，也能中途接回、再交出去。
+test("直接托管：分步推进从拆解起不停下问，报告核对得上，不碰夜班开关", async () => {
+  const m = await machine();
+  try {
+    m.hooks.finish = true;
+    const { run } = await m.wb.booked.host({ ...relayJob, workflow: "task" });
+    await m.idle();
+    const root = m.t3.records.find(r => r.id === run.runId);
+    assert.equal(root.input.autoloop, true);
+    assert.equal(root.steps.find(s => s.name === "relay-open").result.limit, "");
+    assert.deepEqual(m.t3.records.filter(r => r.workflow === "paios-dev").map(k => k.input.autoloop), [true, true]);
+    assert.equal(m.store.has("paios/autoloop"), false);
+    const { work } = await m.wb.getWork(run.runId);
+    assert.equal(work.report?.ok, true, JSON.stringify(work.issues));
+    assert.equal(work.modeLabel, "托管");
+  } finally { m.clean(); }
+});
+
+test("直接托管：中途能接回，也能再交出去", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.finish = true;
+    const { run } = await m.wb.booked.host({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    const [start] = m.wb.handoff.list();
+    assert.deepEqual([start.root, start.host, start.limit], [run.runId, true, ""]);
+    await m.wb.handoff.change(relayOrder(start, false));
+    plan.release();
+    const q = await m.question();
+    assert.equal(q.wait, "ask-plan-ok-0");
+    const [day] = m.wb.handoff.list();
+    assert.equal(day.host, false);
+    await m.wb.handoff.change(relayOrder(day, true));
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
+    assert.deepEqual(m.t3.records.filter(r => r.workflow === "paios-dev").map(k => k.input.autoloop), [true, true]);
+    assert.equal((await m.wb.getWork(run.runId)).work.report?.ok, true);
+  } finally { plan.release(); m.clean(); }
+});
+
+test("直接托管：到了最晚时间没有接回，任务接着做，下一步回在场问你", async () => {
+  const m = await machine(), plan = pauseOnce();
+  try {
+    m.hooks.plan = plan.pause;
+    m.hooks.finish = true;
+    const { run } = await m.wb.booked.host({ ...relayJob, workflow: "task" });
+    await plan.reached;
+    assert.equal(m.wb.handoff.list()[0].host, true);
+    m.advance(24 * 3600_000);
+    plan.release();
+    const q = await m.question();
+    assert.equal(q.wait, "ask-plan-ok-0");
+    assert.equal(m.wb.handoff.list()[0].host, false);
+    await m.wb.answerQuestion({ runId: q.runId, wait: q.wait, choice: q.rec });
+    await m.idle();
+    assert.equal((await m.wb.getWork(run.runId)).work.report?.ok, true);
+  } finally { plan.release(); m.clean(); }
+});
+
+test("直接托管：派出时没写期限、期限超过一天的，工作流不认，停下", async () => {
+  for (const handoffUntil of [undefined, "", "2036-12-09T07:00:00+08:00"]) for (const [wf, version, kind] of [["paios-dev", 8, "dev"], ["paios-task", 3, "task"]]) {
+    const m = await machine();
+    try {
+      const input = { id: "bad-until", project: PAIOS, task: "补导出记录", implementer: "claude", autoloop: true, handoff: true, ...(kind === "dev" && { merge: true }), ...(handoffUntil !== undefined && { handoffUntil }) };
+      const got = await m.t3.run(wf, input, version, `${kind}/bad-until/`);
+      assert.equal(got.outcome, "stopped", `${wf} ${handoffUntil}`);
+      assert.match(String(got.reason), /日夜接力记录不全/);
+      assert.equal(m.prs.size, 0);
+    } finally { m.clean(); }
+  }
+});
+
 test("日夜接力：到期回在场，旧入口和过期命令不能改回托管", async () => {
   const m = await machine(), plan = pauseOnce();
   try {

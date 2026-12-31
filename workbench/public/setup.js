@@ -1,10 +1,11 @@
 // ② 设置（方案 B · 双岛分体）：左冷灰模版库岛，右净白/夜雾方案舞台岛；底栏与预检卡收归右岛
+import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
 import { plan } from './standard-plan.js';
 import { PROJECT_LOST, draft, draftId, projectReady, syncS2Project, taskText } from './home.js';
 
-export const setup = { wf: 'dev', mode: 'on' };
+export const setup = { wf: 'dev', mode: 'on', at: null, until: null };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
 const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w => w.id)));
 const UI = { bypass: {}, pinAgent: '', hoverAgent: '', hoverNode: null };
@@ -57,7 +58,7 @@ function renderWfRow(w, matchId) {
 }
 
 /* 流程图：一条主线一步连一步，并行时往下分线，等你确认时拐上去停在「你」那颗胶囊。超过 4 步折成两行，第二行接着往回走。
-   cm[]：每个确认点独立 0..1（1 拐上去停，0 落回线上「代你定」）；hm：0 在场，1 夜间托管（留出预检卡高度） */
+   cm[]：每个确认点独立 0..1（1 拐上去停，0 落回线上「代你定」）；hm：0 在场，1 托管（留出预检卡高度） */
 const FLOW = { id: '', cm: [], hm: 0, w: 0, h: 0, raf: 0 };
 const CAP = { h: 44, turn: 28, r: 16, P: [54, 64], R: [52, 74] };
 const HOST_RESERVE = 108;
@@ -190,7 +191,7 @@ function flowPlace() {
   cqs.forEach((el, i) => {
     const k = Q[i], a = el.nextElementSibling, m = k.m, on = Math.max(0, m * 2 - 1), off = Math.max(0, 1 - m * 2);
     el.style.cssText = `--c:${w.cps[i].after * 2 + 1};--o:${(1 - m).toFixed(3)};width:${k.w}px;height:${k.h}px;translate:${k.x}px ${k.y - k.h / 2}px`;
-    el.setAttribute('aria-label', `${w.cps[i].t}：${m > 0.5 ? '在场固定等你确认（要全程代定请切夜间托管）' : '夜间托管自动代你定'}`);
+    el.setAttribute('aria-label', `${w.cps[i].t}：${m > 0.5 ? '在场固定等你确认（要全程代定请切到托管）' : '托管时自动代你定'}`);
     el.children[0].style.opacity = on; el.children[1].style.opacity = off;
     a.style.translate = `${Math.max(0, Math.min(W - a.offsetWidth, k.x + k.w / 2 - a.offsetWidth / 2))}px ${k.y - h / 2 - 28}px`; a.style.opacity = on;
   });
@@ -300,7 +301,7 @@ function applyWfInspect() {
       if (tip && el) {
         tip.innerHTML = setup.mode === 'host'
           ? '<b>夜间代定</b><span class="ts">·</span><span>按预检偏好自动放行，写进明早简报</span>'
-          : '<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">要代定请切夜间托管</span>';
+          : '<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">要代定请切到托管</span>';
         placeWfTip(el, tip);
       }
     }
@@ -318,9 +319,9 @@ function applyWfInspect() {
 function toggleCheckpoint(qi) {
   const w = cur();
   if (!w.cps[qi]) return;
-  if (setup.mode === 'host') { toast('夜间托管下所有确认点均自动代定'); return; }
+  if (setup.mode === 'host') { toast('托管下所有确认点均自动代定'); return; }
   // 真实工作流在场模式固定确认点由 2026-12-10 登记规则与后台工作流定义控制，/api/dispatch 不接受单点绕过；不造假开关
-  toast(`在场模式下「${w.cps[qi].t}」固定等你确认；要全程代定请切到「夜间托管」`);
+  toast(`在场模式下「${w.cps[qi].t}」固定等你确认；要全程代定请切到「托管」`);
 }
 
 function renderDetail() {
@@ -330,7 +331,7 @@ function renderDetail() {
   // 「一次做完」在场时这一句是常浩 2026-12-10 定的：工作流自己碰到要他选的事会停
   if (w.id === 'dev' && !h) $('#wfSay').textContent = '碰到要你选的事才停下问你';
   else if (!totalCps) $('#wfSay').textContent = '全程自动，不用等你';
-  else if (h) $('#wfSay').textContent = '夜里不等你，代你定的写进早报';
+  else if (h) $('#wfSay').textContent = '不停下等你，代你定的写进报告';
   else if (!activeCps) $('#wfSay').textContent = '全程自动，已全部设为代你定';
   else $('#wfSay').textContent = `${end ? '最后' : '中途'}等你确认 ${activeCps} 次`;
 
@@ -367,9 +368,11 @@ export function hostWindow() {
 }
 
 function renderFoot() {
-  const h = setup.mode === 'host', win = h ? hostWindow() : null;
-  $('#footHint').textContent = win ? `${win.from ? when(win.from) : '现在'} 到${when(win.until)}，排在第 ${state.queue.length + 1} 件` : '';
-  put($('#start'), (h ? '排入今晚托管' : '开始推进') + ic(I.next));
+  const h = setup.mode === 'host';
+  $('#footHint').hidden = h;
+  $('#whenBtn').hidden = !h;
+  if (h) put($('#whenBtn'), [['at', setup.at ? `${when(setup.at)} 开始` : '现在开始'], ['end', `最晚到${spaced(setup.until ?? defaultEnd(setup.at))}`]].map(([k, t]) => `<button type="button" data-when="${k}">${esc(t)}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join(''));
+  put($('#start'), (h && setup.at ? '约好托管' : h ? '开始托管' : '开始推进') + ic(I.next));
   $('#start').disabled = busy || !versions;
 }
 
@@ -384,7 +387,7 @@ function renderAsk() {
   showing = key;
   $('#hostQ').textContent = a.q;
   $('#ansRec').disabled = !a.rec?.trim();
-  $('#hostSub').textContent = `${a.rec?.trim() ? '推荐' + a.rec : '没有推荐'}。可以不答，早上再问你`;
+  $('#hostSub').textContent = `${a.rec?.trim() ? '推荐' + a.rec : '没有推荐'}。可以不答，到时再问你`;
   $('#customAnsInput').value = '';
   $('#customAnsBox').classList.remove('show');
   ['#ansRec', '#ansCustomBtn'].forEach(x => $(x).setAttribute('aria-pressed', 'false'));
@@ -427,14 +430,15 @@ async function start() {
   if (!projectReady()) { toast(PROJECT_LOST, 6000); return; }
   busy = true;
   renderFoot();
-  const host = setup.mode === 'host', win = host ? hostWindow() : null;
+  const host = setup.mode === 'host';
   try {
     const workflow = cur().id, standard = versions[workflow]?.key;
     const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]) };
     if (!motion.off) { $('#s2Panel')?.classList.add('launching'); $('#wfViz')?.classList.add('launching'); }
     if (host) {
-      const r = await api('/api/host', { ...body, from: win?.from ?? null, until: win?.until ?? null });
-      await onStarted({ queueId: r.id, problem: r.armed ? '' : r.message });
+      const r = await api('/api/booked', { ...body, from: setup.at, until: setup.until });
+      Object.assign(setup, { at: null, until: null });
+      await onStarted(r.run ? { runId: r.run.runId } : { queueId: r.item.id });
     } else await onStarted({ runId: (await api('/api/dispatch', body)).run.runId });
   } catch (err) {
     if (err.code === 'STANDARD_CHANGED') reloadStandards();
@@ -446,7 +450,9 @@ async function start() {
   renderFoot();
 }
 
-export function initSetup({ started, answer }) {
+let openPop = () => {}, closePop = () => {};
+export function initSetup({ started, answer, open, close }) {
+  openPop = open; closePop = close;
   onStarted = started;
   onAnswer = answer;
   $('#wfSearch').addEventListener('input', e => { q = e.target.value; renderGallery(); });
@@ -507,7 +513,9 @@ export function initSetup({ started, answer }) {
     if (cq && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleCheckpoint(+cq.dataset.qi); }
   });
 
-  all('.mode-opt').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m === 'host')));
+  all('.mode-opt').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); setMode(b.dataset.m === 'host'); if (b.dataset.m === 'host') openWhen(b); else closePop(); }));
+  $('#whenBtn').addEventListener('click', e => { const b = e.target.closest('[data-when]'); if (b) { e.stopPropagation(); openWhen(b, b.dataset.when === 'end'); } });
+  initWhen({ get: () => setup, set: v => { Object.assign(setup, v); renderFoot(); }, open: openPop, close: closePop });
   $('.mode-seg').addEventListener('keydown', e => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); setMode(setup.mode !== 'host'); $('.mode-opt[aria-checked=true]').focus(); });
   $('#ansRec').addEventListener('click', () => {
     const a = asked();

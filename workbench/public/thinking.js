@@ -10,7 +10,7 @@ const refresh = button('read', '重新核对');
 const agent = a => a === 'codex' ? 'Codex' : 'Claude';
 
 function form() {
-  return `<div class="std-caption">在场协作 · 第 1 版</div><h3>这件事，换个角度看</h3>
+  return `<div class="std-caption">在场 · 第 1 版</div><h3>这件事，换个角度看</h3>
     <p>先留住原判断，再由原会话通过驿窗请 ChatGPT 独立质疑。只填写允许分享的内容，重大取舍仍由你决定。</p>
     ${field('question', '要判断什么', 44, '', '用一个问题说清楚')}
     ${field('facts', '已知事实和约束', 120)}

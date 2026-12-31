@@ -3,13 +3,13 @@ import { api, esc } from './ui.js';
 import { isoToBeijingDatetimeLocal, formatBeijingMonthDayTime } from './time.js';
 import { WORKFLOW_BY_ID } from './workflows.js';
 
-const label = host => host ? '托管' : '在场协作';
+const label = host => host ? '托管' : '在场';
 const mode = r => r.verifying ? '等待本人验证' : r.expired ? '托管到期' : r.pending ? '待交接' : label(r.host);
 const button = (action, text, primary = false) => `<button data-do="${action}" class="${primary ? 'primary' : ''}">${text}</button>`;
 function details(r) {
   if (!r) return '<h3>暂无可接力的任务</h3><p>用「一次做完」或「分步推进」开工后，在这里交给托管或接回。试跑和旧版任务保持原方式。</p>';
   const clock = formatBeijingMonthDayTime(r.until);
-  const next = r.expired ? '已到截止时间，下次派发回到在场协作。'
+  const next = r.expired ? '已到截止时间，下次派发回到在场。'
     : r.pending ? `已记录，等下次交接时转为${label(r.target)}${r.target ? '，托管至 ' + clock : ''}。`
     : r.host ? `托管至 ${clock}（北京时间），到点后不再代你决定。` : '需要选择时会停下来问你。';
   return `<div class="std-caption">${WORKFLOW_BY_ID[r.kind].name} · ${esc(r.project.split('/').at(-1))} · ${esc(r.id)}</div>
