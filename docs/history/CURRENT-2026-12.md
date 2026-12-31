@@ -2,6 +2,18 @@
 
 从 CURRENT.md 原样挪来的旧交接，新的在上；只增不改。
 
+## 负责人可选：每个环节选首选和备用（2026-12-22，Claude，常浩定核心逻辑并回「自动换备用」；已提交 claude/160-role-picks，设置界面待常浩看预览、未上线）
+
+- 时间：开工 2026-12-22 17:50。#160。流程固定、负责人可换是底座的核心逻辑，原来审查顺序、替补和模型都写死在代码里。
+- 改了哪些文件：`workflows/paios.ts`、`scripts/paios-lib.mjs` 开工时读负责人设置并锁定，首选不行换备用、只换一次，额度从 T3 线程报错认，夜班取活前先看设置和额度；`workbench/` 的恢复、诊断、独立审查核对、停止说法和 `verify/check.mjs` 认得新情况；`docs/design/workbench-roles/` 是设置界面预览。已登记 DECIDED.md 两行。
+- 测试：新增 `tests/role-picks.test.mjs`。`node --test tests/*.test.mjs` 全量结果见 PR。
+- 验证环境：替身（假 T3 真跑工作流）。额度识别用真实 T3 运行库只读核对：历史 8 次额度用完全部认出。未在真实环境验证：没有用这份设置派过真任务，Antigravity 的档位参数要真派一次才能确认。
+- 外部前提与实测：依赖 T3 把供应方报错写进 `orchestration_v2_projection_turn_items`（type 为 error，failure 带 class、resetAt），2026-12-22 在本机库核对过。
+- 截图：无，界面未上线。预览 https://claude.ai/artifact/C7McNAPgHKmuogya2fUbfC 。
+- 发布与回读：见 PR。没有 `roles.json` 时照原默认顺序。新增了步骤但没升版本号，拉齐前必须没有未结束的 paios-night、paios-dev、paios-task。回滚：退回本 PR；或删掉 `roles.json` 就回到默认顺序。
+- 遗留：设置界面待选定后另做；从待办取活的测试模式仍走 paios-dev 第 5 版，不看这份设置。
+- 本轮新坑：无。
+
 ## 夜班到点收工（2026-12-22，Claude，常浩回「按推荐」：收工后最多再给 30 分钟；已提交 claude/158-night-deadline，合并结果见 PR）
 
 - 时间：开工 2026-12-22 16:36。#158。12-08 晚过了 07:00 还在换执行方重开，早报 10:03 才写出来。

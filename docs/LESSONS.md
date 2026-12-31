@@ -126,3 +126,11 @@
 - 正确做法：给流程加截止时间时，把每一处会等、会重来的地方都列出来，逐个写明到点怎么办。「让在跑的做完」要写清最多等多久。输入字段的含义变了，读同一份记录的核对脚本要一起看。
 - 证据：运行 `5ac0fcf7ca6df46303beed1a2d27a28d`、`reports/2026-12-08.json` 的 `endedAt`；修复前的失败输出在 `~/Library/Application Support/personal-ai-os/evidence/night-deadline-20261222/red-before-fix.txt`。
 - 升级：〔机检〕已升级（2026-12-22）：`tests/night-deadline.test.mjs` 按那一晚的时间线重放，并逐项查换家、审查、合并、等额度、等检查、提问。
+
+## L-11 桌面应用里按回车确认拼音，任务直接提交了（2026-12-31）
+
+- 现象：在 NXT AIOS 首页打中文，按回车确认拼音，页面跳到设置页。同一段代码在 Chrome 里正常，页面测试也全过。
+- 根因：桌面应用用 WebKit，它先发 `compositionend` 再发回车的 `keydown`，那时 `isComposing` 已是 false，只有 `keyCode` 229 说明这个键归输入法。代码只看 `isComposing`，测试只用 Chrome。
+- 正确做法：输入框里凡是用回车、方向键、Esc 做事的，先过 `workbench/public/ui.js` 的 `imeKey`。和键盘、输入法有关的改动，要在 WebKit 里也验一遍。
+- 证据：#180，`~/Library/Application Support/personal-ai-os/evidence/ime-enter-20261231/`（真 WKWebView 加模拟输入法的复现程序和修复前后输出）。
+- 升级：〔机检〕已升级（2026-12-31）：`tests/ime-enter.test.mjs` 回放两种事件顺序，覆盖三个输入框。

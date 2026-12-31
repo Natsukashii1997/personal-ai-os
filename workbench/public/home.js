@@ -1,5 +1,5 @@
 // ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
-import { $, all, api, byPlace, en, esc, folder, keep, mascot, motion, sleep, toast } from './ui.js';
+import { $, all, api, byPlace, en, esc, folder, imeKey, keep, mascot, motion, sleep, toast } from './ui.js';
 import { generateTaskId } from './time.js';
 
 // 待办推荐的完整说明只属于推荐它的那个项目（idea.project）。改版前存下的没记来源，分不清是哪个项目的，丢掉完整说明、只留输入框里的字
@@ -324,6 +324,7 @@ export function initHome({ submitted, openProj, closePop }) {
     typed = n;
   });
   ta.addEventListener('keydown', e => {
+    if (imeKey(e)) return;
     if (atMatch && $('#projPop').classList.contains('show')) {
       const opts = all('#projList .opt');
       if (opts.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -347,14 +348,14 @@ export function initHome({ submitted, openProj, closePop }) {
         syncRecKb();
         return;
       }
-      if (recIdx >= 0 && rows[recIdx] && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      if (recIdx >= 0 && rows[recIdx] && e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         rows[recIdx].click();
         return;
       }
     }
     if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current) }); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
   });
   send.addEventListener('click', submit);
   $('#projList').addEventListener('click', e => {
