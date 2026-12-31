@@ -64,6 +64,12 @@ const ONLY_REAL = [
   [791, '#s4 .rp-ln .who>span:last-child{min-width:0}'],
   [791, '#s4 .rp-ln .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'],
   [791, '#s4 .rp-ln .nm.s{font-size:12px;line-height:16px}'],
+  // 等你确认的卡片带上背景、依据的文件和会话、点了以后谁接着做（#184，登记表 2026-12-31）
+  [791, '#s3 .cpa .cbg{margin:8px 0 0;color:var(--p-sub)}'],
+  [791, '#s3 .cpa .csrc{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}'],
+  [791, '#s3 .cpa .csrc>*{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;background:#f0f0f3;color:var(--p-ink);font-size:13px;text-decoration:none}'],
+  [791, '#s3 .cpa .csrc>:hover{background:#e6e6ea}'],
+  [791, '#s3 .cpa .cthen{margin:8px 0 0;font-size:13px;color:var(--p-sub)}'],
 ];
 
 // 顶层规则逐条拆开（@media 这类连同里面的规则算一条），去掉注释；只改排版不改意思的写法规整成一样：

@@ -26,6 +26,7 @@ import { createRoles } from './roles.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
+import { namedFiles } from './named-files.mjs';
 import { createFeishu, createWatch } from './notify.mjs';
 import { createPrPatrol } from './pr-patrol.mjs';
 import { IMPLEMENTERS as IMPLEMENTER_LIST, NEED_REASON, recommendedChoice } from './public/workflows.js';
@@ -376,6 +377,7 @@ export function createWorkbenchApi(options = {}) {
   const readDb = options.readDb ?? (fn => readT3(t3DbPath, fn));
   const github = options.github ?? createGithub();
   const pullWaitMs = options.pullWaitMs ?? 2500;
+  const openFile = options.openFile ?? (file => new Promise((ok, no) => { execFile('/usr/bin/open', [file], { timeout: 10_000 }, err => (err ? no(err) : ok())); }));
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
   const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, github });
   const thinking = createThinking({ dir: path.join(dataDir, 'workbench/thinking'), homeDir, now, HttpError });
@@ -1246,9 +1248,28 @@ export function createWorkbenchApi(options = {}) {
     const work = verify || Object.keys(prs).length ? buildWork(tree, { questions, held, prs, verify, models, names }) : first;
     return { ...work, log, marks: saved.works[id] ?? {} };
   }
-  // T3 自带的网页，线程地址是 /<环境编号>/<线程编号>；浏览器第一次打开要在 T3 里配对一次
-  const t3Url = async () => { const env = (await fs.readFile(path.join(homeDir, '.t3/userdata/environment-id'), 'utf8').catch(() => '')).trim(); return /^[\w-]+$/.test(env) ? `http://127.0.0.1:3773/${env}` : null; };
-  const getWork = async id => { const t3 = await live(); return { work: { ...await loadWork(id, t3.questions), online: t3.online, t3Url: await t3Url() } }; };
+  // T3 桌面应用的直达链接 t3code://threads/<环境编号>/<线程编号>：应用本来就登录着，没开会自己打开。
+  // 不用 T3 自带的网页（127.0.0.1:3773）：浏览器没配对过，点过去只看到要配对码（#184）
+  const t3Url = async () => { const env = (await fs.readFile(path.join(homeDir, '.t3/userdata/environment-id'), 'utf8').catch(() => '')).trim(); return /^[\w-]+$/.test(env) ? `t3code://threads/${env}` : null; };
+  // 等你确认的卡片：说明里提到的文件给出文件名，点了由本机默认应用打开；页面拿不到、也传不了路径
+  const askFiles = (work, e) => namedFiles(e.bg, { homeDir, roots: [dataDir, work.project, path.join(homeDir, '.t3/worktrees')] });
+  const getWork = async id => {
+    const t3 = await live(), work = await loadWork(id, t3.questions);
+    const events = await Promise.all(work.events.map(async e => {
+      if (e.st !== 'wait' || !e.bg) return e;
+      const files = await askFiles(work, e);
+      return { ...e, bg: files.reduce((t, f) => t.replaceAll(` ${f.raw}`, f.raw).replaceAll(f.raw, `「${f.name}」`), e.bg), files: files.map(f => f.name) };
+    }));
+    return { work: { ...work, events, online: t3.online, t3Url: await t3Url() } };
+  };
+  async function openAskFile(id, { run, wait, name } = {}) {
+    const work = await loadWork(id, (await live()).questions);
+    const e = work.events.find(x => x.st === 'wait' && x.run === run && x.wait === wait);
+    const file = e && (await askFiles(work, e)).find(f => f.name === name);
+    if (!file) throw new HttpError(404, 'FILE_NOT_FOUND', '这份文件找不到了，可能已经挪走或删掉');
+    try { await openFile(file.path); } catch { throw new HttpError(500, 'OPEN_FAILED', `没能打开「${file.name}」`); }
+    return { name: file.name };
+  }
 
   async function markAnswer(workId, pendId, choice, runId = null) {
     await marks.update(workId, m => { (m.answers ??= {})[pendId] = { choice, at: now().toISOString(), ...(runId ? { runId } : {}) }; });
@@ -1410,7 +1431,7 @@ export function createWorkbenchApi(options = {}) {
   }
 
   return {
-    getState, getWork, getIdeas, act, saveFile, look, sendFeishu,
+    getState, getWork, openAskFile, getIdeas, act, saveFile, look, sendFeishu,
     async recovery() {
       const cycle = { notes: [], recovery: true };
       const view = await goals.forCandidates(cycle);
@@ -1474,6 +1495,7 @@ export function createWorkbenchServer(options = {}) {
       if (req.method === 'GET') return api.getWork(id);
       if (req.method === 'POST') return api.act(id, await json());
     }
+    if (req.method === 'POST' && (id = arg(pathname, /^\/api\/works\/([^/]+)\/open$/))) return api.openAskFile(id, await json());
     if (is('POST', '/api/files')) return api.saveFile(query.get('name'), await readBody(req, MAX_FILE_BYTES, '20MB'));
     if (is('POST', '/api/dispatch')) return api.dispatchNow(await json());
     if (is('POST', '/api/host')) return api.hostTask(await json());

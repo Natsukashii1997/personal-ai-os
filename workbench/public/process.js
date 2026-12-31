@@ -1,7 +1,8 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
-import { $, I, api, c01, dur, esc, ex, glue, hm, ic, imeKey, minsOf, motion, nameOf, put, toast } from './ui.js';
+import { projectOf } from './home.js';
+import { $, I, api, c01, dur, en, esc, ex, glue, hm, ic, imeKey, minsOf, motion, nameOf, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, pulseTimer: null, pulsePhase: 0, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
@@ -44,10 +45,13 @@ const errA = e => e.k === 'err' || e.warn || e.k === 'fork' || e.k === 'join';
 const tokIc = t => (/PR #|分支/.test(t) ? I.git : /项|条|步骤/.test(t) ? I.list : I.doc);
 // 「原会话」：带 PR 的开 GitHub，其余开 T3 里做这件事的那个会话；自己没有会话的（工作台做的、等你确认的）开它前面那一个。
 // 转义挡不住 javascript: 这类地址，所以这里再认一次协议和域名
+function threadUrl(e) {
+  const all = E(), th = e.th ?? all.slice(0, all.indexOf(e)).findLast(x => x.th)?.th;
+  return th && RUN.w.t3Url ? `${RUN.w.t3Url}/${encodeURIComponent(th)}` : '';
+}
 function link(e) {
   if (['fork', 'join', 'start', 'end'].includes(e.k) || e.last) return '';
-  const all = E(), th = e.th ?? all.slice(0, all.indexOf(e)).findLast(x => x.th)?.th;
-  const url = /^https:\/\/github\.com\//.test(e.url ?? '') ? e.url : th && RUN.w.t3Url ? `${RUN.w.t3Url}/${encodeURIComponent(th)}` : '';
+  const url = /^https:\/\/github\.com\//.test(e.url ?? '') ? e.url : threadUrl(e);
   return url ? `<a href="${esc(url)}" target="_blank" rel="noopener" class="orig">原会话${ic(I.ext)}</a>` : '';
 }
 const mono = t => esc(t).replace(/(PR #\d+|\bmain\b)/g, '<code>$1</code>');
@@ -153,7 +157,16 @@ function view(L, st) {
   const cnt = { all: real.length, key: real.filter(keyA).length, err: real.filter(errA).length };
   const show = e => (RUN.focusStage === null || e.s === RUN.focusStage) && (f === 'all' || (f === 'key' ? keyA(e) : errA(e)));
   const factsOf = e => (e.facts?.length ? e.facts : e.rec ? [`推荐：${e.rec}`] : []);
-  const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${factsOf(e).length ? `<ul>${factsOf(e).map(x => `<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>` : ''}
+  // 拍板要看的都在卡上：做到哪了、依据的文件和会话、点「按推荐」以后谁接着做（#184）
+  const src = e => {
+    const th = e.bg ? threadUrl(e) : '', pr = /^https:\/\/github\.com\/.+\/pull\/(\d+)$/.exec(e.pr ?? '');
+    const s = [...(e.files ?? []).map(n => `<button type="button" data-cpfile="${esc(n)}">${ic(I.doc)}${esc(n)}</button>`),
+      th && `<a href="${esc(th)}" target="_blank" rel="noopener">${ic(I.ext)}原会话</a>`,
+      pr && `<a href="${esc(e.pr)}" target="_blank" rel="noopener">${ic(I.git)}PR #${pr[1]}</a>`].filter(Boolean).join('');
+    return s ? `<div class="csrc">${s}</div>` : '';
+  };
+  const then = e => (e.bg && recommendedChoice(e.choices, e.rec) ? `<p class="cthen">点「按推荐」以后，${esc(nameOf(e.doer ?? 'sys', e.doerNm))} 在 ${esc(en(projectOf(w.project)?.name) || w.project.split('/').pop())} 里照这条接着做；别的项目要另外派</p>` : '');
+  const card = e => `<div class="cpa"><p class="cq">${esc(e.q)}</p>${e.bg ? `<p class="cbg">${esc(e.bg)}</p>` : ''}${src(e)}${factsOf(e).length ? `<ul>${factsOf(e).map(x => `<li>${ic(I.check)}${esc(x)}</li>`).join('')}</ul>` : ''}${then(e)}
     <div class="cfoot">${choiceButtons(e, ['b1', 'b2'])}</div>${RUN.own && !answered(e) ? `
     <div class="cown show"><input type="text" id="cpOwn" placeholder="${esc(NEED_REASON[RUN.own])}" aria-label="你的答复" maxlength="1500"><button type="button" class="b1" data-cpown>确定</button></div>` : ''}</div>`;
   const row = e => {
@@ -675,6 +688,9 @@ export function initProcess({ finished, answered, gotoReport }) {
       RUN.own = v;
       renderRun(false);
       $('#cpOwn').focus();
+    } else if ((x = hit('[data-cpfile]'))) {
+      const e = stateOf(shownEv()).last, name = x.dataset.cpfile;
+      api(`/api/works/${RUN.w.id}/open`, { run: e.run, wait: e.wait, name }).then(() => toast(`已打开「${name}」`), err => toast(err.message, 4000));
     } else if (hit('[data-cpown]')) {
       const v = $('#cpOwn').value.trim();
       if (v) answer(RUN.own, v); else $('#cpOwn').focus();

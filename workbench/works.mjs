@@ -143,7 +143,7 @@ function devEvents({ run, steps, refs }, stageOf, nm) {
         put({ ...base, t, d, k: 'ev', warn: 1, verdict: 'fix', round: ph.round, n: issues.length, ti: `审查退回 ${issues.length} 条`, r: issuesSay(issues), full: issues.join('\n') });
       }
     } else if (s.kind === 'ask') {
-      askEvents(s, { node: '实现', q: question?.question, rec: question?.recommendation }, put, spans);
+      askEvents(s, { node: '实现', q: question?.question, rec: question?.recommendation, more: { bg: question?.summary, doer: editor, doerNm: editorNm, pr: url } }, put, spans);
     } else if (s.kind === 'wait' && /^checks/.test(s.name) && s.endedAt) {
       const ok = s.result?.checks === 'passing';
       put({ node: '合并', t: s.endedAt, a: 'sys', k: ok ? 'ev' : 'err', ok: ok ? 1 : 0, ti: ok ? `${pr} 的检查通过` : `${pr} 的检查没过`, r: '', url });
@@ -182,11 +182,12 @@ function devEvents({ run, steps, refs }, stageOf, nm) {
   };
 }
 
-function askEvents(s, { node, q, rec }, put, spans) {
+// more：背景说明、答复以后谁接着做、已经开的 PR，只有等着答的卡片用
+function askEvents(s, { node, q, rec, more }, put, spans) {
   const v = s.result;
   const split = /^ask-plan-ok/.test(s.name);
   const e = { node, t: s.startedAt, a: 'you', k: 'cp', wait: s.name, ti: split ? '拆解后确认' : '等你确认', q: q || '要你定一件事', rec: rec || '', by: 'ask' };
-  if (!s.endedAt) return put({ ...e, st: 'wait' });
+  if (!s.endedAt) return put({ ...e, ...more, st: 'wait' });
   if (s.status !== 'completed' || typeof v?.choice !== 'string' || !v.choice.trim()) return put({ ...e, k: 'err', a: 'sys', to: null, ti: '没等到你的答复', r: e.q, nx: '' });
   // 提问到收到答复只有等待时长，不能当作人的操作时长。
   spans.push({ a: 'you', from: s.startedAt, to: s.endedAt });
