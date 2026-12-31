@@ -6,7 +6,7 @@
 
 - 时间：开工 2026-12-31 15:53。#184。确认卡只问「要不要按这份评审去改」，看不到评审；「原会话」打开的是 T3 配对页。
 - 改了哪些文件：新增 `workbench/named-files.mjs`（从说明里找出可以打开的文件）；`workbench/server.mjs` 给出背景和文件名、新增打开接口、直达链接；`works.mjs`、`public/process.js`、`public/styles.css` 显示。已登记 DECIDED.md。
-- 测试：新增 `tests/confirm-context.test.mjs` 5 条，含 1440 和 1280 真实点击。全量结果见 PR。
+- 测试：新增 `tests/confirm-context.test.mjs` 7 条，含 1440 和 1280 真实点击。全量结果见 PR。
 - 验证环境：替身（临时工作台读真实 T3 记录、无头 Chrome 截图）。直达链接用系统命令实测，T3 应用打开了对应会话。
 - 外部前提与实测：依赖 T3 桌面应用的 `t3code://threads/<环境>/<会话>` 链接，2026-12-31 本机实测有效；T3 改掉这个写法就要跟着改。
 - 截图：本机 evidence/confirm-context-20261231/ 的 before、after。
