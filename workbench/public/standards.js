@@ -1,7 +1,7 @@
 // 侧栏设置。工作流版本与首页草稿彼此独立，试跑要单独选项目、核对内容和确认。
 import { AG, api, esc, ex, fmt, I, ic } from './ui.js';
 import { WORKFLOW_BY_ID } from './workflows.js';
-import { ENGINE, plan } from './standard-plan.js';
+import { ENGINE, byCrew, plan } from './standard-plan.js';
 import { handoffPanel } from './handoff.js';
 import { rolesPanel } from './roles.js';
 import { thinkingPanel } from './thinking.js';
@@ -15,11 +15,10 @@ const button = (action, label, primary = false) => `<button type="button" data-d
 const section = (label, text) => `<div class="std-block"><h4>${label}</h4><p>${esc(text)}</p></div>`;
 const back = button('back', '返回');
 
-function steps(kind, agent) {
-  return `<p class="std-small">分工示意 · 实际执行和独立审查人选以过程页为准</p><ol>${plan(kind, agent).map((s, i) => `<li><span>${i + 1}</span><b>${s.t}</b>${ex(s.a, 18)}<span>${AG[s.a].n}</span><span>${s.output}</span></li>`).join('')}</ol>`;
-}
+const stepList = (kind, agent, crew) => `<ol>${plan(kind, agent).map(s => ({ ...s, a: byCrew(s.t, s.a, crew) })).map((s, i) => `<li><span>${i + 1}</span><b>${s.t}</b>${ex(s.a, 18)}<span>${AG[s.a].n}</span><span>${s.output}</span></li>`).join('')}</ol>`;
+const steps = (...args) => `<p class="std-small">分工示意 · 实际执行和独立审查人选以过程页为准</p>${stepList(...args)}`;
 
-function details(kind, v, current, runId) {
+function details(kind, v, current, runId, crew) {
   const chosen = v.key === current.key;
   const changes = [v.implementer !== current.implementer && `首选由 ${AG[current.implementer].n} 换成 ${AG[v.implementer].n}`,
     v.acceptance !== current.acceptance && (v.acceptance ? '验收要求有变化' : '取消附加验收要求')].filter(Boolean);
@@ -34,7 +33,7 @@ function details(kind, v, current, runId) {
     ${chosen ? '' : section(`与当前${number(current)}相比`, changes.join('，') || '执行方和验收要求相同')}
     ${v.acceptance ? section('每次派单附加的验收要求', v.acceptance) : ''}
     <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '拆解后，每步重复实现、审查、合并和主干检查'}</h4>
-    ${steps(kind, v.implementer)}
+    ${steps(kind, v.implementer, crew)}
     <p class="std-small">通过本机 T3 执行，不可用时按原规则换家。托管时不等你，超出授权的事项留给你。</p>
     ${info ? `<div class="std-record">${info}${runId ? button('report', v.verified ? '看试跑报告' : '查看试跑') : ''}</div>` : ''}
     </div><footer><span>只影响之后的新任务，已排队和已开工的不变</span>${action}</footer>`;
@@ -58,15 +57,15 @@ function test(v, projects, project, draft) {
     <footer><span>检查不会启动任务或写入队列</span>${back}${button('preview', '检查试跑', true)}</footer>`;
 }
 
-function preview(kind, v, checked) {
+function preview(kind, v, checked, crew) {
   return `<div class="std-main"><div class="std-caption">${esc(title(v))} · 在场</div><h3>确认试跑内容</h3>
     <p class="std-warn">确认后会实际修改项目、开 PR，审查和检查通过后按原授权合并。</p>
     ${section('项目', checked.project)}${section('交给执行方的完整任务', checked.task)}
-    ${steps(kind, checked.implementer)}</div>
+    ${steps(kind, checked.implementer, crew)}</div>
     <footer><span>试跑结束后，回到这里核对报告</span>${button('test', '修改任务')}${button('confirm', '确认试跑', true)}</footer>`;
 }
 
-export async function openSettings({ projects, project, works, quota, changed, show }) {
+export async function openSettings({ projects, project, works, quota, crew, staffed, changed, show }) {
   if (document.querySelector('#standards')) return;
   const dlg = document.createElement('dialog');
   dlg.id = 'standards';
@@ -76,7 +75,7 @@ export async function openSettings({ projects, project, works, quota, changed, s
   const root = dlg.querySelector('.std-wrap');
   let c, kind = 'dev', index, screen = 'details', busy = false, draft, checked;
   const thinking = thinkingPanel(root);
-  const panels = { thinking, handoff: handoffPanel(root, id => { dlg.close(); return show(id); }), roles: rolesPanel(root, quota) };
+  const panels = { thinking, handoff: handoffPanel(root, id => { dlg.close(); return show(id); }), roles: rolesPanel(root, quota, staffed) };
   let saved, review, panel;
   const current = () => c[kind].versions[c[kind].selected];
   const version = () => c[kind].versions[index];
@@ -85,7 +84,7 @@ export async function openSettings({ projects, project, works, quota, changed, s
     screen = next;
     const v = version();
     const detail = screen === 'edit' ? edit(v) : screen === 'test' ? test(v, projects, project, draft)
-      : screen === 'preview' ? preview(kind, v, checked) : details(kind, v, current(), trialRun(v));
+      : screen === 'preview' ? preview(kind, v, checked, crew()) : details(kind, v, current(), trialRun(v), crew());
     root.innerHTML = `<header><h2>标准工作流</h2><div class="std-tabs">${['dev', 'task'].map(k => `<button data-kind="${k}" aria-pressed="${kind === k}">${WORKFLOW_BY_ID[k].name}</button>`).join('')}<button data-do="roles" aria-pressed="false">负责人</button><button data-do="thinking" aria-pressed="false">思维评审</button><button data-do="handoff" aria-pressed="false">日夜接力</button></div><button data-do="close" aria-label="关闭">${ic(I.x)}</button></header>
       <div class="std-body"><aside><div class="std-history"><h4>版本记录</h4>${button('new', '＋ 新版')}</div>
       <div class="std-list">${c[kind].versions.slice().reverse().map(x => `<button data-ver="${x.number}" aria-pressed="${x.number === index}"><span>${number(x)}<small>${badge(x, c[kind].selected)}</small></span><b>${esc(x.number ? x.name : '默认工作流')}</b></button>`).join('')}</div></aside>
@@ -117,6 +116,9 @@ export async function openSettings({ projects, project, works, quota, changed, s
       if (!tab) return panels[panel].act(b);
       const body = root.querySelector('.std-body');
       if (panel === 'thinking') review = body;
+      // 可能刚在「负责人」里换过人，分工重画，别的原样还回去
+      const list = saved.querySelector('.std-main ol');
+      if (list) list.outerHTML = stepList(kind, (checked ?? version()).implementer, crew());
       body.replaceWith(saved);
       saved = panel = null;
       root.querySelectorAll('.std-tabs button').forEach(el => el.setAttribute('aria-pressed', el === b));

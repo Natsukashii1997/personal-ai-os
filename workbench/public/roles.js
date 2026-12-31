@@ -7,7 +7,7 @@ const LEVEL = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '�
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const copy = x => JSON.parse(JSON.stringify(x));
 
-export function rolesPanel(root, quota) {
+export function rolesPanel(root, quota, saved) {
   let data, now;
   const modelsOf = who => data.people[who].models;
   // 换人时先给清单里的第一个模型；档位先给高，这个模型没有高就给它最高的一档
@@ -87,6 +87,7 @@ export function rolesPanel(root, quota) {
       data = await api('/api/roles');
       return render('别的窗口刚改过，这次没有保存。再点「保存」用这里选的，点「撤销改动」用那一份。', true);
     }
+    saved(data.crew);
     // 保存途中又改了的留着，还没存进去
     if (same(now, sent)) now = copy(data.roles);
     render('已保存，下一次派活按这个来。');
