@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { PEOPLE, ROLES, parseRoles, rolePicks } from '../scripts/paios-lib.mjs';
+import { PEOPLE, ROLES, parseRoles, rolePicks, samePick } from '../scripts/paios-lib.mjs';
 import { hash } from './journal.mjs';
 
 // 没有设置时工作流照这套走，与 workflows/paios.ts 的 MODELS、IMPL_FALLBACK、REVIEW_ORDER 一致（tests/roles.test.mjs 对账）
@@ -19,6 +19,12 @@ export function defaultRoles(writer) {
   const others = ORDER.filter(x => x !== writer);
   return { plan: pair(writer, others[0]), impl: pair(writer, FALLBACK[writer]), review: pair(...others) };
 }
+
+// 页面画分工用：每个环节平时由哪家做。审查的首选就是写代码的那个型号时，工作流会直接用备用。没设置过或设置坏了是 null，页面照默认画
+export const crewOf = roles => roles && {
+  plan: roles.plan.first.who, impl: roles.impl.first.who,
+  review: rolePicks(roles, 'review').find(x => !samePick(x, roles.impl.first)).who,
+};
 
 const CACHE = { claude: 'claudeAgent', codex: 'codex', antigravity: 'antigravity' };
 const LEVEL_ID = { claude: 'effort', codex: 'reasoningEffort', antigravity: 'thought_level' };
@@ -58,7 +64,7 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
   }
   async function list() {
     const [now, all] = await Promise.all([load(), people()]);
-    return { ...now, saved: Boolean(now.roles), roles: now.roles ?? defaultRoles(await writer()), people: all };
+    return { ...now, saved: Boolean(now.roles), crew: crewOf(now.roles), roles: now.roles ?? defaultRoles(await writer()), people: all };
   }
 
   async function write(body) {
@@ -95,5 +101,5 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     chain = run.catch(() => {});
     return run;
   }
-  return { list, save, names };
+  return { list, save, names, crew: async () => crewOf((await load()).roles) };
 }

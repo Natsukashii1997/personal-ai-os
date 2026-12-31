@@ -269,8 +269,8 @@ function renderQueue(extra = '') {
     if (w) openWork(w.id); else $('#s3live').innerHTML = '<p class="load">这一件已经不在约好的任务里了</p>';
     return;
   }
-  if (S.booked.includes(item)) { put($('#s3live'), bookedView(item)); return; }
-  put($('#s3live'), queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, problem: extra || S.hosting.problem }));
+  if (S.booked.includes(item)) { put($('#s3live'), bookedView(item, S.roles)); return; }
+  put($('#s3live'), queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, problem: extra || S.hosting.problem, crew: S.roles }));
 }
 
 /* ───── 刷新 ───── */
@@ -345,7 +345,9 @@ $('#navSettings').addEventListener('click', async () => {
   try {
     const { openSettings } = await import('./standards.js');
     await openSettings({
-      projects: S?.projects ?? [], project: draft.project, works: S?.works ?? [], quota: () => S?.quota,
+      projects: S?.projects ?? [], project: draft.project, works: S?.works ?? [], quota: () => S?.quota, crew: () => S?.roles,
+      // 存好就重画，不等下一次刷新
+      staffed: roles => { if (S) { S = { ...S, roles }; syncSetup(S); renderQueue(); } },
       changed: () => { if (view.step === 2) reloadStandards(); },
       show: async id => { await refresh(); await openWork(id); },
     });

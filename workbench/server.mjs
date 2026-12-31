@@ -1237,7 +1237,7 @@ export function createWorkbenchApi(options = {}) {
     return {
       now: now().toISOString(), t3: { online: t3.online, message: t3.message ?? '' },
       projects: projects.projects, projectsWarning: projects.warning,
-      works, queue, booked: await booked.read().catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors,
+      works, queue, booked: await booked.read().catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors, roles: await roles.crew(),
     };
   }
 
