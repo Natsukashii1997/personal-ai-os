@@ -2,7 +2,7 @@
 import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
-import { ENGINE, byCrew, plan } from './standard-plan.js';
+import { plan } from './standard-plan.js';
 import { PROJECT_LOST, draft, draftId, projectReady, syncS2Project, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on', at: null, until: null };
@@ -11,15 +11,11 @@ const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w 
 const UI = { bypass: {}, pinAgent: '', hoverAgent: '', hoverNode: null };
 
 let versions = null, loadId = 0;
-// 只有真能开工的两条跟着负责人设置画，别的还没接上工作流
 const configured = w => {
-  if (!ENGINE[w.id]) return w;
-  const v = versions?.[w.id], own = v?.number ? { use: `第 ${v.number} 版 · ${v.name}`, flow: plan(w.id, v.implementer).map(n => [n]) } : {};
-  const { flow } = { ...w, ...own };
-  return { ...w, ...own, flow: flow.map(col => col.map(n => ({ ...n, a: byCrew(n.t, n.a, state?.roles) }))) };
+  const v = versions?.[w.id];
+  if (!v?.number) return w;
+  return { ...w, use: `第 ${v.number} 版 · ${v.name}`, flow: plan(w.id, v.implementer).map(n => [n]) };
 };
-// 换了工作流或换了负责人，流程图才重画
-const flowKey = w => [w.id, ...w.flow.flat().map(n => n.a)].join();
 const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
 const isCpOn = (w, qi) => setup.mode !== 'host' && !(UI.bypass[w.id]?.[w.cps[qi]?.after]);
 
@@ -87,7 +83,7 @@ function flowBuild(w, play) {
     + w.cps.map((k, qi) => `<div class="cq" role="button" tabindex="0" data-qi="${qi}" data-after="${k.after}" style="${c(k.after * 2 + 1)}"><span class="on"><i>N</i>${esc(k.t)}</span><span class="off">代你定</span></div><span class="cqa" data-qi="${qi}" style="${c(k.after * 2 + 1)}">${esc(k.ask)}</span>`).join('')
     + (w.loop ? `<span class="lpl" style="${c(w.flow.length * 2)}">${esc(w.loop.label)}</span>` : '')
     + '<div class="wfv-tip" id="wfvTip" aria-hidden="true"></div>';
-  FLOW.id = flowKey(w); FLOW.cw = null; box.classList.remove('play', 'inspecting', 'pulse-mode', 'to-host', 'to-on', 'launching');
+  FLOW.id = w.id; FLOW.cw = null; box.classList.remove('play', 'inspecting', 'pulse-mode', 'to-host', 'to-on', 'launching');
   if (play) { void box.offsetWidth; box.classList.add('play'); clearTimeout(FLOW.t); FLOW.t = setTimeout(() => box.classList.remove('play'), w.flow.length * 72 + 320); }
 }
 
@@ -342,10 +338,10 @@ function renderDetail() {
   const eta = state?.etas[w.id];
   const parts = [];
   if ($('#wfGallery').classList.contains('none')) parts.push(esc(w.name));
-  parts.push(`${w.flow.length} 步`, esc(eta ? `约 ${eta} 分钟` : w.eta), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[byCrew('实现', versions[w.id].implementer, state?.roles)].n}` : w.slug));
+  parts.push(`${w.flow.length} 步`, esc(eta ? `约 ${eta} 分钟` : w.eta), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[versions[w.id].implementer].n}` : w.slug));
   $('#wfMeta').innerHTML = parts.join('<span class="sep">·</span>');
   $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${isCpOn(w, w.cps.indexOf(k)) ? '等你确认' : '代你定'}`).join('')).join('，然后')}`);
-  if (FLOW.id !== flowKey(w)) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
+  if (FLOW.id !== w.id) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
 
 function renderGallery() {

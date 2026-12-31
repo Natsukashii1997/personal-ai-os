@@ -1,17 +1,15 @@
 // ③ 过程里还没开工的样子（方案 B 托管双岛）：约了几点开工、会怎么走。以前排进夜班队列、还没做的也在这里看
 import { I, esc, ex, ic, when } from './ui.js';
-import { byCrew, labelOf, originalTask, plan } from './standard-plan.js';
+import { labelOf, originalTask, plan } from './standard-plan.js';
 import { spaced } from './when.js';
 import { PLAN_STEPS, WORKFLOW_BY_ID } from './workflows.js';
 
 const rowsOf = (steps, w) => steps.map((s, i) => `<div class="hq-row"><span class="hq-dot${i === 0 ? ' first' : ''}"></span><span class="hq-name">${esc(s.n)}</span><span class="hq-who">${s.who.map(a => ex(a, 18)).join('')}</span>${w.cps.filter(c => c.after === i).map(c => `<span class="hq-cp"><i></i>确认点（${esc(c.t)}）· 按推荐代定</span>`).join('') || '<span></span>'}</div>`).join('');
-// 还没开工，按现在的负责人设置画；两条线都交给同一家时只画一个图标
-const stepsOf = (item, label, crew) => (label ? plan(item.workflow, item.implementer).map(s => ({ n: s.t, who: [s.a] })) : PLAN_STEPS[item.workflow])
-  .map(s => ({ ...s, who: [...new Set(s.who.map(a => byCrew(s.n, a, crew)))] }));
+const stepsOf = (item, label) => (label ? plan(item.workflow, item.implementer).map(s => ({ n: s.t, who: [s.a] })) : PLAN_STEPS[item.workflow]);
 
 // 自己约了时间的一件（#186）
-export function bookedView(item, crew) {
-  const label = labelOf(item.id), steps = stepsOf(item, label, crew), w = WORKFLOW_BY_ID[item.workflow], at = when(item.from);
+export function bookedView(item) {
+  const label = labelOf(item.id), steps = stepsOf(item, label), w = WORKFLOW_BY_ID[item.workflow], at = when(item.from);
   const late = !item.missed && Date.parse(item.from) <= Date.now();
   const head = item.missed ? '错过了约好的时间，没有开工' : late ? '到点了，正在开工' : `${at} 自动开工`;
   const note = item.missed ? `${item.problem}。任务还留着，可以现在开始，或取消后重新约。`
@@ -25,9 +23,9 @@ export function bookedView(item, crew) {
     </div>`;
 }
 
-export function queueView({ item, n, win, hosting, problem, crew }) {
+export function queueView({ item, n, win, hosting, problem }) {
   const label = labelOf(item.id);
-  const steps = stepsOf(item, label, crew);
+  const steps = stepsOf(item, label);
   const w = WORKFLOW_BY_ID[item.workflow], at = win.from ? when(win.from) : '几分钟内';
   // 定稿画的是「已经排好、等到点」；夜班正在跑、托管没开成这两种照实写
   const head = !win.armed ? '还没开托管，不会动' : hosting.nightActive ? '托管正在跑，轮到就做' : `${at} 自动开工`;
