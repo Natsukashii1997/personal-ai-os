@@ -1,7 +1,7 @@
 // ③ 过程：竖向时间线、状态药丸和右栏。事件来自 T3 的真实运行记录（服务端 works.mjs 整理好），这里只管画和动。
 // 在跑的工程每来一件新事就接着往下走一步；做完的可以从头重播一遍。
 import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
-import { $, I, api, c01, dur, esc, ex, glue, hm, ic, minsOf, motion, nameOf, put, toast } from './ui.js';
+import { $, I, api, c01, dur, esc, ex, glue, hm, ic, imeKey, minsOf, motion, nameOf, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, pulseTimer: null, pulsePhase: 0, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
 let onFinished = () => {}, onAnswered = async () => {};
@@ -723,7 +723,7 @@ export function initProcess({ finished, answered, gotoReport }) {
       if (!RUN.paused && !atEnd()) loop();
     } else if (hit('[data-goto-report]')) gotoReport();
   });
-  $('#s3').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'cpOwn') { e.preventDefault(); $('#s3 [data-cpown]').click(); } });
+  $('#s3').addEventListener('keydown', e => { if (e.key === 'Enter' && !imeKey(e) && e.target.id === 'cpOwn') { e.preventDefault(); $('#s3 [data-cpown]').click(); } });
   $('#newpill').addEventListener('click', () => { RUN.follow = true; glide(camGoal, 550); syncFollow(); });
   const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
   ['wheel', 'touchstart', 'touchmove'].forEach(ty => addEventListener(ty, gesture, { passive: true }));

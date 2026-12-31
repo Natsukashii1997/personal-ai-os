@@ -1,5 +1,5 @@
 // ② 设置（方案 B · 双岛分体）：左冷灰模版库岛，右净白/夜雾方案舞台岛；底栏与预检卡收归右岛
-import { $, AG, I, all, api, c01, esc, ex, ic, keep, motion, put, toast, when } from './ui.js';
+import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
 import { plan } from './standard-plan.js';
 import { PROJECT_LOST, draft, draftId, projectReady, syncS2Project, taskText } from './home.js';
@@ -520,7 +520,7 @@ export function initSetup({ started, answer }) {
   $('#ansCustomBtn').addEventListener('click', () => { $('#ansCustomBtn').setAttribute('aria-pressed', 'true'); $('#ansRec').setAttribute('aria-pressed', 'false'); $('#customAnsBox').classList.add('show'); $('#customAnsInput').focus(); });
   $('#customAnsCancel')?.addEventListener('click', () => { $('#customAnsBox').classList.remove('show'); $('#ansCustomBtn').setAttribute('aria-pressed', 'false'); });
   $('#customAnsSave').addEventListener('click', () => { const text = $('#customAnsInput').value.trim(); if (!text) { $('#customAnsInput').focus(); return; } onAnswer(asked(), { choice: 'custom', text }, '预检决定已保存'); });
-  $('#customAnsInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#customAnsSave').click(); } else if (e.key === 'Escape') $('#customAnsCancel')?.click(); });
+  $('#customAnsInput').addEventListener('keydown', e => { if (imeKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); $('#customAnsSave').click(); } else if (e.key === 'Escape') $('#customAnsCancel')?.click(); });
   $('#start').addEventListener('click', start);
   new ResizeObserver(() => {
     const b = $('#wfViz');

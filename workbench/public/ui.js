@@ -14,6 +14,9 @@ export function put(el, html) {
   el.putHtml = html;
   el.putKid = el.firstElementChild;
 }
+// 这个键归输入法（确认拼音、选字、取消），页面不能拿去提交。WebKit（桌面应用）先结束选字再发回车，
+// 那时 isComposing 已是 false，只能靠 keyCode 229 认；Chrome 两样都有
+export const imeKey = e => e.isComposing || e.keyCode === 229;
 export const c01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 // 每个人自己的小偏好（草稿、常用工作流）存在浏览器里，读不到就当没有
