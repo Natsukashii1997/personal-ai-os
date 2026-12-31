@@ -17,7 +17,8 @@ function recent(runs) {
 }
 
 // issues：GitHub 上「可以交给 AI」的待办，给任务推荐用；done：另外几件做完的工程 [{ id, project }]，拿来当底稿用。默认都没有
-export async function fakeWorkbench(t, { task = '三个页面都改一遍', issues = [], done: others = [], liveModel } = {}) {
+// implAsk：另加一件做到一半停下来问的，是执行方交回的结果（summary、question 等），说明里的 <家目录> 换成临时目录
+export async function fakeWorkbench(t, { task = '三个页面都改一遍', issues = [], done: others = [], liveModel, implAsk } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-pages-'));
   const inRepo = r => ({ ...r, input: { ...r.input, project: REPO } });
   const job = nightRuns().find(r => r.id === 'job');
@@ -27,19 +28,20 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
   const parked = recent(nightRuns().filter(r => r.id !== 'night').map(r => ({ ...r, id: r.id.replace('job', 'old'), key: r.key?.replace('job', 'old'), parent: r.id === 'job' ? null : 'old' }))).map(r => (r.id === 'old' ? inRepo(r) : r));
   const skipped = recent([inRepo(devRun({ id: 'gap' }))])[0];
   skipped.steps = skipped.steps.filter(([n]) => !/^(review|fix)/.test(n));
-  const runs = [asking, live, done, skipped, ...parked, ...others.flatMap(o => recent([{ ...devRun({ id: o.id, ...o.run }), input: { ...devRun().input, ...o.run?.input, project: o.project } }]))];
+  const implRun = implAsk && { id: 'ia', workflow: 'paios-dev', version: 8, status: 'running', from: ago(30), input: { project: REPO, task: '把分享平台的界面评审一遍', id: 'ia', implementer: 'claude', autoloop: false }, prs: [], steps: [['impl-0', 'agent', ago(30), ago(3), JSON.parse(JSON.stringify(implAsk).replaceAll('<家目录>', dir)), { who: 'claude' }], ['ask-impl-0', 'ask', ago(3)]] };
+  const runs = [...(implRun ? [implRun] : []), asking, live, done, skipped, ...parked, ...others.flatMap(o => recent([{ ...devRun({ id: o.id, ...o.run }), input: { ...devRun().input, ...o.run?.input, project: o.project } }]))];
   const db = makeT3Db(path.join(dir, 't3.sqlite'), { runs, items: [{ thread: 'th-live-impl-0', type: 'command_execution', status: 'running', payload: { input: "/bin/zsh -lc 'node --test tests/a.test.mjs'" } }] });
 
   const queued = (id, text, order) => [`paios/queue/${id}`, { id, project: REPO, task: text, implementer: 'claude', workflow: 'dev', order, addedAt: ago(60 - order) }];
   const store = new Map([queued('k1', '清掉旧的临时工作区', 1), queued('k2', '把核对脚本的摘要缩短', 2)]);
-  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, stopped: new Set(), feishu: [] };
+  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, stopped: new Set(), feishu: [], opened: [] };
   const out = value => ({ stdout: JSON.stringify(value) });
   const entries = prefix => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }));
   const runT3 = async args => {
     const [, verb, sub, key, value] = args;
     // 模拟慢的时候：把「刚答完」和「页面刷新到」之间拉开
     if (verb === 'questions' && fake.slow) await new Promise(r => setTimeout(r, fake.slow));
-    if (verb === 'questions') return out(fake.asked ? [{ runId: 'job', name: 'ask-plan-ok-0', askedAt: ago(4), request: { title: '按这个拆法往下做吗？', choices: ['按这个拆', '再拆一次'], data: { recommendation: '按这个拆' } } }] : []);
+    if (verb === 'questions') return out([...(implAsk ? [{ runId: 'ia', name: 'ask-impl-0', askedAt: ago(3), request: { title: implAsk.question, choices: ['按推荐', '换个做法'], data: { recommendation: implAsk.recommendation } } }] : []), ...(fake.asked ? [{ runId: 'job', name: 'ask-plan-ok-0', askedAt: ago(4), request: { title: '按这个拆法往下做吗？', choices: ['按这个拆', '再拆一次'], data: { recommendation: '按这个拆' } } }] : [])]);
     if (verb === 'signal') { fake.log.push(['signal', JSON.parse(args.at(-1))]); if (fake.receive) fake.asked = false; return out({}); }
     if (verb === 'list') {
       if (fake.failList > 0) { fake.failList -= 1; throw Object.assign(new Error('调用 t3 超时（15000ms）'), { code: 'T3_TIMEOUT' }); }
@@ -67,6 +69,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
     readDb: fn => readT3(db, d => fn({ ...d, store: entries })),
     github: { issues: async repos => issues.filter(x => repos.includes(x.repo)), prs: async urls => Object.fromEntries(urls.map(u => [u.toLowerCase(), u === PR(7) ? { ...merged, ...fake.github } : { state: 'MERGED', main: null }])) },
     sendFeishu: async message => { fake.feishu.push(message); },
+    openFile: async file => { if (fake.openFails) throw new Error('打不开'); fake.opened.push(file); },
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); fs.rmSync(dir, { recursive: true, force: true }); });
