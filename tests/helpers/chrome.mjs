@@ -185,11 +185,12 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await cond()) return;
     throw new Error(`等了 ${ms / 1000} 秒还没有：${what}`);
   };
-  const spot = s => run(`(() => { const e = document.querySelector(${q(s)}); if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y); return { x, y, off: e.disabled === true, hit: !!hit && e.contains(hit) }; })()`);
+  const spot = s => run(`(() => { const e = document.querySelector(${q(s)}); if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y); return { x, y, off: e.disabled === true, hit: !!hit && e.contains(hit), styled: [...(e.closest('dialog')?.querySelectorAll('link[rel=stylesheet]') ?? [])].every(l => l.sheet) }; })()`);
   const mouse = (type, p) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
   // 真的点：先把鼠标移过去（侧栏要悬停才展开），等它露出来、没被挡住、不是灰的，再按下
+  // 弹窗自带的样式表打开时才加载，生效那一下按钮会挪走：等它加载完再量位置，不然会点空（#190）
   const click = async s => {
-    await until(`能点到 ${s}`, async () => { const p = await spot(s); if (!p) return false; await mouse('mouseMoved', p); return p.hit && !p.off; });
+    await until(`能点到 ${s}`, async () => { const p = await spot(s); if (!p) return false; await mouse('mouseMoved', p); return p.hit && !p.off && p.styled; });
     const p = await spot(s);
     await mouse('mousePressed', p);
     await mouse('mouseReleased', p);
