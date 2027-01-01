@@ -42,7 +42,7 @@ import {
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
 import { nextSay, noParen, plain } from './say.mjs';
-import { activityLine, brief, buildWork, isRunning, nowOf, outcomeOf, reportText, shortId, summarizeWork } from './works.mjs';
+import { STOP_MARK, activityLine, brief, buildWork, isRunning, nowOf, outcomeOf, reportText, shortId, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -379,6 +379,7 @@ export function createWorkbenchApi(options = {}) {
   const readDb = options.readDb ?? (fn => readT3(t3DbPath, fn));
   const github = options.github ?? createGithub();
   const pullWaitMs = options.pullWaitMs ?? 2500;
+  const stopTries = options.stopTries ?? 10;
   const openFile = options.openFile ?? (file => new Promise((ok, no) => { execFile('/usr/bin/open', [file], { timeout: 10_000 }, err => (err ? no(err) : ok())); }));
   const sendFeishu = options.sendFeishu ?? createFeishu({ dir: path.join(homeDir, 'Library/Application Support/DigitalTwin') });
   const standards = createStandards({ dir: path.join(dataDir, 'workbench/standards'), now, HttpError, readDb, validateTaskInput, github });
@@ -447,6 +448,8 @@ export function createWorkbenchApi(options = {}) {
           category: String(p.category || '活跃'),
           github: p.github ? String(p.github) : null,
           writeAllowed: p.write_allowed !== false,
+          aliases: (Array.isArray(p.aliases) ? p.aliases : []).map(String),
+          noGithub: p.github === null, // 名册写明没有仓库的；没写这一项的不算
         });
       }
     } catch (err) {
@@ -636,6 +639,9 @@ export function createWorkbenchApi(options = {}) {
     if (!matched.writeAllowed) {
       throw new HttpError(403, 'PROJECT_WRITE_FORBIDDEN', `项目「${matched.name}」在名册中禁止写入，不能派单或加入今晚队列`);
     }
+
+    // 工作流开工第一步就要仓库地址，没有的当场停：派之前就说（#194）
+    if (matched.noGithub) throw new HttpError(409, 'NO_GITHUB', `「${matched.name}」没接 GitHub，开不了 PR，这里派不了`);
 
     const implementer = body?.implementer === undefined || body?.implementer === ''
       ? 'claude'
@@ -1232,6 +1238,7 @@ export function createWorkbenchApi(options = {}) {
         .map(q => ({ kind: 'precheck', workId: `queue-${it.id}`, queueId: it.id, q: q.q, rec: q.recommendation, from: '睡前预检', at: it.addedAt }))),
       ...(await Promise.all(trees.map(t => openItems(t, entries, saved.works[t.run.runId] ?? {})))).flat(),
     ];
+    waits.unshift(...haltWait(entries, projects.projects));
     // 额度余量（百分比）：工作流自己记过用完、还没到恢复时间的是 0，其余读驿窗的读数；读不到是 null
     const readings = await fs.readFile(readingsPath, 'utf8').then(JSON.parse).catch(() => null);
     const quota = Object.fromEntries(IMPLEMENTER_LIST.map(a => { const t = entries.find(e => e.key === `paios/quota/${a}`)?.value; return [a, typeof t === 'string' && !isPastUntil(t) ? 0 : quotaLeft(readings, a, now().getTime())]; }));
@@ -1289,6 +1296,43 @@ export function createWorkbenchApi(options = {}) {
     if (!file) throw new HttpError(404, 'FILE_NOT_FOUND', '这份文件找不到了，可能已经挪走或删掉');
     try { await openFile(file.path); } catch { throw new HttpError(500, 'OPEN_FAILED', `没能打开「${file.name}」`); }
     return { name: file.name };
+  }
+
+  // 停掉一件在跑的（#194）：用 T3 自带的取消，子任务一起停，正在跑的执行方当场停下。
+  // 已经发出去的命令（比如合并）拦不住，停完照 GitHub 现在的样子写。停没停住以回读为准
+  async function stopWork(id, body) {
+    const reason = typeof body?.reason === 'string' ? body.reason.replace(/\s+/g, ' ').trim() : '';
+    if (reason.length > 200) throw new HttpError(400, 'REASON_TOO_LONG', '原因写短一点，最多 200 字');
+    const before = await loadWork(id);
+    if (before.endedAt) throw new HttpError(409, 'ALREADY_ENDED', '这一件已经收工了，不用停');
+    try { await runT3(['workflow', 'cancel', before.id, '--reason', reason ? `${STOP_MARK}：${reason}` : STOP_MARK, '--json']); } catch (err) {
+      // 取消要等执行方收尾，可能比命令的时限长：超时不等于没停，看回读
+      if (err.code !== 'T3_TIMEOUT') throw err;
+    }
+    const still = () => readDb(db => { const tree = db.work(id); return [tree, ...tree.children].some(n => isRunning(n.run)); });
+    let running = still();
+    for (let i = 0; running && i < stopTries; i += 1) { await new Promise(r => setTimeout(r, 400)); running = still(); }
+    return { ...await getWork(id), verified: !running };
+  }
+
+  // 停班：合并后主干检查结果不明、或者该退回没退成，工作流就写下原因，这一班（到中午 12 点）所有项目都不再自动合并，白天的活也一样
+  const haltKey = () => `paios/night/${nightDateOf(now())}/halt`;
+  function haltWait(entries, projects) {
+    const raw = entries.find(e => e.key === haltKey())?.value;
+    if (typeof raw !== 'string' || !raw) return [];
+    const at = raw.match(/([\w.-]+(?:\/[\w.-]+)?)#(\d+)/), repo = at && projects.find(p => p.github && (p.github === at[1] || p.github.endsWith(`/${at[1]}`)))?.github;
+    return [{ kind: 'halt', workId: null, q: `停班了，所有项目都先不自动合并。${raw}`, hint: at ? '先看主干是不是好的' : '先看那几件为什么没做成', raw, url: repo ? `https://github.com/${repo}/pull/${at[2]}` : null, rec: '', recommendedChoice: null, from: '工作台', at: null }];
+  }
+  // 只解他看到的那一条：原因变了说明又出了新的事，要重新看过
+  async function clearHalt(body) {
+    return withControlLock(async () => {
+      const key = haltKey(), held = async () => (await listStore(key)).find(e => e.key === key)?.value;
+      const was = await held();
+      if (was === undefined) throw new HttpError(409, 'NOT_HALTED', '已经没有停班了，请刷新');
+      if (typeof body?.raw !== 'string' || body.raw !== was) throw new HttpError(409, 'HALT_CHANGED', '停班的原因变了，请看过新的再解开');
+      await deleteStore(key);
+      return { verified: await held() === undefined };
+    });
   }
 
   async function markAnswer(workId, pendId, choice, runId = null) {
@@ -1371,12 +1415,16 @@ export function createWorkbenchApi(options = {}) {
       const item = work.report.aside.find(a => a.id === body.id);
       // 取消只认编号：报告里已经没有这一件的（PR 后来合并了）也取消得掉
       if (!item && body.keep !== false) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
-      await marks.update(id, m => { if (body.keep === false) { if (Object.hasOwn(m.aside ?? {}, body.id)) delete m.aside[body.id]; } else (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
+      await marks.update(id, m => { if (body.keep === false) { if (Object.hasOwn(m.aside ?? {}, body.id)) delete m.aside[body.id]; } else { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; delete m.used?.[item.id]; } });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
       if (body.status === 'reject' && work.report.pending.some(p => p.planOnly)) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
-      if (body.status === 'reject') await send('redo', '', `返修「${work.title}」\n\n常浩在报告里点了「打回返修」，没有另外写哪里不对：对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
-      await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString() }; else delete m.sign; });
+      const note = body.status === 'reject' && typeof body.note === 'string' ? body.note.trim() : '';
+      if (note.length > MAX_ANSWER_LENGTH) throw new HttpError(400, 'NOTE_TOO_LONG', `哪里不对写短一点，最多 ${MAX_ANSWER_LENGTH} 字`);
+      const lead = work.mine ? `接着做「${work.title}」\n\n这件活上次是常浩停掉的，现在他点了「接着做」。` : `返修「${work.title}」\n\n常浩在报告里点了「打回返修」${note ? '。' : '，没有另外写哪里不对：'}`;
+      const said = note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n\n先照他写的做，再` : '';
+      if (body.status === 'reject') await send('redo', '', `${lead}${said}对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
+      await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString(), ...(note && { note }) }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);
     } else throw new HttpError(400, 'INVALID_ACTION', '不认识的操作');
@@ -1407,7 +1455,7 @@ export function createWorkbenchApi(options = {}) {
     const { prs } = await peekPulls([...new Set(near.flatMap(([, w]) => w.art.prs.map(p => p.url)))]);
     return near.map(([t, w]) => (w.art.prs.some(p => prs[p.url.toLowerCase()]) ? buildWork(t, { prs }) : w))
       .flatMap(w => {
-        const own = saved.works[w.id] ?? {}, fresh = own.sign?.status !== 'pass' && Date.parse(w.endedAt) > daysAgo(WAIT_DAYS * 2);
+        const own = saved.works[w.id] ?? {}, fresh = !w.mine && own.sign?.status !== 'pass' && Date.parse(w.endedAt) > daysAgo(WAIT_DAYS * 2);
         return w.report.aside.filter(a => (own.aside?.[a.id] || fresh) && !ids.has(own.used?.[a.id])).map(a => {
           const self = a.id === 'self', was = a.full ? `\n上次停下的原因：${a.full}` : '';
           // t 给人看，task 交给执行方：带上原来的任务全文，分步的带那一步的目标、验收和前面做完的
@@ -1472,7 +1520,7 @@ export function createWorkbenchApi(options = {}) {
   }
 
   return {
-    getState, getWork, openAskFile, getIdeas, act, saveFile, look, sendFeishu,
+    getState, getWork, stopWork, clearHalt, openAskFile, getIdeas, act, saveFile, look, sendFeishu,
     async fromIdea(body, send) { const got = await send(body); await useIdea(body?.idea, got.item?.id ?? got.id); return got; },
     async recovery() {
       const cycle = { notes: [], recovery: true };
@@ -1538,6 +1586,8 @@ export function createWorkbenchServer(options = {}) {
       if (req.method === 'GET') return api.getWork(id);
       if (req.method === 'POST') return api.act(id, await json());
     }
+    if (req.method === 'POST' && (id = arg(pathname, /^\/api\/works\/([^/]+)\/stop$/))) return api.stopWork(id, await json());
+    if (is('POST', '/api/halt/clear')) return api.clearHalt(await json());
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/works\/([^/]+)\/open$/))) return api.openAskFile(id, await json());
     if (is('POST', '/api/files')) return api.saveFile(query.get('name'), await readBody(req, MAX_FILE_BYTES, '20MB'));
     if (is('POST', '/api/dispatch')) return api.fromIdea(await json(), body => api.dispatchNow(body));

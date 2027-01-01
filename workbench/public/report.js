@@ -54,6 +54,7 @@ function chart(D, sum) {
 const BTN = { change: ['改', '不改'], resume: ['接着做', '先放着'] };
 const RECEIPT = { change: { yes: '派了一件小活去改', no: '不改，维持现在这样' }, resume: { yes: '已经接着做了', no: '先放着，分支都留着' } };
 const SIGNED = { pass: ['已签收', '没回的事不再提醒'], cond: ['有条件接收', ''], reject: ['已打回返修', '开了返修线程，修完会再出一份报告'] };
+const NOTE_HINT = { redo: '哪里不对？写了会原样交给返修，可以不写', mine: '有要求就写一句，会原样带过去，可以不写' };
 
 export function report(D, M = {}) {
   const ans = M.answers ?? {}, asks0 = D.pending.filter(p => !p.gone || ans[p.id]), left = asks0.filter(p => !ans[p.id]), cur = left.find(p => p.id === RS.open) || left[0];
@@ -69,7 +70,7 @@ export function report(D, M = {}) {
       <button type="button" class="bt pr" ${p.planOnly ? 'data-plan-setup' : `data-pend="${p.id}" data-choice="yes"`} data-k="yes"${busy ? ' disabled' : ''}>${p.planOnly ? '回到模版' : BTN[p.act][0]}</button><button type="button" class="bt" data-pend="${p.id}" data-choice="no" data-k="no"${busy ? ' disabled' : ''}>${BTN[p.act][1]}</button></div></div></div>`;
   }).join('');
 
-  const signed = M.sign?.status === 'cond' ? [SIGNED.cond[0], left.length ? `还有 ${left.length} 件没回，留在待处理里等你定` : '要你定的都回过了'] : SIGNED[M.sign?.status];
+  const signed = M.sign?.status === 'cond' ? [SIGNED.cond[0], left.length ? `还有 ${left.length} 件没回，留在待处理里等你定` : '要你定的都回过了'] : M.sign?.status === 'reject' ? [RS.work.mine ? '接着做了' : SIGNED.reject[0], M.sign.note ? `你写的：${M.sign.note}` : SIGNED.reject[1]] : SIGNED[M.sign?.status];
   const gain = D.gain.length ? `<div class="rp-gain"><div class="hd"><span></span><span>原来</span><span>现在</span></div>${D.gain.map(([k, a, b]) => `<div><span>${esc(k)}</span><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`
     : D.out.length ? `<ul class="rp-out">${D.out.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '';
   const made = gain ? `    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.liveAt ? `${hm(D.liveAt)} ` : ''}${D.live}</span></div>
@@ -105,8 +106,9 @@ ${D.ok ? made + asks : asks + made}
       ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div${more(o.full)}>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}" aria-pressed="${!!d}"${d ? ' title="再点一下就不留了"' : ''}>${d ? '已留着' : '留待下次'}</button></div>`; }).join('')}</section>
 
     <footer class="rp-sign" id="rAccept">${signed
-    ? `<div><b>${signed[0]}</b><span>${signed[1]}</span></div><button type="button" class="bt" data-sign="" data-k="re">重新选</button>`
-    : `<div><b>签收这份报告</b><span>确认签收后，没回的事不再提醒</span></div><button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' || asks0.some(p => p.planOnly) ? ' disabled' : ''}>打回返修</button><button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
+    ? `<div><b>${signed[0]}</b><span>${esc(signed[1])}</span></div><button type="button" class="bt" data-sign="" data-k="re">重新选</button>`
+    : RS.reject ? `<textarea id="rNote" rows="2" maxlength="2000" placeholder="${RS.work.mine ? NOTE_HINT.mine : NOTE_HINT.redo}" aria-label="哪里不对">${esc(RS.note)}</textarea><button type="button" class="bt" data-reject-off data-k="ro">先不${RS.work.mine ? '做' : '打回'}</button><button type="button" class="bt pr" data-reject-go data-k="rg"${RS.busy === 'sign' ? ' disabled' : ''}>${RS.work.mine ? '接着做' : '打回返修'}</button>`
+    : `<div><b>签收这份报告</b><span>确认签收后，没回的事不再提醒</span></div><button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' || asks0.some(p => p.planOnly) ? ' disabled' : ''}>${RS.work.mine ? '接着做' : '打回返修'}</button><button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
   </article>`);
 }
 
@@ -149,7 +151,7 @@ function greet() {
 
 export function showReport(work, { enter = false } = {}) {
   const same = RS.work?.id === work.id && JSON.stringify([RS.work.report, RS.work.marks]) === JSON.stringify([work.report, work.marks]);
-  if (RS.work?.id !== work.id) Object.assign(RS, { open: null, evOpen: work.report.check.some(([, a, b]) => b !== null && a !== b), played: false, seen: false, busy: null });
+  if (RS.work?.id !== work.id) Object.assign(RS, { open: null, evOpen: work.report.check.some(([, a, b]) => b !== null && a !== b), played: false, seen: false, busy: null, reject: false, note: '' });
   RS.work = work;
   if (same && !enter) return;
   render();
@@ -168,6 +170,7 @@ function answerPending(id, choice) {
 
 export function initReport(nav) {
   go = nav;
+  $('#s4').addEventListener('input', e => { if (e.target.id === 'rNote') RS.note = e.target.value; });
   $('#s4').addEventListener('click', e => {
     const hit = s => e.target.closest(s);
     let x;
@@ -176,9 +179,17 @@ export function initReport(nav) {
     else if (hit('[data-ev]')) { RS.evOpen = !RS.evOpen; render(); } else if ((x = hit('[data-aside]'))) { const on = x.getAttribute('aria-pressed') === 'true'; act({ kind: 'aside', id: x.dataset.aside, keep: !on }, () => toast(on ? '不留了' : '留下了，在首页 TRIGGER 里，签收后也在')); }
     else if ((x = hit('[data-undo]'))) { if (!RS.busy) { RS.busy = x.dataset.undo; render(); act({ kind: 'undo', id: x.dataset.undo }); } } else if ((x = hit('[data-sign]'))) {
       if (RS.busy) return;
+      // 打回先让他写一句哪里不对，点了确定才派（#194）
+      if (x.dataset.sign === 'reject') { RS.reject = true; render(); $('#rNote').focus({ preventScroll: true }); return; }
       RS.busy = 'sign';
       render();
       act({ kind: 'sign', status: x.dataset.sign || null });
+    } else if (hit('[data-reject-off]')) { RS.reject = false; render(); } else if (hit('[data-reject-go]')) {
+      if (RS.busy) return;
+      RS.busy = 'sign';
+      const note = RS.note.trim();
+      render();
+      act({ kind: 'sign', status: 'reject', note }, () => { Object.assign(RS, { reject: false, note: '' }); render(); });
     } else if (hit('[data-plan-setup]')) go.setup();
     else if (hit('[data-back]')) go.process();
     else if (hit('[data-feishu]')) act({ kind: 'feishu' }, () => toast('已发到你的飞书私聊'));

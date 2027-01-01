@@ -34,7 +34,7 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
 
   const queued = (id, text, order) => [`paios/queue/${id}`, { id, project: REPO, task: text, implementer: 'claude', workflow: 'dev', order, addedAt: ago(60 - order) }];
   const store = new Map([queued('k1', '清掉旧的临时工作区', 1), queued('k2', '把核对脚本的摘要缩短', 2)]);
-  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, failStart: 0, stopped: new Set(), feishu: [], opened: [] };
+  const fake = { log: [], store, asked: true, receive: true, slow: 0, failList: 0, failStart: 0, stopped: new Set(), cancelLands: true, feishu: [], opened: [] };
   const out = value => ({ stdout: JSON.stringify(value) });
   const entries = prefix => [...store].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value }));
   const runT3 = async args => {
@@ -49,7 +49,20 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
       if (fake.failList > 0) { fake.failList -= 1; throw Object.assign(new Error('调用 t3 超时（15000ms）'), { code: 'T3_TIMEOUT' }); }
       return out(runs.map(r => ({ runId: r.id, workflow: r.workflow, title: r.id, status: fake.stopped.has(r.id) ? 'cancelled' : r.status ?? 'completed', endedAt: fake.stopped.has(r.id) ? ago(0) : r.to ?? null })));
     }
-    if (verb === 'cancel') { fake.log.push(['cancel', sub]); fake.stopped.add(sub); return out({}); }
+    // 取消：T3 把这一件和它的子任务一起记成 cancelled，正在跑的执行方停下。cancelLands 设 false 模拟 T3 收下了却没停住
+    if (verb === 'cancel') {
+      fake.log.push(['cancel', sub, args[args.indexOf('--reason') + 1]]);
+      if (fake.cancelSlow) throw Object.assign(new Error('调用 t3 超时（15000ms）'), { code: 'T3_TIMEOUT' });
+      if (!fake.cancelLands) return out({});
+      const d = new DatabaseSync(db), ids = [sub, ...d.prepare('SELECT run_id FROM workflow_runs WHERE parent_run_id = ?').all(sub).map(r => r.run_id)];
+      for (const id of ids) {
+        fake.stopped.add(id);
+        d.prepare("UPDATE workflow_runs SET status = 'cancelled', detail = ?, ended_at = ? WHERE run_id = ? AND ended_at IS NULL").run(args[args.indexOf('--reason') + 1], ago(0), id);
+        d.prepare("UPDATE workflow_steps SET status = 'cancelled', ended_at = ? WHERE run_id = ? AND ended_at IS NULL").run(ago(0), id);
+      }
+      d.close();
+      return out({});
+    }
     if (verb === 'start') {
       if (fake.failStart > 0) { fake.failStart -= 1; throw Object.assign(new Error('调用 t3 超时（15000ms）'), { code: 'T3_TIMEOUT' }); }
       const input = JSON.parse(args[4]);

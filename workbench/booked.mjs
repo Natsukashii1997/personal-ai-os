@@ -45,7 +45,9 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
     // 同一件再约一次：没变就当重复点击，时间变了就改时间
     if (hit && !(hit.project === project && hit.task === task && hit.workflow === workflow)) fail('ID_CONFLICT', '该任务编号已被另一件约好的任务占用，请刷新后重试', 409);
     await clash(input, items.filter(x => x !== hit));
-    const item = { id, project, task, implementer, workflow, from, until, addedAt: hit?.addedAt ?? now().toISOString() };
+    // 从推荐里选的记住是哪一件，取消时一起还回去，再约、再派才不会又推荐一遍
+    const idea = [body?.idea?.work, body?.idea?.aside].every(x => typeof x === 'string') ? { work: body.idea.work, aside: body.idea.aside } : hit?.idea;
+    const item = { id, project, task, implementer, workflow, from, until, addedAt: hit?.addedAt ?? now().toISOString(), ...(idea && { idea }) };
     await save([...items.filter(x => x !== hit), item].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)));
     return { item, deduplicated: !!hit };
   });
@@ -53,7 +55,7 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
     const items = await read(), item = find(items, id);
     if (await settled(item)) fail('BOOK_STARTED', '这一件刚才已经开工，没有取消。请到流程页看它的进度', 409);
     await save(items.filter(x => x !== item));
-    return { removed: id, task: originalTask(item), project: item.project, workflow: item.workflow };
+    return { removed: id, task: originalTask(item), project: item.project, workflow: item.workflow, ...(item.idea && { idea: item.idea }) };
   });
   const drop = async id => save((await read()).filter(x => x.id !== id));
   async function launch(item, until) {

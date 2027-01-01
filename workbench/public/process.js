@@ -3,6 +3,7 @@
 import { NEED_REASON, RESPLIT, UNSURE, recommendedChoice } from './workflows.js';
 import { projectOf } from './home.js';
 import { loadRelay, relayButton, relayLabel } from './relay.js';
+import { stopButton } from './stop.js';
 import { $, I, api, c01, dur, en, esc, ex, glue, hm, ic, imeKey, minsOf, motion, nameOf, put, toast } from './ui.js';
 
 export const RUN = { w: null, on: false, n: 0, replay: false, timer: null, clockTimer: null, pulseTimer: null, pulsePhase: 0, fA: 'all', focusStage: null, laneSpot: null, spyStage: 0, cpaInView: false, paused: false, follow: true, seen: null, vis: [], speed: 1, own: false };
@@ -43,7 +44,7 @@ function stateOf(L) {
 }
 const unseen = () => (RUN.w.workflow === 'dev' ? RUN.w.steps.filter(s => s.state === 'pend').map(s => s.n).join('、') : '');
 const END_TITLE = { unverified: '执行记录待核对', done: '全部步骤已完成', review: '审查通过，按要求没有合并', unknown: '跑完了，合没合并没有记录', parked: '没做成，放在一边', owner: '停下来等你定', time: '到点收工', stop: '被打断了', fail: '没做成' };
-const titleOf = st => (st.k === 'wait' ? (st.last.ti === '拆解后确认' ? '等你确认拆法' : '等你确认') : st.k === 'end' ? (RUN.w.outcome === 'done' && unseen() ? `已经合并，${unseen()}没有记录` : END_TITLE[RUN.w.outcome]) : offline() ? `停在「${RUN.w.steps[st.s]?.n ?? '准备'}」` : `${nameOf(st.a, st.nm)} ${st.t}`);
+const titleOf = st => (st.k === 'wait' ? (st.last.ti === '拆解后确认' ? '等你确认拆法' : '等你确认') : st.k === 'end' ? (RUN.w.mine ? '你停掉了' : RUN.w.outcome === 'done' && unseen() ? `已经合并，${unseen()}没有记录` : END_TITLE[RUN.w.outcome]) : offline() ? `停在「${RUN.w.steps[st.s]?.n ?? '准备'}」` : `${nameOf(st.a, st.nm)} ${st.t}`);
 
 // 耗时：右缘那一列
 const took = e => (e.k === 'cp' && e.st === 'done' ? `等 ${dur(minsOf(e.t, e.at))}` : e.d !== undefined ? dur(Math.round(e.d / 60_000)) : '');
@@ -127,7 +128,7 @@ function buildInspector(L, st) {
     const nowTitle = st.last.ti || titleOf(st);
     const jumpBtn = `<button type="button" class="jump-link" data-jump-cpa${RUN.cpaInView ? ' style="display:none"' : ''}>看确认卡${ic(I_DOWN)}</button>`;
     now = hero(nowTitle, `${hm(st.last.t)} 起`, choiceButtons(st.last, rightPrimary ? ['pr', ''] : ['', '']) + jumpBtn, ' class="h1-jump" data-jump-cpa title="滚到时间轴确认卡"');
-  } else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
+  } else if (ended) now = hero(w.outcome === 'done' && pr ? `PR #${pr.num} 已合并` : w.mine ? '你停掉了' : END_TITLE[w.outcome], '已收工', '<button type="button" class="pr" data-goto-report>查看报告</button>');
   else {
     const log = !RUN.replay && w.log?.length ? `<ul class="rlog">${w.log.map(x => `<li class="${x.cls}" title="${esc(x.raw ?? x.text)}"><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '';
     // 这张小卡窄，写型号会把第几轮截掉；型号看左上的大标题
@@ -213,7 +214,7 @@ function view(L, st) {
   const bad = st.k === 'end' && !['done', 'review'].includes(w.outcome);
   const off = st.k === 'run' && offline(), pillCls = st.k === 'wait' || bad || off ? 'wait' : st.k === 'end' ? 'done' : 'run';
   const pillIco = st.k === 'wait' || off ? '<span class="dot"></span>' : bad ? ic(I.warn) : st.k === 'end' ? ic(I.check) : '<span class="eq"><i></i><i></i><i></i></span>';
-  const pillTxt = st.k === 'wait' ? '等你确认' : bad ? ({ unverified: '待核对', unknown: '没确认', owner: '等你定', time: '到点收工', stop: '被打断' }[w.outcome] ?? '没做成') : st.k === 'end' ? '已完成' : off ? offSay() : RUN.paused ? pausedSay() : '执行中';
+  const pillTxt = st.k === 'wait' ? '等你确认' : bad ? ({ unverified: '待核对', unknown: '没确认', owner: '等你定', time: '到点收工', stop: w.mine ? '你停掉了' : '被打断' }[w.outcome] ?? '没做成') : st.k === 'end' ? '已完成' : off ? offSay() : RUN.paused ? pausedSay() : '执行中';
   const header = `<div class="exec-head">
     <div class="exec-hl">
       <div class="exec-title-row"><h2 class="exec-h">${esc(titleOf(st))}</h2><span class="exec-pill ${pillCls}${st.k === 'wait' ? ' clickable' : ''}"${st.k === 'wait' ? ' data-jump-cpa title="滚到时间轴确认卡"' : ''}>${pillIco}${pillTxt}</span></div>
@@ -224,7 +225,7 @@ function view(L, st) {
       </div>
     </div>
     <div class="exec-ctrl">
-      ${RUN.replay ? '' : relayButton(w)}
+      ${RUN.replay ? '' : relayButton(w) + stopButton(w)}
       ${st.k === 'run' && !off ? `<button type="button" class="ctrl-btn" data-toggle-play title="只停画面，不影响任务">${ic(RUN.paused ? I.play : I.pause)}${RUN.paused ? '继续画面' : '暂停画面'}</button>` : ''}
       <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播</button>
       <div class="spd-seg" role="group" aria-label="回放速度">${[1, 3].map(n => `<button type="button" data-spd="${n}" aria-pressed="${RUN.speed === n}">${n}×</button>`).join('')}</div>

@@ -26,8 +26,8 @@ export const crewOf = roles => roles && {
   review: rolePicks(roles, 'review').find(x => !samePick(x, roles.impl.first)).who,
 };
 
-// 额度提醒用：每个环节会用到谁，首选在前、备用在后
-export const staffOf = roles => Object.fromEntries(ROLES.map(k => [k, rolePicks(roles, k).map(x => x.who)]));
+// 额度提醒用：每个环节会用到谁，首选在前、备用在后。审查要去掉写代码的那个型号，和 crewOf 同一个道理
+export const staffOf = roles => Object.fromEntries(ROLES.map(k => [k, rolePicks(roles, k).filter(x => k !== 'review' || !samePick(x, roles.impl.first)).map(x => x.who)]));
 
 const CACHE = { claude: 'claudeAgent', codex: 'codex', antigravity: 'antigravity' };
 const LEVEL_ID = { claude: 'effort', codex: 'reasoningEffort', antigravity: 'thought_level' };
