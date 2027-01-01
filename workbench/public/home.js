@@ -75,10 +75,10 @@ export const taskText = () => {
   if (i.text === text) return i.task;
   return i.task === i.text ? text : `${text}\n\n这件事是从推荐里选的，上面是改过的说法，以上面为准。原来的完整说明：\n${i.task}`;
 };
-// 现在这份草稿算不算推荐来的。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
+// 现在这份草稿算不算推荐来的。附件那行的路径是页面自己加的，不算他写的字。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
 export function ideaOn() {
   const i = draft.idea;
-  return i && i.project === draft.project && sameTask(i.text, draft.text.trim()) ? i : null;
+  return i && i.project === draft.project && sameTask(i.text, draft.text.replace(/^附件：\/.*$/gm, '').trim()) ? i : null;
 }
 const carrying = () => { const i = ideaOn(); return !!i && i.task !== i.text; };
 // 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上

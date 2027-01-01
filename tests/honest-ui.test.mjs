@@ -2,6 +2,7 @@
 // 服务是真的，T3 是假的，只能算「替身通过」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dutyStatus } from '../workbench/public/duty.js';
@@ -201,7 +202,7 @@ for (const [width, height] of SIZES) {
     assert.deepEqual(p.errors, []);
   });
 
-  test(`页面 ${width}：短标题改到正中间也还是这件事；整段换掉会说一声，改回来说明也回来`, { skip }, async t => {
+  test(`页面 ${width}：短标题改到正中间、再加附件也还是这件事；整段换掉会说一声，改回来说明也回来`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     const set = (text, at) => p.run(`(() => { const e = document.querySelector('#ta'); e.focus(); ${text === null ? '' : `e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true }));`} e.setSelectionRange(${at}, ${at}); })()`);
     const idea = (await get(w, 'api/ideas')).park.find(x => x.t.length < 6);
@@ -227,12 +228,19 @@ for (const [width, height] of SIZES) {
     assert.equal(await p.run('window.__mid'), '');
     assert.match(await p.text('#toast'), /原来的说明不带了/);
     await set(edited, 0);
+    // 再加一个附件：那行路径比标题长得多，不能算成他换了一段话
+    const shot = path.join(w.dir, '截图.png');
+    fs.writeFileSync(shot, 'x');
+    await p.file('#filePick', shot);
+    await p.until('附件写进任务', async () => (await p.value('#ta')).includes('附件：/'));
+    assert.ok(await p.has('#attList [data-rm-idea]'), '加了附件，说明还带着');
     await p.click('#send');
     await p.until('设置页', () => p.has('#s2.show'));
     await p.click('#start');
     await p.until('派出', () => w.sent('start').length === 1);
     const { task } = w.sent('start')[0][2];
     assert.equal(task.split('\n')[0], `${idea.t[0]}一下${idea.t.slice(1)}`);
+    assert.match(task, /附件：\/.*截图\.png/);
     assert.ok(task.includes(idea.task), '原来的完整说明还在');
     assert.deepEqual(p.errors, []);
   });
