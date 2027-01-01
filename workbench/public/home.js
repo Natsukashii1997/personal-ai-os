@@ -6,7 +6,7 @@ import { generateTaskId } from './time.js';
 const bound = x => (x && typeof x.project === 'string' && x.project && typeof x.task === 'string' ? x : null);
 export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: bound(keep.get('idea', null)), id: null, sig: '' };
 if (!draft.idea && keep.get('idea', null)) keep.set('idea', null);
-let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, typed = 0, onSubmit = () => {}, onOpenProj = () => {}, onClosePop = () => {};
+let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, carried = false, idx = 0, typed = 0, onSubmit = () => {}, onOpenProj = () => {}, onClosePop = () => {};
 let recIdx = -1, markHoverShift = 0, atMatch = null, atKb = 0, attachments = [], dragDepth = 0;
 
 const ta = $('#ta'), ghost = $('#ghost'), gtext = $('#gtext'), comp = $('#composer'), send = $('#send'), compBox = $('#compBox');
@@ -28,7 +28,7 @@ function updateMarkFade() {
 function renderAttachments() {
   if (!attList) return;
   // 推荐来的任务改过字：看得见原来的完整说明还带着，也去得掉（#192）
-  const i = draft.idea, own = i && i.project === draft.project && i.task !== i.text && i.text !== ta.value.trim();
+  const i = ideaOn(), own = i && i.task !== i.text && i.text !== ta.value.trim();
   put(attList, (own ? `<span class="att-chip" title="${esc(i.task)}"><span>带着原来的说明</span><button type="button" data-rm-idea aria-label="不带原来的说明">×</button></span>` : '') + attachments.map((a, i) => `<span class="att-chip" title="${esc(a.name)}"><span>${esc(a.name)}</span><button type="button" data-rm-att="${i}" aria-label="移除 ${esc(a.name)}">×</button></span>`).join(''));
 }
 function syncRecKb() {
@@ -69,13 +69,24 @@ function pickProjectOption(path) {
 // 从推荐里选的，输入框里只放标题，派给推荐它的那个项目时换成执行方能照着做的完整说明；
 // 改过字的，他写的放前面、以它为准，原来的说明跟在后面（#192，以前改一个字原说明就丢了）
 export const taskText = () => {
-  const i = draft.idea, text = draft.text.trim();
-  if (!i || i.project !== draft.project) return text;
+  const i = ideaOn(), text = draft.text.trim();
+  if (!i) return text;
   if (i.text === text) return i.task;
   return i.task === i.text ? text : `${text}\n\n这件事是从推荐里选的，上面是改过的说法，以上面为准。原来的完整说明：\n${i.task}`;
 };
-// 原来那句一点都不剩，就是换了一件事
-const sameThing = (was, now) => { const n = Math.min(6, was.length); for (let i = 0; i + n <= was.length; i += 1) if (now.includes(was.slice(i, i + n))) return true; return false; };
+// 还是不是推荐来的那件事：原话有连着 6 个字还在，或者两句里短的那句有一半以上的字按顺序对得上（短标题改到正中间、长标题删成一句都算）。
+// 拿不准就当还是：说明带着看得见、去得掉，悄悄丢了他不知道
+const common = (a, b) => { let row = new Array(b.length + 1).fill(0); for (const x of a) { const next = [0]; for (let j = 0; j < b.length; j += 1) next.push(x === b[j] ? row[j] + 1 : Math.max(row[j + 1], next[j])); row = next; } return row.at(-1); };
+const sameThing = (was, now) => {
+  if (!now) return false;
+  for (let i = 0; i + 6 <= was.length; i += 1) if (now.includes(was.slice(i, i + 6))) return true;
+  return common(was, now) * 2 >= Math.min(was.length, now.length);
+};
+// 现在这份草稿算不算推荐来的。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
+export function ideaOn() {
+  const i = draft.idea;
+  return i && i.project === draft.project && sameThing(i.text, draft.text.trim()) ? i : null;
+}
 // 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上
 const dropIdea = () => { draft.idea = null; keep.set('idea', null); };
 
@@ -89,7 +100,7 @@ export function draftId(extra) {
 // 草稿要派去的项目还在名册里、能写，才能派单；派不了时各处说同一句
 export const PROJECT_LOST = '原来的项目无法派单，请先核对项目名册';
 export const projectReady = () => !!projectOf(draft.project)?.writeAllowed;
-const hasDraft = () => !!(draft.text.trim() || draft.idea);
+const hasDraft = () => !!draft.text.trim();
 
 // 名册刷新后原来的项目不见了或不能写：有草稿就不替他改投别的项目，按钮上照旧写原来那个，派单时拦住，等他在弹层里重选；
 // 没有草稿（头一次进来、刚发完）才换成第一个能写的。
@@ -215,7 +226,12 @@ export function update() {
   ta.style.height = `${Math.max(48, ta.scrollHeight)}px`;
   draft.text = ta.value;
   keep.set('draft', ta.value);
-  if (draft.idea && !composing && !sameThing(draft.idea.text, ta.value)) dropIdea();
+  // 说明从带着变成不带，要说一声；输入法组字途中和清空的时候先不判，等他打完
+  if (!composing && draft.text.trim()) {
+    const i = ideaOn();
+    if (carried && draft.idea && !i) toast('看着是另一件事，原来的说明不带了');
+    carried = !!i && i.task !== i.text;
+  }
   renderAttachments();
   updateMarkFade();
 }

@@ -1369,8 +1369,9 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { (m.undo ??= {})[item.id] = { at: now().toISOString(), runId: run.runId }; });
     } else if (body.kind === 'aside') {
       const item = work.report.aside.find(a => a.id === body.id);
-      if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
-      await marks.update(id, m => { if (body.keep === false) delete m.aside?.[item.id]; else (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
+      // 取消只认编号：报告里已经没有这一件的（PR 后来合并了）也取消得掉
+      if (!item && body.keep !== false) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
+      await marks.update(id, m => { if (body.keep === false) { if (Object.hasOwn(m.aside ?? {}, body.id)) delete m.aside[body.id]; } else (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
       if (body.status === 'reject' && work.report.pending.some(p => p.planOnly)) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
@@ -1396,12 +1397,15 @@ export function createWorkbenchApi(options = {}) {
     // 活已经派出去了：记不上只是还会再推荐一次，不能当成没派成
     try { if (readDb(db => db.work(idea.work))) await marks.update(idea.work, m => { (m.used ??= {})[idea.aside] = id; }); } catch { /* 同上 */ }
   }
-  // 点过「留待下次」的一直留着，签收、过多久都在；没点过的照旧：两周以内、没有确认签收
+  // 点过「留待下次」的一直留着，签收、过多久都在；没点过的照旧：两周以内、没有确认签收。
+  // 带上 PR 现在的样子再算，和报告里列的是同一份：后来合并了的不再推荐
   async function parked() {
     const [saved, appointed] = await Promise.all([marks.read(), booked.read()]);
     const { trees, ids } = readDb(db => ({ trees: db.works(), ids: new Set([...dispatchRuns(db).map(runTaskId), ...extractQueueItems(db.store('paios/queue/')).map(x => x.id)]) }));
     for (const x of appointed) ids.add(x.id);
-    return trees.filter(t => !isRunning(t.run) && (Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2) || Object.keys(saved.works[t.run.runId]?.aside ?? {}).length)).map(t => buildWork(t))
+    const near = trees.filter(t => !isRunning(t.run) && (Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2) || Object.keys(saved.works[t.run.runId]?.aside ?? {}).length)).map(t => [t, buildWork(t)]);
+    const { prs } = await peekPulls([...new Set(near.flatMap(([, w]) => w.art.prs.map(p => p.url)))]);
+    return near.map(([t, w]) => (w.art.prs.some(p => prs[p.url.toLowerCase()]) ? buildWork(t, { prs }) : w))
       .flatMap(w => {
         const own = saved.works[w.id] ?? {}, fresh = own.sign?.status !== 'pass' && Date.parse(w.endedAt) > daysAgo(WAIT_DAYS * 2);
         return w.report.aside.filter(a => (own.aside?.[a.id] || fresh) && !ids.has(own.used?.[a.id])).map(a => {

@@ -3,7 +3,7 @@ import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID, etaSay } from './workflows.js';
 import { byCrew, plan } from './standard-plan.js';
-import { PROJECT_LOST, draft, draftId, projectReady, syncS2Project, taskText } from './home.js';
+import { PROJECT_LOST, draft, draftId, ideaOn, projectReady, syncS2Project, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on', at: null, until: null };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
@@ -432,7 +432,7 @@ async function start() {
   const host = setup.mode === 'host';
   try {
     const workflow = cur().id, standard = versions[workflow]?.key;
-    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]), ...(draft.idea?.src && { idea: draft.idea.src }) };
+    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]), ...(ideaOn()?.src && { idea: ideaOn().src }) };
     if (!motion.off) { $('#s2Panel')?.classList.add('launching'); $('#wfViz')?.classList.add('launching'); }
     if (host) {
       const r = await api('/api/booked', { ...body, from: setup.at, until: setup.until });

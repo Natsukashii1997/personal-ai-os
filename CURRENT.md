@@ -8,7 +8,7 @@
 
 - 时间：开工 2027-01-02 00:09（issue 建立时间）。#192，四批里的第一批。
 - 改了哪些文件：`workbench/server.mjs`（有条件接收留住没回的事，「留待下次」每次现算、派出后不再推荐，`/api/state` 加 `staff`）、`roles.mjs`；`public/` 下的 `workflows.js`、`setup.js`、`home.js`、`process.js`、`app.js`、`when.js`、`queue.js`、`duty.js`、`report.js` 等；定稿源码 `docs/design/workbench-home-b/index.html` 同批改、指纹更新。八处改动逐条登记在 DECIDED.md 2027-01-02 那行。
-- 测试：新增 `tests/honest-ui.test.mjs` 15 条，改代码前全红、改后全绿；改了四个受影响的旧测试。全量结果见 PR。
+- 测试：新增 `tests/honest-ui.test.mjs` 25 条，改代码前全红、改后全绿，其中 10 条守独立审查第 1 轮的三处 P1（画面停着时任务收工、短标题改中间丢说明、留下的事 PR 后来合并了）；改了四个受影响的旧测试。全量结果见 PR。
 - 验证环境：替身（假 T3，无头 Chrome，1440 和 1280）。未在真实环境验证：真派一件推荐来的任务；T3 中途断开由替身模拟。上线后的真页面核对写在 PR。
 - 外部前提与实测：无新增。
 - 截图：本机 evidence/honest-ui-20270102/ 的 before、after 和并排图。

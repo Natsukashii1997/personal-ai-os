@@ -10,6 +10,7 @@ import { WORKFLOWS } from '../workbench/public/workflows.js';
 import { staffOf } from '../workbench/roles.mjs';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
+import { PR, devRun } from './helpers/t3-db.mjs';
 
 const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
 const SIZES = [[1440, 900], [1280, 800]];
@@ -77,6 +78,35 @@ test('留待下次的事派出去就不再推荐；约了又取消的会回来',
   assert.equal((await park()).length, 0, '开工了就不再推荐');
   // 来源写错不影响派单
   await post(w, 'api/dispatch', { ...body, task: '另一件', id: 'idea-run-2', idea: { work: '没有这件', aside: 'x' } });
+});
+
+test('留待下次的事 PR 后来在别处合并了：首页和报告一样不再提，手上那一页也取消得掉', async t => {
+  const steps = devRun().steps.filter(([n]) => !/^(pre-merge|merge|main)/.test(n));
+  const w = await fakeWorkbench(t, { done: [{ id: 'solo', project: '/repo/paios', run: { status: 'stopped', result: null, detail: '放一边：等检查超时', steps, input: { id: 'solo-1' } } }] });
+  const park = async () => (await get(w, 'api/ideas')).park.filter(x => x.src?.work === 'solo');
+  w.github = { state: 'OPEN', main: null };
+  await get(w, 'api/works/solo');
+  await act(w, 'solo', { kind: 'aside', id: 'self' });
+  assert.deepEqual((await park()).map(x => x.kept), [true]);
+  w.github = { state: 'MERGED', main: 'passing', mergedAt: new Date().toISOString() };
+  const { work } = await get(w, 'api/works/solo');
+  assert.equal(work.report.aside.length, 0, '报告里已经没有这一件');
+  for (let i = 0; i < 20 && (await park()).length; i += 1) await new Promise(r => setTimeout(r, 50));
+  assert.equal((await park()).length, 0, '已经合并的不再推荐');
+  await act(w, 'solo', { kind: 'aside', id: 'self', keep: false });
+  assert.equal((await get(w, 'api/works/solo')).work.marks.aside?.self, undefined, '报告刷新前的按钮也取消得掉');
+});
+
+test('分步任务里等他定的一步 PR 已经合并：报告里能留的，首页就有', async t => {
+  const w = await fakeWorkbench(t), d = new DatabaseSync(path.join(w.dir, 't3.sqlite'));
+  const result = JSON.parse(d.prepare("SELECT result_json r FROM workflow_runs WHERE run_id = 'old'").get().r);
+  result.steps[1] = { ...result.steps[1], status: 'waiting', reason: '等常浩：要你定版式', prUrl: PR(2) };
+  d.prepare("UPDATE workflow_runs SET result_json = ? WHERE run_id = 'old'").run(JSON.stringify(result));
+  d.close();
+  const { aside } = (await get(w, 'api/works/old')).work.report;
+  assert.ok(aside.length >= 2, '夹具里要有等他定、又已经合并的一步');
+  for (const a of aside) await act(w, 'old', { kind: 'aside', id: a.id });
+  assert.deepEqual((await get(w, 'api/ideas')).park.filter(x => x.src?.work === 'old' && x.kept).map(x => x.src.aside).sort(), aside.map(a => a.id).sort());
 });
 
 test('模版清单只有真能开工的两条，步骤和版本说明里的真实步骤一样，没有编的每步用时', () => {
@@ -155,6 +185,42 @@ for (const [width, height] of SIZES) {
     assert.deepEqual(p.errors, []);
   });
 
+  test(`页面 ${width}：短标题改到正中间也还是这件事；整段换掉会说一声，改回来说明也回来`, { skip }, async t => {
+    const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
+    const set = (text, at) => p.run(`(() => { const e = document.querySelector('#ta'); e.focus(); ${text === null ? '' : `e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true }));`} e.setSelectionRange(${at}, ${at}); })()`);
+    const idea = (await get(w, 'api/ideas')).park.find(x => x.t.length < 6);
+    assert.ok(idea, '夹具里要有一件短标题的');
+    await p.go(w.url);
+    await p.until('推荐读到', () => p.run(`!!document.querySelector('#chips [data-k="2"] .cn')`));
+    await p.click('#chips [data-k="2"]');
+    await p.until('推荐列表', () => p.has('#recs .rec[data-j]'));
+    await p.run(`[...document.querySelectorAll('#recs .rec[data-j]')].find(e => e.textContent.includes(${JSON.stringify(idea.t)})).click()`);
+    await p.until('填进输入框', async () => await p.run(`document.querySelector('#ta').value`) === idea.t);
+    await set(null, 1);
+    await p.type('一下');
+    assert.ok(await p.has('#attList [data-rm-idea]'), '改了中间，说明还带着，也看得见');
+    await set('完全是另一件事', 7);
+    assert.ok(!await p.has('#attList [data-rm-idea]'));
+    await p.until('不带了要说一声', async () => /原来的说明不带了/.test(await p.text('#toast')));
+    const edited = `${idea.t[0]}一下${idea.t.slice(1)}`;
+    await set(edited, 0);
+    assert.ok(await p.has('#attList [data-rm-idea]'), '改回来，说明也回来');
+    // 全选后用中文输入法重打：组字途中不吭声，打完照样说一声
+    await p.run(`(() => { const e = document.querySelector('#ta'), to = v => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); };
+      document.querySelector('#toast').textContent = ''; e.dispatchEvent(new CompositionEvent('compositionstart')); to('w'); to('完全是另一件事'); window.__mid = document.querySelector('#toast').textContent; e.dispatchEvent(new CompositionEvent('compositionend')); })()`);
+    assert.equal(await p.run('window.__mid'), '');
+    assert.match(await p.text('#toast'), /原来的说明不带了/);
+    await set(edited, 0);
+    await p.click('#send');
+    await p.until('设置页', () => p.has('#s2.show'));
+    await p.click('#start');
+    await p.until('派出', () => w.sent('start').length === 1);
+    const { task } = w.sent('start')[0][2];
+    assert.equal(task.split('\n')[0], `${idea.t[0]}一下${idea.t.slice(1)}`);
+    assert.ok(task.includes(idea.task), '原来的完整说明还在');
+    assert.deepEqual(p.errors, []);
+  });
+
   test(`页面 ${width}：模版页只有两条真的；「修复报错」也落在真能开工的那条上；托管写的是托管到几点`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
@@ -197,6 +263,45 @@ for (const [width, height] of SIZES) {
     })()`);
     await p.until('提问照样出来', async () => /用哪一种写法/.test(await p.text('#s3live')));
     assert.match(await p.text('.exec-pill'), /等你确认/);
+    assert.deepEqual(p.errors, []);
+  });
+
+  for (const detail of ['等常浩：要你定用哪个库', '放一边：实现失败']) {
+    test(`页面 ${width}：画面停着时任务停下了（${detail.slice(0, 3)}）：页面直接写停下了，不再说还在跑，也不自己跳走`, { skip }, async t => {
+      const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
+      await p.go(`${w.url}#/live`);
+      await p.until('在跑的那件', () => p.has('[data-toggle-play]'));
+      await p.click('[data-toggle-play]');
+      await p.until('停着', async () => /画面已暂停，任务还在跑/.test(await p.text('.exec-pill')));
+      const d = new DatabaseSync(path.join(w.dir, 't3.sqlite')), at = new Date().toISOString();
+      d.prepare("UPDATE workflow_runs SET status = 'stopped', ended_at = ?, detail = ? WHERE run_id = 'live'").run(at, detail);
+      d.prepare("UPDATE workflow_steps SET status = 'failed', ended_at = ? WHERE run_id = 'live' AND ended_at IS NULL").run(at);
+      d.close();
+      await p.refresh();
+      const { work } = await get(w, 'api/works/live');
+      assert.ok(work.endedAt);
+      await p.until('写停下了', async () => !/还在跑|已暂停/.test(await p.text('.exec-pill')));
+      assert.match(await p.text('.exec-pill'), work.outcome === 'owner' ? /等你定/ : /没做成/);
+      assert.doesNotMatch(await p.text('.exec-h'), /在实现/);
+      assert.match(await p.text('#s3live'), /收工/);
+      assert.ok(await p.has('#s3.show'), '还停在流程页');
+      assert.deepEqual(p.errors, []);
+    });
+  }
+
+  test(`页面 ${width}：画面停着、又攒了新事件时 T3 关掉：写没在运行，不写还在跑`, { skip }, async t => {
+    const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
+    await p.go(`${w.url}#/live`);
+    await p.until('在跑的那件', () => p.has('[data-toggle-play]'));
+    await p.click('[data-toggle-play]');
+    await p.run(`(async () => {
+      const { showWork } = await import('/process.js'), { work } = await (await fetch('/api/works/live')).json();
+      const more = { ...work, events: [...work.events, { k: 'ms', s: 0, a: 'claude', t: new Date().toISOString(), ti: '实现做完了', r: '' }] };
+      showWork(more);
+      showWork({ ...more, online: false });
+    })()`);
+    assert.match(await p.text('.exec-pill'), /T3 没在运行/);
+    assert.doesNotMatch(await p.text('.exec-pill'), /还在跑/);
     assert.deepEqual(p.errors, []);
   });
 

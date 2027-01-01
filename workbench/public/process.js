@@ -649,21 +649,25 @@ export function showWork(work) {
     if (RUN.on) renderRun(false);
     return;
   }
-  // 画面停着、或正在重播时来了要他定的事：不等他点继续，直接跳到最新处，不然提问被盖住
+  // 画面停着、或正在重播时来了要他定的事，或者停着时任务收工了：不等他点继续，直接跳到最新处，
+  // 不然提问被盖住、或者任务早停了页面还写在跑。只换画面，不替他跳去报告
   const ask = work.events.at(-1), before = old.events.at(-1);
-  if (RUN.on && (RUN.paused || RUN.replay) && asks(ask) && !(asks(before) && before.run === ask.run && before.wait === ask.wait)) {
+  const asked = asks(ask) && !(asks(before) && before.run === ask.run && before.wait === ask.wait);
+  if (RUN.on && ((RUN.paused || RUN.replay) && asked || RUN.paused && !old.endedAt && work.endedAt)) {
     clearTimeout(RUN.timer);
     Object.assign(RUN, { replay: false, paused: false, n: work.events.length, follow: true, fA: 'all', focusStage: null });
     renderRun(false);
     requestAnimationFrame(() => autoTo(camGoal()));
     return;
   }
+  // 停着时也要把顶上和右栏换成最新的：T3 关没关、读不读得到，不等他点继续
+  if (RUN.on && RUN.replay && RUN.paused) renderChrome();
   if (!RUN.on || RUN.replay) return;
   if (old.online !== work.online && RUN.n === old.events.length && RUN.n === work.events.length) { renderRun(false); return; }
   const was = old.events.slice(0, RUN.n), i = was.findIndex((e, k) => mark(e) !== mark(work.events[k] ?? {}));
   if (i === RUN.n - 1 && was[i].k === 'cp') { RUN.own = false; renderRun('ans'); } else if (i >= 0) { RUN.n = work.events.length; renderRun(false); return; }
   const last = old.events.at(-1), next = work.events.at(-1);
-  if (RUN.n < work.events.length) loop(); else if (last?.k === 'cp' && (last.rec !== next.rec || last.q !== next.q || JSON.stringify(last.choices) !== JSON.stringify(next.choices) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
+  if (RUN.n < work.events.length) { if (RUN.paused) renderChrome(); else loop(); } else if (last?.k === 'cp' && (last.rec !== next.rec || last.q !== next.q || JSON.stringify(last.choices) !== JSON.stringify(next.choices) || old.online !== work.online)) renderRun(false); else if (i < 0) renderChrome();
 }
 // 进到这一页：在跑的停在最新处，收工的从头看
 export function enterProcess() {
