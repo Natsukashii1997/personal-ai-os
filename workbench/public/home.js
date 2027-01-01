@@ -1,5 +1,6 @@
 // ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
 import { $, all, api, byPlace, en, esc, folder, imeKey, keep, mascot, motion, put, sleep, toast } from './ui.js';
+import { sameTask } from './standard-plan.js';
 import { generateTaskId } from './time.js';
 
 // 待办推荐的完整说明只属于推荐它的那个项目（idea.project）。改版前存下的没记来源，分不清是哪个项目的，丢掉完整说明、只留输入框里的字
@@ -74,19 +75,12 @@ export const taskText = () => {
   if (i.text === text) return i.task;
   return i.task === i.text ? text : `${text}\n\n这件事是从推荐里选的，上面是改过的说法，以上面为准。原来的完整说明：\n${i.task}`;
 };
-// 还是不是推荐来的那件事：原话有连着 6 个字还在，或者两句里短的那句有一半以上的字按顺序对得上（短标题改到正中间、长标题删成一句都算）。
-// 拿不准就当还是：说明带着看得见、去得掉，悄悄丢了他不知道
-const common = (a, b) => { let row = new Array(b.length + 1).fill(0); for (const x of a) { const next = [0]; for (let j = 0; j < b.length; j += 1) next.push(x === b[j] ? row[j] + 1 : Math.max(row[j + 1], next[j])); row = next; } return row.at(-1); };
-const sameThing = (was, now) => {
-  if (!now) return false;
-  for (let i = 0; i + 6 <= was.length; i += 1) if (now.includes(was.slice(i, i + 6))) return true;
-  return common(was, now) * 2 >= Math.min(was.length, now.length);
-};
 // 现在这份草稿算不算推荐来的。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
 export function ideaOn() {
   const i = draft.idea;
-  return i && i.project === draft.project && sameThing(i.text, draft.text.trim()) ? i : null;
+  return i && i.project === draft.project && sameTask(i.text, draft.text.trim()) ? i : null;
 }
+const carrying = () => { const i = ideaOn(); return !!i && i.task !== i.text; };
 // 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上
 const dropIdea = () => { draft.idea = null; keep.set('idea', null); };
 
@@ -228,9 +222,9 @@ export function update() {
   keep.set('draft', ta.value);
   // 说明从带着变成不带，要说一声；输入法组字途中和清空的时候先不判，等他打完
   if (!composing && draft.text.trim()) {
-    const i = ideaOn();
-    if (carried && draft.idea && !i) toast('看着是另一件事，原来的说明不带了');
-    carried = !!i && i.task !== i.text;
+    const on = carrying();
+    if (carried && draft.idea && !on) toast('看着是另一件事，原来的说明不带了');
+    carried = on;
   }
   renderAttachments();
   updateMarkFade();
@@ -241,10 +235,12 @@ export function fill(text, project, { focus = true, task = null, src = null } = 
   typed = text.length;
   draft.idea = task && project && (task !== text || src) ? { text: text.trim(), task, project, ...(src && { src }) } : null;
   keep.set('idea', draft.idea);
+  carried = false;
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
   // 草稿先落下再定项目：拿旧工程当底稿时，它的项目已经派不了，也照旧留着、开始时拦住
   if (project) setProject(project);
+  carried = carrying();
 }
 // 草稿清掉以后原项目还是派不了的，和刷新页面一样换成第一个能写的
 export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); attachments = []; renderAttachments(); update(); if (!projectReady()) setProject(draft.project); };

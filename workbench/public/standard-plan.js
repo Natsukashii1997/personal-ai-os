@@ -34,3 +34,15 @@ export function originalTask(item) {
   const answers = task.indexOf('\n\n常浩睡前答复：', from + FOOTER.length);
   return task.slice(0, from) + (answers < 0 ? '' : task.slice(answers));
 }
+
+// 推荐来的任务改过字以后，还是不是那一件（#192）。拿不准就当还是：说明带着看得见、去得掉，悄悄丢了他不知道；
+// 但换成一段不相干的长说明要认得出来：字一多，一半的字碰巧按顺序出现很常见，所以「一半的字对得上」只用在两句长短差不多、又是短标题的时候
+export function sameTask(was, now) {
+  if (!now) return false;
+  const n = Math.min(6, was.length);
+  for (let i = 0; i + n <= was.length; i += 1) if (now.includes(was.slice(i, i + n))) return true;
+  if (was.length > 60 || now.length > Math.max(12, was.length * 2)) return false;
+  let row = new Array(now.length + 1).fill(0);
+  for (const x of was) { const next = [0]; for (let j = 0; j < now.length; j += 1) next.push(x === now[j] ? row[j] + 1 : Math.max(row[j + 1], next[j])); row = next; }
+  return row.at(-1) * 2 >= Math.min(was.length, now.length);
+}

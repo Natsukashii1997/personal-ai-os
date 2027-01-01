@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dutyStatus } from '../workbench/public/duty.js';
-import { ENGINE, plan } from '../workbench/public/standard-plan.js';
+import { ENGINE, plan, sameTask } from '../workbench/public/standard-plan.js';
 import { WORKFLOWS } from '../workbench/public/workflows.js';
 import { staffOf } from '../workbench/roles.mjs';
 import { CHROME, openPage } from './helpers/chrome.mjs';
@@ -107,6 +107,21 @@ test('分步任务里等他定的一步 PR 已经合并：报告里能留的，�
   assert.ok(aside.length >= 2, '夹具里要有等他定、又已经合并的一步');
   for (const a of aside) await act(w, 'old', { kind: 'aside', id: a.id });
   assert.deepEqual((await get(w, 'api/ideas')).park.filter(x => x.src?.work === 'old' && x.kept).map(x => x.src.aside).sort(), aside.map(a => a.id).sort());
+});
+
+// 近 200 字、和推荐来的那件不相干，里面碰巧有它的大半的字
+const OTHER = '首页改版前先做一轮检查：把给客户看的几个页面都打开，按住导航来回点一遍，看有没有按不动的按钮；图片加载慢的先记下来，不要马上改。检查完把结果写成一条一条的，每条说明在哪一页、怎么出现的、要不要紧。失败的请求要附上时间，方便后面查原因。进出页面的动画和加载的进度条先不动，等定稿以后再说。最后把要改的排个先后，标出哪些当天能做完，哪些要等别人给材料，写进项目的说明里，别的地方不用改，也不要上线。';
+
+test('改过的字还算不算推荐来的那件事：短标题改中间、长标题删成一句都算；换成不相干的长说明不算；很长也不卡', () => {
+  const title = '给导出按钮加上进度条，失败的时候说明原因';
+  for (const [was, now] of [
+    ['改乙页', '改一下乙页'], ['改乙页', '乙页的标题改短'], ['改乙页', `改乙页。${OTHER}`], ['修登录', '登录报错修一下'],
+    [title, '给导出加进度条'], [title, `${title}，顺便改文案`], [title, `先别动别的。给导出按钮加上进度条就行。${OTHER}`],
+  ]) assert.ok(sameTask(was, now), `${was} → ${now.slice(0, 20)}`);
+  for (const [was, now] of [[title, OTHER], ['改乙页', OTHER], ['改乙页', '完全是另一件事'], [title, '修复登录页报错'], [title, '']]) assert.ok(!sameTask(was, now), `${was} → ${now.slice(0, 20)}`);
+  const long = '一二三四五六七八九十'.repeat(90), from = performance.now();
+  assert.ok(!sameTask(long, '甲乙丙丁'.repeat(4000)));
+  assert.ok(performance.now() - from < 500, '每打一个字都要算，不能卡');
 });
 
 test('模版清单只有真能开工的两条，步骤和版本说明里的真实步骤一样，没有编的每步用时', () => {
@@ -218,6 +233,30 @@ for (const [width, height] of SIZES) {
     const { task } = w.sent('start')[0][2];
     assert.equal(task.split('\n')[0], `${idea.t[0]}一下${idea.t.slice(1)}`);
     assert.ok(task.includes(idea.task), '原来的完整说明还在');
+    assert.deepEqual(p.errors, []);
+  });
+
+  test(`页面 ${width}：选了推荐又整段换成不相干的长说明：旧说明不带，那件留下的事也不算派过；换选别的项目的推荐不误报`, { skip }, async t => {
+    const w = await fakeWorkbench(t, { done: [{ id: 'far', project: '/repo/p1', run: { status: 'stopped', result: null, detail: '放一边：实现失败', prs: [], steps: [['impl-0', 'agent', '2026-12-08T14:00:00.000Z', '2026-12-08T14:10:00.000Z', null, { who: 'claude' }]], input: { id: 'far-1', task: '给导出按钮加上进度条，失败的时候说明原因' } } }] });
+    const p = await openPage(t, { width, height });
+    await p.go(w.url);
+    await p.until('推荐读到', () => p.run(`!!document.querySelector('#chips [data-k="2"] .cn')`));
+    await p.click('#chips [data-k="2"]');
+    await p.until('推荐列表', () => p.has('#recs .rec[data-j]'));
+    await p.click('#recs .rec[data-j="0"]');
+    await p.until('先选中一件', async () => (await p.run(`document.querySelector('#ta').value`)) !== '');
+    await p.run(`[...document.querySelectorAll('#recs .rec[data-j]')].find(e => e.textContent.includes('给导出按钮')).click()`);
+    await p.until('换成别的项目的那件', async () => /^给导出按钮/.test(await p.run(`document.querySelector('#ta').value`)));
+    assert.doesNotMatch(await p.text('#toast'), /不带了/, '说明其实带着，不能说不带了');
+    await p.run(`(() => { const e = document.querySelector('#ta'); e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); e.value = ${JSON.stringify(OTHER)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.ok(!await p.has('#attList [data-rm-idea]'));
+    assert.match(await p.text('#toast'), /原来的说明不带了/);
+    await p.click('#send');
+    await p.until('设置页', () => p.has('#s2.show'));
+    await p.click('#start');
+    await p.until('派出', () => w.sent('start').length === 1);
+    assert.equal(w.sent('start')[0][2].task, OTHER);
+    assert.equal((await get(w, 'api/works/far')).work.marks.used, undefined, '留下的那件没人做，不能记成派过');
     assert.deepEqual(p.errors, []);
   });
 
