@@ -15,7 +15,7 @@ test('值班状态：在跑和等你确认的都算进行中，等你定的数�
   assert.deepEqual(s, { ready: true, run: 2, wait: 3, host: true, low: '', online: true, fresh: '' });
 });
 
-test('额度快没了只看 Claude 和 Codex：别家空着不让它一直瘫着；读不到不算没了', () => {
+test('负责人设置读不了时按默认的 Claude 和 Codex 看额度：别家空着不让它一直瘫着；读不到不算没了', () => {
   const low = quota => dutyStatus(state({ quota }), [], NOW).low;
   assert.equal(low({ claude: 24, codex: 18, antigravity: 1 }), '');
   assert.equal(low({ claude: 8, codex: 60, antigravity: 90 }), 'Claude 额度只剩 8%');

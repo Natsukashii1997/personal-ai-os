@@ -1,5 +1,5 @@
 // ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
-import { $, all, api, byPlace, en, esc, folder, imeKey, keep, mascot, motion, sleep, toast } from './ui.js';
+import { $, all, api, byPlace, en, esc, folder, imeKey, keep, mascot, motion, put, sleep, toast } from './ui.js';
 import { generateTaskId } from './time.js';
 
 // 待办推荐的完整说明只属于推荐它的那个项目（idea.project）。改版前存下的没记来源，分不清是哪个项目的，丢掉完整说明、只留输入框里的字
@@ -27,7 +27,9 @@ function updateMarkFade() {
 }
 function renderAttachments() {
   if (!attList) return;
-  attList.innerHTML = attachments.map((a, i) => `<span class="att-chip" title="${esc(a.name)}"><span>${esc(a.name)}</span><button type="button" data-rm-att="${i}" aria-label="移除 ${esc(a.name)}">×</button></span>`).join('');
+  // 推荐来的任务改过字：看得见原来的完整说明还带着，也去得掉（#192）
+  const i = draft.idea, own = i && i.project === draft.project && i.task !== i.text && i.text !== ta.value.trim();
+  put(attList, (own ? `<span class="att-chip" title="${esc(i.task)}"><span>带着原来的说明</span><button type="button" data-rm-idea aria-label="不带原来的说明">×</button></span>` : '') + attachments.map((a, i) => `<span class="att-chip" title="${esc(a.name)}"><span>${esc(a.name)}</span><button type="button" data-rm-att="${i}" aria-label="移除 ${esc(a.name)}">×</button></span>`).join(''));
 }
 function syncRecKb() {
   all('#recs .rec').forEach((el, j) => el.classList.toggle('kb', j === recIdx));
@@ -51,6 +53,7 @@ function checkAtMention() {
 function pickProjectOption(path) {
   if (path !== draft.project) dropIdea();
   setProject(path);
+  renderAttachments();
   if (atMatch) {
     const v = ta.value;
     ta.value = v.slice(0, atMatch.start) + v.slice(atMatch.end);
@@ -63,11 +66,16 @@ function pickProjectOption(path) {
   renderProjOptions('');
 }
 
-// 从待办推荐里选的，输入框里只放标题；没改过、也还是推荐它的那个项目，才换成执行方能照着做的完整说明再发
+// 从推荐里选的，输入框里只放标题，派给推荐它的那个项目时换成执行方能照着做的完整说明；
+// 改过字的，他写的放前面、以它为准，原来的说明跟在后面（#192，以前改一个字原说明就丢了）
 export const taskText = () => {
   const i = draft.idea, text = draft.text.trim();
-  return i && i.project === draft.project && i.text === text ? i.task : text;
+  if (!i || i.project !== draft.project) return text;
+  if (i.text === text) return i.task;
+  return i.task === i.text ? text : `${text}\n\n这件事是从推荐里选的，上面是改过的说法，以上面为准。原来的完整说明：\n${i.task}`;
 };
+// 原来那句一点都不剩，就是换了一件事
+const sameThing = (was, now) => { const n = Math.min(6, was.length); for (let i = 0; i + n <= was.length; i += 1) if (now.includes(was.slice(i, i + n))) return true; return false; };
 // 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上
 const dropIdea = () => { draft.idea = null; keep.set('idea', null); };
 
@@ -207,13 +215,15 @@ export function update() {
   ta.style.height = `${Math.max(48, ta.scrollHeight)}px`;
   draft.text = ta.value;
   keep.set('draft', ta.value);
+  if (draft.idea && !composing && !sameThing(draft.idea.text, ta.value)) dropIdea();
+  renderAttachments();
   updateMarkFade();
 }
-export function fill(text, project, { focus = true, task = null } = {}) {
+export function fill(text, project, { focus = true, task = null, src = null } = {}) {
   stopGhost();
   ta.value = text;
   typed = text.length;
-  draft.idea = task && task !== text && project ? { text: text.trim(), task, project } : null;
+  draft.idea = task && project && (task !== text || src) ? { text: text.trim(), task, project, ...(src && { src }) } : null;
   keep.set('idea', draft.idea);
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
@@ -245,7 +255,12 @@ async function attachFile(file) {
   if (!file) return;
   try {
     const saved = await api(`/api/files?name=${encodeURIComponent(file.name)}`, file, { raw: true });
-    fill(`${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`, null);
+    stopGhost();
+    ta.value = `${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`;
+    typed = ta.value.length;
+    ta.focus();
+    ta.setSelectionRange(typed, typed);
+    update();
     if (attachments.length < 3 && !attachments.some(a => a.path === saved.path)) {
       attachments.push({ name: saved.name, path: saved.path });
       renderAttachments();
@@ -270,6 +285,7 @@ export function initHome({ submitted, openProj, closePop }) {
   }, { passive: true });
   heroH1?.addEventListener('pointerleave', () => { markHoverShift = 0; updateMarkFade(); });
   attList?.addEventListener('click', e => {
+    if (e.target.closest('[data-rm-idea]')) { dropIdea(); renderAttachments(); ta.focus(); return; }
     const b = e.target.closest('[data-rm-att]');
     if (!b) return;
     const [removed] = attachments.splice(Number(b.dataset.rmAtt), 1);
@@ -304,7 +320,7 @@ export function initHome({ submitted, openProj, closePop }) {
     const b = e.target.closest('.rec[data-j]');
     if (!b) return;
     const x = src[active].items[Number(b.dataset.j)];
-    fill(x.full ?? x.t, x.project, { task: taskOf(x) });
+    fill(x.full ?? x.t, x.project, { task: taskOf(x), src: x.src });
     mascot.event('pick');
   });
   ta.addEventListener('compositionstart', () => { composing = true; stopGhost(); });
@@ -354,7 +370,7 @@ export function initHome({ submitted, openProj, closePop }) {
         return;
       }
     }
-    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current) }); return; }
+    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current), src: current.src }); return; }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
   });
   send.addEventListener('click', submit);

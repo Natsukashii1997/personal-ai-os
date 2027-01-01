@@ -27,7 +27,7 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
     const begin = from ? Date.parse(from) : at;
     const until = body?.until ? normalizeBeijingUntil(body.until) : defaultHostUntil(new Date(begin));
     const ms = Date.parse(until);
-    if (!(ms > begin && ms <= begin + DAY)) fail('BOOK_UNTIL', '最晚做到的时间要在开始以后的 24 小时内，请重新选');
+    if (!(ms > begin && ms <= begin + DAY)) fail('BOOK_UNTIL', '托管到几点要在开始以后的 24 小时内，请重新选');
     return { from, until };
   }
   const find = (items, id) => items.find(x => x.id === id) ?? fail('BOOK_GONE', '这一件已经不在约好的托管里，可能已经开工', 404);

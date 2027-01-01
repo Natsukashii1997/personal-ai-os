@@ -269,8 +269,8 @@ function renderQueue(extra = '') {
     if (w) openWork(w.id); else $('#s3live').innerHTML = '<p class="load">这一件已经不在约好的任务里了</p>';
     return;
   }
-  if (S.booked.includes(item)) { put($('#s3live'), bookedView(item, S.roles)); return; }
-  put($('#s3live'), queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, problem: extra || S.hosting.problem, crew: S.roles }));
+  if (S.booked.includes(item)) { put($('#s3live'), bookedView(item, S.roles, S.etas)); return; }
+  put($('#s3live'), queueView({ item, n: S.queue.indexOf(item) + 1, win: hostWindow(), hosting: S.hosting, problem: extra || S.hosting.problem, crew: S.roles, etas: S.etas }));
 }
 
 /* ───── 刷新 ───── */
@@ -282,7 +282,11 @@ async function refresh() {
     syncSetup(S);
   } catch (err) {
     if (S) S = { ...S, t3: { online: false }, errors: { ...S.errors, page: err.message } };
-    else { toast(err.message, 5000); return; }
+    else {
+      $('#stT3').lastChild.textContent = $('#stHostTxt').textContent = '没读到';
+      toast(err.message, 5000);
+      return;
+    }
   }
   renderSide();
   renderWait();
@@ -295,7 +299,9 @@ async function refresh() {
   if (view.work && !queueId()) {
     const id = view.id;
     const got = await api(`/api/works/${id}`).catch(() => null);
-    if (!got || view.id !== id) return;
+    if (view.id !== id) return;
+    // 读不到最新的：手上这份是旧的，还在跑的要写明，不能接着显示「实时」
+    if (!got) { if (view.step === 3 && !view.work.endedAt) showWork(view.work = { ...view.work, online: false, lost: true }); return; }
     view.work = got.work;
     if (view.step === 3) showWork(got.work);
     if (view.step === 4 && got.work.report) showReport(got.work);
@@ -321,13 +327,14 @@ initSetup({ open: openPop, close: closeAll,
   started: async r => {
     clearDraft();
     setMode(false);
+    loadIdeas();
     await refresh();
     await openWork(r.runId ?? `queue-${r.queueId}`, 3);
   },
 });
 initRelay({ onChange: refreshHead, open: openPop, close: closeAll });
 initProcess({ finished: toReport, answered: refresh, gotoReport: toReport });
-initReport({ process: toProcess, refresh, setup: () => {
+initReport({ process: toProcess, refresh, ideas: loadIdeas, setup: () => {
   if (!view.work || !projectOf(view.work.project)?.writeAllowed) { toast(PROJECT_LOST); return; }
   setMode(false);
   pickStep(2);
@@ -440,12 +447,13 @@ const PAGE = { 1: 'home', 2: 'settings', 3: 'process', 4: 'report' };
 const realTimeSlot = () => { const hr = new Date().getHours(); return hr >= 6 && hr < 12 ? 'morning' : (hr >= 21 || hr < 6) ? 'night' : 'afternoon'; };
 window.__bgTelemetry = () => {
   const ds = dutyStatus(S, seenList());
-  const list = ['>> T3:' + (ds.online ? 'ONLINE' : 'OFFLINE')];
+  const list = ['>> T3:' + (!S ? '--' : ds.online ? 'ONLINE' : 'OFFLINE')];
   if (ds.wait > 0) list.push(`[WAIT:${String(ds.wait).padStart(2, '0')}]`);
   if (ds.run > 0) list.push(`:: RUN:${String(ds.run).padStart(2, '0')} ::`);
   if (ds.host) list.push('[NIGHT HOST]');
   if (ds.low) list.push('!LOW QUOTA');
-  list.push(':: SYNC:OK ::');
+  // 最近一次真的全读到了才写 OK
+  list.push(`:: SYNC:${!S ? '--' : S.t3.online && !Object.values(S.errors).some(Boolean) ? 'OK' : 'STALE'} ::`);
   return list;
 };
 window.__onBgClick = (cx, cy) => {

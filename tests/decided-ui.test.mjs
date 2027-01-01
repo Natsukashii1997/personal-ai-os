@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
 import { imagesReady, safeSrc } from './helpers/image-ready.mjs';
@@ -24,7 +23,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': '7294fa32f37e757b410b549a0f31143b72fc509adecaba7a3509d953a50c9f75',
+  'index.html': '6df07261892a6d93d1f2eae191a39786acaffa68bb256ee4b311861da49528e9',
   'bg-field.js': '231d1095a6ede474f9e20f5c18dd6d165b56e2f23faee68c2c893ff161735fa2',
   '../../../workbench/public/meiqiu.js': 'bfa2881939ec477f6ae36d564c2204d1e829e7b81acac71c1e784cdd78e6bae2',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
@@ -258,34 +257,13 @@ test('首页和定稿逐像素一样（藏掉会动的）；示例文字、煤�
   allSame();
 });
 
-// 登记表 2026-12-10 定的：真实工作流没有「合并前」这个确认点（定稿里一次做完、分步推进还画着），
-// 「一次做完」在场时那句说明改成「碰到要你选的事才停下问你」（tests/pages.test.mjs 看这句）。别的都照定稿
-const MERGE_GONE = {
-  dev: { after: 1, t: '合并前', ask: '看审查结果，定合不合' },
-  task: { after: 3, t: '合并前', ask: '看审查结果，定合不合' },
-};
-// 只去掉上面这两个确认点本身：每条恰好一个，别的确认点（含紧急修 Bug 的「合并前」）原样留着
-const unmerge = wf => wf.map(x => {
-  const gone = MERGE_GONE[x.id];
-  if (!gone) return x;
-  assert.equal(x.cps.filter(c => isDeepStrictEqual(c, gone)).length, 1, `定稿 ${x.id} 里要抹掉的确认点不是恰好一个`);
-  return { ...x, cps: x.cps.filter(c => !isDeepStrictEqual(c, gone)) };
-});
-
-// 定稿的脚本包在一个块里，页面外改不到它的数据：读出源码里的 WORKFLOWS，只抹掉那两处「合并前」，
-// 另存一份临时副本（加 <base> 让图标、脚本照旧从定稿目录读）。定稿原文件有指纹守着，副本和它只差这一处
-function designUnmerged(t) {
+// 读出定稿源码里的 WORKFLOWS：和真页面的同一份清单逐字比
+function designWorkflows() {
   const html = read(path.join(DESIGN, 'index.html')), head = 'const WORKFLOWS=';
   const from = html.indexOf(head) + head.length;
   let depth = 0, to = from;
   for (; to < html.length; to += 1) { if (html[to] === '[') depth += 1; else if (html[to] === ']' && --depth === 0) break; }
-  const wf = new Function(`return ${html.slice(from, to + 1)}`)();
-  assert.equal(wf.length, 6, '定稿的 WORKFLOWS 没读对');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-design-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const copy = path.join(dir, 'index.html');
-  fs.writeFileSync(copy, (html.slice(0, from) + JSON.stringify(unmerge(wf)) + html.slice(to + 1)).replace('<head>', `<head><base href="${pathToFileURL(DESIGN).href}/">`));
-  return { wf, url: pathToFileURL(copy).href };
+  return new Function(`return ${html.slice(from, to + 1)}`)();
 }
 
 const TEMPLATE_IMG = '#wfViz img';
@@ -315,21 +293,18 @@ test('模版图标路径核实：本项目四枚图标显示文件名，未知�
   assert.equal(safeSrc(pathToFileURL(path.join(DESIGN, 'icons/other.svg')).href, showDesign), 'file:///…（路径已隐去）');
 });
 
-test('模版页：六条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样；定稿只抹平登记过的「合并前」', { skip, timeout: 240_000 }, async t => {
-  const { w, p, designStep, realStep, still, shot, same, allSame, settled } = await open(t);
-  const { wf: designWf, url } = designUnmerged(t);
+test('模版页：两条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样', { skip, timeout: 240_000 }, async t => {
+  const { w, p, design, designStep, realStep, still, shot, same, allSame, settled } = await open(t);
   await p.go(w.url);
   const realWf = JSON.parse(await p.run(`import('/workflows.js').then(m => JSON.stringify(m.WORKFLOWS))`));
-  // 数据：定稿去掉那两处「合并前」，执行方 ag 写全名，就和真页面一字不差
-  const fixed = unmerge(designWf).map(x => ({ ...x, flow: x.flow.map(col => col.map(n => ({ ...n, a: n.a === 'ag' ? 'antigravity' : n.a }))) }));
-  assert.deepEqual(realWf, fixed);
-  assert.equal(realWf.length, 6);
+  assert.deepEqual(realWf, designWorkflows());
+  assert.equal(realWf.length, 2);
 
   const shots = async side => {
     const out = {}, say = {}, geo = {}, flow = {};
     const showPath = templateIconPath(side, w.url);
     // 跟着真数据变的两处藏掉（占的位置留着，四周版面照比），另比它们的位置和字体：托管时的睡前预检问题卡、
-    // 底部「几点开始、最晚到几点」。这两处的真数据由 tests/pages.test.mjs 核对
+    // 底部「几点开始、托管到几点」。这两处的真数据由 tests/pages.test.mjs 核对
     await still('#host,#footHint,#whenBtn{visibility:hidden!important}');
     for (const x of realWf) for (const m of ['on', 'host']) {
       const mode = m === 'on' ? '在场' : '托管';
@@ -341,8 +316,6 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
       await sleep(400);
       // 流程图尺寸变了以后靠 ResizeObserver 异步重排，机器忙时 400 毫秒还没排完：连读到前后两次一样才算数
       [say[k], geo[k], flow[k]] = await settled(`[document.querySelector('#wfSay').textContent, ${HIDDEN_GEO}, ${FLOW_GEO}]`);
-      // 「一次做完」在场那句是改定过的（两边原文不同），两边换成同一个占位字再截，版面照比
-      if (x.id === 'dev' && m === 'on') await p.run(`document.querySelector('#wfSay').textContent = '占位'`);
       out[k] = await shot(async () => {
         try {
           return (await imagesReady(p, TEMPLATE_IMG, { showPath, capture: () => p.shot() })).frame;
@@ -353,8 +326,7 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
     }
     return { out, say, geo, flow };
   };
-  await p.go(url, `!!document.querySelector('#stepRail')`);
-  await sleep(600);
+  await design();
   await designStep(2);
   const want = await shots('定稿');
   await p.go(w.url);
@@ -362,10 +334,11 @@ test('模版页：六条工作流的清单和流程图，在场、托管两种�
   await p.type(TASK);
   await realStep(2);
   const got = await shots('真页面');
-  assert.equal(Object.keys(got.out).length, 12);
+  assert.equal(Object.keys(got.out).length, 4);
   for (const k of Object.keys(want.out)) same(`模版页 ${k}`, want.out[k], got.out[k]);
   allSame();
-  assert.deepEqual(got.say, { ...want.say, '一次做完-在场': '碰到要你选的事才停下问你' }, '说明句除了登记过的那一句都要和定稿一样');
+  assert.deepEqual(got.say, want.say, '说明句要和定稿一样');
+  assert.equal(got.say['一次做完-在场'], '碰到要你选的事才停下问你');
   assert.deepEqual(got.geo, want.geo, '藏起来的两处（预检问题卡、底部提示）位置和字体要和定稿一样');
   for (const [k, f] of Object.entries(want.flow)) assert.ok(f.nodes.length >= 3 && f.lines.length >= 2, `定稿 ${k} 的流程图没读到节点或连线`);
   assert.deepEqual(got.flow, want.flow, '流程图的节点、确认点、连线要和定稿一样（位置精确到 0.01 像素）');

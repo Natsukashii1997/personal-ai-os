@@ -17,8 +17,8 @@ export function plan(kind, implementer) {
   ];
 }
 
-// 负责人设置（#163）：每一步归哪个环节。crew 是 /api/state 的 roles，没设置过是 null，照原来画的；方案评审和系统步骤不归它管
-const ROLE = { 拆解: 'plan', 进度核对: 'plan', 实现: 'impl', 接口线: 'impl', 界面线: 'impl', 审查: 'review', 汇合审查: 'review' };
+// 负责人设置（#163）：每一步归哪个环节。crew 是 /api/state 的 roles，没设置过是 null，照默认画；系统步骤不归它管
+const ROLE = { 拆解: 'plan', 进度核对: 'plan', 实现: 'impl', 审查: 'review' };
 export const byCrew = (step, agent, crew) => crew?.[ROLE[step]] ?? agent;
 
 // 同一编号进入夜班后多一层日期和 q-。显示用派出时的版本，绝不拿今天的默认版补历史。

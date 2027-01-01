@@ -28,7 +28,7 @@ export function createMarks(file) {
       chain = run.catch(() => {});
       return run;
     },
-    // fn 直接改这件工程名下的 { sign, answers, aside }
+    // fn 直接改这件工程名下的 { sign, answers, aside, used }
     update(workId, fn) {
       const run = chain.then(async () => {
         const all = await read();

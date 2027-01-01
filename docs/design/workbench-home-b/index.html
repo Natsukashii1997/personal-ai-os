@@ -1028,6 +1028,7 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 .tp-now{flex:1;height:40px;border-radius:999px;background:var(--soft);font-size:14px;font-weight:500;color:#1d1d1f;transition:background .14s}
 .tp-now:hover{background:#e6e6ea}
 .tp-or{margin:0 0 12px;font-size:13px;color:#68686d}
+.tp-say{margin:12px 0 0;font-size:13px;line-height:20px;color:#68686d}
 .tp{display:flex;gap:16px;height:208px}
 .tp-cal{flex:1;min-width:0}
 .tp-grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:13px}
@@ -1544,68 +1545,36 @@ function goBackToStep1(){
 $('#backToStep1').addEventListener('click',()=>{goBackToStep1();setTimeout(()=>ta.focus(),220);});
 
 /* ================= ② 设置：左边选工作流（常用在前，可搜索），右边画它怎么走、什么时候等你 ================= */
-/* flow 是从左到右的列，同一列多个节点表示并行，a 是执行方，d 是一句话职责，e 是预估用时；
+/* 只画真接上工作流的两条（2027-01-02，#192），和真页面 workbench/public/workflows.js 是同一份。
+   flow 是从左到右的列，同一列多个节点表示并行，a 是执行方，d 是一句话职责；
    cps 是确认点：after 指在第几列之后停下，t 是什么时候、ask 是要你看什么；loop 是没通过时退回的回路 */
 const WORKFLOWS=[
-  {id:'dev',name:'一次做完',slug:'paios-dev',eta:'约 25 分钟',tag:'开发',pinned:true,use:'一天内做得完的单线改动',
+  {id:'dev',name:'一次做完',slug:'paios-dev',tag:'开发',pinned:true,use:'一天内做得完的单线改动',
    flow:[
-     [{t:'实现',a:'claude',d:'按需求写代码并补单测',e:'约 12 分钟'}],
-     [{t:'审查',a:'codex',d:'独立审查改动并跑全量测试',e:'约 6 分钟'}],
-     [{t:'合并',a:'sys',d:'自动合入主干分支',e:'约 2 分钟'}],
-     [{t:'主干检查',a:'sys',d:'主干回归构建与健康校验',e:'约 5 分钟'}]
+     [{t:'实现',a:'claude',d:'按需求写代码并补单测'}],
+     [{t:'审查',a:'codex',d:'由没改过代码的一方独立审查'}],
+     [{t:'合并',a:'sys',d:'审查和检查都通过才合并'}],
+     [{t:'主干检查',a:'sys',d:'等合并后的主干检查出结果'}]
    ],
-   cps:[{after:1,t:'合并前',ask:'看审查结果，定合不合'}]},
-  {id:'task',name:'分步推进',slug:'paios-task',eta:'约 45 分钟',tag:'并行',pinned:true,use:'大需求拆开，几条线同时做',
+   cps:[]},
+  {id:'task',name:'分步推进',slug:'paios-task',tag:'分步',pinned:true,use:'大需求拆开，一步一步做',
    flow:[
-     [{t:'拆解',a:'claude',d:'拆分子任务与依赖边界',e:'约 6 分钟'}],
-     [{t:'方案评审',a:'gpt',d:'核对设计方案与边界风险',e:'约 6 分钟'}],
-     [{t:'接口线',a:'claude',d:'并行实现数据层与接口',e:'约 15 分钟'},{t:'界面线',a:'ag',d:'并行搭建界面与交互动效',e:'约 14 分钟'}],
-     [{t:'汇合审查',a:'codex',d:'汇总两条线做交叉审查',e:'约 8 分钟'}],
-     [{t:'合并',a:'sys',d:'自动合入主干分支',e:'约 2 分钟'}],
-     [{t:'主干检查',a:'sys',d:'主干回归构建与健康校验',e:'约 5 分钟'}]
+     [{t:'拆解',a:'claude',d:'拆成几步，写清每步怎么验收'}],
+     [{t:'实现',a:'claude',d:'每步单独写代码、开 PR'}],
+     [{t:'审查',a:'codex',d:'由没改过代码的一方独立审查'}],
+     [{t:'合并',a:'sys',d:'这一步通过才合并'}],
+     [{t:'主干检查',a:'sys',d:'等合并后的主干检查出结果'}],
+     [{t:'进度核对',a:'claude',d:'复核剩下的步骤，再开始下一步'}]
    ],
-   cps:[{after:0,t:'拆解后',ask:'看怎么拆，定做不做'},{after:3,t:'合并前',ask:'看审查结果，定合不合'}]},
-  {id:'research',name:'调研与方案',slug:'paios-research',eta:'约 15 分钟',tag:'调研',pinned:false,use:'多方查证、互相反驳后给方案',
-   flow:[
-     [{t:'代码库',a:'claude',d:'梳理现有代码实现与约束',e:'约 5 分钟'},{t:'文档检索',a:'claude',d:'检索历史规范与旧决策',e:'约 5 分钟'},{t:'外部基准',a:'gpt',d:'调研外部实践与性能基准',e:'约 6 分钟'}],
-     [{t:'交叉反驳',a:'gpt',d:'汇总冲突点并互相对质',e:'约 4 分钟'}],
-     [{t:'决策简报',a:'claude',d:'输出结论与可验证依据',e:'约 5 分钟'}]
-   ],
-   cps:[{after:2,t:'定稿前',ask:'看结论和依据'}]},
-  {id:'hotfix',name:'紧急修 Bug',slug:'paios-fix',eta:'约 12 分钟',tag:'开发',pinned:false,use:'先复现再修，只动必要的地方',
-   flow:[
-     [{t:'复现定位',a:'claude',d:'稳定复现问题并锁定根因',e:'约 4 分钟'}],
-     [{t:'最小修复',a:'claude',d:'最小范围修复并补回归测试',e:'约 5 分钟'}],
-     [{t:'回归验证',a:'codex',d:'独立核对修复与副作用',e:'约 3 分钟'}]
-   ],loop:{from:2,to:1,label:'没通过就退回'},
-   cps:[{after:2,t:'合并前',ask:'看回归结果'}]},
-  {id:'ui',name:'界面精修与验收',slug:'paios-ui',eta:'约 30 分钟',tag:'开发',pinned:false,use:'两种宽度截图，逐处比对齐',
-   flow:[
-     [{t:'改稿',a:'ag',d:'精调排版、对比度与动效',e:'约 14 分钟'}],
-     [{t:'1440 截图',a:'ag',d:'基准宽度全状态实拍比对',e:'约 5 分钟'},{t:'1280 截图',a:'ag',d:'紧凑宽度查截断与溢出',e:'约 5 分钟'}],
-     [{t:'对齐终检',a:'codex',d:'逐项验收像素与基线差异',e:'约 6 分钟'}]
-   ],
-   cps:[{after:2,t:'放行前',ask:'看两种宽度的截图'}]},
-  {id:'sweep',name:'规则与清理巡检',slug:'paios-sweep',eta:'约 8 分钟',tag:'自动运维',pinned:false,use:'清点旧工作区和失效的任务',
-   flow:[
-     [{t:'旧工作区',a:'sys',d:'扫描过期 worktree 与缓存',e:'约 2 分钟'},{t:'失效任务',a:'sys',d:'清点孤立或失效任务项',e:'约 2 分钟'},{t:'定时脚本',a:'sys',d:'核对定时任务最近运行记录',e:'约 2 分钟'}],
-     [{t:'健康汇总',a:'claude',d:'归类问题并给出清理建议',e:'约 3 分钟'}],
-     [{t:'出摘要',a:'sys',d:'生成巡检简报归档',e:'约 1 分钟'}]
-   ],cps:[]}
+   cps:[{after:0,t:'拆解后',ask:'看怎么拆，定做不做'}]}
 ];
 
 const WF_UI={selected:'dev',q:'',mode:'on',bypass:{},pinAgent:'',hoverAgent:'',hoverNode:null,customDec:'',recPicked:false};
 const getSelWf=()=>WORKFLOWS.find(w=>w.id===WF_UI.selected)||WORKFLOWS[0];
 const isCpOn=(w,qi)=>WF_UI.mode!=='host'&&!(WF_UI.bypass[w.id]?.[w.cps[qi].after]);
 const matchWorkflowForTask=txt=>{
-  const s=(txt||'').toLowerCase();
-  if(!s)return 'dev';
-  if(/bug|报错|白屏|修复|异常|线上|崩溃|闪退/.test(s))return 'hotfix';
-  if(/调研|方案|对比|选型|评估|基准/.test(s))return 'research';
-  if(/截图|对齐|精修|样式|视觉|配色|排版|界面/.test(s))return 'ui';
-  if(/清理|巡检|失效|旧工作区|规则|worktree/.test(s))return 'sweep';
-  if(/改版|四段|拆解|并行|prd|多\s*agent|工作台/.test(s))return 'task';
-  return 'dev';
+  /* 说明里提到要分几步、整体改版的才荐「分步推进」，别的一律「一次做完」 */
+  return /改版|重构|拆解|拆成|分步|分阶段|prd/i.test(txt||'')?'task':'dev';
 };
 const PIN_SVG='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';
 /* 搜索范围和输入框里写的一致：名称、步骤、执行方（显示名），另加编号和用途 */
@@ -1793,7 +1762,7 @@ function applyWfInspect(){
       if(tip&&el){
         const node=w.flow[hv.i]?.[hv.j];
         if(node){
-          tip.innerHTML=`<b>${esc(AG[node.a].n)}</b><span class="ts">·</span><span>${esc(node.d||node.t)}</span><span class="ts">·</span><span class="te num">${esc(node.e||'')}</span>`;
+          tip.innerHTML=`<b>${esc(AG[node.a].n)}</b><span class="ts">·</span><span>${esc(node.d||node.t)}</span>`;
           placeWfTip(el,tip);
         }
       }
@@ -1809,7 +1778,7 @@ function applyWfInspect(){
       if(tip&&el){
         const on=isCpOn(w,hv.qi);
         tip.innerHTML=WF_UI.mode==='host'
-          ?`<b>夜间代定</b><span class="ts">·</span><span>按预检偏好自动放行，写进明早简报</span>`
+          ?`<b>托管代定</b><span class="ts">·</span><span>按推荐往下做，写进报告</span>`
           :on
             ?`<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">点击改为代你定</span>`
             :`<b>已设代定</b><span class="ts">·</span><span>此节点不打断</span><span class="ts">·</span><span class="te">点击恢复等你确认</span>`;
@@ -1855,14 +1824,16 @@ function renderWfDetail(){
   const activeCps=h?0:w.cps.filter((_,qi)=>isCpOn(w,qi)).length;
   const activeList=h?[]:w.cps.filter((_,qi)=>isCpOn(w,qi));
   const end=activeList.length&&activeList.every(c=>c.after===w.flow.length-1);
-  if(!totalCps)$('#wfSay').textContent='全程自动，不用等你';
+  if(w.id==='dev'&&!h)$('#wfSay').textContent='碰到要你选的事才停下问你';
+  else if(!totalCps)$('#wfSay').textContent='全程自动，不用等你';
   else if(h)$('#wfSay').textContent='不停下等你，代你定的写进报告';
   else if(!activeCps)$('#wfSay').textContent='全程自动，已全部设为代你定';
   else $('#wfSay').textContent=`${end?'最后':'中途'}等你确认 ${activeCps} 次`;
   /* 选中的那条被搜索筛掉时，左边看不到名字，在这里补上 */
   const parts=[];
   if($('#wfGallery').classList.contains('none'))parts.push(esc(w.name));
-  parts.push(`${w.flow.length} 步`,esc(w.eta),esc(w.slug));
+  /* 用时在真页面取做完过的中位数，这里没有记录 */
+  parts.push(`${w.flow.length} 步`,'还没有用时记录',esc(w.slug));
   $('#wfMeta').innerHTML=parts.join('<span class="sep">·</span>');
   $('#wfViz').setAttribute('aria-label',`${w.name}的流程：${w.flow.map((f,i)=>f.map(x=>x.t).join('与')+w.cps.filter(k=>k.after===i).map((k,qi)=>`，${k.t}${isCpOn(w,w.cps.indexOf(k))?'等你确认':'代你定'}`).join('')).join('，然后')}`);
   if(FLOW.id!==w.id){flowBuild(w,!reduce&&!!$('#wfViz').clientWidth);flowPlace();}
@@ -1890,7 +1861,7 @@ function syncS2Footer(){
   const h=WF_UI.mode==='host';
   $('#footHint').hidden=h;$('#whenBtn').hidden=!h;
   /* 点开选时间的弹层在真页面 workbench/public/when.js */
-  $('#whenBtn').innerHTML=['现在开始','最晚到明早 07:00'].map(t=>`<button type="button">${t}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join('');
+  $('#whenBtn').innerHTML=['现在开始','托管到明早 07:00'].map(t=>`<button type="button">${t}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join('');
   $('#start').innerHTML=(h?'开始托管':'开始推进')+ic('<path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>');
   $('#start').disabled=false;
 }
@@ -2154,7 +2125,7 @@ function report(D){
       <button type="button" class="bt pr" data-pend-act="${p.id}" data-choice="yes" data-k="yes"${busy?' disabled':''}>${p.yes}</button><button type="button" class="bt" data-pend-act="${p.id}" data-choice="no" data-k="no"${busy?' disabled':''}>${p.no}</button></div></div></div>`;
   }).join('');
 
-  const signed={pass:['已签收','已归档到结果里，这个工程关闭了'],cond:['有条件接收','已归档，没定的事留在待处理里'],reject:['已打回返修','开了返修线程，修完会再出一份报告']}[acc.status];
+  const signed={pass:['已签收','没回的事不再提醒'],cond:['有条件接收','没回的事留在待处理里等你定'],reject:['已打回返修','开了返修线程，修完会再出一份报告']}[acc.status];
   const made=`    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.live}</span></div>
       ${D.ok?`<div class="rp-gain"><div class="hd"><span></span><span>原来</span><span>现在</span></div>${D.gain.map(([k,a,b])=>`<div><span>${esc(k)}</span><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`:`<ul class="rp-out">${D.out.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`}</section>
 `,asks=!D.pending.length?'':`    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length?'等你定':'都定好了'}</h2><span class="num">${left.length?`${left.length} 件`:`${D.pending.length} 件`}</span></div>
@@ -2177,11 +2148,11 @@ ${D.ok?made+asks:asks+made}
     <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad?' b':''}">${bad?`${bad} 项对不上`:`${D.check.length} 项全部一致`}</span></div>
       <div class="rp-row"><div>报告里的数，又从${/^[A-Z]/.test(D.src)?' ':''}${D.src}单独算了一遍<p>${bad?esc(diff.map(([n,a,b])=>`${n}对不上：报告写 ${a}，单独查到 ${b}`).join('；')):`比了${/^[A-Z]/.test(D.check[0][0])?' ':''}${D.check.map(c=>c[0]).join('、')}`}</p></div>${D.cmd?`<button type="button" class="rp-copy" data-copy-cmd="${D.cmd}" data-k="cp" aria-label="复制命令 ${D.cmd}"><code>${D.cmd}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>`:''}<button type="button" class="bt" data-toggle-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen?'收起':'展开'}</button></div>
       ${RS.evOpen?`<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n,a,b=a])=>`<tr><th scope="row">${n}</th><td>${esc(a)}</td><td${b!==a?' class="b"':''}>${esc(b)}</td><td${b!==a?' class="b"':''}>${b!==a?'对不上':'一致'}</td></tr>`).join('')}</tbody></table>`:''}
-      ${D.aside.map(o=>{const d=RS.oosTodo[o.id];return `<div class="rp-row"><div>${esc(o.q)}<p>${esc(o.r)}</p></div><button type="button" class="bt" data-oos-todo="${o.id}" data-k="oos"${d?' disabled':''}>${d?'已进待办':'留待下次'}</button></div>`;}).join('')}</section>
+      ${D.aside.map(o=>{const d=RS.oosTodo[o.id];return `<div class="rp-row"><div>${esc(o.q)}<p>${esc(o.r)}</p></div><button type="button" class="bt" data-oos-todo="${o.id}" data-k="oos"${d?' disabled':''}>${d?'已留着':'留待下次'}</button></div>`;}).join('')}</section>
 
     <footer class="rp-sign" id="rAccept">${signed
       ?`<div><b>${signed[0]}</b><span>${signed[1]}</span></div><button type="button" class="bt" data-accept="pending" data-k="re">重新选</button>`
-      :`<div><b>签收这份报告</b><span>签收后归档，并关闭这个工程</span></div><button type="button" class="bt" data-accept="reject" data-k="rj">打回返修</button><button type="button" class="bt sec" data-accept="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length?' sec':' pr'}" data-accept="pass" data-k="ps">确认签收</button>`}</footer>
+      :`<div><b>签收这份报告</b><span>确认签收后，没回的事不再提醒</span></div><button type="button" class="bt" data-accept="reject" data-k="rj">打回返修</button><button type="button" class="bt sec" data-accept="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length?' sec':' pr'}" data-accept="pass" data-k="ps">确认签收</button>`}</footer>
   </article>`;
 }
 
@@ -2338,7 +2309,7 @@ function buildInspector(L,st){
   }else{
     /* 三条线时，并行期间日志换成每条线各是谁、做到哪；顺序按开工先后，支持点击按线聚光 */
     const on=openOf(L),par=NL>2&&on.size>0,ids=[1,...BASE.flatMap(e=>e.op||[])];
-    now=hero(`${AG[st.a].n} ${esc(st.t)}`,RUN.paused?'已暂停':'实时')+(par?`<ul class="rln">${ids.map(i=>{const m=L.filter(e=>e.ln===i),z=m[m.length-1],who=z?(z.k==='ho'?z.to:z.a):LANE[i].a,gone=L.some(e=>(e.cl||[]).includes(i)),yet=i>1&&!on.has(i)&&!gone;
+    now=hero(`${AG[st.a].n} ${esc(st.t)}`,RUN.paused?'画面已暂停':'实时')+(par?`<ul class="rln">${ids.map(i=>{const m=L.filter(e=>e.ln===i),z=m[m.length-1],who=z?(z.k==='ho'?z.to:z.a):LANE[i].a,gone=L.some(e=>(e.cl||[]).includes(i)),yet=i>1&&!on.has(i)&&!gone;
       return `<li class="${gone||yet||(z&&z.ok)?'fin':''}${RUN.laneSpot===i?' on':''}" data-lane-spot="${i}"><i class="lc${yet?' no':''}" style="--c:${LC[i-1]}"></i><span>${LANE[i].n}</span><span>${gone?'已并回':yet?'还没分出来':z&&z.ok?'做完了':`${AG[who].n} ${!z?'准备开工':z.k==='err'?'停了':'在做'}`}</span></li>`;}).join('')}</ul>`
       :`<ul class="rlog">${STREAM_LOGS[Math.min(st.s,5)].map(([,t,cls])=>`<li class="${cls||''}" title="${esc(t)}"><span>${esc(t)}</span></li>`).join('')}</ul>`);
   }
@@ -2403,7 +2374,7 @@ function rA(L,st){
   /* 顶部指挥台（32/700 工程页头，主标题在前、状态胶囊在后） */
   const pillCls=st.k==='wait'?'wait':st.k==='end'?'done':'run';
   const pillIco=st.k==='wait'?'<span class="dot"></span>':st.k==='end'?ic(I.check):'<span class="eq"><i></i><i></i><i></i></span>';
-  const pillTxt=st.k==='wait'?'等你确认':st.k==='end'?'已完成':RUN.paused?'已暂停':'执行中';
+  const pillTxt=st.k==='wait'?'等你确认':st.k==='end'?'已完成':RUN.paused?'画面已暂停，任务还在跑':'执行中';
   const isStreaming=st.k==='run'&&!RUN.paused;
   const w=getSelWf();
 
@@ -2420,7 +2391,7 @@ function rA(L,st){
       </div>
     </div>
     <div class="exec-ctrl">
-      ${st.k==='run'?`<button type="button" class="ctrl-btn" data-toggle-play>${ic(isStreaming?I.pause:I.play)}${isStreaming?'暂停':'继续'}</button>`:''}
+      ${st.k==='run'?`<button type="button" class="ctrl-btn" data-toggle-play>${ic(isStreaming?I.pause:I.play)}${isStreaming?'暂停画面':'继续画面'}</button>`:''}
       <button type="button" class="ctrl-btn" data-replay>${ic(I.replay)}重播</button>
       <div class="spd-seg" role="group" aria-label="回放速度">
         <button type="button" data-spd="1" aria-pressed="${RUN.speed===1}">1×</button>
@@ -2996,7 +2967,7 @@ document.addEventListener('click',e=>{
   if((x=t.closest('[data-pend-act]'))){executePendingAction(x.dataset.pendAct,x.dataset.choice);return;}
   if((x=t.closest('[data-rollback]'))){RS.rollbacks[x.dataset.rollback]=true;renderReport();return;}
   if((x=t.closest('[data-toggle-ev]'))){RS.evOpen=!RS.evOpen;renderReport();return;}
-  if((x=t.closest('[data-oos-todo]'))){RS.oosTodo[x.dataset.oosTodo]=true;renderReport();toast('已转入「Personal AI OS」项目待办');return;}
+  if((x=t.closest('[data-oos-todo]'))){RS.oosTodo[x.dataset.oosTodo]=true;renderReport();toast('留下了，在首页 TRIGGER 里，签收后也在');return;}
   if((x=t.closest('[data-accept]'))){RS.acceptance={status:x.dataset.accept,time:'刚刚'};renderReport();return;}
   if((x=t.closest('[data-back-proc]'))){jumpToStep('3');return;}
   if((x=t.closest('[data-copy-cmd]'))){navigator.clipboard?.writeText(x.dataset.copyCmd).catch(()=>{});toast('已复制 '+x.dataset.copyCmd);return;}

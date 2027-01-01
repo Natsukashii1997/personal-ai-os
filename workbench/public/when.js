@@ -52,13 +52,13 @@ export function timePick(root, { days, value, min, max, onPick }) {
 // 弹层显示出来以后，把选中的时、分滚到中间
 export const showPicked = root => root.querySelectorAll('.tp-col').forEach(c => { const b = c.querySelector('[aria-pressed=true]'); if (b) c.scrollTop = b.offsetTop - c.offsetTop - (c.clientHeight - b.offsetHeight) / 2; });
 
-// 模版页的弹层：点「托管」或开始时间，选现在还是约个时间；点「最晚到」，选做到几点
+// 模版页的弹层：点「托管」或开始时间，选现在还是约个时间；点「托管到」，选托管到几点
 let host, draft;
 function render() {
   const box = $('#whenPop'), now = Date.now(), { at: from, until } = host.get(), start = Date.parse(from) || now;
   box.classList.toggle('end', draft.end);
-  box.innerHTML = `<div class="tp-or">${draft.end ? '最晚做到几点' : '什么时候开始'}</div><div class="tp"></div><div class="tp-act">${draft.end ? '' : '<button type="button" class="tp-now" data-now>现在</button>'}<button type="button" class="tp-ok" data-ok></button></div>`;
-  const say = v => { draft.pick = v; box.querySelector('[data-ok]').textContent = draft.end ? `做到${spaced(v)}` : `约${spaced(v)}`; };
+  box.innerHTML = `<div class="tp-or">${draft.end ? '托管到几点' : '什么时候开始'}</div><div class="tp"></div>${draft.end ? '<p class="tp-say">到点后任务接着做，要你选的再停下来问你</p>' : ''}<div class="tp-act">${draft.end ? '' : '<button type="button" class="tp-now" data-now>现在</button>'}<button type="button" class="tp-ok" data-ok></button></div>`;
+  const say = v => { draft.pick = v; box.querySelector('[data-ok]').textContent = draft.end ? `托管到${spaced(v)}` : `约${spaced(v)}`; };
   say(timePick(box.querySelector('.tp'), draft.end
     ? { days: 'near', value: Date.parse(until ?? defaultEnd(from)), min: start + 30 * MIN, max: start + DAY, onPick: say }
     : { days: 'weeks', value: Date.parse(from) || now + HOUR, min: now + 5 * MIN, max: now + 28 * DAY, onPick: say }));
