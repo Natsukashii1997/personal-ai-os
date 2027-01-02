@@ -2766,17 +2766,17 @@ workflow(
     const roles: any = rr.roles;
     yield* tags(["paios-report", roles ? roles.impl.first.who : first]);
     // 没接 GitHub 的项目没有 origin/main，从它现在的分支开工作区
-    const baseRef = yield* step("base", { returns: Schema.String }, Effect.gen(function* () {
+    const reportBase = yield* step("base", { returns: Schema.String }, Effect.gen(function* () {
       if ((yield* sh("git", ["-C", p.project, "rev-parse", "--verify", "-q", "origin/main"])).code === 0) return "origin/main";
       const own = yield* sh("git", ["-C", p.project, "rev-parse", "--abbrev-ref", "HEAD"]);
       return own.code === 0 ? own.out.trim() : "";
     }));
-    if (!baseRef) return yield* stop("放一边：这个项目不是 git 仓库，开不了单独的工作区");
-    const common = { project: p.project, workspace: { type: "worktree" as const, baseRef }, runtimeMode: "full-access" as const };
+    if (!reportBase) return yield* stop("放一边：这个项目不是 git 仓库，开不了单独的工作区");
+    const reportWs = { type: "worktree" as const, baseRef: reportBase };
     const opts = { run: run.id };
 
     const im = yield* tryAgents("impl", roles ? rolePicks(roles, "impl") : [first, IMPL_FALLBACK[first], ...REVIEW_ORDER], () => ({
-      ...common, brief: writeReportBrief(p.task, p.project), returns: ReportDraft, timeout: "2 hours",
+      project: p.project, workspace: reportWs, runtimeMode: "full-access", brief: writeReportBrief(p.task, p.project), returns: ReportDraft, timeout: "2 hours",
     }), opts);
     if (im.r.outcome === "failed") return yield* stop(`放一边：报告没写成（${im.r.reason}）`);
     let draft: any = im.r.value;
@@ -2792,7 +2792,7 @@ workflow(
     let issues: readonly string[] = [], reviewer = "";
     for (let r = 0; r < 2; r++) {
       const rv = yield* tryAgents(`review-${r}`, reviewers, () => ({
-        ...common, brief: checkReportBrief(p.task, p.project, draft.text, issues), returns: ReportCheck, timeout: "1 hour",
+        project: p.project, workspace: reportWs, runtimeMode: "full-access", brief: checkReportBrief(p.task, p.project, draft.text, issues), returns: ReportCheck, timeout: "1 hour",
       }), opts);
       // 第二稿没核对成：第一轮指出的问题改没改好没人看过，照实交回
       if (rv.r.outcome === "failed") return back("none", issues, `${r ? "改完以后" : ""}没核对成（${rv.r.reason}）`, reviewer);
@@ -2803,7 +2803,7 @@ workflow(
       if (r === 1) break;
       const own: any = roles && rolePicks(roles, "impl").find((x: any) => x.who === writer);
       const fx = yield* tryAgents("fix-0", [own || writer], () => ({
-        ...common, brief: fixReportBrief(p.task, p.project, draft.text, issues), returns: ReportDraft, timeout: "1 hour",
+        project: p.project, workspace: reportWs, runtimeMode: "full-access", brief: fixReportBrief(p.task, p.project, draft.text, issues), returns: ReportDraft, timeout: "1 hour",
       }), opts);
       if (fx.r.outcome === "failed" || !fx.r.value.text.trim()) return back("fix", issues, "写的一方没能改第二稿", reviewer);
       draft = fx.r.value;

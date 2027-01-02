@@ -397,10 +397,10 @@ export function outcomeOf(run, steps = []) {
     if (/到点|截止|收工/.test(run.result.ended ?? '')) return 'time';
     return run.result.outcome === 'waiting-owner' ? 'owner' : 'parked';
   }
-  if (run.workflow === 'paios-report' && run.status === 'completed') return run.result?.text ? 'done' : 'unknown';
+  // 只交报告的没有要他定的事，没交回就是没写成
+  if (run.workflow === 'paios-report') return run.status !== 'completed' ? 'parked' : run.result?.text ? 'done' : 'unknown';
   if (run.status === 'completed') return run.workflow === 'paios-dev' && mergeOf(run, steps) ? 'done' : /^按要求不合并/.test(run.result?.merged ?? '') ? 'review' : 'unknown';
-  // 只交报告的没有要他定的事，停下就是没写成
-  if (/^等常浩/.test(run.detail ?? '') && run.workflow !== 'paios-report') return 'owner';
+  if (/^等常浩/.test(run.detail ?? '')) return 'owner';
   return /截止时间/.test(run.detail ?? '') ? 'time' : 'parked';
 }
 export const OUTCOME_TEXT = { unverified: '执行记录待核对', done: '做完', review: '审完，按要求不合并', unknown: '没交回结果', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错', run: '进行中' };

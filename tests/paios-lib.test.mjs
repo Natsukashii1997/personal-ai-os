@@ -466,7 +466,10 @@ const threadProblems = (raw) => {
   const span = (open) => { let b = open, d = 0; for (; b < mask.length; b += 1) { if (mask[b] === "{") d += 1; else if (mask[b] === "}") { d -= 1; if (d === 0) break; } } return [open, b + 1]; };
   const around = (i) => { let a = i, d = 0; for (; a >= 0; a -= 1) { if (mask[a] === "}") d += 1; else if (mask[a] === "{") { if (d === 0) break; d -= 1; } } return span(a); };
   const words = (word, a = 0, b = mask.length) => [...mask.slice(a, b).matchAll(new RegExp(String.raw`\b${word}\b`, "g"))].map((m) => a + m.index);
-  const WT = String.raw`\{\s*type:\s*"worktree"(?: as const)?,\s*baseRef:\s*"origin\/main",?\s*\}`;
+  // 只有「只交报告」（#196）许从 reportBase 开：没接 GitHub 的项目没有 origin/main。照样得是独立 worktree，出了那条工作流就不许用
+  const WT = String.raw`\{\s*type:\s*"worktree"(?: as const)?,\s*baseRef:\s*(?:"origin\/main"|reportBase),?\s*\}`;
+  const from = src.search(/workflow\(\s*"paios-report"/), next = mask.indexOf("\nworkflow(", from + 1), to = next < 0 ? src.length : next;
+  for (const i of words("reportBase")) if (from < 0 || i < from || i >= to) out.push(`reportBase 只许「只交报告」用：${line(i)}`);
   // 共用的 worktree 配置：叫什么名字、带不带类型标注、包不包 Object.freeze 都行，但只许定义后原样交给 workspace，不许再改、再传给别处
   const defs = [...src.matchAll(new RegExp(String.raw`const (\w+)(?:\s*:[^=]+?)?\s*=\s*(?:Object\.freeze\(\s*)?${WT}\s*\)?;`, "g"))].filter((m) => mask.startsWith("const ", m.index));
   const names = [...new Set(defs.map((m) => m[1]))], defAt = new Set(defs.map((m) => m.index + 6));
@@ -531,6 +534,14 @@ test("反例：漏写权限、换权限、不开 worktree、改写共用配置�
   assert.match(over('runtimeMode: "approval-required"'), /只许 full-access.*\n调用处展开之后只许补 model/);
   assert.match(over("...loose"), /调用处展开之后只许补 model/);
   assert.match(bad(site, `${site}; yield* agent.run(name, mk(who))`, main), /派活只许走 agent\.try/);
+  // #196：只交报告能从本地分支开，但还得是独立 worktree、全权限；这个口子别的工作流用不了，也不能换成随便一个变量
+  const REP = 'const reportWs = { type: "worktree" as const, baseRef: reportBase };';
+  assert.match(bad(REP, 'const reportWs = { type: "project" as const };', main), /workspace 只许交从/);
+  assert.match(bad(REP, 'const reportWs = { type: "worktree" as const, baseRef: p.project };', main), /workspace 只许交从/);
+  assert.match(bad(REP, `${REP} reportWs.type = "project";`, main), /reportWs 只许定义后原样交给 workspace/);
+  assert.match(bad('workspace: reportWs, runtimeMode: "full-access"', "workspace: reportWs", main), /没带 runtimeMode/);
+  assert.match(bad(DEF, 'const ws = { type: "worktree" as const, baseRef: reportBase };'), /reportBase 只许「只交报告」用/);
+  assert.match(bad(DEF, 'const ws = { type: "worktree" as const, baseRef: reportBase };', main), /reportBase 只许「只交报告」用/);
   // 同名的共用配置有一处不是 worktree：那一处算另作他用
   assert.match(bad(DEF, 'const ws = { type: "project" as const };', main), /ws 只许定义后原样交给 workspace/);
   // 不该红的：换个名字并冻结、带类型标注并换行、调用处换行加末尾逗号、注释和字符串里提到这两个词
