@@ -425,15 +425,18 @@ function selectWorkflow(id, focus) {
 
 // 进这一页；wf 是从一件已有的工程回来时它用的那条
 // 默认选中比「契合」严：整句就是这个意思才算，「不改代码风格」「只写报告页」「别只出一份报告」都不算
-const END = '(?=$|[\\s，。；：、！,.;:!）)]|就行|就好|即可)';
+const END = '(?=$|[\\s，。；：、！？,.;:!?）)]|就行|就好|即可)';
 const ONLY_REPORT = new RegExp(`(?<![别不是能要])只(?:要|交|出|写)一?份?报告${END}|(?:不|不要|不用|别)(?:改|动)代码${END}`);
 // 说明里写明只要报告、不改代码，或者从推荐里选的是没写成的报告：默认选「只交报告」，不停在会改代码、会合并的那条。
-// 还是同一件（只改了几个字）就不再动，他自己改选过的留着；换成别的任务才重新判断，不合的还原
+// 还是同一件（只改了几个字）就不再动，他自己改选过的留着；换成别的任务、或者上一件已经派出去了，才重新判断，不合的还原。
+// 比是不是同一件之前先去掉「不改代码」这类话：两件不相干的事都会这么写，光凭它会认成同一件
+const bare = text => text.replace(new RegExp(ONLY_REPORT, 'g'), '').trim();
+const sameWords = (was, now) => was === now || Boolean(bare(was)) && sameTask(bare(was), bare(now));
 let forced = null;
 function followIdea() {
   const own = ownText(), src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : ONLY_REPORT.test(own) ? 'text' : null;
   if (!key) { if (forced && setup.wf === 'report') setup.wf = forced.was; forced = null; return; }
-  const same = forced?.key === key && (key !== 'text' || sameTask(forced.text, own));
+  const same = forced?.key === key && !forced.used && (key !== 'text' || sameWords(forced.text, own));
   forced = { key, text: own, was: forced?.was ?? setup.wf };
   if (!same) setup.wf = 'report';
 }
@@ -464,6 +467,7 @@ async function start() {
       Object.assign(setup, { at: null, until: null });
       await onStarted(r.run ? { runId: r.run.runId } : { queueId: r.item.id });
     } else await onStarted({ runId: (await api('/api/dispatch', body)).run.runId });
+    if (forced) forced.used = true;
   } catch (err) {
     if (err.code === 'STANDARD_CHANGED') reloadStandards();
     toast(err.message, 6000);

@@ -96,6 +96,41 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     assert.deepEqual(p.errors, []);
   });
 
+  test(`页面 ${width}：上一件自己改选过，换一件也写着不改代码的，照样默认选「只交报告」`, { skip }, async t => {
+    const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
+    const on = () => p.run(`document.querySelector('.wfr[aria-checked="true"]')?.dataset.wf`);
+    const enter = async text => {
+      await p.click('#ta');
+      await p.run(`document.execCommand('selectAll')`);
+      await p.type(text);
+      await p.click('#send');
+      await p.until('模版页', () => p.has('#s2.show'));
+      return on();
+    };
+    const back = async () => { await p.click('#backToStep1'); await p.until('回首页', () => p.has('#s1:not(.done)')); };
+    await p.go(w.url);
+    // 没派出去，直接换成另一件
+    for (const [one, two] of [['把使用说明里的错字改掉，不要改代码', '查一下磁盘为什么满了，不要改代码'], ['只要一份报告：首页慢在哪', '只要一份报告：谁在占磁盘']]) {
+      assert.equal(await enter(one), 'report');
+      await p.click('.wfr[data-wf="dev"]');
+      await back();
+      assert.equal(await enter(two), 'report', two);
+      await back();
+      assert.equal(await enter('给导出按钮加进度条'), 'dev');
+      await back();
+    }
+    // 派出去以后再写：哪怕字差不多，也是新的一件
+    assert.equal(await enter('只改文案，不改代码'), 'report');
+    await p.click('.wfr[data-wf="dev"]');
+    await p.until('能开始', () => p.run(`!document.querySelector('#start').disabled`));
+    await p.click('#start');
+    await p.until('过程页', () => p.has('#s3.show'));
+    await p.click('#navNew');
+    await p.until('回首页', () => p.has('#s1:not(.done)'));
+    assert.equal(await enter('只改文案，不改代码，首页也看'), 'report');
+    assert.deepEqual(p.errors, []);
+  });
+
   test(`页面 ${width}：点模版时正好赶上读完版本重画，不会点空`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
