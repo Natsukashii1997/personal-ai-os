@@ -3,6 +3,7 @@ import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID, etaSay } from './workflows.js';
 import { byCrew, plan } from './standard-plan.js';
+import { initPick, picksFor } from './pick.js';
 import { PROJECT_LOST, draft, draftId, ideaOn, otherProject, ownText, projectOf, projectReady, setProject, syncS2Project, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on', at: null, until: null };
@@ -11,14 +12,15 @@ const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w 
 const UI = { bypass: {}, pinAgent: '', hoverAgent: '', hoverNode: null };
 
 let versions = null, loadId = 0;
-// 跟着负责人设置画
+// 跟着负责人设置画；这一件临时换了人的照换的画（#195）
+const crewNow = () => draft.crew ?? state?.roles;
 const configured = w => {
   const v = versions?.[w.id], own = v?.number ? { use: `第 ${v.number} 版 · ${v.name}`, flow: plan(w.id, v.implementer).map(n => [n]) } : {};
   const { flow } = { ...w, ...own };
-  return { ...w, ...own, flow: flow.map(col => col.map(n => ({ ...n, a: byCrew(n.t, n.a, state?.roles) }))) };
+  return { ...w, ...own, flow: flow.map(col => col.map(n => ({ ...n, a: byCrew(n.t, n.a, crewNow()) }))) };
 };
 // 换了工作流或换了负责人，流程图才重画
-const flowKey = w => [w.id, ...w.flow.flat().map(n => n.a)].join();
+const flowKey = w => [w.id, ...w.flow.flat().map(n => n.a), !!picksFor(w.id)].join();
 const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
 const isCpOn = (w, qi) => setup.mode !== 'host' && !(UI.bypass[w.id]?.[w.cps[qi]?.after]);
 
@@ -65,7 +67,7 @@ function wfAgentsHtml(w) {
   w.flow.flat().forEach(n => { counts[n.a] = (counts[n.a] || 0) + 1; if (!seen.includes(n.a)) seen.push(n.a); });
   return `<div class="wfd-agents" id="wfAgents" role="group" aria-label="参与执行方"><span class="wfd-ag-lbl">参与</span>`
     + seen.map(a => `<button type="button" class="wfd-ag${UI.pinAgent === a ? ' on' : ''}" data-ag="${a}" title="${esc(AG[a].n)} · 负责 ${counts[a]} 步" aria-pressed="${UI.pinAgent === a}">${ex(a, 15)}</button>`).join('')
-    + '</div>';
+    + `<button type="button" class="wfd-swap${picksFor(w.id) ? ' on' : ''}" id="crewBtn" aria-haspopup="dialog" aria-expanded="false">${picksFor(w.id) ? '已换人' : '换人'}</button></div>`;
 }
 
 function flowBuild(w, play) {
@@ -334,7 +336,7 @@ function renderDetail() {
 
   const parts = [];
   if ($('#wfGallery').classList.contains('none')) parts.push(esc(w.name));
-  parts.push(`${w.flow.length} 步`, esc(etaSay(state?.etas[w.id])), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[byCrew('实现', versions[w.id].implementer, state?.roles)].n}` : w.slug));
+  parts.push(`${w.flow.length} 步`, esc(etaSay(state?.etas[w.id])), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[byCrew('实现', versions[w.id].implementer, crewNow())].n}` : w.slug));
   $('#wfMeta').innerHTML = parts.join('<span class="sep">·</span>');
   $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${isCpOn(w, w.cps.indexOf(k)) ? '等你确认' : '代你定'}`).join('')).join('，然后')}`);
   if (FLOW.id !== flowKey(w)) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
@@ -433,8 +435,8 @@ async function start() {
   renderFoot();
   const host = setup.mode === 'host';
   try {
-    const workflow = cur().id, standard = versions[workflow]?.key;
-    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]), ...(ideaOn()?.src && { idea: ideaOn().src }) };
+    const workflow = cur().id, standard = versions[workflow]?.key, picks = picksFor(workflow);
+    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard, picks]), ...(picks && { picks }), ...(ideaOn()?.src && { idea: ideaOn().src }) };
     if (!motion.off) { $('#s2Panel')?.classList.add('launching'); $('#wfViz')?.classList.add('launching'); }
     if (host) {
       const r = await api('/api/booked', { ...body, from: setup.at, until: setup.until });
@@ -454,6 +456,7 @@ async function start() {
 let openPop = () => {}, closePop = () => {};
 export function initSetup({ started, answer, open, close }) {
   openPop = open; closePop = close;
+  initPick({ open, close, workflow: () => cur().id, changed: () => { renderGallery(); renderFoot(); } });
   onStarted = started;
   onAnswer = answer;
   $('#wfSearch').addEventListener('input', e => { q = e.target.value; renderGallery(); });

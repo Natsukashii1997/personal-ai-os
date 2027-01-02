@@ -23,6 +23,7 @@ import { createComparisons } from './comparisons.mjs';
 import { createCandidates } from './candidates.mjs';
 import { createResults } from './results.mjs';
 import { createRoles } from './roles.mjs';
+import { scoresOf } from './scores.mjs';
 import { createStandards } from './standards.mjs';
 import { originalTask } from './public/standard-plan.js';
 import { createMarks } from './marks.mjs';
@@ -183,7 +184,7 @@ const sameTask = (a, b) => {
 };
 const identity = p => crypto.createHash('sha256').update(JSON.stringify([
   p.id, p.project, p.task, p.implementer, p.autoloop, p.merge, p.handoff ?? false,
-  p.resume?.id, p.resume?.url, p.resume?.touched,
+  p.resume?.id, p.resume?.url, p.resume?.touched, p.roles,
 ])).digest('hex');
 
 // 夜班运行的标题是「夜班 <日期>（到 YYYY-MM-DD HH:MM）」（workflows/paios.ts），结束时间以开班时写进标题的为准
@@ -668,7 +669,9 @@ export function createWorkbenchApi(options = {}) {
       id = generateTaskId(now(), randomHex(3));
     }
 
-    return { task, project: matched.path, implementer, workflow, id, clientSuppliedId };
+    // 这一件临时换的人：picks 是他选的，roles 是合上设置以后真正用的整份分工
+    const own = await roles.forOne(body?.picks);
+    return { task, project: matched.path, implementer, workflow, id, clientSuppliedId, ...(own && { picks: own.picks, roles: own.roles }) };
   }
 
   // 启动一个运行，拿不到运行编号返回 null
@@ -713,13 +716,14 @@ export function createWorkbenchApi(options = {}) {
     });
   }
   // until 有值就是本人直接托管这一件：要选的事按推荐定，到这个时间回到在场
-  async function dispatchLocked({ task, project, implementer, workflow, id, reserve, handoff }, extra, until = null) {
+  async function dispatchLocked({ task, project, implementer, workflow, id, reserve, handoff, roles: own }, extra, until = null) {
     const workflowName = WORKFLOW_BY_KIND[workflow];
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
     if (handoff) payload.handoff = true;
+    if (own) Object.assign(payload, { rolesLocked: true, roles: own });
     if (until) Object.assign(payload, { autoloop: true, handoffUntil: until });
     const listed = await fetchAllRuns();
     const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
@@ -744,7 +748,8 @@ export function createWorkbenchApi(options = {}) {
 
   async function enqueueTask(body) {
     return withQueueLock(async () => {
-      const { task, project, implementer, workflow, id, handoff } = await standards.prepare(body);
+      const { task, project, implementer, workflow, id, handoff, picks } = await standards.prepare(body);
+      if (picks) throw new HttpError(409, 'PICKS_NOT_QUEUED', '排进夜班队列的带不了换的人，请在模版页约个时间托管');
       const key = `paios/queue/${id}`;
       // 写入前回读，重试同一编号时避免重复写入
       const entries = await listStore('paios/queue/');
@@ -1246,7 +1251,7 @@ export function createWorkbenchApi(options = {}) {
     return {
       now: now().toISOString(), t3: { online: t3.online, message: t3.message ?? '' },
       projects: projects.projects, projectsWarning: projects.warning,
-      works, queue, booked: await booked.read().catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors, ...await roles.now(),
+      works, queue, booked: await booked.read().then(xs => Promise.all(xs.map(async x => (x.picks ? { ...x, crew: await roles.crewFor(x.picks) } : x)))).catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors, ...await roles.now(),
     };
   }
 
@@ -1259,6 +1264,8 @@ export function createWorkbenchApi(options = {}) {
     file: path.join(dataDir, 'workbench/roles.json'), cacheDir: path.join(homeDir, '.t3/caches'), HttpError,
     // 版本记录读不了时由版本页去报，这里只影响默认分工怎么显示
     writer: () => standards.read().then(c => c.dev.versions[c.dev.selected].implementer, () => 'claude'),
+    // 读不了 T3 的记录就不给成绩，不影响选人
+    scores: () => { try { return readDb(db => scoresOf(db.works(), ids => db.models?.(ids) ?? {})); } catch { return null; } },
   });
   // 一件工程的过程和报告。questions 为空时（T3 没开）等着答的那条照样显示，只是答不了
   async function loadWork(id, questions = []) {
@@ -1383,7 +1390,8 @@ export function createWorkbenchApi(options = {}) {
       if (lost) throw new HttpError(409, 'PR_LINK_LOST', '这一步做过，但开没开过 PR 在运行记录里查不到，没有派，免得和原来的改动撞上。到 T3 里处理');
       const all = work.art.prs.filter(p => prUrl === null || p.url === prUrl), open = all.filter(p => p.state === 'OPEN');
       if (all.some(p => !p.state)) throw new HttpError(502, 'PR_STATE_UNKNOWN', `没查到 ${all.filter(p => !p.state).map(p => `PR #${p.num}`).join('、')} 现在合没合并，先没有派活，稍后再点一次`);
-      const extra = work.merge ? {} : { merge: false }, own = `${tag}-${shortId(`${id}|${key}`)}`;
+      // 原来那一件换过人的，返修和接着做还用那几个人
+      const was = readDb(db => db.work(id))?.run.input, extra = { ...(work.merge ? {} : { merge: false }), ...(was?.rolesLocked && was.roles && { rolesLocked: true, roles: was.roles }) }, own = `${tag}-${shortId(`${id}|${key}`)}`;
       let at = null;
       if (open.length === 1) {
         at = String(open[0].head ?? '').match(/^paios\/([A-Za-z0-9-]{1,64})$/)?.[1];
@@ -1570,6 +1578,7 @@ export function createWorkbenchServer(options = {}) {
     if (is('POST', '/api/handoff')) return api.handoff.change(await json());
     if (is('GET', '/api/roles')) return api.roles.list();
     if (is('POST', '/api/roles')) return api.roles.save(await json());
+    if (is('POST', '/api/roles/one')) return { one: await api.roles.forOne((await json())?.picks) };
     if (is('GET', '/api/goals')) return api.goals.list();
     if (is('POST', '/api/goals')) return api.goals.change(await json());
     if (is('GET', '/api/methods')) return api.methods.list();

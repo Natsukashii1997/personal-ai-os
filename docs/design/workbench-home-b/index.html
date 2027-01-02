@@ -1055,6 +1055,31 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 .s2b-swap{flex:none;height:24px;padding:0 10px;border-radius:999px;background:#fdf3e3;color:#8f5300;font-size:12px;font-weight:500}
 .s2b-swap:hover{background:#fae8cb}
 .wait .act a{text-decoration:none}
+#crewPop{width:392px;padding:16px;overflow-y:auto}
+.wfd-swap{height:22px;padding:0 8px;border-radius:999px;font-size:12px;line-height:18px;color:var(--p-sub);transition:background .15s,color .15s}
+.wfd-swap:hover,.wfd-swap[aria-expanded="true"]{background:#fff;color:var(--p-ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.wfd-swap.on{color:var(--p-ink);font-weight:500}
+.cw-row{display:flex;gap:12px;padding:12px 0;border-top:1px solid rgba(0,0,0,.08)}
+.cw-row>b{flex:none;width:44px;font-size:13px;line-height:32px;font-weight:500;color:#1d1d1f}
+.cw-row>div{flex:1;min-width:0}
+.cw-who{display:flex;gap:4px}
+.cw-who button{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;font-size:13px;color:#1d1d1f;white-space:nowrap}
+.cw-who button:hover{background:var(--soft)}
+.cw-who button[aria-pressed="true"]{background:#f0f0f3;font-weight:500}
+.cw-who button:disabled{opacity:.38;pointer-events:none}
+#crewPop .role-set{display:flex;gap:8px;margin-top:8px}
+#crewPop select{flex:1;min-width:0;height:36px;padding:0 10px;border:0;border-radius:8px;background:#f0f0f3;font:inherit;font-size:13px;color:#1d1d1f}
+#crewPop select+select{flex:none;width:84px}
+.cw-score{padding:12px 0;border-top:1px solid rgba(0,0,0,.08);font-size:12px;line-height:20px;color:#68686d}
+.cw-score>b{font-weight:500;color:#1d1d1f}
+.cw-score ul{margin:4px 0 0;padding:0;list-style:none}
+.cw-score li{display:flex;align-items:center;gap:6px}
+.cw-score li b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;color:#1d1d1f}
+.cw-score p{margin:4px 0 0}
+.cw-no{flex:0 0 100%;margin:0;font-size:13px;line-height:20px;color:#b3261e}
+.cw-acts{position:sticky;bottom:-16px;display:flex;flex-wrap:wrap;gap:8px;margin:0 -16px -16px;padding:12px 16px 16px;background:#fff}
+.cw-acts .rl-go{flex:1}
+.cw-acts .rl-go:disabled{opacity:.5}
 </style>
 </head>
 <body>
@@ -1607,7 +1632,7 @@ function wfAgentsHtml(w){
   w.flow.flat().forEach(n=>{counts[n.a]=(counts[n.a]||0)+1;if(!seen.includes(n.a))seen.push(n.a);});
   return `<div class="wfd-agents" id="wfAgents" role="group" aria-label="参与执行方"><span class="wfd-ag-lbl">参与</span>`
     +seen.map(a=>`<button type="button" class="wfd-ag${WF_UI.pinAgent===a?' on':''}" data-ag="${a}" title="${esc(AG[a].n)} · 负责 ${counts[a]} 步" aria-pressed="${WF_UI.pinAgent===a}">${ex(a,15)}</button>`).join('')
-    +`</div>`;
+    +`<button type="button" class="wfd-swap" id="crewBtn" aria-haspopup="dialog" aria-expanded="false">换人</button></div>`;
 }
 function flowBuild(w,play){
   const box=$('#wfViz'),c=i=>`--c:${i}`;

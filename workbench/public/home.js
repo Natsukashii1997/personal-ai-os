@@ -248,8 +248,10 @@ export function update() {
   renderAttachments();
   updateMarkFade();
 }
-export function fill(text, project, { focus = true, task = null, src = null } = {}) {
+export function fill(text, project, { focus = true, task = null, src = null, picks = null, crew = null } = {}) {
   stopGhost();
+  // 换的人只管那一件：换成另一件就不带了
+  Object.assign(draft, { picks, crew });
   ta.value = text;
   typed = text.length;
   draft.idea = task && project && (task !== text || src) ? { text: text.trim(), task, project, ...(src && { src }) } : null;
@@ -262,7 +264,7 @@ export function fill(text, project, { focus = true, task = null, src = null } = 
   carried = carrying();
 }
 // 草稿清掉以后原项目还是派不了的，和刷新页面一样换成第一个能写的
-export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); attachments = []; renderAttachments(); update(); if (!projectReady()) setProject(draft.project); };
+export const clearDraft = () => { draft.sig = ''; draft.id = null; draft.picks = draft.crew = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); attachments = []; renderAttachments(); update(); if (!projectReady()) setProject(draft.project); };
 export const focusDraft = () => ta.focus();
 
 export function nudge() {

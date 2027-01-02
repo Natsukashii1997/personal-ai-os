@@ -7,13 +7,25 @@ const LEVEL = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '�
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const copy = x => JSON.parse(JSON.stringify(x));
 
+// 换人时先给清单里的第一个模型；档位先给高，这个模型没有高就给它最高的一档
+const levelFor = (model, level) => (model.levels.includes(level) ? level : model.levels.includes('high') ? 'high' : model.levels.at(-1));
+export const pickOf = (who, model, level) => { const x = levelFor(model, level); return { who, model: model.id, ...(x ? { level: x } : {}) }; };
+// 存着的型号不在清单里：照原样认，档位只留它自己那一档
+export const offList = (id, v) => ({ id, levels: v.level ? [v.level] : [] });
+// 型号和档位两个下拉框，模版页的「换人」也用（#195）
+export function chooser(people, id, v) {
+  const list = people[v.who].models, model = list.find(m => m.id === v.model);
+  // 存着的模型不在清单里也照实显示，不悄悄换成别的
+  const models = model ? list : [{ id: v.model, name: v.model }, ...list];
+  const levels = [...(v.level ? [] : [['', '默认']]), ...[...new Set([...(model?.levels ?? []), ...(v.level ? [v.level] : [])])].map(x => [x, LEVEL[x] ?? x])];
+  const options = (rows, chosen) => rows.map(([value, label]) => `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  return `<div class="role-set"><select data-pick="${id}-model" aria-label="模型">${options(models.map(m => [m.id, m.name]), v.model)}</select>
+      ${levels.length > 1 || v.level ? `<select data-pick="${id}-level" aria-label="档位">${options(levels, v.level ?? '')}</select>` : ''}</div>`;
+}
+
 export function rolesPanel(root, quota, saved) {
   let data, now;
   const modelsOf = who => data.people[who].models;
-  // 换人时先给清单里的第一个模型；档位先给高，这个模型没有高就给它最高的一档
-  const levelFor = (model, level) => (model.levels.includes(level) ? level : model.levels.includes('high') ? 'high' : model.levels.at(-1));
-  const pick = (who, model, level) => { const x = levelFor(model, level); return { who, model: model.id, ...(x ? { level: x } : {}) }; };
-
   // 首选写代码的不能审自己。solo 是保存了也没法开工，页面不让存
   function hint() {
     // 按型号算：同一家的不同型号可以一个写一个审
@@ -26,15 +38,6 @@ export function rolesPanel(root, quota, saved) {
     return { text: '' };
   }
 
-  function chooser(k, s, v) {
-    const id = `${k}-${s}`, model = modelsOf(v.who).find(m => m.id === v.model);
-    // 存着的模型不在清单里也照实显示，不悄悄换成别的
-    const models = model ? modelsOf(v.who) : [{ id: v.model, name: v.model }, ...modelsOf(v.who)];
-    const levels = [...(v.level ? [] : [['', '默认']]), ...[...new Set([...(model?.levels ?? []), ...(v.level ? [v.level] : [])])].map(x => [x, LEVEL[x] ?? x])];
-    const options = (rows, chosen) => rows.map(([value, label]) => `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    return `<div class="role-set"><select data-pick="${id}-model" aria-label="模型">${options(models.map(m => [m.id, m.name]), v.model)}</select>
-      ${levels.length > 1 || v.level ? `<select data-pick="${id}-level" aria-label="档位">${options(levels, v.level ?? '')}</select>` : ''}</div>`;
-  }
   function slot(k, s) {
     const v = now[k][s], backup = s === 'backup';
     const who = IMPLEMENTERS.map(w => {
@@ -43,7 +46,7 @@ export function rolesPanel(root, quota, saved) {
     }).join('');
     return `<div><div class="role-tag">${backup ? '备用' : '首选'}</div>
       <div class="role-who">${who}${backup ? `<button data-role="${k}-${s}-" aria-pressed="${!v}">不设</button>` : ''}</div>
-      ${v ? chooser(k, s, v) : '<div class="role-none">首选不行就放下这件，通知你</div>'}</div>`;
+      ${v ? chooser(data.people, `${k}-${s}`, v) : '<div class="role-none">首选不行就放下这件，通知你</div>'}</div>`;
   }
   function left(w) {
     const n = quota()?.[w];
@@ -98,13 +101,13 @@ export function rolesPanel(root, quota, saved) {
     if (!b.dataset.role) return;
     const [k, s, who] = b.dataset.role.split('-');
     if ((now[k][s]?.who ?? '') === who) return;
-    now[k][s] = who ? pick(who, modelsOf(who)[0], 'high') : null;
+    now[k][s] = who ? pickOf(who, modelsOf(who)[0], 'high') : null;
     if (s === 'first' && now[k].backup?.who === who) now[k].backup = null;
     render();
   }
   function change(el) {
     const [k, s, field] = el.dataset.pick.split('-'), v = now[k][s];
-    if (field === 'model') now[k][s] = pick(v.who, modelsOf(v.who).find(m => m.id === el.value) ?? { id: el.value, levels: v.level ? [v.level] : [] }, v.level);
+    if (field === 'model') now[k][s] = pickOf(v.who, modelsOf(v.who).find(m => m.id === el.value) ?? offList(el.value, v), v.level);
     else if (el.value) v.level = el.value;
     render();
   }

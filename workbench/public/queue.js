@@ -11,7 +11,8 @@ const stepsOf = (item, label, crew) => (label ? plan(item.workflow, item.impleme
 
 // 自己约了时间的一件（#186）
 export function bookedView(item, crew, etas) {
-  const label = labelOf(item.id), steps = stepsOf(item, label, crew), w = WORKFLOW_BY_ID[item.workflow], at = when(item.from);
+  // 这一件换过人的照换的画
+  const label = labelOf(item.id), steps = stepsOf(item, label, item.crew ?? crew), w = WORKFLOW_BY_ID[item.workflow], at = when(item.from);
   const late = !item.missed && Date.parse(item.from) <= Date.now();
   const head = item.missed ? '错过了约好的时间，没有开工' : late ? '到点了，正在开工' : `${at} 自动开工`;
   const note = item.missed ? `${item.problem}。任务还留着，可以现在开始，或取消后重新约。`
