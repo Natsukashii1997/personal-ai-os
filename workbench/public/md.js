@@ -6,14 +6,15 @@ const line = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*(
 const cellsOf = t => t.trim().replace(/^\||\|$/g, '').split('|').map(x => line(x.trim()));
 
 export function md(text) {
-  const rows = String(text ?? '').replace(/\r\n?/g, '\n').split('\n'), out = [];
-  const take = test => { const got = []; while (rows.length && test(rows[0])) got.push(rows.shift()); return got; };
-  while (rows.length) {
-    const t = rows[0];
-    if (!t.trim()) { rows.shift(); continue; }
-    if (/^\s*```/.test(t)) { rows.shift(); out.push(`<pre>${esc(take(x => !/^\s*```/.test(x)).join('\n'))}</pre>`); rows.shift(); continue; }
-    if (/^#{1,6}\s/.test(t)) { out.push(`<h3>${line(rows.shift().replace(/^#+\s*/, ''))}</h3>`); continue; }
-    if (/^\s*\|.*\|\s*$/.test(t) && /^\s*\|[\s:|-]+\|\s*$/.test(rows[1] ?? '')) {
+  const rows = String(text ?? '').replace(/\r\n?/g, '\n').split('\n'), out = [], fence = /^\s*```[^`]*$/;
+  let at = 0;
+  const take = test => { const from = at; while (at < rows.length && test(rows[at])) at += 1; return rows.slice(from, at); };
+  while (at < rows.length) {
+    const t = rows[at];
+    if (!t.trim()) { at += 1; continue; }
+    if (fence.test(t)) { at += 1; out.push(`<pre>${esc(take(x => !/^\s*```/.test(x)).join('\n'))}</pre>`); at += 1; continue; }
+    if (/^#{1,6}\s/.test(t)) { at += 1; out.push(`<h3>${line(t.replace(/^#+\s*/, ''))}</h3>`); continue; }
+    if (/^\s*\|.*\|\s*$/.test(t) && /^\s*\|[\s:|-]+\|\s*$/.test(rows[at + 1] ?? '')) {
       const [head, , ...body] = take(x => /^\s*\|.*\|\s*$/.test(x));
       out.push(`<table><thead><tr>${cellsOf(head).map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${cellsOf(r).map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
       continue;
@@ -25,7 +26,8 @@ export function md(text) {
       continue;
     }
     // 一段话：第一行无论如何都收下，不会原地打转
-    out.push(`<p>${[rows.shift(), ...take(x => x.trim() && !mark.test(x) && !/^(#{1,6}\s|\s*```|\s*\|.*\|\s*$)/.test(x))].map(line).join('<br>')}</p>`);
+    at += 1;
+    out.push(`<p>${[t, ...take(x => x.trim() && !mark.test(x) && !/^(#{1,6}\s|\s*```|\s*\|.*\|\s*$)/.test(x))].map(line).join('<br>')}</p>`);
   }
   return out.join('');
 }

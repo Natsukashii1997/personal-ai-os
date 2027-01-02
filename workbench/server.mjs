@@ -721,7 +721,8 @@ export function createWorkbenchApi(options = {}) {
     const key = `${workflow}/${id}/`;
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
-      : { project, task, id, implementer, autoloop: false };
+      // 换过人的报告，打回和接着做沿用那几个人；接 PR、要不要合并和它无关
+      : { project, task, id, implementer, autoloop: false, ...(extra.rolesLocked && extra.roles && { rolesLocked: true, roles: extra.roles }) };
     // 只交报告的流程不提问、不交接，也没有版本要求
     if (handoff && workflow !== 'report') payload.handoff = true;
     if (own) Object.assign(payload, { rolesLocked: true, roles: own });
@@ -1440,8 +1441,10 @@ export function createWorkbenchApi(options = {}) {
       const said = note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n\n先照他写的做，再` : '';
       // 只交报告的打回：带上原来的任务和上一份报告全文，重写一份，不派开发活（#196）
       if (body.status === 'reject' && work.workflow === 'report') {
-        const old = work.report.doc;
-        await redo(`${work.mine ? `接着写「${work.title}」` : `重写「${work.title}」`}\n${note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n` : ''}${old?.open.length ? `\n上次核对没改好的：\n${old.open.map(x => `- ${x}`).join('\n')}\n` : ''}${origin}${old ? `\n\n上一份报告：\n${old.text}` : ''}`.slice(0, 20_000));
+        const old = work.report.doc, head = `${work.mine ? `接着写「${work.title}」` : `重写「${work.title}」`}\n${note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n` : ''}${old?.open.length ? `\n上次核对没改好的：\n${old.open.map(x => `- ${x}`).join('\n')}\n` : ''}${origin}`;
+        // 说明最多两万字：放不下就截上一份报告，并写明去哪看全文
+        const room = 20_000 - head.length - 120;
+        await redo(!old ? head : `${head}\n\n上一份报告：\n${old.text.length <= room ? old.text : `${old.text.slice(0, Math.max(0, room))}\n（上一份太长，后面截掉了；全文运行 t3 workflow show ${id} 看）`}`);
       } else if (body.status === 'reject') await redo(`${lead}${said}对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString(), ...(note && { note }) }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
@@ -1478,7 +1481,7 @@ export function createWorkbenchApi(options = {}) {
         return w.report.aside.filter(a => (own.aside?.[a.id] || fresh) && !ids.has(own.used?.[a.id])).map(a => {
           const self = a.id === 'self', was = a.full ? `\n上次停下的原因：${a.full}` : '';
           // t 给人看，task 交给执行方：带上原来的任务全文，分步的带那一步的目标、验收和前面做完的
-          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.originalTask ?? w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(own.aside?.[a.id]), src: { work: w.id, aside: a.id } };
+          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.originalTask ?? w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(own.aside?.[a.id]), src: { work: w.id, aside: a.id, ...(w.workflow === 'report' && { workflow: 'report' }) } };
         });
       })
       .sort((a, b) => Number(b.kept) - Number(a.kept));

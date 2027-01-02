@@ -60,12 +60,21 @@ export function buildReportWork(tree, sum, nm) {
   return { ...work, report: ended ? reportOf({ run, work, own, spans, result, done, why, at }) : null };
 }
 
+// 没核对成时，上一轮指出的问题改没改好没人看过，不写成「没改好」
+function docOf(result, checked, open) {
+  const why = brief(reasonText(result.why), 120), none = result.verdict === 'none';
+  const say = [!why || why.includes(checked) ? why || checked : `${checked}：${why}`, open.length ? none ? `上一轮指出 ${open.length} 条，改没改好没核对` : `还有 ${open.length} 条没改好` : ''].filter(Boolean).join('，');
+  return { text: result.text, checked, open, why, label: none ? '上一轮指出的，改没改好没核对' : '核对指出、还没改好的', say: dot(say) };
+}
+
 function reportOf({ run, work, own, spans, result, done, why, at }) {
   const rounds = own.filter(e => e.verdict), caught = rounds.filter(e => e.verdict === 'fix').reduce((n, e) => n + e.n, 0), left = list(result.issues);
   const card = done ? result.report : null, checked = result.verdict === 'pass' ? '核对通过' : result.verdict === 'fix' ? '核对没过' : '没核对成';
   const lead = !done ? dot(why.say) : card?.lead || dot(result.summary || '报告交回了');
   const fig = list(card?.figs).slice(0, 2).map(f => [f.value, f.unit ?? '', f.label, f.note ?? '', cells(1)]);
-  if (caught) fig.push([caught, '条', '核对出来的问题', left.length ? `还有 ${left.length} 条没改好` : '都改好了', cells(Math.max(0, caught - left.length), left.length)]);
+  // 剩下的单独数，不和前一轮的相减：同一条两轮都没过，不能算成改好了一条
+  if (left.length) fig.push([left.length, '条', result.verdict === 'none' ? '改没改好没核对' : '还没改好的问题', rounds.length ? `第 1 轮指出 ${rounds[0].n ?? 0} 条` : '', cells(0, left.length)]);
+  else if (caught) fig.push([caught, '条', '核对出来的问题', '都改好了', cells(caught)]);
   else if (rounds.length) fig.push([rounds.length, '轮', '核对一次通过', `${nameOf(rounds[0])} 没有挑出问题`, cells(rounds.length)]);
   const walked = done ? 3 : at;
   if (fig.length < 3) fig.push([walked, '/ 3', '走完的步骤', done ? '一步没落' : `停在${REPORT_NODES[at]}`, cells(walked, done ? 0 : 1, done ? 0 : 2 - at)]);
@@ -82,7 +91,7 @@ function reportOf({ run, work, own, spans, result, done, why, at }) {
     h: card?.headline?.length === 3 ? card.headline : done ? ['报告写好了，', '', checked] : ['报告没有写成，', '', work.mine ? '你停掉了' : `停在${REPORT_NODES[at]}`],
     lead, full: done ? result.summary || lead : reasonText(run.detail), fig: fig.slice(0, 3), gain: [], out: [], live: '', liveAt: null,
     // 报告全文，和没改好的问题
-    doc: done ? { text: result.text, checked, open: left, why: brief(reasonText(result.why), 120) } : null,
+    doc: done ? docOf(result, checked, left) : null,
     n: walked, steps: work.steps.filter(s => s.from).map(s => [s.n, s.from]), miss: done ? [] : REPORT_NODES.slice(at), gaps: [], walked: '',
     spans, note, quota, pending: [], handled: swaps(own.filter(e => e.k === 'err' && e.nx)),
     aside: done ? [] : [{ id: 'self', q: work.mine ? '这件活停掉了' : '这份报告没有写成', r: why.say, full: reasonText(run.detail), url: null }],

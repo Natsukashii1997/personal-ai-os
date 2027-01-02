@@ -22,7 +22,8 @@ export async function loadRelay(w) {
 }
 
 export function relayButton(w) {
-  if (w.endedAt || !relay.loaded || relay.root !== w.id) return '';
+  // 只交报告的不提问，在场和托管走法一样，没什么可交的
+  if (w.workflow === 'report' || w.endedAt || !relay.loaded || relay.root !== w.id) return '';
   const r = relay.row, icon = '<svg class="i" viewBox="0 0 16 16"><path d="M13 9.6A5.4 5.4 0 0 1 6.4 3a5.4 5.4 0 1 0 6.6 6.6z"/></svg>';
   if (!r) return `<button type="button" class="ctrl-btn off" data-relay="none" aria-disabled="true">${icon}交给托管</button>`;
   if (r.verifying) return `<button type="button" class="ctrl-btn" data-relay="wait">${icon}等你验证</button>`;

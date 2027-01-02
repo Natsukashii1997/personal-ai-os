@@ -46,7 +46,7 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
     if (hit && !(hit.project === project && hit.task === task && hit.workflow === workflow)) fail('ID_CONFLICT', '该任务编号已被另一件约好的任务占用，请刷新后重试', 409);
     await clash(input, items.filter(x => x !== hit));
     // 从推荐里选的记住是哪一件，取消时一起还回去，再约、再派才不会又推荐一遍
-    const idea = [body?.idea?.work, body?.idea?.aside].every(x => typeof x === 'string') ? { work: body.idea.work, aside: body.idea.aside } : hit?.idea;
+    const idea = [body?.idea?.work, body?.idea?.aside].every(x => typeof x === 'string') ? { work: body.idea.work, aside: body.idea.aside, ...(body.idea.workflow === 'report' && { workflow: 'report' }) } : hit?.idea;
     const item = { id, project, task, implementer, workflow, from, until, addedAt: hit?.addedAt ?? now().toISOString(), ...(idea && { idea }), ...(picks && { picks }) };
     await save([...items.filter(x => x !== hit), item].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)));
     return { item, deduplicated: !!hit };

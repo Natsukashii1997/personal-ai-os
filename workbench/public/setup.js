@@ -421,7 +421,14 @@ function selectWorkflow(id, focus) {
 }
 
 // 进这一页；wf 是从一件已有的工程回来时它用的那条
+// 从推荐里选的是没写成的报告：照旧选「只交报告」，不默认成会改代码、会合并的那条；换成别的任务就还原
+let forced = null;
+function followIdea() {
+  const src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : null;
+  if (key && forced?.key !== key) { forced = { key, was: forced?.was ?? setup.wf }; setup.wf = 'report'; } else if (!key && forced) { if (setup.wf === 'report') setup.wf = forced.was; forced = null; }
+}
 export function enterSetup({ wf } = {}) {
+  followIdea();
   if (WORKFLOW_BY_ID[wf]) setup.wf = wf;
   reloadStandards();
   syncS2Project();

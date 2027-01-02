@@ -2713,7 +2713,7 @@ const ReportResult = Schema.Struct({
   implementer: Schema.String, reviewer: Schema.String, report: Schema.optional(ReportOut),
 });
 const readOnly = (project: string) => `只读：不要改文件、不要提交、不要推送、不要开或评论 PR 和 issue。也不要做这些动作：${HARD_LIST}。没有人会回答问题，不要提问。
-你在一个单独的工作区里，内容是项目最近一次提交；项目原目录是 ${project}，要看没提交的内容时只读它。不要读凭据文件，不要把密码、密钥写进报告。`;
+你在一个单独的工作区里，接了 GitHub 的项目是 origin/main 的内容，没接的是它现在分支的最近一次提交；没推送、没提交的改动不在里面，要看时到项目原目录 ${project} 里只读。不要读凭据文件，不要把密码、密钥写进报告。`;
 const writeReportBrief = (task: string, project: string) => `写一份报告，不做别的。${readOnly(project)}
 
 ## 要回答的事
@@ -2798,7 +2798,8 @@ workflow(
       if (rv.r.outcome === "failed") return back("none", issues, `${r ? "改完以后" : ""}没核对成（${rv.r.reason}）`, reviewer);
       reviewer = rv.who;
       issues = rv.r.value.verdict === "pass" ? [] : rv.r.value.issues.length ? rv.r.value.issues : [rv.r.value.summary];
-      if (!issues.length) return back("pass", [], "", reviewer);
+      // 判了通过又列了问题：不挡，但要让人看得到
+      if (!issues.length) return back("pass", [], rv.r.value.issues.length ? `核对通过，另外提到：${rv.r.value.issues.join("；")}` : "", reviewer);
       if (r === 1) break;
       const own: any = roles && rolePicks(roles, "impl").find((x: any) => x.who === writer);
       const fx = yield* tryAgents("fix-0", [own || writer], () => ({

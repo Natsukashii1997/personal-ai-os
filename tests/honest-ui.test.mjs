@@ -271,14 +271,14 @@ for (const [width, height] of SIZES) {
     assert.deepEqual(p.errors, []);
   });
 
-  test(`页面 ${width}：模版页只有两条真的；「修复报错」也落在真能开工的那条上；托管写的是托管到几点`, { skip }, async t => {
+  test(`页面 ${width}：模版页三条都是真能开工的；「修复报错」也落在真能开工的那条上；托管写的是托管到几点`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
     await p.click('#ta');
     await p.type('修复线上报错');
     await p.click('#send');
     await p.until('设置页', () => p.has('#s2.show'));
-    assert.deepEqual(await p.run(`[...document.querySelectorAll('.wfr')].map(e => [e.dataset.wf, !!e.querySelector('.wfr-match')])`), [['dev', true], ['task', false]]);
+    assert.deepEqual(await p.run(`[...document.querySelectorAll('.wfr')].map(e => [e.dataset.wf, !!e.querySelector('.wfr-match')])`), [['dev', true], ['task', false], ['report', false]]);
     await p.click('.wfr[data-wf="task"]');
     await p.until('真实步骤', async () => (await p.run(`[...document.querySelectorAll('#wfViz .cap')].map(e => e.textContent.trim()).join(' ')`)) === '拆解 实现 审查 合并 主干检查 进度核对');
     await p.click('.mode-opt[data-m="host"]');

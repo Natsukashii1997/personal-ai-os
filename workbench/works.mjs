@@ -399,7 +399,8 @@ export function outcomeOf(run, steps = []) {
   }
   if (run.workflow === 'paios-report' && run.status === 'completed') return run.result?.text ? 'done' : 'unknown';
   if (run.status === 'completed') return run.workflow === 'paios-dev' && mergeOf(run, steps) ? 'done' : /^按要求不合并/.test(run.result?.merged ?? '') ? 'review' : 'unknown';
-  if (/^等常浩/.test(run.detail ?? '')) return 'owner';
+  // 只交报告的没有要他定的事，停下就是没写成
+  if (/^等常浩/.test(run.detail ?? '') && run.workflow !== 'paios-report') return 'owner';
   return /截止时间/.test(run.detail ?? '') ? 'time' : 'parked';
 }
 export const OUTCOME_TEXT = { unverified: '执行记录待核对', done: '做完', review: '审完，按要求不合并', unknown: '没交回结果', parked: '放一边', owner: '等你定', time: '到点收工', stop: '被停下', fail: '出错', run: '进行中' };
@@ -833,7 +834,7 @@ export function reportText(work) {
   const lines = [`${r.st}｜${work.title}`, r.h.slice(r.h[0] === `${work.title}，` ? 1 : 0).join(''), r.lead];
   for (const [n, u, k, d] of r.fig) lines.push(`${k}：${n}${u ? ` ${u}` : ''}${d ? `（${d}）` : ''}`);
   const asks = r.pending.filter(p => !p.gone);
-  if (r.doc) lines.push('', r.doc.open.length ? `${r.doc.checked}，还有 ${r.doc.open.length} 条没改好。` : `${r.doc.checked}${r.doc.why ? `：${r.doc.why}` : ''}。`, '全文在工作台的报告页。');
+  if (r.doc) lines.push('', r.doc.say, '全文在工作台的报告页。');
   if (asks.length) lines.push('', `等你定 ${asks.length} 件：`, ...asks.map((p, i) => `${i + 1}. ${p.q}${p.why ? `：${brief(p.why, 80)}` : ''}`), '到工作台的报告页里回。');
   if (r.aside.length) lines.push('', '放一边：', ...r.aside.map(a => `· ${a.q}${a.r ? `：${a.r}` : ''}`));
   return lines.filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');

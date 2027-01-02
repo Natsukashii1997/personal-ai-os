@@ -80,7 +80,7 @@ export function report(D, M = {}) {
       ${gain}</section>
 ` : '';
   const doc = D.doc ? `    <section class="rp-sec"><div class="rp-h"><h2>报告全文</h2><span${D.doc.checked === '核对通过' ? '' : ' class="w"'}>${esc(D.doc.checked)}</span></div>
-      ${D.doc.why ? `<p class="rp-lead">${esc(dotted(D.doc.why))}</p>` : ''}${D.doc.open.length ? `<p class="rp-lb">核对指出、还没改好的</p><ul class="rp-out">${D.doc.open.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${D.doc.why ? `<p class="rp-lead">${esc(dotted(D.doc.why))}</p>` : ''}${D.doc.open.length ? `<p class="rp-lb">${esc(D.doc.label)}</p><ul class="rp-out">${D.doc.open.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <div class="rp-doc">${md(D.doc.text)}</div><button type="button" class="bt" data-copy-doc data-k="cd">复制全文</button></section>
 ` : '';
   const asks = !asks0.length ? '' : `    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length ? '等你定' : '都定好了'}</h2><span class="num">${left.length || asks0.length} 件</span></div>
