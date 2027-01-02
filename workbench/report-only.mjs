@@ -1,7 +1,7 @@
 // 「只交报告」（#196）的一次运行整理成过程页、报告页能画的数据，字段和 works.mjs 给另外两条流程的一样。
 // 没有 PR、没有合并，做成只有一个标准：交回了报告。核对没过、没核对成都照实写，不当成通过。
 import { brief, calls, cells, failText, isRunning, nameOf, nowOf, reasonText, swaps } from './works.mjs';
-import { dot, issuesSay, stopSay } from './say.mjs';
+import { dot, fileLinks, issuesSay, stopSay } from './say.mjs';
 
 export const REPORT_NODES = ['写报告', '核对', '交回'];
 const list = x => (Array.isArray(x) ? x : []);
@@ -36,8 +36,12 @@ function eventsOf({ run, steps }, nm) {
   return { ev: ev.sort((a, b) => ms(a.t) - ms(b.t)), spans };
 }
 
+// 交回的每段文字都先把本机文件链接收短，页面、复制全文用的是同一份
+const short = x => (typeof x === 'string' ? fileLinks(x) : Array.isArray(x) ? x.map(short) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, short(v)])) : x);
+
 // sum 是 works.mjs 的 summarizeWork
-export function buildReportWork(tree, sum, nm) {
+export function buildReportWork(raw, sum, nm) {
+  const tree = { ...raw, run: { ...raw.run, result: short(raw.run.result) }, steps: raw.steps.map(s => ({ ...s, result: short(s.result) })) };
   const { run } = tree, ended = !isRunning(run), result = run.result ?? {}, done = sum.outcome === 'done';
   const { ev: own, spans: open } = eventsOf(tree, nm), now = ended ? null : nowOf(tree, nm, { impl: '在写报告', review: '在核对', fix: '在改第二稿' });
   const ev = [{ t: run.startedAt, s: 0, a: 'sys', k: 'start', ti: '工程开始', r: `${sum.wfName} v${run.version} · 共 3 步`, run: run.runId }, ...own], at = Math.max(0, ...own.map(e => e.s));

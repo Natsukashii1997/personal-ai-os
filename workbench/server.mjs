@@ -42,7 +42,7 @@ import {
   normalizeBeijingUntil,
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
-import { nextSay, noParen, plain } from './say.mjs';
+import { fileLinks, nextSay, noParen, plain, repoPath } from './say.mjs';
 import { STOP_MARK, activityLine, brief, buildWork, isRunning, nowOf, outcomeOf, reportText, shortId, stoppedByOwner, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1456,7 +1456,9 @@ export function createWorkbenchApi(options = {}) {
       // 只交报告的打回：带上原来的任务和上一份报告全文，重写一份，不派开发活（#196）
       if (body.status === 'reject' && work.workflow === 'report') {
         // 问题清单最多带 1500 字，免得几样都长时整份说明超限、派不出去
-        const old = work.report.doc, asked = (old?.open ?? []).map(x => `- ${x}`).join('\n');
+        // 页面上的只留文件名，派活带项目里的相对路径：从原始记录取
+        const raw = readDb(db => db.work(id))?.run, path1 = x => fileLinks(x, repoPath(raw?.input?.project)), old = work.report.doc && { ...work.report.doc, text: path1(raw?.result?.text ?? work.report.doc.text), open: (Array.isArray(raw?.result?.issues) ? raw.result.issues : []).map(path1) };
+        const asked = (old?.open ?? []).map(x => `- ${x}`).join('\n');
         const open = asked && `\n${old.label}：\n${asked.length > 1500 ? `${asked.slice(0, 1500)}\n（太长，后面截掉了；全部运行 t3 workflow show ${id} --json 看 issues）` : asked}\n`;
         const head = `${work.mine ? `接着写「${work.title}」` : `重写「${work.title}」`}\n${note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n` : ''}${open}${origin}`;
         // 说明最多两万字：放不下就截上一份报告，并写明去哪看全文
