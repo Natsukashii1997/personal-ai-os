@@ -24,9 +24,10 @@ const flowKey = w => [w.id, ...w.flow.flat().map(n => n.a), !!picksFor(w.id)].jo
 const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
 const isCpOn = (w, qi) => setup.mode !== 'host' && !(UI.bypass[w.id]?.[w.cps[qi]?.after]);
 
+const ONLY_REPORT = /只(要|交|出|写)一?份?报告|不改代码/;
 const matchWorkflowForTask = txt => {
   // 说明里写明只要报告、调研、不改代码的荐「只交报告」；提到要分几步、整体改版的荐「分步推进」，别的一律「一次做完」
-  if (/只(要|交|出|写)一?份?报告|调研|不改代码/.test(txt || '')) return 'report';
+  if (ONLY_REPORT.test(txt || '') || /调研/.test(txt || '')) return 'report';
   return /改版|重构|拆解|拆成|分步|分阶段|prd/i.test(txt || '') ? 'task' : 'dev';
 };
 
@@ -343,6 +344,7 @@ function renderDetail() {
   if (FLOW.id !== flowKey(w)) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
 
+let galleryHtml = '';
 function renderGallery() {
   const k = q.trim().toLowerCase(), box = $('#wfGallery');
   const matchId = matchWorkflowForTask(ownText());
@@ -350,7 +352,9 @@ function renderGallery() {
   $('#wfSearchWrap')?.classList.toggle('has-q', !!k);
   $('#wfCountMeta').textContent = k ? `${list.length} / ${WORKFLOWS.length}` : '';
   const clr = $('#wfClear'); if (clr) clr.hidden = !k;
-  box.innerHTML = list.length ? list.map(w => renderWfRow(w, matchId)).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  const html = list.length ? list.map(w => renderWfRow(w, matchId)).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  // 内容没变就不重画：按下和松开之间赶上读完版本重画，那一下会点空（#200）
+  if (html !== galleryHtml) box.innerHTML = galleryHtml = html;
   const i = list.findIndex(w => w.id === cur().id);
   box.classList.toggle('none', i < 0);
   if (i >= 0) box.style.setProperty('--i', i);
@@ -421,10 +425,10 @@ function selectWorkflow(id, focus) {
 }
 
 // 进这一页；wf 是从一件已有的工程回来时它用的那条
-// 从推荐里选的是没写成的报告：照旧选「只交报告」，不默认成会改代码、会合并的那条；换成别的任务就还原
+// 说明里写明只要报告、不改代码，或者从推荐里选的是没写成的报告：默认选「只交报告」，不停在会改代码、会合并的那条；换成别的任务就还原
 let forced = null;
 function followIdea() {
-  const src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : null;
+  const src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : ONLY_REPORT.test(draft.text) ? draft.text.trim() : null;
   if (key && forced?.key !== key) { forced = { key, was: forced?.was ?? setup.wf }; setup.wf = 'report'; } else if (!key && forced) { if (setup.wf === 'report') setup.wf = forced.was; forced = null; }
 }
 export function enterSetup({ wf } = {}) {

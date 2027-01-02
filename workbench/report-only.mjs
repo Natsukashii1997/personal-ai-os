@@ -27,7 +27,7 @@ function eventsOf({ run, steps }, nm) {
     if (k !== 'review') writer = { a, nm: nm(s) };
     if (!s.endedAt) return;
     const t = s.endedAt, d = ms(t) - ms(s.startedAt), v = s.result ?? {};
-    if (s.status !== 'completed') put({ ...base, t, d, k: 'err', to: next?.who ?? null, ti: `${me} 没做完`, r: failText(s.detail), nx: next ? `换 ${calls(next.who, nm(next))} 接着做` : '' });
+    if (s.status !== 'completed') put({ ...base, t, d, k: 'err', to: next?.who ?? null, ti: `${me} 没做完`, r: failText(s.detail), nx: next?.who ? `换 ${calls(next.who, nm(next))} 接着做` : '' });
     else if (k === 'review' && v.verdict === 'pass') { issues = []; put({ ...base, t, d, k: 'ms', verdict: 'pass', round: roundOf(s), ti: '核对通过', r: `第 ${roundOf(s)} 轮，出处都对得上`, full: v.summary }); }
     else if (k === 'review') { issues = list(v.issues).length ? v.issues : [v.summary].filter(Boolean); put({ ...base, t, d, k: 'ev', warn: 1, verdict: 'fix', round: roundOf(s), n: issues.length, ti: `核对出 ${issues.length} 条问题`, r: issuesSay(issues), full: issues.join('\n') }); }
     else put({ ...base, t, d, k: 'ev', ok: 1, ti: k === 'impl' ? '报告写完' : '第二稿写完', r: brief(v.summary), full: v.summary });
