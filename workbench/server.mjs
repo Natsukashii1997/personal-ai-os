@@ -42,7 +42,7 @@ import {
 } from './public/time.js';
 import { readT3 } from './t3-db.mjs';
 import { nextSay, noParen, plain } from './say.mjs';
-import { STOP_MARK, activityLine, brief, buildWork, isRunning, nowOf, outcomeOf, reportText, shortId, summarizeWork } from './works.mjs';
+import { STOP_MARK, activityLine, brief, buildWork, isRunning, nowOf, outcomeOf, reportText, shortId, stoppedByOwner, summarizeWork } from './works.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -1199,7 +1199,8 @@ export function createWorkbenchApi(options = {}) {
 
   async function openItems(tree, entries, own) {
     const kept = own.sign?.status === 'cond';
-    if ((own.sign && !kept) || isRunning(tree.run) || (!kept && Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS))) return [];
+    // 他自己停掉的不再拿里面的事来问；要接着做，到那份报告里点
+    if ((own.sign && !kept) || isRunning(tree.run) || stoppedByOwner(tree.run) || (!kept && Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS))) return [];
     const held = heldOf(entries, tree);
     // 顶栏只收挂起项和停下等人的任务；没有候选的历史记录不必每次刷新都重画整份报告。
     const result = tree.run.result;
@@ -1320,8 +1321,10 @@ export function createWorkbenchApi(options = {}) {
   function haltWait(entries, projects) {
     const raw = entries.find(e => e.key === haltKey())?.value;
     if (typeof raw !== 'string' || !raw) return [];
-    const at = raw.match(/([\w.-]+(?:\/[\w.-]+)?)#(\d+)/), repo = at && projects.find(p => p.github && (p.github === at[1] || p.github.endsWith(`/${at[1]}`)))?.github;
-    return [{ kind: 'halt', workId: null, q: `停班了，所有项目都先不自动合并。${raw}`, hint: at ? '先看主干是不是好的' : '先看那几件为什么没做成', raw, url: repo ? `https://github.com/${repo}/pull/${at[2]}` : null, rec: '', recommendedChoice: null, from: '工作台', at: null }];
+    // 原因里的 PR 有两种写法：仓库#编号，或完整链接（退回失败时）；认不出就不给链接
+    const full = raw.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0], at = raw.match(/([\w.-]+(?:\/[\w.-]+)?)#(\d+)/), repo = at && projects.find(p => p.github && (p.github === at[1] || p.github.endsWith(`/${at[1]}`)))?.github;
+    const url = full ?? (repo ? `https://github.com/${repo}/pull/${at[2]}` : null);
+    return [{ kind: 'halt', workId: null, q: `停班了，所有项目都先不自动合并。${raw}`, hint: /^连续 \d+ 件失败/.test(raw) ? '先看那几件为什么没做成' : '先看主干是不是好的', raw, url, rec: '', recommendedChoice: null, from: '工作台', at: null }];
   }
   // 只解他看到的那一条：原因变了说明又出了新的事，要重新看过
   async function clearHalt(body) {
@@ -1418,7 +1421,7 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { if (body.keep === false) { if (Object.hasOwn(m.aside ?? {}, body.id)) delete m.aside[body.id]; } else { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; delete m.used?.[item.id]; } });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
-      if (body.status === 'reject' && work.report.pending.some(p => p.planOnly)) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
+      if (body.status === 'reject' && (work.report.unsplit || work.report.pending.some(p => p.planOnly))) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
       const note = body.status === 'reject' && typeof body.note === 'string' ? body.note.trim() : '';
       if (note.length > MAX_ANSWER_LENGTH) throw new HttpError(400, 'NOTE_TOO_LONG', `哪里不对写短一点，最多 ${MAX_ANSWER_LENGTH} 字`);
       const lead = work.mine ? `接着做「${work.title}」\n\n这件活上次是常浩停掉的，现在他点了「接着做」。` : `返修「${work.title}」\n\n常浩在报告里点了「打回返修」${note ? '。' : '，没有另外写哪里不对：'}`;

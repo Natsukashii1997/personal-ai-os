@@ -108,7 +108,7 @@ ${D.ok ? made + asks : asks + made}
     <footer class="rp-sign" id="rAccept">${signed
     ? `<div><b>${signed[0]}</b><span>${esc(signed[1])}</span></div><button type="button" class="bt" data-sign="" data-k="re">重新选</button>`
     : RS.reject ? `<textarea id="rNote" rows="2" maxlength="2000" placeholder="${RS.work.mine ? NOTE_HINT.mine : NOTE_HINT.redo}" aria-label="哪里不对">${esc(RS.note)}</textarea><button type="button" class="bt" data-reject-off data-k="ro">先不${RS.work.mine ? '做' : '打回'}</button><button type="button" class="bt pr" data-reject-go data-k="rg"${RS.busy === 'sign' ? ' disabled' : ''}>${RS.work.mine ? '接着做' : '打回返修'}</button>`
-    : `<div><b>签收这份报告</b><span>确认签收后，没回的事不再提醒</span></div><button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' || asks0.some(p => p.planOnly) ? ' disabled' : ''}>${RS.work.mine ? '接着做' : '打回返修'}</button><button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
+    : `<div><b>签收这份报告</b><span>确认签收后，没回的事不再提醒</span></div>${D.unsplit ? '<button type="button" class="bt" data-plan-setup data-k="rj" title="拆法还没确认过，回模版重新发起">回到模版</button>' : `<button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' || asks0.some(p => p.planOnly) ? ' disabled' : ''}>${RS.work.mine ? '接着做' : '打回返修'}</button>`}<button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
   </article>`);
 }
 

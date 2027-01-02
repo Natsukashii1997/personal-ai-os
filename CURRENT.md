@@ -8,7 +8,7 @@
 
 - 时间：开工 2027-01-02 00:54（issue 建立时间）。#194。
 - 改了哪些文件：`workbench/server.mjs`（停单件、解停班、拦没接 GitHub 的）、`works.mjs`、`say.mjs`（停掉的写「你停掉了」）、`booked.mjs`、`roles.mjs`；`public/` 新增 `stop.js`，改 `process.js`、`report.js`、`app.js`、`home.js`、`setup.js`、`index.html`、`styles.css`；定稿源码只加样式规则、指纹更新。逐条登记在 DECIDED.md 2027-01-02「工作台管得住」那行。
-- 测试：新增 `tests/control.test.mjs`，改代码前红、改后绿。全量结果见 PR。
+- 测试：新增 `tests/control.test.mjs`，改代码前红、改后绿；独立审查第 1 轮的三处 P1（停掉后仍来催、等确认拆法时停掉再接着做会跳过拆法、退回失败的停班指错方向）各有测试守着。全量结果见 PR。
 - 验证环境：替身（假 T3，无头 Chrome，1440 和 1280）。未在真实环境验证：真停一件在跑的任务、真解一次停班，写在 PR。
 - 外部前提与实测：T3 的取消会连子任务一起停、把原因记进运行记录，2027-01-02 从本机安装包源码读出，没有真跑。
 - 截图：本机 evidence/control-20270102/ 的 before、after。

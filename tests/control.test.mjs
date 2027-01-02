@@ -50,6 +50,27 @@ test('停掉分步推进的一件：子任务一起停，还没做的步骤不�
   assert.equal((await w.state()).waits.filter(x => x.workId === 'job').length, 0);
 });
 
+test('停掉的那件手上有挂起项：不拿来催他，报告里照样看得到', async t => {
+  const w = await fakeWorkbench(t);
+  w.store.set('paios/pending/y', [{ what: '顺手把导出格式从 CSV 换成 Excel', why: '更好打开', recommend: '改' }]);
+  assert.equal((await call(w, 'api/works/live/stop', {})).verified, true);
+  assert.deepEqual((await w.state()).waits.filter(x => x.workId === 'live'), []);
+  assert.ok((await get(w, 'api/works/live')).work.report.pending.some(p => /Excel/.test(p.raw.q)), '报告里照样列');
+});
+
+test('等确认拆法时停掉的：接着做不能跳过拆法变成一次做完，要回模版重新发起', async t => {
+  const w = await fakeWorkbench(t);
+  await call(w, 'api/works/job/stop', {});
+  const got = await call(w, 'api/works/job', { kind: 'sign', status: 'reject', note: '接着来' });
+  assert.deepEqual([got.status, got.error?.code], [409, 'PLAN_ONLY']);
+  assert.equal(w.sent('start').length, 0);
+  assert.equal((await get(w, 'api/works/job')).work.report.unsplit, true);
+  // 一次做完的没有拆法这一说，照旧接着做
+  await call(w, 'api/works/live/stop', {});
+  assert.equal((await call(w, 'api/works/live', { kind: 'sign', status: 'reject' })).status, 200);
+  assert.equal(w.sent('start').length, 1);
+});
+
 test('没停住照实说：T3 收下了却还在跑，verified 是 false；命令超时先回读，不当成失败；T3 没开说没开', async t => {
   const w = await fakeWorkbench(t);
   w.cancelLands = false;
@@ -109,6 +130,16 @@ test('停班：待处理里写明原因；只能解开他看到的那一条；�
   const [h2] = await halts();
   assert.equal(h2.url, null);
   assert.match(h2.hint, /没做成/);
+  // 退回失败的停班：主干多半还红着，叫他看主干；写了完整链接的给链接，没写的不编
+  for (const [raw, url] of [
+    ['自动退回失败（退回 PR https://github.com/a/demo/pull/13 没有合入），需要人看', 'https://github.com/a/demo/pull/13'],
+    ['已退回（https://github.com/a/demo/pull/13），但退回后主干检查仍然是红的，需要人看', 'https://github.com/a/demo/pull/13'],
+    ['自动退回失败（合并执行器返回 1：timeout），需要人看', null],
+  ]) {
+    w.store.set(key, raw);
+    const [h3] = await halts();
+    assert.deepEqual([h3.url, h3.hint], [url, '先看主干是不是好的'], raw);
+  }
   w.store.delete(key);
   assert.equal((await call(w, 'api/halt/clear', { raw: why })).status, 409);
 });
@@ -144,6 +175,18 @@ for (const [width, height] of SIZES) {
     await p.until('报告', async () => /你停掉了/.test(await p.text('#s4live')));
     assert.match(await p.text('#rAccept'), /接着做/);
     assert.ok(await p.run('document.documentElement.scrollWidth <= innerWidth'));
+    assert.deepEqual(p.errors, []);
+  });
+
+  test(`页面 ${width}：等确认拆法时停掉的，报告里给的是「回到模版」，点了不派活`, { skip }, async t => {
+    const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
+    await call(w, 'api/works/job/stop', {});
+    await p.go(`${w.url}#/job/report`);
+    await p.until('报告', () => p.has('#rAccept [data-plan-setup]'));
+    assert.ok(!await p.has('#rAccept [data-sign="reject"]'));
+    await p.click('#rAccept [data-plan-setup]');
+    await p.until('回到模版', () => p.has('#s2.show'));
+    assert.equal(w.sent('start').length, 0);
     assert.deepEqual(p.errors, []);
   });
 

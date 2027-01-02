@@ -220,6 +220,7 @@ for (const [width, height] of SIZES) {
     await p.click('[data-aside]');
     await p.until('留到下次', async () => /已留着/.test(await p.text('#s4live')));
     await p.click('[data-sign="reject"]');
+    await p.click('[data-reject-go]');
     await p.until('当场派一件返修', async () => /开了返修线程/.test(await p.text('.rp-sign')));
     assert.match(w.sent('start').at(-1)[2].task, /^返修「[\s\S]*原来的任务/);
     const undo = w.sent('start').length;

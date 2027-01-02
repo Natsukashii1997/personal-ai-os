@@ -33,7 +33,7 @@ const list = x => (Array.isArray(x) ? x : []);
 export const isRunning = run => !run.endedAt && !TERMINAL.has(run.status);
 // 常浩在流程页点「停掉这一件」时写进 T3 的取消原因（#194）；报告照这个认出是他停的，不是被打断
 export const STOP_MARK = '常浩在工作台停掉';
-const stoppedByOwner = run => run.status === 'cancelled' && String(run.detail ?? '').startsWith(STOP_MARK);
+export const stoppedByOwner = run => run.status === 'cancelled' && String(run.detail ?? '').startsWith(STOP_MARK);
 
 // 执行方失败的原话是英文，翻成人话；认不出的原样给
 export function failText(detail) {
@@ -606,6 +606,8 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
   const disputed = o === 'unverified';
   const planOnly = task && o === 'owner' && !tree.children.length && !tree.steps.some(s => /^step-\d+$/.test(s.name))
     && (!task.plan.length || task.plan.every(s => s.status === 'pending') || run.result?.ended === '等常浩确认拆法');
+  // 分步推进一步都没开工就被他停掉：拆法没确认过，接着做不能变成一次做完，要回模版重新发起
+  const unsplit = Boolean(task && work.mine && !tree.children.length && !tree.steps.some(s => /^step-\d+$/.test(s.name)));
   const given = [run.result?.report, ...tree.children.map(c => c.run.result?.report)].filter(Boolean);
   // 做成了什么只认合进去的：没合并的改动还在 PR 上，不算成果
   const landed = task ? tree.children.filter(c => task.proof[stepNo(c.run)]?.merged).map(c => c.run.result?.report) : ok ? [run.result?.report] : [];
@@ -778,7 +780,7 @@ function buildReport({ tree, work, task, dev, parts, pulls, spans, held, verify 
     steps: (task ? [{ n: '拆解', from: run.startedAt }, ...work.steps.slice(1).map((s, i) => ({ n: noParen(s.n).length <= 6 ? noParen(s.n) : `第 ${i + 2} 步`, from: s.from }))] : work.steps).filter(s => s.from).map(s => [s.n, s.from]),
     miss: task && !task.plan.length ? ['拆解'] : task ? task.plan.filter(s => s.status !== 'done').map(s => noParen(s.title)) : ok || disputed ? dev.miss : o === 'review' ? DEV_NODES.slice(2) : [...new Set([stuckAt, ...dev.miss])].filter(n => !(dev.stray && n === '合并')), gaps: work.gaps,
     walked: disputed ? '执行记录待核对' : moved ? `当时停在${stuckAt}` : ok && done < total ? `${done} 步走完，${unseen}没有记录` : '',
-    spans, note, quota, pending: [...owners, ...pending], handled, aside, adjustments: task ? [...adjustmentRows(tree, at), ...changes] : changes,
+    spans, note, quota, ...(unsplit && { unsplit }), pending: [...owners, ...pending], handled, aside, adjustments: task ? [...adjustmentRows(tree, at), ...changes] : changes,
     check: checkRows({ run, night, pulls, subs, verify, later, unknown: o === 'unknown' }), src: 'GitHub 和 T3 的记录', cmd: prs.length ? `gh pr diff ${pulls.at(-1).num} -R ${parsePrUrl(pulls.at(-1).url).full}` : '',
   };
 }
