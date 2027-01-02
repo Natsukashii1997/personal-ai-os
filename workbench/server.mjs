@@ -1384,7 +1384,8 @@ export function createWorkbenchApi(options = {}) {
       await marks.branch(branch, null).catch(() => {});
       return got;
     } catch (err) {
-      if (/No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) { resumed.delete(branch); await marks.branch(branch, null); }
+      // 这几样都是还没派出去
+      if (err.code === 'T3_PROJECT_MISSING' || /No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) { resumed.delete(branch); await marks.branch(branch, null); }
       throw err;
     }
   }

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { parsePr, createGithub } from '../workbench/github.mjs';
 import { createWatch } from '../workbench/notify.mjs';
 import { createWorkbenchApi, quotaLeft } from '../workbench/server.mjs';
@@ -741,6 +742,15 @@ test('同一个 PR 上两件同时点：只派出一件；没有回音的先当�
   assert.equal(mute.t3.started.length, 0);
   await yes(later.api, ids[0]);
   assert.equal(mute.t3.started.length, 1);
+  // 项目没登记、登记又没成（#200）：还没派出去，也不占着
+  const lost = setup(), run3 = lost.t3.runT3, file = new DatabaseSync(path.join(lost.dir, 't3.sqlite'));
+  file.exec('CREATE TABLE projection_projects (workspace_root TEXT, deleted_at TEXT)');
+  file.close();
+  lost.t3.runT3 = args => { if (args[0] === 'project') throw new Error('目录读不到'); return run3(args); };
+  await assert.rejects(yes(lost.api, ids[0]), { code: 'T3_PROJECT_MISSING' });
+  lost.t3.runT3 = args => (args[0] === 'project' ? { stdout: '' } : run3(args));
+  await yes(lost.api, ids[1]);
+  assert.equal(lost.t3.started.length, 1);
   // T3 明说没在运行：没收下，不占着
   const off = setup(), live = off.t3.runT3;
   off.t3.runT3 = args => { if (args[1] === 'start') throw new Error('No running T3 Code server uses /x'); return live(args); };

@@ -126,9 +126,9 @@ function reader(db) {
         WHERE r.workflow IN (${marks(SHOWN)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ${active ? 'AND r.ended_at IS NULL' : ''} ORDER BY r.started_at DESC`)
       .all(...SHOWN).map(toRun);
   return {
-    // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
     // T3 里登记过的项目目录；没登记的派了必停
     projects: () => db.prepare('SELECT workspace_root FROM projection_projects WHERE deleted_at IS NULL').all().map(r => r.workspace_root),
+    // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
     dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(SHOWN)})`).all(...SHOWN).map(toRun),
     works: () => trees(topRuns()),
     // 复盘的班次、父子运行、步骤和引用须属于同一个只读快照。

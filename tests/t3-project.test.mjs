@@ -84,10 +84,15 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await p.click('.wfr[data-wf="dev"]');
     await back();
     assert.equal(await enter(), 'dev');
+    // 自己改选过以后又补了几个字：还是同一件，不改回
+    await back();
+    assert.equal(await enter('看看登录页哪里不顺，不改代码，手机号登录也看'), 'dev');
     await back();
     assert.equal(await enter('只要一份报告：首页慢在哪'), 'report');
     await back();
     assert.equal(await enter('给导出按钮加进度条'), 'dev');
+    for (const text of ['修好支付回调超时，不改代码风格', '只写报告页的样式，别的页面先放着', '别只出一份报告，把缓存失效也修掉']) { await back(); assert.equal(await enter(text), 'dev', text); }
+    for (const text of ['查一下磁盘为什么满了，不要改代码', '列出没人用的接口，不用改代码就行']) { await back(); assert.equal(await enter(text), 'report', text); await back(); assert.equal(await enter('给导出按钮加进度条'), 'dev'); }
     assert.deepEqual(p.errors, []);
   });
 

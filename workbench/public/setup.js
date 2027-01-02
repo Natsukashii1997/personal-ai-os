@@ -2,7 +2,7 @@
 import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID, etaSay } from './workflows.js';
-import { byCrew, plan } from './standard-plan.js';
+import { byCrew, plan, sameTask } from './standard-plan.js';
 import { initPick, picksFor } from './pick.js';
 import { PROJECT_LOST, draft, draftId, ideaOn, otherProject, ownText, projectOf, projectReady, setProject, syncS2Project, taskText } from './home.js';
 
@@ -24,10 +24,9 @@ const flowKey = w => [w.id, ...w.flow.flat().map(n => n.a), !!picksFor(w.id)].jo
 const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
 const isCpOn = (w, qi) => setup.mode !== 'host' && !(UI.bypass[w.id]?.[w.cps[qi]?.after]);
 
-const ONLY_REPORT = /只(要|交|出|写)一?份?报告|不改代码/;
 const matchWorkflowForTask = txt => {
   // 说明里写明只要报告、调研、不改代码的荐「只交报告」；提到要分几步、整体改版的荐「分步推进」，别的一律「一次做完」
-  if (ONLY_REPORT.test(txt || '') || /调研/.test(txt || '')) return 'report';
+  if (/只(要|交|出|写)一?份?报告|调研|不改代码/.test(txt || '')) return 'report';
   return /改版|重构|拆解|拆成|分步|分阶段|prd/i.test(txt || '') ? 'task' : 'dev';
 };
 
@@ -425,11 +424,18 @@ function selectWorkflow(id, focus) {
 }
 
 // 进这一页；wf 是从一件已有的工程回来时它用的那条
-// 说明里写明只要报告、不改代码，或者从推荐里选的是没写成的报告：默认选「只交报告」，不停在会改代码、会合并的那条；换成别的任务就还原
+// 默认选中比「契合」严：整句就是这个意思才算，「不改代码风格」「只写报告页」「别只出一份报告」都不算
+const END = '(?=$|[\\s，。；：、！,.;:!）)]|就行|就好|即可)';
+const ONLY_REPORT = new RegExp(`(?<![别不是能要])只(?:要|交|出|写)一?份?报告${END}|(?:不|不要|不用|别)(?:改|动)代码${END}`);
+// 说明里写明只要报告、不改代码，或者从推荐里选的是没写成的报告：默认选「只交报告」，不停在会改代码、会合并的那条。
+// 还是同一件（只改了几个字）就不再动，他自己改选过的留着；换成别的任务才重新判断，不合的还原
 let forced = null;
 function followIdea() {
-  const src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : ONLY_REPORT.test(draft.text) ? draft.text.trim() : null;
-  if (key && forced?.key !== key) { forced = { key, was: forced?.was ?? setup.wf }; setup.wf = 'report'; } else if (!key && forced) { if (setup.wf === 'report') setup.wf = forced.was; forced = null; }
+  const own = ownText(), src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : ONLY_REPORT.test(own) ? 'text' : null;
+  if (!key) { if (forced && setup.wf === 'report') setup.wf = forced.was; forced = null; return; }
+  const same = forced?.key === key && (key !== 'text' || sameTask(forced.text, own));
+  forced = { key, text: own, was: forced?.was ?? setup.wf };
+  if (!same) setup.wf = 'report';
 }
 export function enterSetup({ wf } = {}) {
   followIdea();
