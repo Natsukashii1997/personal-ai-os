@@ -23,16 +23,24 @@ export const noParen = text => {
   }
   return s.trim();
 };
-// 执行方引用本机文件写成 [文件名](/本机绝对路径:行号)，路径又多半在临时工作区里，清掉就打不开：只留文件名和行号（#203）。
-// 网页链接、代码块不动
-const LOCAL = /\[([^\]\n]+)\]\((?:<((?:\/(?!\/)|~\/|file:\/\/)[^>\n]*)>|((?:\/(?!\/)|~\/|file:\/\/)(?:[^()\n]|\([^()\n]*\))*))\)/g;
-const shortLink = (_, label, a, b) => {
-  const [, file, at] = (a ?? b).replace(/#L(\d+)(?:-L?(\d+))?$/, (m, x, y) => `:${x}${y ? `-${y}` : ''}`).match(/^(.*?)\/?(?::(\d+(?:[-–:]\d+)*))?$/);
-  const name = file.split('/').pop(), where = at ? `${name}:${at}` : name;
+// 执行方引用本机文件写成 [文件名](/本机绝对路径:行号)，路径又多半在临时工作区里，清掉就打不开（#203）。
+// 页面上只留文件名和行号；派活时带项目里的相对路径（inRepo），同名文件分得清，也不占说明的字数。网页链接、站内地址、代码不动。
+// 标签和地址都限了长度：不限的话，一长串没合上的括号会让正则跑上几十秒
+const HOME = '(?:\\/(?:Users|home|root|private|tmp|var|opt|Volumes)\\/|~\\/|file:\\/\\/)';
+const LOCAL = new RegExp(`\`[^\`\\n]*\`|\\[([^\\]\\n]{1,200})\\]\\((?:<(${HOME}[^>\\n]{0,600})>|(${HOME}(?:[^()\\n]|\\([^()\\n]{0,100}\\)){0,600}))\\)`, 'g');
+const decoded = x => { try { return decodeURIComponent(x); } catch { return x; } };
+const shortLink = inRepo => (all, label, a, b) => {
+  if (!label) return all; // 行内代码
+  const full = (a ?? b).replace(/#L(\d+)(?:-L?(\d+))?$/, (_, x, y) => `:${x}${y ? `-${y}` : ''}`), at = full.match(/:(\d+(?:[-–:]\d+)*)$/)?.[1];
+  const file = decoded(at ? full.slice(0, -at.length - 1) : full).replace(/\/$/, ''), name = file.split('/').pop();
+  if (inRepo) { const to = `${inRepo(file)}${at ? `:${at}` : ''}`; return !name || label.includes(name) || label === at ? to : `${label}（${to}）`; }
   if (!name || label.includes(name)) return at && !/:\d/.test(label) ? `${label}:${at}` : label;
-  return at && label.endsWith(at) ? label : `${label}（${where}）`;
+  return at && (label === at || label.endsWith(`:${at}`)) ? label : `${label}（${name}${at ? `:${at}` : ''}）`;
 };
-export const fileLinks = text => { let code = false; return String(text).split('\n').map(x => { if (/^\s*```/.test(x)) { code = !code; return x; } return code ? x : x.replace(LOCAL, shortLink); }).join('\n'); };
+// 代码块怎么算开头，和 public/md.js 一样：一行写完的三个反引号不算
+export const fileLinks = (text, inRepo) => { let code = false; return String(text).split('\n').map(x => { if (code ? /^\s*```/.test(x) : /^\s*```[^`]*$/.test(x)) { code = !code; return x; } return code ? x : x.replace(LOCAL, shortLink(inRepo)); }).join('\n'); };
+// T3 的工作区和项目目录去掉，只留项目里的相对路径；不在项目里的照原样
+export const repoPath = project => file => file.replace(/^.*\/\.t3\/worktrees\/[^/]+\/[^/]+\//, '').replace(project ? `${project.replace(/\/$/, '')}/` : '\n', '');
 
 // 一句话只用得着开头这一段；不设上限的话，一条几万字没有标点的记录会让正则跑上好几秒
 const head = (text, max = 3000) => String(text ?? '').slice(0, max);

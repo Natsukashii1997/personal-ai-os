@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { CHROME, openPage, replies } from './helpers/chrome.mjs';
+import net from 'node:net';
+import { CHROME, askPage, connect, openPage, replies } from './helpers/chrome.mjs';
 
 const PAGE = `<!doctype html><title>x</title><script>addEventListener('load', () => {
   const d = document.createElement('dialog');
@@ -52,4 +53,13 @@ test('连接断了：在等的全部马上报错，之后再发也当场报；�
   await assert.rejects(r.send('E'), /断了，E 没发出去/);
   r.got({ id: sent[2].id, result: 1 });
   assert.equal(sent.length, 4);
+});
+
+test('对方收了连接却不回话：取调试地址、建连接都到点就报，不干等', { timeout: 10_000 }, async t => {
+  const held = [], server = net.createServer(s => { s.on('error', () => {}); held.push(s); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => { held.forEach(s => s.destroy()); server.close(); });
+  const { port } = server.address();
+  await assert.rejects(askPage(port, 300), /timeout/i);
+  await assert.rejects(connect(`ws://127.0.0.1:${port}/`, 300), /0\.3 秒没连上/);
 });

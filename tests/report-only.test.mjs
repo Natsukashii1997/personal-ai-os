@@ -13,7 +13,7 @@ import { fakeWorkbench } from './helpers/fake-workbench.mjs';
 import { at, devRun, makeT3Db } from './helpers/t3-db.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { scoresOf } from '../workbench/scores.mjs';
-import { fileLinks } from '../workbench/say.mjs';
+import { fileLinks, repoPath } from '../workbench/say.mjs';
 import { buildWork, reportText } from '../workbench/works.mjs';
 
 const FILE = fileURLToPath(new URL('../workflows/paios.ts', import.meta.url));
@@ -171,14 +171,23 @@ test('报告：做成只看交没交回全文；核对没过、没核对成都�
 });
 
 test('本机文件的链接只留文件名和行号，网页链接和代码块不动；全文、没改好的问题、结论都一样', t => {
-  const at1 = '/work/.t3/worktrees/demo/t3-1/docs';
+  const at1 = '/Users/x/.t3/worktrees/demo/t3-1/docs';
   for (const [from, to] of [
     [`[清单.md](${at1}/清单.md)`, '清单.md'], [`[清单.md](<${at1}/有 空格/清单.md:9>)`, '清单.md:9'], [`[清单.md:5-14](${at1}/清单.md:5-14)`, '清单.md:5-14'],
     [`[343-345](${at1}/地图.md:343-345)`, '343-345'], [`[历史快照](${at1}/a(1)/决策.md#L7)`, '历史快照（决策.md:7）'], [`[资料](${at1}/)`, '资料（docs）'],
     [`见 [甲.md](${at1}/甲.md:1)、[乙.md](~/乙.md)。`, '见 甲.md:1、乙.md。'],
     ['[官网](https://a.b/c)', '[官网](https://a.b/c)'], ['[同源](//a.b/c)', '[同源](//a.b/c)'], ['[相对](docs/a.md)', '[相对](docs/a.md)'],
-    ['```\n[a](/x/a.md)\n```\n[a.md](/x/a.md)', '```\n[a](/x/a.md)\n```\na.md'],
+    ['[设置页](/settings)', '[设置页](/settings)'], [`[\`a.md\`](${at1}/a.md:3)`, '`a.md`:3'], [`\`h[i](${at1}/g)\``, `\`h[i](${at1}/g)\``],
+    [`[第19](${at1}/a.md:9)`, '第19（a.md:9）'], [`[清单.md](${at1}/%E6%B8%85%E5%8D%95.md:3)`, '清单.md:3'],
+    [`\`\`\`\n[a](${at1}/a.md)\n\`\`\`\n[a.md](${at1}/a.md)`, `\`\`\`\n[a](${at1}/a.md)\n\`\`\`\na.md`],
+    [`\`\`\`js x\`\`\`\n[a.md](${at1}/a.md)`, '```js x```\na.md'],
   ]) assert.equal(fileLinks(from), to);
+  // 派活用的：项目里的相对路径，同名文件分得清；项目外的照原样
+  const rel = x => fileLinks(x, repoPath('/Users/x/demo'));
+  assert.equal(rel(`[a.md:3](${at1}/a.md:3) 和 [a.md](/Users/x/demo/web/a.md)、[7](${at1}/b.md:7)、[旧稿](/Users/x/other/c.md)`), 'docs/a.md:3 和 web/a.md、docs/b.md:7、旧稿（/Users/x/other/c.md）');
+  for (const odd of ['\u2028', '\r', '%']) assert.doesNotThrow(() => fileLinks(`[a.md](${at1}/a${odd}.md:3)`));
+  // 没合上的括号、一长串冒号：不会卡
+  for (const bad of ['['.repeat(200_000), `[a](${at1}/${':1'.repeat(100_000)})`]) { const t0 = Date.now(); fileLinks(bad); assert.ok(Date.now() - t0 < 3000, '太慢'); }
   const link = `[清单.md:9](${at1}/清单.md:9)`, r = reportRun();
   const work = buildWork(treeOf(t, [reportRun({ result: { ...r.result, text: `## 结论\n对不上，见 ${link}`, verdict: 'fix', issues: [`行号错了 ${link}`], report: { ...CARD, lead: `见 ${link}` } } })])(db => db.work('rep')));
   assert.equal(work.report.doc.text, '## 结论\n对不上，见 清单.md:9');
@@ -233,6 +242,16 @@ test('打回：带着他写的原因、原来的任务和上一份全文重写�
   assert.equal(name, 'paios-report');
   assert.match(input.task, /^重写「评审登录页」[\s\S]*没说先改哪一处[\s\S]*原来的任务：\n评审登录页[\s\S]*上一份报告：\n## 结论/);
   assert.equal(got.work.marks.sign.status, 'reject');
+});
+
+test('打回时上一份全文和没改好的问题里的文件，带的是项目里的相对路径', async t => {
+  const r = reportRun(), link = f => `[a.md:3](/Users/x/.t3/worktrees/p1/t3-1/${f}:3)`;
+  const w = await fakeWorkbench(t, { done: [{ id: 'rep', project: '/repo/p1', run: { ...r, id: 'rep', result: { ...r.result, verdict: 'fix', text: `${link('docs/a.md')} 与 ${link('web/a.md')}`, issues: [`行号错了 ${link('web/a.md')}`] } } }] });
+  const got = await call(w, 'api/works/rep', { kind: 'sign', status: 'reject', note: '改好' });
+  assert.equal(got.status, 200, JSON.stringify(got.error));
+  const [[, input]] = sent(w);
+  assert.match(input.task, /- 行号错了 web\/a\.md:3\n[\s\S]*上一份报告：\ndocs\/a\.md:3 与 web\/a\.md:3$/);
+  assert.equal(got.work.report.doc.text, 'a.md:3 与 a.md:3');
 });
 
 test('换过人的报告：打回和停掉后接着写，都还用那几个人；不带接 PR、合并这些', async t => {

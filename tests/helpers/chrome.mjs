@@ -88,6 +88,14 @@ export function replies(post, ms = 60_000) {
   };
 }
 
+// 取页面的调试地址、建连接，也都有时限：对方收了连接却不回话时不干等
+export const askPage = async (port, ms = 5000) => (await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(ms) })).json()).find(x => x.type === 'page');
+export const connect = (url, ms = 15_000) => new Promise((resolve, reject) => {
+  const ws = new WebSocket(url), late = setTimeout(() => { reject(new Error(`${ms / 1000} 秒没连上 Chrome 的调试接口`)); ws.close(); }, ms);
+  ws.onopen = () => { clearTimeout(late); resolve(ws); };
+  ws.onerror = () => { clearTimeout(late); reject(new Error('连不上 Chrome 的调试接口')); };
+});
+
 // imageRecords：图片请求记录的上限（已完成、在途各这么多条），见下文；只有测上限时才调小。
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
@@ -106,15 +114,10 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   let target;
   for (const end = Date.now() + 45_000; Date.now() < end && !target;) {
     await sleep(100);
-    try { target = (await (await fetch(`http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}/json`, { signal: AbortSignal.timeout(5000) })).json()).find(x => x.type === 'page'); } catch { /* 还没起来 */ }
+    try { target = await askPage(fs.readFileSync(portFile, 'utf8').split('\n')[0]); } catch { /* 还没起来 */ }
   }
   if (!target) throw new Error('Chrome 45 秒没起来');
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    const late = setTimeout(() => reject(new Error('15 秒没连上 Chrome 的调试接口')), 15_000);
-    ws.onopen = () => { clearTimeout(late); resolve(); };
-    ws.onerror = () => { clearTimeout(late); reject(new Error('连不上 Chrome 的调试接口')); };
-  });
+  const ws = await connect(target.webSocketDebuggerUrl);
   const { send, got, lost: dropped } = replies(x => ws.send(x), patience), errors = [];
   ws.onclose = () => dropped('和 Chrome 的连接断了');
   // Chrome 自己发出的图片请求：加载方式、收到的状态码、失败原因，按完成先后记下。

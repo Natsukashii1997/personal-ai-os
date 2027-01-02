@@ -7,12 +7,12 @@
 ## 真跑第二轮：检查不再挂死，报告里的长路径收短（2027-01-02，Claude，四批上线后的真跑；已提交 claude/202-chrome-timeout，合并和上线见 PR）
 
 - 时间：开工 2027-01-02 12:51（issue 建立时间）。#202、#203。
-- 改了哪些文件：`tests/helpers/chrome.mjs`（给 Chrome 发命令、取调试地址、建连接都有时限，连接断了马上报）；`workbench/say.mjs`、`report-only.mjs`（本机文件的链接只留文件名和行号）。登记在 DECIDED.md 2027-01-02 最后一行。
-- 测试：`tests/chrome-click.test.mjs` 加 2 条、`tests/report-only.test.mjs` 加 1 条，改坏都会红。全量结果见 PR。
+- 改了哪些文件：`tests/helpers/chrome.mjs`（给 Chrome 发命令、取调试地址、建连接都有时限，连接断了马上报）；`workbench/say.mjs`、`report-only.mjs`（本机文件的链接只留文件名和行号）、`server.mjs`（打回重写时带项目里的相对路径）。登记在 DECIDED.md 2027-01-02 最后一行。
+- 测试：`tests/chrome-click.test.mjs` 加 3 条、`tests/report-only.test.mjs` 加 2 条，改坏都会红。全量结果见 PR。
 - 验证环境：替身，加拿真跑的那份报告（CarvoMOTO，不进仓库）试过。真页面的结果写在 PR。
 - 外部前提与实测：无。
 - 发布与回读：动了工作台服务端，合并后重启工作台。回滚：退回本 PR、重启。
-- 遗留：Chrome 那次为什么没回音，日志里没有，不知道；下次会报出是哪个命令。
+- 遗留：CI 那次 Chrome 为什么没回音，日志里没有，不知道。本机推送时又碰到一次，新时限报出了是哪个命令；压测 `roster-draft` 那条，机器负载约 150 时 24 次卡 4 次，负载降下来后 92 次没卡，卡的步骤不固定，推断是机器太忙。
 - 本轮新坑：L-13。
 
 ## 真跑发现：T3 没登记的项目派了必停（2027-01-02，Claude，四批上线后的真跑；已提交 claude/200-t3-project，合并和上线见 PR）
