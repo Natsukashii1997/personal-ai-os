@@ -468,7 +468,7 @@ const threadProblems = (raw) => {
   const words = (word, a = 0, b = mask.length) => [...mask.slice(a, b).matchAll(new RegExp(String.raw`\b${word}\b`, "g"))].map((m) => a + m.index);
   // 只有「只交报告」（#196）许从 reportBase 开：没接 GitHub 的项目没有 origin/main。照样得是独立 worktree，出了那条工作流就不许用
   const WT = String.raw`\{\s*type:\s*"worktree"(?: as const)?,\s*baseRef:\s*(?:"origin\/main"|reportBase),?\s*\}`;
-  const from = src.search(/workflow\(\s*"paios-report"/), next = mask.indexOf("\nworkflow(", from + 1), to = next < 0 ? src.length : next;
+  const from = src.search(/workflow\(\s*"paios-report"/), next = mask.slice(from + 1).search(/\n(?:const \w+ = )?workflow\(/), to = next < 0 ? src.length : from + 1 + next;
   for (const i of words("reportBase")) if (from < 0 || i < from || i >= to) out.push(`reportBase 只许「只交报告」用：${line(i)}`);
   // 共用的 worktree 配置：叫什么名字、带不带类型标注、包不包 Object.freeze 都行，但只许定义后原样交给 workspace，不许再改、再传给别处
   const defs = [...src.matchAll(new RegExp(String.raw`const (\w+)(?:\s*:[^=]+?)?\s*=\s*(?:Object\.freeze\(\s*)?${WT}\s*\)?;`, "g"))].filter((m) => mask.startsWith("const ", m.index));
@@ -542,6 +542,9 @@ test("反例：漏写权限、换权限、不开 worktree、改写共用配置�
   assert.match(bad('workspace: reportWs, runtimeMode: "full-access"', "workspace: reportWs", main), /没带 runtimeMode/);
   assert.match(bad(DEF, 'const ws = { type: "worktree" as const, baseRef: reportBase };'), /reportBase 只许「只交报告」用/);
   assert.match(bad(DEF, 'const ws = { type: "worktree" as const, baseRef: reportBase };', main), /reportBase 只许「只交报告」用/);
+  // 紧跟在它后面新加一条、写成 const 名字 = workflow( 的，也借不到
+  const NEXT = "// ───────────────────────── paios-precheck";
+  assert.match(bad(NEXT, `const evil = workflow("evil", {}, function* (p) { const reportBase = "HEAD"; const evilWs = { type: "worktree" as const, baseRef: reportBase }; });\n${NEXT}`, main), /reportBase 只许「只交报告」用/);
   // 同名的共用配置有一处不是 worktree：那一处算另作他用
   assert.match(bad(DEF, 'const ws = { type: "project" as const };', main), /ws 只许定义后原样交给 workspace/);
   // 不该红的：换个名字并冻结、带类型标注并换行、调用处换行加末尾逗号、注释和字符串里提到这两个词
