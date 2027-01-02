@@ -56,6 +56,9 @@ test('停掉的那件手上有挂起项：不拿来催他，报告里照样看�
   assert.equal((await call(w, 'api/works/live/stop', {})).verified, true);
   assert.deepEqual((await w.state()).waits.filter(x => x.workId === 'live'), []);
   assert.ok((await get(w, 'api/works/live')).work.report.pending.some(p => /Excel/.test(p.raw.q)), '报告里照样列');
+  // 点了「有条件接收」就是他要留着，页面也说留在待处理里等他定
+  assert.equal((await call(w, 'api/works/live', { kind: 'sign', status: 'cond' })).status, 200);
+  assert.equal((await w.state()).waits.filter(x => x.workId === 'live').length, 1);
 });
 
 test('等确认拆法时停掉的：接着做不能跳过拆法变成一次做完，要回模版重新发起', async t => {

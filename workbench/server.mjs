@@ -1199,8 +1199,8 @@ export function createWorkbenchApi(options = {}) {
 
   async function openItems(tree, entries, own) {
     const kept = own.sign?.status === 'cond';
-    // 他自己停掉的不再拿里面的事来问；要接着做，到那份报告里点
-    if ((own.sign && !kept) || isRunning(tree.run) || stoppedByOwner(tree.run) || (!kept && Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS))) return [];
+    // 他自己停掉的不再拿里面的事来问，要接着做到那份报告里点；点了有条件接收就是要留着，照列
+    if ((own.sign && !kept) || isRunning(tree.run) || (!kept && stoppedByOwner(tree.run)) || (!kept && Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS))) return [];
     const held = heldOf(entries, tree);
     // 顶栏只收挂起项和停下等人的任务；没有候选的历史记录不必每次刷新都重画整份报告。
     const result = tree.run.result;
