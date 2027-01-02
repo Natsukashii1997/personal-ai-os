@@ -235,7 +235,18 @@ test('打回时说明放不下：截上一份报告，写明截掉了、去哪�
   assert.equal((await call(w, 'api/works/rep', { kind: 'sign', status: 'reject', note: '因'.repeat(1900) })).status, 200);
   const { task } = sent(w)[0][1];
   assert.ok(task.length <= 20_000, String(task.length));
-  assert.match(task, /后面截掉了；全文运行 t3 workflow show rep 看/);
+  assert.match(task, /后面截掉了；全文运行 t3 workflow show rep --json 看 text/);
+});
+
+test('打回时原因、问题清单、任务全都很长：照样派得出去，截了哪样都写明', async t => {
+  const r = reportRun(), issues = Array.from({ length: 12 }, () => '问'.repeat(250));
+  const w = await fakeWorkbench(t, { done: [{ id: 'rep', project: '/repo/p1', run: { ...r, id: 'rep', input: { ...r.input, task: '任'.repeat(16_000) }, result: { ...r.result, verdict: 'none', issues, why: '额度用完', text: '文'.repeat(6000) } } }] });
+  assert.equal((await call(w, 'api/works/rep', { kind: 'sign', status: 'reject', note: '因'.repeat(2000) })).status, 200);
+  const { task } = sent(w)[0][1];
+  assert.ok(task.length <= 20_000, String(task.length));
+  assert.match(task, /上一轮指出的，改没改好没核对：\n- 问/);
+  assert.match(task, /后面截掉了；全部运行 t3 workflow show rep --json 看 issues/);
+  assert.match(task, /太长，后面还有 1000 字没带上/);
 });
 
 test('报告全文的 Markdown：原文标签只当字；一行写完的三个反引号不吞后文；十万行也快', async () => {
