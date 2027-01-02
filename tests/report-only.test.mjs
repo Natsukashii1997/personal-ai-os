@@ -186,8 +186,9 @@ test('本机文件的链接只留文件名和行号，网页链接和代码块�
   const rel = x => fileLinks(x, repoPath('/Users/x/demo'));
   assert.equal(rel(`[a.md:3](${at1}/a.md:3) 和 [a.md](/Users/x/demo/web/a.md)、[7](${at1}/b.md:7)、[旧稿](/Users/x/other/c.md)`), 'docs/a.md:3 和 web/a.md、docs/b.md:7、旧稿（/Users/x/other/c.md）');
   for (const odd of ['\u2028', '\r', '%']) assert.doesNotThrow(() => fileLinks(`[a.md](${at1}/a${odd}.md:3)`));
-  // 没合上的括号、一长串冒号：不会卡
-  for (const bad of ['['.repeat(200_000), `[a](${at1}/${':1'.repeat(100_000)})`]) { const t0 = Date.now(); fileLinks(bad); assert.ok(Date.now() - t0 < 3000, '太慢'); }
+  // 没合上的括号、一长串冒号：不会卡。另起进程跑一百万字，写成平方级的两分钟也跑不完
+  const code = `const { fileLinks } = await import(${JSON.stringify(new URL('../workbench/say.mjs', import.meta.url).href)}); fileLinks('['.repeat(1e6)); fileLinks('[a](/Users/x/' + ':1'.repeat(5e5) + ')');`;
+  execFileSync(process.execPath, ['--input-type=module', '-e', code], { timeout: 120_000 });
   const link = `[清单.md:9](${at1}/清单.md:9)`, r = reportRun();
   const work = buildWork(treeOf(t, [reportRun({ result: { ...r.result, text: `## 结论\n对不上，见 ${link}`, verdict: 'fix', issues: [`行号错了 ${link}`], report: { ...CARD, lead: `见 ${link}` } } })])(db => db.work('rep')));
   assert.equal(work.report.doc.text, '## 结论\n对不上，见 清单.md:9');
