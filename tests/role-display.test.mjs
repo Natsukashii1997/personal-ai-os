@@ -47,10 +47,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   await shows('审查跟着设置', flow, '实现:claude 审查:claude 合并:sys 主干检查:sys');
   assert.equal(await joined(), 'claude sys');
   await wf('task');
-  await shows('分步推进', flow, '拆解:claude 方案评审:gpt 接口线:claude 界面线:claude 汇合审查:claude 合并:sys 主干检查:sys');
-  // 还没接上工作流的几条不归负责人设置管
-  await wf('hotfix');
-  await shows('紧急修 Bug 不变', flow, '复现定位:claude 最小修复:claude 回归验证:codex');
+  await shows('分步推进', flow, '拆解:claude 实现:claude 审查:claude 合并:sys 主干检查:sys 进度核对:claude');
   await wf('dev');
 
   // 版本说明；在同一个弹窗里换人保存，切回来和底下的模版页都当场换
@@ -84,7 +81,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) test(`浏览器 ${widt
   assert.match(await icons('#s3live'), /^实现:1antigravity 审查:1claude /);
   const booked = await p.run(`import('/queue.js').then(m => { const d = document.createElement('div'); d.innerHTML = m.bookedView({ id: 'b1', workflow: 'task', implementer: 'claude', task: '改一处', from: new Date(Date.now() + 36e5).toISOString(), until: new Date(Date.now() + 72e5).toISOString() }, { plan: 'codex', impl: 'antigravity', review: 'claude' });
     return [...d.querySelectorAll('.hq-row')].map(e => e.querySelector('.hq-name').textContent + ':' + e.querySelectorAll('.hq-who > *').length).join(' '); })`);
-  assert.match(booked, /^拆解:1 方案评审:1 实现:1 审查:1 /);
+  assert.match(booked, /^拆解:1 实现:1 审查:1 合并:1 主干检查:1 进度核对:1$/);
 
   put('坏的');
   assert.equal((await w.state()).roles, null);

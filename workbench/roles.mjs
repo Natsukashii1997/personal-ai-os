@@ -26,6 +26,9 @@ export const crewOf = roles => roles && {
   review: rolePicks(roles, 'review').find(x => !samePick(x, roles.impl.first)).who,
 };
 
+// 额度提醒用：每个环节会用到谁，首选在前、备用在后
+export const staffOf = roles => Object.fromEntries(ROLES.map(k => [k, rolePicks(roles, k).map(x => x.who)]));
+
 const CACHE = { claude: 'claudeAgent', codex: 'codex', antigravity: 'antigravity' };
 const LEVEL_ID = { claude: 'effort', codex: 'reasoningEffort', antigravity: 'thought_level' };
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -101,5 +104,10 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     chain = run.catch(() => {});
     return run;
   }
-  return { list, save, names, crew: async () => crewOf((await load()).roles) };
+  // 给 /api/state：页面画分工用的 roles，没设置过是 null；额度提醒用的 staff 是下一次派活真会用到的人，没设置过照默认，设置坏了是 null
+  async function now() {
+    const { roles, problem } = await load();
+    return { roles: crewOf(roles), staff: problem ? null : staffOf(roles ?? defaultRoles(await writer())) };
+  }
+  return { list, save, names, now };
 }

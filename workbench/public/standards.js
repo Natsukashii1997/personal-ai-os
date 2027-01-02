@@ -34,7 +34,7 @@ function details(kind, v, current, runId, crew) {
     ${v.acceptance ? section('每次派单附加的验收要求', v.acceptance) : ''}
     <h4>${kind === 'dev' ? '依次执行 · 碰到要你选的事才停下问你' : '拆解后，每步重复实现、审查、合并和主干检查'}</h4>
     ${steps(kind, v.implementer, crew)}
-    <p class="std-small">通过本机 T3 执行，不可用时按原规则换家。托管时不等你，超出授权的事项留给你。</p>
+    <p class="std-small">通过本机 T3 执行。首选做不了时换一次备用，备用也不行就放下并通知你。托管时不等你，超出授权的事项留给你。</p>
     ${info ? `<div class="std-record">${info}${runId ? button('report', v.verified ? '看试跑报告' : '查看试跑') : ''}</div>` : ''}
     </div><footer><span>只影响之后的新任务，已排队和已开工的不变</span>${action}</footer>`;
 }

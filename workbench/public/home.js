@@ -1,12 +1,13 @@
 // ① 交代：输入框、任务推荐（来源是真实记录）、选项目、附件
-import { $, all, api, byPlace, en, esc, folder, imeKey, keep, mascot, motion, sleep, toast } from './ui.js';
+import { $, all, api, byPlace, en, esc, folder, imeKey, keep, mascot, motion, put, sleep, toast } from './ui.js';
+import { sameTask } from './standard-plan.js';
 import { generateTaskId } from './time.js';
 
 // 待办推荐的完整说明只属于推荐它的那个项目（idea.project）。改版前存下的没记来源，分不清是哪个项目的，丢掉完整说明、只留输入框里的字
 const bound = x => (x && typeof x.project === 'string' && x.project && typeof x.task === 'string' ? x : null);
 export const draft = { text: keep.get('draft', ''), project: keep.get('project', null), idea: bound(keep.get('idea', null)), id: null, sig: '' };
 if (!draft.idea && keep.get('idea', null)) keep.set('idea', null);
-let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, idx = 0, typed = 0, onSubmit = () => {}, onOpenProj = () => {}, onClosePop = () => {};
+let projects = [], src = [], active = -1, gen = 0, current = null, composing = false, carried = false, idx = 0, typed = 0, onSubmit = () => {}, onOpenProj = () => {}, onClosePop = () => {};
 let recIdx = -1, markHoverShift = 0, atMatch = null, atKb = 0, attachments = [], dragDepth = 0;
 
 const ta = $('#ta'), ghost = $('#ghost'), gtext = $('#gtext'), comp = $('#composer'), send = $('#send'), compBox = $('#compBox');
@@ -27,7 +28,9 @@ function updateMarkFade() {
 }
 function renderAttachments() {
   if (!attList) return;
-  attList.innerHTML = attachments.map((a, i) => `<span class="att-chip" title="${esc(a.name)}"><span>${esc(a.name)}</span><button type="button" data-rm-att="${i}" aria-label="移除 ${esc(a.name)}">×</button></span>`).join('');
+  // 推荐来的任务改过字：看得见原来的完整说明还带着，也去得掉（#192）
+  const i = ideaOn(), own = i && i.task !== i.text && i.text !== ta.value.trim();
+  put(attList, (own ? `<span class="att-chip" title="${esc(i.task)}"><span>带着原来的说明</span><button type="button" data-rm-idea aria-label="不带原来的说明">×</button></span>` : '') + attachments.map((a, i) => `<span class="att-chip" title="${esc(a.name)}"><span>${esc(a.name)}</span><button type="button" data-rm-att="${i}" aria-label="移除 ${esc(a.name)}">×</button></span>`).join(''));
 }
 function syncRecKb() {
   all('#recs .rec').forEach((el, j) => el.classList.toggle('kb', j === recIdx));
@@ -51,6 +54,7 @@ function checkAtMention() {
 function pickProjectOption(path) {
   if (path !== draft.project) dropIdea();
   setProject(path);
+  renderAttachments();
   if (atMatch) {
     const v = ta.value;
     ta.value = v.slice(0, atMatch.start) + v.slice(atMatch.end);
@@ -63,11 +67,20 @@ function pickProjectOption(path) {
   renderProjOptions('');
 }
 
-// 从待办推荐里选的，输入框里只放标题；没改过、也还是推荐它的那个项目，才换成执行方能照着做的完整说明再发
+// 从推荐里选的，输入框里只放标题，派给推荐它的那个项目时换成执行方能照着做的完整说明；
+// 改过字的，他写的放前面、以它为准，原来的说明跟在后面（#192，以前改一个字原说明就丢了）
 export const taskText = () => {
-  const i = draft.idea, text = draft.text.trim();
-  return i && i.project === draft.project && i.text === text ? i.task : text;
+  const i = ideaOn(), text = draft.text.trim();
+  if (!i) return text;
+  if (i.text === text) return i.task;
+  return i.task === i.text ? text : `${text}\n\n这件事是从推荐里选的，上面是改过的说法，以上面为准。原来的完整说明：\n${i.task}`;
 };
+// 现在这份草稿算不算推荐来的。附件那行的路径是页面自己加的，不算他写的字。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
+export function ideaOn() {
+  const i = draft.idea;
+  return i && i.project === draft.project && sameTask(i.text, draft.text.replace(/^附件：\/.*$/gm, '').trim()) ? i : null;
+}
+const carrying = () => { const i = ideaOn(); return !!i && i.task !== i.text; };
 // 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上
 const dropIdea = () => { draft.idea = null; keep.set('idea', null); };
 
@@ -81,7 +94,7 @@ export function draftId(extra) {
 // 草稿要派去的项目还在名册里、能写，才能派单；派不了时各处说同一句
 export const PROJECT_LOST = '原来的项目无法派单，请先核对项目名册';
 export const projectReady = () => !!projectOf(draft.project)?.writeAllowed;
-const hasDraft = () => !!(draft.text.trim() || draft.idea);
+const hasDraft = () => !!draft.text.trim();
 
 // 名册刷新后原来的项目不见了或不能写：有草稿就不替他改投别的项目，按钮上照旧写原来那个，派单时拦住，等他在弹层里重选；
 // 没有草稿（头一次进来、刚发完）才换成第一个能写的。
@@ -207,18 +220,27 @@ export function update() {
   ta.style.height = `${Math.max(48, ta.scrollHeight)}px`;
   draft.text = ta.value;
   keep.set('draft', ta.value);
+  // 说明从带着变成不带，要说一声；输入法组字途中和清空的时候先不判，等他打完
+  if (!composing && draft.text.trim()) {
+    const on = carrying();
+    if (carried && draft.idea && !on) toast('看着是另一件事，原来的说明不带了');
+    carried = on;
+  }
+  renderAttachments();
   updateMarkFade();
 }
-export function fill(text, project, { focus = true, task = null } = {}) {
+export function fill(text, project, { focus = true, task = null, src = null } = {}) {
   stopGhost();
   ta.value = text;
   typed = text.length;
-  draft.idea = task && task !== text && project ? { text: text.trim(), task, project } : null;
+  draft.idea = task && project && (task !== text || src) ? { text: text.trim(), task, project, ...(src && { src }) } : null;
   keep.set('idea', draft.idea);
+  carried = false;
   if (focus) { ta.focus(); ta.setSelectionRange(text.length, text.length); }
   update();
   // 草稿先落下再定项目：拿旧工程当底稿时，它的项目已经派不了，也照旧留着、开始时拦住
   if (project) setProject(project);
+  carried = carrying();
 }
 // 草稿清掉以后原项目还是派不了的，和刷新页面一样换成第一个能写的
 export const clearDraft = () => { draft.sig = ''; draft.id = null; ta.value = ''; typed = 0; draft.idea = null; keep.set('idea', null); attachments = []; renderAttachments(); update(); if (!projectReady()) setProject(draft.project); };
@@ -245,7 +267,12 @@ async function attachFile(file) {
   if (!file) return;
   try {
     const saved = await api(`/api/files?name=${encodeURIComponent(file.name)}`, file, { raw: true });
-    fill(`${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`, null);
+    stopGhost();
+    ta.value = `${ta.value.trimEnd()}${ta.value.trim() ? '\n' : ''}附件：${saved.path}`;
+    typed = ta.value.length;
+    ta.focus();
+    ta.setSelectionRange(typed, typed);
+    update();
     if (attachments.length < 3 && !attachments.some(a => a.path === saved.path)) {
       attachments.push({ name: saved.name, path: saved.path });
       renderAttachments();
@@ -270,6 +297,7 @@ export function initHome({ submitted, openProj, closePop }) {
   }, { passive: true });
   heroH1?.addEventListener('pointerleave', () => { markHoverShift = 0; updateMarkFade(); });
   attList?.addEventListener('click', e => {
+    if (e.target.closest('[data-rm-idea]')) { dropIdea(); renderAttachments(); ta.focus(); return; }
     const b = e.target.closest('[data-rm-att]');
     if (!b) return;
     const [removed] = attachments.splice(Number(b.dataset.rmAtt), 1);
@@ -304,7 +332,7 @@ export function initHome({ submitted, openProj, closePop }) {
     const b = e.target.closest('.rec[data-j]');
     if (!b) return;
     const x = src[active].items[Number(b.dataset.j)];
-    fill(x.full ?? x.t, x.project, { task: taskOf(x) });
+    fill(x.full ?? x.t, x.project, { task: taskOf(x), src: x.src });
     mascot.event('pick');
   });
   ta.addEventListener('compositionstart', () => { composing = true; stopGhost(); });
@@ -354,7 +382,7 @@ export function initHome({ submitted, openProj, closePop }) {
         return;
       }
     }
-    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current) }); return; }
+    if (e.key === 'ArrowRight' && !hasText() && current) { e.preventDefault(); fill(current.full ?? current.t, current.project, { task: taskOf(current), src: current.src }); return; }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
   });
   send.addEventListener('click', submit);

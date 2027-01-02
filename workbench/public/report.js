@@ -10,7 +10,7 @@ import { autoTo, glide } from './process.js';
 import { projectOf } from './home.js';
 
 const RS = { work: null, open: null, evOpen: false, played: false, seen: false, busy: null };
-let go = { process() {}, refresh: async () => {} };
+let go = { process() {}, ideas() {}, refresh: async () => {} };
 
 const YOU = '<i class="you">N</i>', WHO = ['claude', 'gpt', 'antigravity', 'codex', 'you'];
 const sumBy = D => D.spans.reduce((o, s) => { o[s.a] = (o[s.a] || 0) + (Date.parse(s.to) - Date.parse(s.from)) / 60_000; return o; }, {});
@@ -53,7 +53,7 @@ function chart(D, sum) {
 
 const BTN = { change: ['改', '不改'], resume: ['接着做', '先放着'] };
 const RECEIPT = { change: { yes: '派了一件小活去改', no: '不改，维持现在这样' }, resume: { yes: '已经接着做了', no: '先放着，分支都留着' } };
-const SIGNED = { pass: ['已签收', '已归档到结果里，这个工程关闭了'], cond: ['有条件接收', '已归档，没定的事留在待处理里'], reject: ['已打回返修', '开了返修线程，修完会再出一份报告'] };
+const SIGNED = { pass: ['已签收', '没回的事不再提醒'], cond: ['有条件接收', ''], reject: ['已打回返修', '开了返修线程，修完会再出一份报告'] };
 
 export function report(D, M = {}) {
   const ans = M.answers ?? {}, asks0 = D.pending.filter(p => !p.gone || ans[p.id]), left = asks0.filter(p => !ans[p.id]), cur = left.find(p => p.id === RS.open) || left[0];
@@ -69,7 +69,7 @@ export function report(D, M = {}) {
       <button type="button" class="bt pr" ${p.planOnly ? 'data-plan-setup' : `data-pend="${p.id}" data-choice="yes"`} data-k="yes"${busy ? ' disabled' : ''}>${p.planOnly ? '回到模版' : BTN[p.act][0]}</button><button type="button" class="bt" data-pend="${p.id}" data-choice="no" data-k="no"${busy ? ' disabled' : ''}>${BTN[p.act][1]}</button></div></div></div>`;
   }).join('');
 
-  const signed = SIGNED[M.sign?.status];
+  const signed = M.sign?.status === 'cond' ? [SIGNED.cond[0], left.length ? `还有 ${left.length} 件没回，留在待处理里等你定` : '要你定的都回过了'] : SIGNED[M.sign?.status];
   const gain = D.gain.length ? `<div class="rp-gain"><div class="hd"><span></span><span>原来</span><span>现在</span></div>${D.gain.map(([k, a, b]) => `<div><span>${esc(k)}</span><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`
     : D.out.length ? `<ul class="rp-out">${D.out.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '';
   const made = gain ? `    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.liveAt ? `${hm(D.liveAt)} ` : ''}${D.live}</span></div>
@@ -102,11 +102,11 @@ ${D.ok ? made + asks : asks + made}
     <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad ? ' b' : ''}">${bad ? `${bad} 项对不上` : blank.length ? `${matched} 项一致，${blank.length} 项没查到` : D.st === '待核对' ? '执行记录待核对' : D.check.length > 1 ? `${D.check.length} 项全部一致` : D.check.length ? '对得上' : ''}</span></div>
       <div class="rp-row"><div>${D.check.length ? `报告里的数，又从${/^[A-Z]/.test(D.src) ? ' ' : ''}${esc(D.src)}单独算了一遍` : '没有开 PR，没有可以单独核对的数'}<p>${bad ? esc(diff.map(([n, a, b]) => `${n}${/\w$/.test(n) ? ' ' : ''}对不上：报告写 ${a}，单独查到 ${b}`).join('；')) : D.check.length ? `比了${/^[A-Z]/.test(D.check[0][0]) ? ' ' : ''}${esc(D.check.map(c => c[0]).slice(0, 8).join('、'))}${D.check.length > 8 ? `等 ${D.check.length} 项` : ''}` : ''}</p></div>${D.cmd ? `<button type="button" class="rp-copy" data-copy="${esc(D.cmd)}" data-k="cp" aria-label="复制命令 ${esc(D.cmd)}"><code>${esc(D.cmd.replace(/ -R .*/, ''))}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>` : ''}${D.check.length ? `<button type="button" class="bt" data-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen ? '收起' : '展开'}</button>` : ''}</div>
       ${RS.evOpen ? `<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n, a, b]) => { const no = b !== null && b !== a; return `<tr><th scope="row">${esc(n)}</th><td>${esc(a)}</td><td${no ? ' class="b"' : ''}>${esc(b ?? '没查到')}</td><td${no ? ' class="b"' : ''}>${b === null ? '' : no ? '对不上' : '一致'}</td></tr>`; }).join('')}</tbody></table>` : ''}
-      ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div${more(o.full)}>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}"${d ? ' disabled' : ''}>${d ? '已进待办' : '留待下次'}</button></div>`; }).join('')}</section>
+      ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div${more(o.full)}>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}" aria-pressed="${!!d}"${d ? ' title="再点一下就不留了"' : ''}>${d ? '已留着' : '留待下次'}</button></div>`; }).join('')}</section>
 
     <footer class="rp-sign" id="rAccept">${signed
     ? `<div><b>${signed[0]}</b><span>${signed[1]}</span></div><button type="button" class="bt" data-sign="" data-k="re">重新选</button>`
-    : `<div><b>签收这份报告</b><span>签收后归档，并关闭这个工程</span></div><button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' || asks0.some(p => p.planOnly) ? ' disabled' : ''}>打回返修</button><button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
+    : `<div><b>签收这份报告</b><span>确认签收后，没回的事不再提醒</span></div><button type="button" class="bt" data-sign="reject" data-k="rj"${RS.busy === 'sign' || asks0.some(p => p.planOnly) ? ' disabled' : ''}>打回返修</button><button type="button" class="bt sec" data-sign="cond" data-k="cd">有条件接收</button><button type="button" class="bt${left.length ? ' sec' : ' pr'}" data-sign="pass" data-k="ps">确认签收</button>`}</footer>
   </article>`);
 }
 
@@ -157,7 +157,7 @@ export function showReport(work, { enter = false } = {}) {
 }
 
 async function act(body, done) {
-  try { const { work } = await api(`/api/works/${RS.work.id}`, body); RS.busy = null; showReport(work); done?.(); await go.refresh(); } catch (err) { RS.busy = null; render(); toast(err.message, 4000); }
+  try { const { work } = await api(`/api/works/${RS.work.id}`, body); RS.busy = null; showReport(work); done?.(); if (['aside', 'sign'].includes(body.kind)) go.ideas(); await go.refresh(); } catch (err) { RS.busy = null; render(); toast(err.message, 4000); }
 }
 function answerPending(id, choice) {
   if (RS.busy) return;
@@ -173,7 +173,7 @@ export function initReport(nav) {
     let x;
     if (hit('[data-jump]')) glide($('#rpPend').getBoundingClientRect().top + scrollY - 110, 650);
     else if ((x = hit('[data-pend-open]'))) { RS.open = x.dataset.pendOpen; render(); $('#s4 [data-k="yes"]')?.focus({ preventScroll: true }); } else if ((x = hit('[data-pend]'))) answerPending(x.dataset.pend, x.dataset.choice);
-    else if (hit('[data-ev]')) { RS.evOpen = !RS.evOpen; render(); } else if ((x = hit('[data-aside]'))) act({ kind: 'aside', id: x.dataset.aside }, () => toast(`已转入「${en(projectOf(RS.work.project)?.name)}」项目待办`));
+    else if (hit('[data-ev]')) { RS.evOpen = !RS.evOpen; render(); } else if ((x = hit('[data-aside]'))) { const on = x.getAttribute('aria-pressed') === 'true'; act({ kind: 'aside', id: x.dataset.aside, keep: !on }, () => toast(on ? '不留了' : '留下了，在首页 TRIGGER 里，签收后也在')); }
     else if ((x = hit('[data-undo]'))) { if (!RS.busy) { RS.busy = x.dataset.undo; render(); act({ kind: 'undo', id: x.dataset.undo }); } } else if ((x = hit('[data-sign]'))) {
       if (RS.busy) return;
       RS.busy = 'sign';

@@ -40,6 +40,8 @@ export async function fakeWorkbench(t, { task = '三个页面都改一遍', issu
   const runT3 = async args => {
     const [, verb, sub, key, value] = args;
     // 模拟慢的时候：把「刚答完」和「页面刷新到」之间拉开
+    // T3 Code 没开：什么命令都没人应答
+    if (fake.offline) throw Object.assign(new Error('t3 命令执行失败：No running T3 Code server uses ~/.t3. Start T3 Code, then retry.'), { code: 'T3_ERROR' });
     if (verb === 'questions' && fake.slow) await new Promise(r => setTimeout(r, fake.slow));
     if (verb === 'questions') return out([...(implAsk ? [{ runId: 'ia', name: 'ask-impl-0', askedAt: ago(3), request: { title: implAsk.question, choices: ['按推荐', '换个做法'], data: { recommendation: implAsk.recommendation } } }] : []), ...(fake.asked ? [{ runId: 'job', name: 'ask-plan-ok-0', askedAt: ago(4), request: { title: '按这个拆法往下做吗？', choices: ['按这个拆', '再拆一次'], data: { recommendation: '按这个拆' } } }] : [])]);
     if (verb === 'signal') { fake.log.push(['signal', JSON.parse(args.at(-1))]); if (fake.receive) fake.asked = false; return out({}); }

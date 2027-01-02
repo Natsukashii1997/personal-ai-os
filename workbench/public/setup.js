@@ -1,9 +1,9 @@
 // ② 设置（方案 B · 双岛分体）：左冷灰模版库岛，右净白/夜雾方案舞台岛；底栏与预检卡收归右岛
 import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
-import { WORKFLOWS, WORKFLOW_BY_ID } from './workflows.js';
-import { ENGINE, byCrew, plan } from './standard-plan.js';
-import { PROJECT_LOST, draft, draftId, projectReady, syncS2Project, taskText } from './home.js';
+import { WORKFLOWS, WORKFLOW_BY_ID, etaSay } from './workflows.js';
+import { byCrew, plan } from './standard-plan.js';
+import { PROJECT_LOST, draft, draftId, ideaOn, projectReady, syncS2Project, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on', at: null, until: null };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
@@ -11,9 +11,8 @@ const pinned = new Set(keep.get('pinned', WORKFLOWS.filter(w => w.pinned).map(w 
 const UI = { bypass: {}, pinAgent: '', hoverAgent: '', hoverNode: null };
 
 let versions = null, loadId = 0;
-// 只有真能开工的两条跟着负责人设置画，别的还没接上工作流
+// 跟着负责人设置画
 const configured = w => {
-  if (!ENGINE[w.id]) return w;
   const v = versions?.[w.id], own = v?.number ? { use: `第 ${v.number} 版 · ${v.name}`, flow: plan(w.id, v.implementer).map(n => [n]) } : {};
   const { flow } = { ...w, ...own };
   return { ...w, ...own, flow: flow.map(col => col.map(n => ({ ...n, a: byCrew(n.t, n.a, state?.roles) }))) };
@@ -24,14 +23,8 @@ const cur = () => configured(WORKFLOW_BY_ID[setup.wf] ?? WORKFLOWS[0]);
 const isCpOn = (w, qi) => setup.mode !== 'host' && !(UI.bypass[w.id]?.[w.cps[qi]?.after]);
 
 const matchWorkflowForTask = txt => {
-  const s = (txt || '').toLowerCase();
-  if (!s) return 'dev';
-  if (/bug|报错|白屏|修复|异常|线上|崩溃|闪退/.test(s)) return 'hotfix';
-  if (/调研|方案|对比|选型|评估|基准/.test(s)) return 'research';
-  if (/截图|对齐|精修|样式|视觉|配色|排版|界面/.test(s)) return 'ui';
-  if (/清理|巡检|失效|旧工作区|规则|worktree/.test(s)) return 'sweep';
-  if (/改版|四段|拆解|并行|prd|多\s*agent|工作台/.test(s)) return 'task';
-  return 'dev';
+  // 说明里提到要分几步、整体改版的才荐「分步推进」，别的一律「一次做完」
+  return /改版|重构|拆解|拆成|分步|分阶段|prd/i.test(txt || '') ? 'task' : 'dev';
 };
 
 // 打开模版或用户切换版本才读。未拿到当前版之前不能按旧设置派单。
@@ -304,7 +297,7 @@ function applyWfInspect() {
       });
       if (tip && el) {
         tip.innerHTML = setup.mode === 'host'
-          ? '<b>夜间代定</b><span class="ts">·</span><span>按预检偏好自动放行，写进明早简报</span>'
+          ? '<b>托管代定</b><span class="ts">·</span><span>按推荐往下做，写进报告</span>'
           : '<b>停下等你</b><span class="ts">·</span><span>发待处理等你点头</span><span class="ts">·</span><span class="te">要代定请切到托管</span>';
         placeWfTip(el, tip);
       }
@@ -339,10 +332,9 @@ function renderDetail() {
   else if (!activeCps) $('#wfSay').textContent = '全程自动，已全部设为代你定';
   else $('#wfSay').textContent = `${end ? '最后' : '中途'}等你确认 ${activeCps} 次`;
 
-  const eta = state?.etas[w.id];
   const parts = [];
   if ($('#wfGallery').classList.contains('none')) parts.push(esc(w.name));
-  parts.push(`${w.flow.length} 步`, esc(eta ? `约 ${eta} 分钟` : w.eta), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[byCrew('实现', versions[w.id].implementer, state?.roles)].n}` : w.slug));
+  parts.push(`${w.flow.length} 步`, esc(etaSay(state?.etas[w.id])), esc(versions?.[w.id]?.number ? `示意 · 第 ${versions[w.id].number} 版 · 首选 ${AG[byCrew('实现', versions[w.id].implementer, state?.roles)].n}` : w.slug));
   $('#wfMeta').innerHTML = parts.join('<span class="sep">·</span>');
   $('#wfViz').setAttribute('aria-label', `${w.name}的流程：${w.flow.map((f, i) => f.map(x => x.t).join('与') + w.cps.filter(k => k.after === i).map(k => `，${k.t}${isCpOn(w, w.cps.indexOf(k)) ? '等你确认' : '代你定'}`).join('')).join('，然后')}`);
   if (FLOW.id !== flowKey(w)) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
@@ -373,9 +365,12 @@ export function hostWindow() {
 
 function renderFoot() {
   const h = setup.mode === 'host';
-  $('#footHint').hidden = h;
+  // T3 没开时现在开不了工；约了时间的到点才派，先打开就行
+  const off = state && !state.t3.online ? (h && setup.at ? 'T3 Code 没在运行，到点前要打开' : 'T3 Code 没在运行，先打开它再开始') : '';
+  $('#footHint').textContent = off;
+  $('#footHint').hidden = h && !off;
   $('#whenBtn').hidden = !h;
-  if (h) put($('#whenBtn'), [['at', setup.at ? `${when(setup.at)} 开始` : '现在开始'], ['end', `最晚到${spaced(setup.until ?? defaultEnd(setup.at))}`]].map(([k, t]) => `<button type="button" data-when="${k}">${esc(t)}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join(''));
+  if (h) put($('#whenBtn'), [['at', setup.at ? `${when(setup.at)} 开始` : '现在开始'], ['end', `托管到${spaced(setup.until ?? defaultEnd(setup.at))}`]].map(([k, t]) => `<button type="button" data-when="${k}">${esc(t)}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join(''));
   put($('#start'), (h && setup.at ? '约好托管' : h ? '开始托管' : '开始推进') + ic(I.next));
   $('#start').disabled = busy || !versions;
 }
@@ -437,7 +432,7 @@ async function start() {
   const host = setup.mode === 'host';
   try {
     const workflow = cur().id, standard = versions[workflow]?.key;
-    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]) };
+    const body = { task: taskText(), project: draft.project, workflow, standard, id: draftId([workflow, standard]), ...(ideaOn()?.src && { idea: ideaOn().src }) };
     if (!motion.off) { $('#s2Panel')?.classList.add('launching'); $('#wfViz')?.classList.add('launching'); }
     if (host) {
       const r = await api('/api/booked', { ...body, from: setup.at, until: setup.until });

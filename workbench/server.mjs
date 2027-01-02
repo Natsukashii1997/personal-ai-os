@@ -1180,7 +1180,7 @@ export function createWorkbenchApi(options = {}) {
     return { known: keys.every(u => pullAsked.has(u)), prs: Object.fromEntries(keys.map(u => [u, pullCache.get(u)]).filter(([, p]) => p)) };
   }
 
-  // 报告里还没回的：签收过的、太久以前的不算。牵着 PR 的，合了的不用再问，关掉的报告里留着、右上角不催；
+  // 报告里还没回的：确认签收、打回的不算，太久以前的不算；有条件接收就是说好了留着，不管多久都留到回完（#192）。牵着 PR 的，合了的不用再问，关掉的报告里留着、右上角不催；
   // 还不知道 PR 关没关时先不列，免得列出来过几秒又消失，右上角的数字先多后少
   // 快捷答复只认能唯一对应按钮的原建议，不把「不改」或含糊的说明转换成同意。
   function reportChoice(p) {
@@ -1192,7 +1192,8 @@ export function createWorkbenchApi(options = {}) {
   }
 
   async function openItems(tree, entries, own) {
-    if (own.sign || isRunning(tree.run) || Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS)) return [];
+    const kept = own.sign?.status === 'cond';
+    if ((own.sign && !kept) || isRunning(tree.run) || (!kept && Date.parse(tree.run.endedAt) < daysAgo(WAIT_DAYS))) return [];
     const held = heldOf(entries, tree);
     // 顶栏只收挂起项和停下等人的任务；没有候选的历史记录不必每次刷新都重画整份报告。
     const result = tree.run.result;
@@ -1237,7 +1238,7 @@ export function createWorkbenchApi(options = {}) {
     return {
       now: now().toISOString(), t3: { online: t3.online, message: t3.message ?? '' },
       projects: projects.projects, projectsWarning: projects.warning,
-      works, queue, booked: await booked.read().catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors, roles: await roles.crew(),
+      works, queue, booked: await booked.read().catch(err => { errors.booked = err.message; return []; }), precheck, versions: pickVersions(entries, queue.map(x => x.id)), hosting: hostingOf(entries, nights), waits, quota, etas, errors, ...await roles.now(),
     };
   }
 
@@ -1368,8 +1369,9 @@ export function createWorkbenchApi(options = {}) {
       await marks.update(id, m => { (m.undo ??= {})[item.id] = { at: now().toISOString(), runId: run.runId }; });
     } else if (body.kind === 'aside') {
       const item = work.report.aside.find(a => a.id === body.id);
-      if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
-      await marks.update(id, m => { (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
+      // 取消只认编号：报告里已经没有这一件的（PR 后来合并了）也取消得掉
+      if (!item && body.keep !== false) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
+      await marks.update(id, m => { if (body.keep === false) { if (Object.hasOwn(m.aside ?? {}, body.id)) delete m.aside[body.id]; } else (m.aside ??= {})[item.id] = { q: item.q, at: now().toISOString() }; });
     } else if (body.kind === 'sign') {
       if (!['pass', 'cond', 'reject', null].includes(body.status)) throw new HttpError(400, 'INVALID_SIGN', '签收只能选通过、有条件或打回');
       if (body.status === 'reject' && work.report.pending.some(p => p.planOnly)) throw new HttpError(409, 'PLAN_ONLY', '拆法还没确认，请回到模版重新发起分步推进');
@@ -1382,9 +1384,39 @@ export function createWorkbenchApi(options = {}) {
   }
 
   // 任务推荐，三个来源都是现成的记录，不让 AI 现编：可以交给 AI 的待办、各项目 CURRENT.md 的唯一下一步、报告里放一边的事
+  // 待办和下一步要联网、读别的项目，缓存一会儿；放一边的事只读本机，每次现算，点了「留待下次」马上就对得上
   let ideas = null;
   async function getIdeas() {
-    if (ideas && now().getTime() < ideas.until) return ideas.value;
+    if (!ideas || now().getTime() >= ideas.until) ideas = { value: await farIdeas(), until: now().getTime() + IDEAS_TTL_MS };
+    const { todo, next, errors } = ideas.value;
+    try { return { todo, next, park: await parked(), errors }; } catch { return { todo, next, park: [], errors: { ...errors, park: '没读到以往的报告' } }; }
+  }
+  // 从推荐里选的事派出去或约好以后记一笔，不再推荐；约了又取消、T3 里没有这一件的，会自己回来
+  async function useIdea(idea, id) {
+    if (typeof idea?.work !== 'string' || typeof idea.aside !== 'string') return;
+    // 活已经派出去了：记不上只是还会再推荐一次，不能当成没派成
+    try { if (readDb(db => db.work(idea.work))) await marks.update(idea.work, m => { (m.used ??= {})[idea.aside] = id; }); } catch { /* 同上 */ }
+  }
+  // 点过「留待下次」的一直留着，签收、过多久都在；没点过的照旧：两周以内、没有确认签收。
+  // 带上 PR 现在的样子再算，和报告里列的是同一份：后来合并了的不再推荐
+  async function parked() {
+    const [saved, appointed] = await Promise.all([marks.read(), booked.read()]);
+    const { trees, ids } = readDb(db => ({ trees: db.works(), ids: new Set([...dispatchRuns(db).map(runTaskId), ...extractQueueItems(db.store('paios/queue/')).map(x => x.id)]) }));
+    for (const x of appointed) ids.add(x.id);
+    const near = trees.filter(t => !isRunning(t.run) && (Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2) || Object.keys(saved.works[t.run.runId]?.aside ?? {}).length)).map(t => [t, buildWork(t)]);
+    const { prs } = await peekPulls([...new Set(near.flatMap(([, w]) => w.art.prs.map(p => p.url)))]);
+    return near.map(([t, w]) => (w.art.prs.some(p => prs[p.url.toLowerCase()]) ? buildWork(t, { prs }) : w))
+      .flatMap(w => {
+        const own = saved.works[w.id] ?? {}, fresh = own.sign?.status !== 'pass' && Date.parse(w.endedAt) > daysAgo(WAIT_DAYS * 2);
+        return w.report.aside.filter(a => (own.aside?.[a.id] || fresh) && !ids.has(own.used?.[a.id])).map(a => {
+          const self = a.id === 'self', was = a.full ? `\n上次停下的原因：${a.full}` : '';
+          // t 给人看，task 交给执行方：带上原来的任务全文，分步的带那一步的目标、验收和前面做完的
+          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.originalTask ?? w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(own.aside?.[a.id]), src: { work: w.id, aside: a.id } };
+        });
+      })
+      .sort((a, b) => Number(b.kept) - Number(a.kept));
+  }
+  async function farIdeas() {
     const { projects } = await loadProjects();
     const usable = projects.filter(p => p.writeAllowed);
     const byRepo = new Map(usable.filter(p => p.github).map(p => [p.github.toLowerCase(), p]));
@@ -1398,19 +1430,7 @@ export function createWorkbenchApi(options = {}) {
       // 「常浩……」开头的是要他本人做的，交不出去
       return t && !/^常浩/.test(t.trim()) ? { t: nextSay(t), full: t.replace(/[*`]/g, '').trim(), project: p.path, ref: '' } : null;
     }))).filter(Boolean);
-    let park = [];
-    try {
-      const saved = await marks.read();
-      park = readDb(db => db.works()).filter(t => !isRunning(t.run) && Date.parse(t.run.endedAt) > daysAgo(WAIT_DAYS * 2)).map(t => buildWork(t))
-        .flatMap(w => w.report.aside.filter(() => saved.works[w.id]?.sign?.status !== 'pass').map(a => {
-          const self = a.id === 'self', was = a.full ? `\n上次停下的原因：${a.full}` : '';
-          // t 给人看，task 交给执行方：带上原来的任务全文，分步的带那一步的目标、验收和前面做完的
-          return { t: self ? w.title : noParen(a.title ?? a.q), full: self ? w.title : a.title ?? a.q, task: self ? `${w.originalTask ?? w.task}${was}` : `接着做「${w.title}」里没做成的一步${was}\n${a.context}`, project: w.project, ref: `${formatBeijingDateTime(w.endedAt).slice(5, 10)} 报告`, kept: Boolean(saved.works[w.id]?.aside?.[a.id]) };
-        }))
-        .sort((a, b) => Number(b.kept) - Number(a.kept));
-    } catch { errors.park = '没读到以往的报告'; }
-    ideas = { value: { todo, next, park, errors }, until: now().getTime() + IDEAS_TTL_MS };
-    return ideas.value;
+    return { todo, next, errors };
   }
 
   // 附件存到本机数据目录，任务说明里写路径：执行方就在这台电脑上，直接读得到
@@ -1453,6 +1473,7 @@ export function createWorkbenchApi(options = {}) {
 
   return {
     getState, getWork, openAskFile, getIdeas, act, saveFile, look, sendFeishu,
+    async fromIdea(body, send) { const got = await send(body); await useIdea(body?.idea, got.item?.id ?? got.id); return got; },
     async recovery() {
       const cycle = { notes: [], recovery: true };
       const view = await goals.forCandidates(cycle);
@@ -1519,9 +1540,9 @@ export function createWorkbenchServer(options = {}) {
     }
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/works\/([^/]+)\/open$/))) return api.openAskFile(id, await json());
     if (is('POST', '/api/files')) return api.saveFile(query.get('name'), await readBody(req, MAX_FILE_BYTES, '20MB'));
-    if (is('POST', '/api/dispatch')) return api.dispatchNow(await json());
+    if (is('POST', '/api/dispatch')) return api.fromIdea(await json(), body => api.dispatchNow(body));
     if (is('POST', '/api/host')) return api.hostTask(await json());
-    if (is('POST', '/api/booked')) return api.booked.host(await json());
+    if (is('POST', '/api/booked')) return api.fromIdea(await json(), body => api.booked.host(body));
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/booked\/([^/]+)\/start$/))) return api.booked.startNow(id);
     if (req.method === 'DELETE' && (id = arg(pathname, /^\/api\/booked\/([^/]+)$/))) return api.booked.remove(id);
     if (req.method === 'POST' && (id = arg(pathname, /^\/api\/queue\/([^/]+)\/move$/))) return api.moveQueueItem(id, await json());

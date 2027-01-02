@@ -46,32 +46,26 @@ for (const [width, height] of SIZES) {
     assert.doesNotMatch(cqLabel, /点击可改为/);
     await p.click('#wfViz .cq');
     assert.equal(await p.text('#wfSay'), '中途等你确认 1 次');
-    // 定稿画了六条，T3 里真有的只有两条：别的点了开始如实说，什么都不派
-    await p.click('.wfr[data-wf="ui"]');
-    await p.click('#start');
-    await p.until('如实说没建好', async () => /这条工作流还没建好/.test(await p.text('#toast')));
-    assert.equal(w.sent('start').length, 0);
-    await p.click('.wfr[data-wf="task"]');
     await p.click('.mode-opt[data-m="host"]');
     assert.equal(await p.text('#wfSay'), '不停下等你，代你定的写进报告');
     await noSideScroll(p, '设置');
 
     // 点「托管」直接弹出选时间；默认现在开始，选了日期时间才是约
     await p.until('选时间', () => p.has('#whenPop.show'));
-    assert.match(await p.text('#whenBtn'), /^现在开始\s*最晚到/);
+    assert.match(await p.text('#whenBtn'), /^现在开始\s*托管到/);
     const days = await p.run(`[...document.querySelectorAll('#whenPop [data-day]:enabled')].map(b => b.dataset.day)`);
     assert.ok(days.length >= 28, '今天起四周都能选');
     await p.click(`#whenPop [data-day="${days[2]}"]`);
     await p.run(`document.querySelector('#whenPop [data-h="14"]').click(); document.querySelector('#whenPop [data-m="30"]').click()`);
     await p.click('#whenPop [data-ok]');
     assert.ok(!await p.has('#whenPop.show'), '选好就收起');
-    assert.match(await p.text('#whenBtn'), /14:30 开始\s*最晚到.* 07:00/);
-    // 最晚到几点单独能改
+    assert.match(await p.text('#whenBtn'), /14:30 开始\s*托管到.* 07:00/);
+    // 托管到几点单独能改
     await p.click('[data-when="end"]');
     await p.until('选结束', () => p.has('#whenPop.end.show'));
     await p.run(`document.querySelector('#whenPop [data-h="09"]')?.click() ?? document.querySelector('#whenPop [data-h="9"]').click()`);
     await p.click('#whenPop [data-ok]');
-    assert.match(await p.text('#whenBtn'), /14:30 开始\s*最晚到.* 09:00/);
+    assert.match(await p.text('#whenBtn'), /14:30 开始\s*托管到.* 09:00/);
     await noSideScroll(p, '约时间');
     await p.click('#start');
     await p.until('约好的页面', () => p.has('.exec-pill.queue'));
@@ -154,7 +148,7 @@ for (const [width, height] of SIZES) {
     w.receive = true;
     w.slow = 600;
     await p.click('.cpa [data-cp="再拆一次"]');
-    await p.until('说已经通知', async () => /已通知 Claude 重新拆解/.test(await p.text('#toast')));
+    await p.until('说已经通知', async () => /已通知重新拆解/.test(await p.text('#toast')));
     const said = w.sent('signal').at(-1)[1];
     assert.equal(said.choice, '再拆一次');
     assert.ok(said.reason.length > 5, '工作流没有理由会停下，替他带上一句');
@@ -209,7 +203,7 @@ for (const [width, height] of SIZES) {
     await p.until('定位高亮落到最后一轮审查', () => p.run(`(() => { const all = [...document.querySelectorAll('#s3 [data-anchor="rev"]')]; return all.length >= 2 && all.at(-1).classList.contains('flash') && !all[0].classList.contains('flash'); })()`));
     await p.click('[data-replay]');
     await p.click('[data-toggle-play]');
-    await p.until('暂停', async () => /已暂停/.test(await p.text('.exec-pill')));
+    await p.until('暂停', async () => /画面已暂停/.test(await p.text('.exec-pill')));
     await p.click('[data-toggle-play]');
     await p.click('[data-spd="3"]');
     await p.until('重播到收工', () => p.has('.exec-pill.done'), 30_000);
@@ -224,7 +218,7 @@ for (const [width, height] of SIZES) {
     assert.match(input.task, /甲页的标题要不要换成短的[\s\S]*只改这一处/);
     assert.equal((await w.state()).waits.length, before - 1);
     await p.click('[data-aside]');
-    await p.until('留到下次', async () => /已进待办/.test(await p.text('#s4live')));
+    await p.until('留到下次', async () => /已留着/.test(await p.text('#s4live')));
     await p.click('[data-sign="reject"]');
     await p.until('当场派一件返修', async () => /开了返修线程/.test(await p.text('.rp-sign')));
     assert.match(w.sent('start').at(-1)[2].task, /^返修「[\s\S]*原来的任务/);

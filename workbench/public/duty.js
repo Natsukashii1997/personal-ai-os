@@ -1,7 +1,13 @@
 // 煤球怪值班要看的几样真实状态，从 /api/state 和正在看的这一页算出来。只算数、不碰页面，测试直接调
 const LOW = 10, FRESH_HOURS = 24;
-// 工作流一律 Claude 实现、Codex 审查：这两家快没了活才会停；别家空着不算
-const NEEDED = [['claude', 'Claude'], ['codex', 'Codex']];
+const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+// 照负责人设置看（S.staff，每个环节首选在前、备用在后）：首选快没了才提；这时备用也快没了，活真会停，一并说。设置读不了按默认的两家看
+function lowOf({ quota, staff }) {
+  const out = a => quota[a] != null && quota[a] <= LOW, crew = Object.values(staff ?? { impl: ['claude'], review: ['codex'] }).filter(([first]) => out(first));
+  const say = a => `${NAMES[a]} 额度只剩 ${quota[a]}%`, firsts = [...new Set(crew.map(x => x[0]))];
+  const backups = [...new Set(crew.flatMap(x => x.slice(1)))].filter(a => out(a) && !firsts.includes(a));
+  return [...firsts.map(say), ...backups.map(a => `备用 ${say(a)}`)].join('，');
+}
 const doing = w => ['run', 'wait'].includes(w.outcome);
 
 // 收工一天以内、没签收、没打开看过的最新一份报告。自己停掉的不提
@@ -16,8 +22,8 @@ export const firstSeen = (saved, S) => saved ?? (known(S) ? S.works.filter(w => 
 // ready 为 false：没读到真实状态，别说成「没事」
 export function dutyStatus(S, seen, now) {
   if (!S) return { ready: false, run: 0, wait: 0, host: false, low: '', online: true, fresh: '' };
-  const fresh = freshOf(S.works, seen, now), low = NEEDED.filter(([a]) => S.quota[a] !== null && S.quota[a] <= LOW).map(([a, n]) => `${n} 额度只剩 ${S.quota[a]}%`);
-  return { ready: known(S), run: S.works.filter(doing).length, wait: S.waits.length, host: !!S.hosting.nightActive, low: low.join('，'), online: S.t3.online, fresh: fresh ? (['done', 'review'].includes(fresh.outcome) ? 'ok' : 'fail') : '' };
+  const fresh = freshOf(S.works, seen, now);
+  return { ready: known(S), run: S.works.filter(doing).length, wait: S.waits.length, host: !!S.hosting.nightActive, low: lowOf(S), online: S.t3.online, fresh: fresh ? (['done', 'review'].includes(fresh.outcome) ? 'ok' : 'fail') : '' };
 }
 
 // 有活时的彩蛋：几只小的。首页上，分步推进还剩几步就有几只在搬，夜班在跑时替它搬队列里的活；报告页上，分步推进做完了来三只。别的页没有

@@ -17,8 +17,8 @@ export function plan(kind, implementer) {
   ];
 }
 
-// 负责人设置（#163）：每一步归哪个环节。crew 是 /api/state 的 roles，没设置过是 null，照原来画的；方案评审和系统步骤不归它管
-const ROLE = { 拆解: 'plan', 进度核对: 'plan', 实现: 'impl', 接口线: 'impl', 界面线: 'impl', 审查: 'review', 汇合审查: 'review' };
+// 负责人设置（#163）：每一步归哪个环节。crew 是 /api/state 的 roles，没设置过是 null，照默认画；系统步骤不归它管
+const ROLE = { 拆解: 'plan', 进度核对: 'plan', 实现: 'impl', 审查: 'review' };
 export const byCrew = (step, agent, crew) => crew?.[ROLE[step]] ?? agent;
 
 // 同一编号进入夜班后多一层日期和 q-。显示用派出时的版本，绝不拿今天的默认版补历史。
@@ -33,4 +33,16 @@ export function originalTask(item) {
   if (from < 0) return task;
   const answers = task.indexOf('\n\n常浩睡前答复：', from + FOOTER.length);
   return task.slice(0, from) + (answers < 0 ? '' : task.slice(answers));
+}
+
+// 推荐来的任务改过字以后，还是不是那一件（#192）。拿不准就当还是：说明带着看得见、去得掉，悄悄丢了他不知道；
+// 但换成一段不相干的长说明要认得出来：字一多，一半的字碰巧按顺序出现很常见，所以「一半的字对得上」只用在两句长短差不多、又是短标题的时候
+export function sameTask(was, now) {
+  if (!now) return false;
+  const n = Math.min(6, was.length);
+  for (let i = 0; i + n <= was.length; i += 1) if (now.includes(was.slice(i, i + n))) return true;
+  if (was.length > 60 || now.length > Math.max(12, was.length * 2)) return false;
+  let row = new Array(now.length + 1).fill(0);
+  for (const x of was) { const next = [0]; for (let j = 0; j < now.length; j += 1) next.push(x === now[j] ? row[j] + 1 : Math.max(row[j + 1], next[j])); row = next; }
+  return row.at(-1) * 2 >= Math.min(was.length, now.length);
 }
