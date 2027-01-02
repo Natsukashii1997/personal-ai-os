@@ -3,7 +3,7 @@ import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID, etaSay } from './workflows.js';
 import { byCrew, plan } from './standard-plan.js';
-import { PROJECT_LOST, draft, draftId, ideaOn, projectReady, syncS2Project, taskText } from './home.js';
+import { PROJECT_LOST, draft, draftId, ideaOn, otherProject, ownText, projectOf, projectReady, setProject, syncS2Project, taskText } from './home.js';
 
 export const setup = { wf: 'dev', mode: 'on', at: null, until: null };
 let state = null, busy = false, q = '', onStarted = () => {}, onAnswer = async () => {};
@@ -342,7 +342,7 @@ function renderDetail() {
 
 function renderGallery() {
   const k = q.trim().toLowerCase(), box = $('#wfGallery');
-  const matchId = matchWorkflowForTask($('#s2Task').textContent);
+  const matchId = matchWorkflowForTask(ownText());
   const list = [...WORKFLOWS.filter(w => pinned.has(w.id)), ...WORKFLOWS.filter(w => !pinned.has(w.id))].map(configured).filter(w => !k || wfText(w).includes(k));
   $('#wfSearchWrap')?.classList.toggle('has-q', !!k);
   $('#wfCountMeta').textContent = k ? `${list.length} / ${WORKFLOWS.length}` : '';
@@ -366,13 +366,15 @@ export function hostWindow() {
 function renderFoot() {
   const h = setup.mode === 'host';
   // T3 没开时现在开不了工；约了时间的到点才派，先打开就行
-  const off = state && !state.t3.online ? (h && setup.at ? 'T3 Code 没在运行，到点前要打开' : 'T3 Code 没在运行，先打开它再开始') : '';
-  $('#footHint').textContent = off;
+  const off = projectOf(draft.project)?.noGithub ? ['没接 GitHub', '这个项目没接 GitHub，开不了 PR，派不了'] : state && !state.t3.online ? ['T3 没在运行', h && setup.at ? 'T3 Code 没在运行，到点前要打开' : 'T3 Code 没在运行，先打开它再开始'] : null;
+  // 托管时底栏还有两个时间，1280 宽放不下整句：只写短的，整句放在悬停里
+  $('#footHint').textContent = off?.[h ? 0 : 1] ?? '';
+  $('#footHint').title = off?.[1] ?? '';
   $('#footHint').hidden = h && !off;
   $('#whenBtn').hidden = !h;
   if (h) put($('#whenBtn'), [['at', setup.at ? `${when(setup.at)} 开始` : '现在开始'], ['end', `托管到${spaced(setup.until ?? defaultEnd(setup.at))}`]].map(([k, t]) => `<button type="button" data-when="${k}">${esc(t)}${ic('<path d="M4.5 6.5 8 10l3.5-3.5"/>')}</button>`).join(''));
   put($('#start'), (h && setup.at ? '约好托管' : h ? '开始托管' : '开始推进') + ic(I.next));
-  $('#start').disabled = busy || !versions;
+  $('#start').disabled = busy || !versions || !!projectOf(draft.project)?.noGithub;
 }
 
 // 预检问出来、还没答的第一条；没有就不显示这张卡
@@ -529,6 +531,7 @@ export function initSetup({ started, answer, open, close }) {
   $('#customAnsSave').addEventListener('click', () => { const text = $('#customAnsInput').value.trim(); if (!text) { $('#customAnsInput').focus(); return; } onAnswer(asked(), { choice: 'custom', text }, '预检决定已保存'); });
   $('#customAnsInput').addEventListener('keydown', e => { if (imeKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); $('#customAnsSave').click(); } else if (e.key === 'Escape') $('#customAnsCancel')?.click(); });
   $('#start').addEventListener('click', start);
+  $('#s2Swap').addEventListener('click', () => { const p = otherProject(); if (!p) return; setProject(p.path); renderFoot(); $('#start').focus({ preventScroll: true }); });
   new ResizeObserver(() => {
     const b = $('#wfViz');
     if (!b.clientWidth) { FLOW.w = 0; return; }

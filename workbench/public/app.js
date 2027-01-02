@@ -5,6 +5,7 @@ import { originalTask } from './standard-plan.js';
 import { reloadStandards, enterSetup, hostWindow, initSetup, setMode, syncSetup } from './setup.js';
 import { autoTo, enterProcess, glide, initProcess, leaveProcess, refreshHead, showWork } from './process.js';
 import { initRelay } from './relay.js';
+import { initStop } from './stop.js';
 import { initReport, showReport } from './report.js';
 import { UNSURE } from './workflows.js';
 import { bookedView, queueView } from './queue.js';
@@ -172,9 +173,10 @@ function syncCorners() {
   }
 }
 function renderWait() {
-  const L = S?.waits ?? [], c = $('#waitCount');
-  $('#waitAllRec').hidden = L.length < 2 || !L.every(canRecommend);
+  const L = S?.waits ?? [], c = $('#waitCount'), ask = L.filter(w => w.kind !== 'halt');
+  $('#waitAllRec').hidden = ask.length < 2 || !ask.every(canRecommend);
   put($('#waitList'), L.length ? L.map((w, i) => {
+    if (w.kind === 'halt') return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(w.hint)} · 中午 12:00 自动解开</div><div class="act"><button class="b2" data-halt="${i}">解开停班</button>${w.url ? `<a class="b2" href="${esc(w.url)}" target="_blank" rel="noopener">看那个 PR</a>` : ''}</div></div>`;
     const here = w.workId && w.workId === view.id, m = (Date.now() - Date.parse(w.at)) / 60_000;
     return `<div class="wait"><p>${esc(w.q)}</p><div class="sub">${esc(here ? FROM[w.kind] : w.from)} · ${esc(w.planOnly ? '回到模版确认拆法' : !w.workId ? '请到 T3 查看' : w.rec ? '推荐：' + cutRec(w.rec) : '请查看上下文')} · ${m < 1 ? '刚刚' : `等了 ${ago(w.at)}`}</div><div class="act"><button class="b2" data-w="${i}"${canRecommend(w) ? '' : ' disabled'}>按推荐</button><button class="b2" data-wgo="${i}">${here ? '去看看' : '看上下文'}</button></div></div>`;
   }).join('') : '<div class="wait"><p>没有要你定的事</p><div class="sub">有新事项时会发飞书通知</div></div>');
@@ -207,7 +209,7 @@ async function byRec(list) {
 
 /* ───── 弹层 ───── */
 
-const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn'], ['#relayPop', '#relayBtn'], ['#whenPop', '#hostOpt']];
+const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn'], ['#relayPop', '#relayBtn'], ['#stopPop', '#stopBtn'], ['#whenPop', '#hostOpt']];
 function closeAll() {
   pops.forEach(([p, b]) => { $(p).classList.remove('show'); $(b)?.setAttribute('aria-expanded', 'false'); });
   $('#side').classList.remove('open');
@@ -333,6 +335,7 @@ initSetup({ open: openPop, close: closeAll,
   },
 });
 initRelay({ onChange: refreshHead, open: openPop, close: closeAll });
+initStop({ work: () => view.work, open: openPop, close: closeAll, refresh, done: async id => { await refresh(); await openWork(id, 4); } });
 initProcess({ finished: toReport, answered: refresh, gotoReport: toReport });
 initReport({ process: toProcess, refresh, ideas: loadIdeas, setup: () => {
   if (!view.work || !projectOf(view.work.project)?.writeAllowed) { toast(PROJECT_LOST); return; }
@@ -383,8 +386,18 @@ $('#projList').addEventListener('click', closeAll);
 document.addEventListener('click', closeAll);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
 
-$('#waitAllRec').addEventListener('click', () => { closeAll(); byRec([...S.waits]); });
+$('#waitAllRec').addEventListener('click', () => { closeAll(); byRec(S.waits.filter(w => w.kind !== 'halt')); });
 $('#waitList').addEventListener('click', async e => {
+  // 解开停班：再点一次才算，解的是他看到的那一条
+  const h = e.target.closest('[data-halt]');
+  if (h) {
+    if (!h.dataset.sure) { h.dataset.sure = '1'; h.textContent = '确定解开'; return; }
+    h.disabled = true;
+    try { toast((await api('/api/halt/clear', { raw: S.waits[Number(h.dataset.halt)].raw })).verified ? '解开了，后面审查通过的照常合并。已经停下的不会自己接着合，到它的报告里点' : UNSURE, 7000); } catch (err) { toast(err.message, 5000); }
+    closeAll();
+    await refresh();
+    return;
+  }
   const b = e.target.closest('[data-w]'), g = e.target.closest('[data-wgo]');
   if (!b && !g) return;
   const w = S.waits[Number((b ?? g).dataset[b ? 'w' : 'wgo'])];
@@ -415,7 +428,8 @@ $('#s3').addEventListener('click', async e => {
       await refresh();
       view.id = null;
       toast(keepDraft ? '约定已取消' : '约定已取消，任务放回来了');
-      if (keepDraft) await toHome(); else { fill(got.task, got.project, { focus: false }); setMode(true); await toSetup({ wf: got.workflow }); }
+      loadIdeas();
+      if (keepDraft) await toHome(); else { fill(got.task, got.project, { focus: false, ...(got.idea && { task: got.task, src: got.idea }) }); setMode(true); await toSetup({ wf: got.workflow }); }
     }
   } catch (err) { toast(err.message, 6000); await refresh(); }
   all('[data-bk]').forEach(x => { x.disabled = false; });

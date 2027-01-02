@@ -97,7 +97,9 @@ export function testsOf(text) {
 export function stopSay(text, opts) {
   const at = opts?.at ?? (() => null);
   const t = head(text, 8000).trim();
-  let m = t.match(/^审查方（(\w+)）判定碰到了硬清单或要常浩定的事（[^）]*）：([\s\S]*)$/);
+  let m = t.match(/^常浩在工作台停掉(?:：([\s\S]+))?$/);
+  if (m) return { kind: 'mine', say: m[1] ? `你停掉的，原因：${m[1]}` : '你停掉的' };
+  m = t.match(/^审查方（(\w+)）判定碰到了硬清单或要常浩定的事（[^）]*）：([\s\S]*)$/);
   if (m) return { kind: 'hard', who: m[1], say: (x => (x ? `有一处该由你定：${x}` : '碰到了该由你定的内容'))(issueSay(m[2].split(/；(?=P\d[：:])/)[0])) };
   m = t.match(/^返修 (\d+) 次仍未通过审查/);
   if (m) return { kind: 'review', say: `返修 ${m[1]} 次，审查还是没过` };

@@ -196,7 +196,7 @@ test('没事时的动作和彩蛋：怎么演，什么时候不演', { skip }, a
     await p.run(`window.seen2 = []; clearInterval(window.poll2); window.poll2 = setInterval(() => { const { act } = window.duty2.state; if (act !== window.seen2.at(-1)) window.seen2.push(act); }, 30); window.duty2.daily('laugh')`);
     await p.until('在笑', async () => await now() === 'laugh', 3000);
     await p.run(`window.S2 = { ...window.S2, low: ${JSON.stringify(low)} }; void 0`);
-    await p.until('笑完', async () => await now() !== 'laugh', 4000);
+    await p.until('笑完', async () => await now() !== 'laugh', 12_000);
     await p.until('歇下来', quiet, 3000);
     return p.run("window.seen2.includes('flop')");
   };

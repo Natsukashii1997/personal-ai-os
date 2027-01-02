@@ -75,10 +75,12 @@ export const taskText = () => {
   if (i.text === text) return i.task;
   return i.task === i.text ? text : `${text}\n\n这件事是从推荐里选的，上面是改过的说法，以上面为准。原来的完整说明：\n${i.task}`;
 };
-// 现在这份草稿算不算推荐来的。附件那行的路径是页面自己加的，不算他写的字。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
+// 他自己写的字：附件那行的路径是页面加的，不拿来猜他要做什么
+export const ownText = () => draft.text.replace(/^附件：\/.*$/gm, '').trim();
+// 现在这份草稿算不算推荐来的。只看眼前的字，不把来源删掉：改回来、撤销回来，说明也跟着回来
 export function ideaOn() {
   const i = draft.idea;
-  return i && i.project === draft.project && sameTask(i.text, draft.text.replace(/^附件：\/.*$/gm, '').trim()) ? i : null;
+  return i && i.project === draft.project && sameTask(i.text, ownText()) ? i : null;
 }
 const carrying = () => { const i = ideaOn(); return !!i && i.task !== i.text; };
 // 他手动换了项目：输入框里的字留着，原项目的完整说明（带原项目的编号）作废，切回来也不再带上
@@ -99,6 +101,20 @@ const hasDraft = () => !!draft.text.trim();
 // 名册刷新后原来的项目不见了或不能写：有草稿就不替他改投别的项目，按钮上照旧写原来那个，派单时拦住，等他在弹层里重选；
 // 没有草稿（头一次进来、刚发完）才换成第一个能写的。
 // 草稿绑的是哪个项目就存哪个：拿旧工程当底稿时它的项目已经派不了，也要存下来，不然刷新后会读回之前选的别的项目
+// 任务里提到了名册里的另一个项目、又没提现在选的这个：多半是项目选错了（#194）。推荐来的任务项目是跟着来的，不查。
+// 被别的项目的叫法包含的短名（「工作台」）分不清是谁，不算；路径和文件名里的也不算
+const callsOf = p => [...new Set([p.name, p.id, en(p.name), p.name.replace(en(p.name), ''), ...(p.aliases ?? [])].map(x => x.trim().toLowerCase()))].filter(x => x.length >= (/[一-鿿]/.test(x) ? 2 : 4));
+export function otherProject() {
+  const now = projectOf(draft.project), text = ownText().toLowerCase();
+  if (!now || ideaOn()) return null;
+  const at = p => {
+    const others = projects.filter(x => x !== p).flatMap(callsOf);
+    const spots = callsOf(p).filter(n => !others.some(o => o.includes(n))).map(n => text.search(new RegExp(`(?<![a-z0-9_/.-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_/.-])`))).filter(i => i >= 0);
+    return spots.length ? Math.min(...spots) : -1;
+  };
+  if (at(now) >= 0) return null;
+  return usable().filter(p => p !== now).map(p => [at(p), p]).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0])[0]?.[1] ?? null;
+}
 export function syncS2Project() {
   const s2p = $('#s2Proj');
   if (!s2p) return;
@@ -107,6 +123,9 @@ export function syncS2Project() {
   const id = own?.id ?? draft.project.split('/').pop();
   const name = en(own?.name ?? draft.project.split('/').pop());
   s2p.innerHTML = `${folder(id, 14)}<span>${esc(name)}</span>`;
+  const other = otherProject(), swap = $('#s2Swap');
+  swap.hidden = !other;
+  swap.textContent = other ? `任务里提到「${other.name}」，换过去` : '';
 }
 export function setProject(path) {
   const own = projectOf(path);
@@ -151,8 +170,8 @@ function renderRecs() {
 
 let ideas = null;
 function sortIdeas() {
-  // 当前选中的项目排前面，每种只放三条
-  const top = xs => xs.filter(x => projectOf(x.project)).sort((a, b) => Number(b.project === draft.project) - Number(a.project === draft.project)).slice(0, 3);
+  // 当前选中的项目排前面，每种只放三条；他点过「留待下次」的全放出来，说好了一直留着
+  const top = xs => xs.filter(x => projectOf(x.project)).sort((a, b) => Number(b.project === draft.project) - Number(a.project === draft.project)).filter((x, i, all) => x.kept || i - all.slice(0, i).filter(y => y.kept).length < 3 - all.filter(y => y.kept).length);
   src = [
     { name: 'TODO', items: top(ideas.todo), empty: ideas.errors.todo ?? '没有标成「可以交给 AI」的待办' },
     { name: 'NEXT', items: top(ideas.next), empty: ideas.errors.next ?? '各项目没有写下一步' },
