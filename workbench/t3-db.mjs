@@ -26,6 +26,11 @@ const toRun = r => ({
   detail: r.detail, result: parse(r.result_json), input: parse(r.input_json),
   startedAt: r.started_at, updatedAt: r.updated_at, endedAt: r.ended_at, parentRunId: r.parent_run_id, parentWait: r.parent_wait,
 });
+// 没能启动的那一步没有会话，查不到是哪家；派之前的那一步（<名字>-avail-<第几次>）记着选了谁（#200）
+const withPicked = steps => {
+  const picked = new Map(steps.filter(s => s.kind === 'step' && /-avail-\d+$/.test(s.name)).map(s => [`${s.runId}/${s.name.replace(/-avail-(\d+)$/, '-$1')}`, s.result?.who]));
+  return steps.map(s => (s.kind === 'agent' && !s.threadId && !s.who && Object.values(PROVIDER).includes(picked.get(`${s.runId}/${s.name}`)) ? { ...s, who: picked.get(`${s.runId}/${s.name}`) } : s));
+};
 const toStep = s => ({
   runId: s.run_id, name: s.name, kind: s.kind, status: s.status, detail: s.detail, threadId: s.thread_id,
   startedAt: s.started_at, endedAt: s.ended_at, result: parse(s.result_json), who: PROVIDER[s.provider] ?? null,
@@ -78,7 +83,7 @@ export function readT3(dbPath, fn) {
 
 function reader(db) {
   const marks = list => list.map(() => '?').join(',');
-  const stepsOf = (ids, extra = '') => (ids.length ? db.prepare(
+  const stepsOf = (ids, extra = '') => (extra ? x => x : withPicked)(ids.length ? db.prepare(
     `SELECT s.run_id, s.name, s.kind, s.status, s.detail, s.thread_id, s.started_at, s.ended_at, s.result_json, t.default_provider AS provider${extra}
        FROM workflow_steps s LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
       WHERE s.run_id IN (${marks(ids)}) ORDER BY s.started_at, s.rowid`).all(...ids).map(extra ? costStep : toStep) : []);
@@ -121,6 +126,8 @@ function reader(db) {
         WHERE r.workflow IN (${marks(SHOWN)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ${active ? 'AND r.ended_at IS NULL' : ''} ORDER BY r.started_at DESC`)
       .all(...SHOWN).map(toRun);
   return {
+    // T3 里登记过的项目目录；没登记的派了必停
+    projects: () => db.prepare('SELECT workspace_root FROM projection_projects WHERE deleted_at IS NULL').all().map(r => r.workspace_root),
     // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
     dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(SHOWN)})`).all(...SHOWN).map(toRun),
     works: () => trees(topRuns()),

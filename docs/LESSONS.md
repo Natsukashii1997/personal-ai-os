@@ -134,3 +134,11 @@
 - 正确做法：输入框里凡是用回车、方向键、Esc 做事的，先过 `workbench/public/ui.js` 的 `imeKey`。和键盘、输入法有关的改动，要在 WebKit 里也验一遍。
 - 证据：#180，`~/Library/Application Support/personal-ai-os/evidence/ime-enter-20261231/`（真 WKWebView 加模拟输入法的复现程序和修复前后输出）。
 - 升级：〔机检〕已升级（2026-12-31）：`tests/ime-enter.test.mjs` 回放两种事件顺序，覆盖三个输入框。
+
+## L-12 工作台能选的项目，T3 里没登记，派了必停（2027-01-02）
+
+- 现象：真工作台上给 CarvoMOTO 派活，3 秒就停，页面只写「没能启动」。T3 原话是 `No project is registered at …`。能选的 10 个可写项目里有 3 个这样。
+- 根因：工作台的项目来自名册，T3 有自己的登记表，两边没人对过。测试替身的假 T3 什么项目都认，所以全绿。
+- 正确做法：派单、到点开工、排夜班前过 `workbench/server.mjs` 的 `ensureInT3`，没登记就登记上。新加一种「交给 T3」的动作，先拿一个从没用过的项目真派一次。
+- 证据：#200，真实运行 0a6dbb8e5b13937296a552a5ca257075。
+- 升级：〔机检〕已升级（2027-01-02）：`tests/t3-project.test.mjs`。

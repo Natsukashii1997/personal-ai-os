@@ -2,7 +2,7 @@
 import { defaultEnd, initWhen, openWhen, spaced } from './when.js';
 import { $, AG, I, all, api, c01, esc, ex, ic, imeKey, keep, motion, put, toast, when } from './ui.js';
 import { WORKFLOWS, WORKFLOW_BY_ID, etaSay } from './workflows.js';
-import { byCrew, plan } from './standard-plan.js';
+import { byCrew, plan, sameTask } from './standard-plan.js';
 import { initPick, picksFor } from './pick.js';
 import { PROJECT_LOST, draft, draftId, ideaOn, otherProject, ownText, projectOf, projectReady, setProject, syncS2Project, taskText } from './home.js';
 
@@ -343,6 +343,7 @@ function renderDetail() {
   if (FLOW.id !== flowKey(w)) { flowBuild(w, !motion.off && !!$('#wfViz').clientWidth); flowPlace(); }
 }
 
+let galleryHtml = '';
 function renderGallery() {
   const k = q.trim().toLowerCase(), box = $('#wfGallery');
   const matchId = matchWorkflowForTask(ownText());
@@ -350,7 +351,9 @@ function renderGallery() {
   $('#wfSearchWrap')?.classList.toggle('has-q', !!k);
   $('#wfCountMeta').textContent = k ? `${list.length} / ${WORKFLOWS.length}` : '';
   const clr = $('#wfClear'); if (clr) clr.hidden = !k;
-  box.innerHTML = list.length ? list.map(w => renderWfRow(w, matchId)).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  const html = list.length ? list.map(w => renderWfRow(w, matchId)).join('') : `<p class="wfl-empty">没有匹配「${esc(q)}」的工作流<button type="button" id="wfReset">清空搜索</button></p>`;
+  // 内容没变就不重画：按下和松开之间赶上读完版本重画，那一下会点空（#200）
+  if (html !== galleryHtml) box.innerHTML = galleryHtml = html;
   const i = list.findIndex(w => w.id === cur().id);
   box.classList.toggle('none', i < 0);
   if (i >= 0) box.style.setProperty('--i', i);
@@ -421,11 +424,21 @@ function selectWorkflow(id, focus) {
 }
 
 // 进这一页；wf 是从一件已有的工程回来时它用的那条
-// 从推荐里选的是没写成的报告：照旧选「只交报告」，不默认成会改代码、会合并的那条；换成别的任务就还原
+// 默认选中比「契合」严：整句就是这个意思才算，「不改代码风格」「只写报告页」「别只出一份报告」都不算
+const END = '(?=$|[\\s，。；：、！？,.;:!?）)]|就行|就好|即可)';
+const ONLY_REPORT = new RegExp(`(?<![别不是能要])只(?:要|交|出|写)一?份?报告${END}|(?:不|不要|不用|别)(?:改|动)代码${END}`);
+// 说明里写明只要报告、不改代码，或者从推荐里选的是没写成的报告：默认选「只交报告」，不停在会改代码、会合并的那条。
+// 还是同一件（只改了几个字）就不再动，他自己改选过的留着；换成别的任务、或者上一件已经派出去了，才重新判断，不合的还原。
+// 比是不是同一件之前先去掉「不改代码」这类话：两件不相干的事都会这么写，光凭它会认成同一件
+const bare = text => text.replace(new RegExp(ONLY_REPORT, 'g'), '').trim();
+const sameWords = (was, now) => was === now || Boolean(bare(was)) && sameTask(bare(was), bare(now));
 let forced = null;
 function followIdea() {
-  const src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : null;
-  if (key && forced?.key !== key) { forced = { key, was: forced?.was ?? setup.wf }; setup.wf = 'report'; } else if (!key && forced) { if (setup.wf === 'report') setup.wf = forced.was; forced = null; }
+  const own = ownText(), src = ideaOn()?.src, key = src?.workflow === 'report' ? `${src.work}/${src.aside}` : ONLY_REPORT.test(own) ? 'text' : null;
+  if (!key) { if (forced && setup.wf === 'report') setup.wf = forced.was; forced = null; return; }
+  const same = forced?.key === key && !forced.used && (key !== 'text' || sameWords(forced.text, own));
+  forced = { key, text: own, was: forced?.was ?? setup.wf };
+  if (!same) setup.wf = 'report';
 }
 export function enterSetup({ wf } = {}) {
   followIdea();
@@ -454,6 +467,7 @@ async function start() {
       Object.assign(setup, { at: null, until: null });
       await onStarted(r.run ? { runId: r.run.runId } : { queueId: r.item.id });
     } else await onStarted({ runId: (await api('/api/dispatch', body)).run.runId });
+    if (forced) forced.used = true;
   } catch (err) {
     if (err.code === 'STANDARD_CHANGED') reloadStandards();
     toast(err.message, 6000);

@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 const PROVIDER = { claude: 'claudeAgent', codex: 'codex', antigravity: 'antigravity' };
 export const at = hhmm => new Date(Date.parse('2026-12-08T22:00:00+08:00') + (Number(hhmm.split(':')[0]) * 60 + Number(hhmm.split(':')[1])) * 60_000).toISOString(); // 从 22:00 起过了几小时几分
 
-export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
+// projects 是 T3 里登记过的项目目录；不给就没有这张表，和读不到登记表一样
+export function makeT3Db(file, { runs = [], store = {}, items = [], projects }) {
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, workflow TEXT, version INTEGER, idempotency_key TEXT, title TEXT, status TEXT, detail TEXT, result_json TEXT, input_json TEXT, started_at TEXT, updated_at TEXT, ended_at TEXT, parent_run_id TEXT, parent_wait TEXT);
@@ -14,11 +15,15 @@ export function makeT3Db(file, { runs = [], store = {}, items = [] }) {
     CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, default_provider TEXT, payload_json TEXT);
     CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, type TEXT, status TEXT, ordinal INTEGER, payload_json TEXT);
   `);
+  if (projects) {
+    db.exec('CREATE TABLE projection_projects (workspace_root TEXT, deleted_at TEXT)');
+    for (const [dir, gone = null] of projects.map(p => [].concat(p))) db.prepare('INSERT INTO projection_projects VALUES (?, ?)').run(dir, gone);
+  }
   const json = v => (v === undefined || v === null ? null : JSON.stringify(v));
   for (const r of runs) {
     db.prepare('INSERT INTO workflow_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(r.id, r.workflow, r.version ?? 7, r.key ?? `${r.workflow}/${r.id}/`, r.title ?? r.id, r.status ?? 'completed', r.detail ?? null, json(r.result), json(r.input), r.from, r.to ?? r.from, r.to ?? null, r.parent ?? null, r.wait ?? null);
     for (const [name, kind, from, to, result, extra = {}] of r.steps ?? []) {
-      const thread = kind === 'agent' ? `th-${r.id}-${name}` : null;
+      const thread = kind === 'agent' && !extra.noThread ? `th-${r.id}-${name}` : null;
       if (thread) db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?)').run(thread, PROVIDER[extra.who] ?? "unknown", json(extra.model && { modelSelection: { model: extra.model } }));
       db.prepare('INSERT INTO workflow_steps VALUES (?,?,?,?,?,?,?,?,?)').run(r.id, name, kind, extra.failed ? 'failed' : to ? 'completed' : 'running', extra.failed ?? null, thread, from, to ?? null, json(result));
     }

@@ -42,6 +42,7 @@ export function failText(detail) {
   const late = t.match(/not done after (\d+)\s*([hm])/);
   if (late) return `${late[1]} ${late[2] === 'h' ? '小时' : '分钟'}没做完，停下了`;
   if (/cut short/.test(t)) return '做到一半中断了';
+  if (/No project is registered/.test(t)) return 'T3 里没登记这个项目';
   if (/could not be started/.test(t)) return '没能启动';
   if (/limit|quota|额度/i.test(t)) return '额度用完';
   if (/cancel/i.test(t)) return '被停下';
@@ -132,7 +133,7 @@ function devEvents({ run, steps, refs }, stageOf, nm) {
       if (!s.endedAt) continue;
       const t = s.endedAt, d = ms(s.endedAt) - ms(s.startedAt), v = s.result ?? {};
       if (s.status !== 'completed') {
-        put({ ...base, t, d, k: 'err', to: next?.who ?? null, ti: `${calls(a, nm(s))} 没做完`, r: failText(s.detail), nx: next ? `换 ${calls(next.who, nm(next))} 接着做` : '' });
+        put({ ...base, t, d, k: 'err', to: next?.who ?? null, ti: `${calls(a, nm(s))} 没做完`, r: failText(s.detail), nx: next?.who ? `换 ${calls(next.who, nm(next))} 接着做` : '' });
       } else if (ph.p === 'impl') {
         question = String(v.question || '').trim() ? v : null;
         put({ ...base, t, d, k: 'ev', ok: 1, ti: question ? '先做到要你定的地方' : v.blocked ? '做到一半停下' : '实现做完', r: doneSay(v.summary, ref?.title), full: v.summary });

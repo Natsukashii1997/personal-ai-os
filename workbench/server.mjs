@@ -674,6 +674,17 @@ export function createWorkbenchApi(options = {}) {
     return { task, project: matched.path, implementer, workflow, id, clientSuppliedId, ...(own && { picks: own.picks, roles: own.roles }) };
   }
 
+  // 项目没在 T3 里登记过，派了必停（#200）：没登记就登记上，登记不成当场说，不派。读不到登记表时不拦，照常交给 T3
+  async function ensureInT3(project) {
+    let known;
+    try { known = readDb(db => db.projects()); } catch { return; }
+    if (known.some(x => path.resolve(x) === path.resolve(project))) return;
+    const name = (await loadProjects()).projects.find(p => path.resolve(p.path) === path.resolve(project))?.name ?? path.basename(project);
+    try { await runT3(['project', 'add', project, '--title', name]); } catch (err) {
+      throw new HttpError(502, 'T3_PROJECT_MISSING', `T3 里没有「${name}」这个项目，登记也没成，没有派：${err.message}`);
+    }
+  }
+
   // 启动一个运行，拿不到运行编号返回 null
   async function startRun(workflow, input, key) {
     const { stdout } = await runT3(['workflow', 'start', workflow, '--input', JSON.stringify(input), '--key', key, '--json']);
@@ -738,6 +749,7 @@ export function createWorkbenchApi(options = {}) {
     for (const r of runs) known.set(r.runId, r);
     const dup = findDispatch(known.values(), id, payload, workflowName);
     if (dup) return { id, key, payload, run: dup, deduplicated: true, workflow };
+    await ensureInT3(project);
     await reserve?.();
     const run = await startRun(workflowName, payload, key);
     if (!run) {
@@ -775,6 +787,7 @@ export function createWorkbenchApi(options = {}) {
       // 排在队尾。升级前留下的队列项没有 order（排序时它们排在有 order 的后面）：先按当前顺序给它们依次补上，再让新任务排在最后
       const current = extractQueueItems(entries);
       if ([...current, ...await booked.read()].some(item => sameTask(item, { id, task, project }))) throw taskActive();
+      await ensureInT3(project);
       let order = Math.max(0, ...current.map(x => x.order).filter(x => x !== null));
       for (const it of current) {
         if (it.order !== null) continue;
@@ -1371,7 +1384,8 @@ export function createWorkbenchApi(options = {}) {
       await marks.branch(branch, null).catch(() => {});
       return got;
     } catch (err) {
-      if (/No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) { resumed.delete(branch); await marks.branch(branch, null); }
+      // 这几样都是还没派出去
+      if (err.code === 'T3_PROJECT_MISSING' || /No running T3 Code server|No workflow named/.test(`${err.message}\n${err.stderr ?? ''}`)) { resumed.delete(branch); await marks.branch(branch, null); }
       throw err;
     }
   }
