@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHROME, openPage } from './helpers/chrome.mjs';
@@ -131,7 +132,7 @@ const reportRun = (over = {}) => ({
   ],
   ...over,
 });
-const treeOf = (t, runs) => { const dir = fs.mkdtempSync(path.join(fs.realpathSync('/private/tmp'), 'paios-rep-')), db = makeT3Db(path.join(dir, 't3.sqlite'), { runs }); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return fn => readT3(db, fn); };
+const treeOf = (t, runs) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paios-rep-')), db = makeT3Db(path.join(dir, 't3.sqlite'), { runs }); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return fn => readT3(db, fn); };
 
 test('报告：做成只看交没交回全文；核对没过、没核对成都写出来；飞书文字里说得清', t => {
   const r = reportRun(), read = treeOf(t, [
