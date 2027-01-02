@@ -499,3 +499,21 @@ test("单独审查和两条预检也认额度用完；分步推进拆解换了�
   await w.wf.run("paios-task", { project: "/p", task: "改两处", id: "k1" });
   assert.deepEqual(w.who().filter((x) => /^(plan|prog)/.test(x)), ["plan-0:claude", "plan-1:antigravity", "prog-0-0:antigravity"]);
 });
+
+test("分步推进带着换的人（#195）：拆解和每一步都照它，不读设置文件；带进来的不合格就停下，谁都不派", async () => {
+  const own = { plan: pair(CODEX), impl: pair(CODEX), review: pair(CLAUDE) };
+  const S = (title) => ({ title, goal: "", acceptance: `${title}做完`, dependsOn: [] });
+  const PROG = { finished: false, summary: "", decisions: [], adjust: false, steps: [] };
+  const w = world({ text: file({ plan: pair(AGY), impl: pair(AGY), review: pair(CLAUDE) }), out: { "plan-0": { steps: [S("第一处"), S("第二处")], questions: [] }, "prog-0-0": PROG, "prog-1-0": PROG } });
+  const dev = w.wf.find("paios-dev", 8), fn = dev.fn;
+  dev.fn = (p, run) => { w.state = "OPEN"; w.head = `paios/${p.id}`; return fn(p, run); };
+  const done = await w.wf.run("paios-task", { project: "/p", task: "改两处", id: "k1", rolesLocked: true, roles: own });
+  assert.deepEqual(done.value?.steps.map((s) => s.status), ["done", "done"], JSON.stringify(done));
+  const by = (p) => [...new Set(w.who().filter((x) => x.startsWith(p)).map((x) => x.split(":")[1]))];
+  assert.deepEqual([by("plan"), by("prog"), by("impl"), by("review")], [["codex"], ["codex"], ["codex"], ["claude"]]);
+  assert.equal(w.wf.records.flatMap((r) => r.steps).some((s) => s.name === "roles"), false);
+  const bad = world({ text: file() });
+  const r = await bad.wf.run("paios-task", { project: "/p", task: "改两处", id: "k2", rolesLocked: true, roles: { ...own, review: pair(CODEX) } });
+  assert.match(JSON.stringify(r), /负责人设置用不了/);
+  assert.equal(bad.agents.length, 0);
+});

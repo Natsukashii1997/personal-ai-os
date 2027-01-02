@@ -46,7 +46,13 @@ export function peopleOf(who, cache) {
   return { ready: cache?.status === 'ready', models };
 }
 
-export function createRoles({ file, cacheDir, writer, HttpError }) {
+// 这一件临时换的人（#195）：只换首选。备用照设置；设置里的备用和新首选是同一家，就用原来的首选当备用
+export const mergePicks = (base, picks) => Object.fromEntries(ROLES.map(k => {
+  const x = picks?.[k];
+  return [k, x ? { first: x, backup: [base[k].backup, base[k].first].find(y => y && y.who !== x.who) ?? null } : base[k]];
+}));
+
+export function createRoles({ file, cacheDir, writer, scores = () => null, HttpError }) {
   const fail = (message, code = 'ROLES_INVALID', status = 400) => { throw new HttpError(status, code, message); };
 
   // 损坏和没有是两回事：没有就照默认走，损坏时工作流会停下不派，页面要说清
@@ -67,7 +73,30 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
   }
   async function list() {
     const [now, all] = await Promise.all([load(), people()]);
-    return { ...now, saved: Boolean(now.roles), crew: crewOf(now.roles), roles: now.roles ?? defaultRoles(await writer()), people: all };
+    return { ...now, saved: Boolean(now.roles), crew: crewOf(now.roles), roles: now.roles ?? defaultRoles(await writer()), people: all, scores: await scores() };
+  }
+  // 型号在不在清单里、有没有这个档位；known 里的是原来就存着的，不拦
+  function check(list, all, known = []) {
+    for (const x of list) {
+      if (known.includes(JSON.stringify(x))) continue;
+      const model = all[x.who].models.find(m => m.id === x.model);
+      if (!model) fail(`${PEOPLE[x.who]} 现在没有 ${x.model} 这个模型，请重新选`);
+      if (x.level && !model.levels.includes(x.level)) fail(`${model.name} 没有这个档位，请重新选`);
+    }
+  }
+  // 派一件活时临时换人：合上设置算出这一件真正用的整份分工，选错了当场说。没换就是 null，照设置走
+  async function forOne(picks) {
+    if (picks === undefined || picks === null) return null;
+    if (typeof picks !== 'object' || Array.isArray(picks) || Object.keys(picks).some(k => !ROLES.includes(k))) fail('换的人没看懂，请重新选');
+    const mine = Object.fromEntries(Object.entries(picks).filter(([, x]) => x));
+    if (!Object.keys(mine).length) return null;
+    const { roles: saved, problem } = await load();
+    if (problem) fail(`负责人设置用不了（${problem}），先到设置的「负责人」里重新保存`, 'ROLES_BROKEN', 409);
+    const { roles, why } = parseRoles(JSON.stringify({ version: 1, roles: mergePicks(saved ?? defaultRoles(await writer()), mine) }));
+    if (!roles) fail(why);
+    const clean = Object.fromEntries(Object.keys(mine).map(k => [k, roles[k].first]));
+    check(Object.values(clean), await people());
+    return { picks: clean, roles, crew: crewOf(roles) };
   }
 
   async function write(body) {
@@ -78,12 +107,7 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     const all = await people();
     // 原来就存着的和默认的选法不拦：T3 一时读不到清单时，改别的环节、按默认重新保存都能成
     const kept = [...Object.values(DEFAULTS), ...(now.roles ? ROLES.flatMap(k => rolePicks(now.roles, k)) : [])].map(x => JSON.stringify(x));
-    for (const x of ROLES.flatMap(k => rolePicks(roles, k))) {
-      if (kept.includes(JSON.stringify(x))) continue;
-      const model = all[x.who].models.find(m => m.id === x.model);
-      if (!model) fail(`${PEOPLE[x.who]} 现在没有 ${x.model} 这个模型，请重新选`);
-      if (x.level && !model.levels.includes(x.level)) fail(`${model.name} 没有这个档位，请重新选`);
-    }
+    check(ROLES.flatMap(k => rolePicks(roles, k)), all, kept);
     await fs.mkdir(path.dirname(file), { recursive: true });
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
@@ -109,5 +133,11 @@ export function createRoles({ file, cacheDir, writer, HttpError }) {
     const { roles, problem } = await load();
     return { roles: crewOf(roles), staff: problem ? null : staffOf(roles ?? defaultRoles(await writer())) };
   }
-  return { list, save, names, now };
+  // 约好的一件换过人：那一页照它画。约好以后又改了设置，两边可能合不上（例如没人能审），那就说明白，不抛错
+  async function crewFor(picks) {
+    const { roles: saved, problem } = await load();
+    const { roles, why } = problem ? { why: problem } : parseRoles(JSON.stringify({ version: 1, roles: mergePicks(saved ?? defaultRoles(await writer()), picks) }));
+    return roles ? { crew: crewOf(roles) } : { crew: null, clash: why };
+  }
+  return { list, save, names, now, forOne, crewFor };
 }

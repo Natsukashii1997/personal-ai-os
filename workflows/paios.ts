@@ -2863,6 +2863,7 @@ const TaskPayload = Schema.Struct({
   implementer: Schema.optional(WHO),
   until: Schema.optional(Schema.String),
   handoffUntil: Schema.optional(Schema.String), // 本人直接托管这一件时，托管到几点（ISO）：到点回到在场，任务接着做
+  roles: Schema.optional(Roles), rolesLocked: Schema.optional(Schema.Boolean), // 这一件临时换了人（#195）：拆解和每一步都照它，不读负责人设置
   night: Schema.optional(Schema.String),
   autoloop: Schema.optional(Schema.Boolean), // 缺省 true：要选的事按推荐定并记下；false：停下来问常浩
 });
@@ -2924,7 +2925,7 @@ const taskBody = (v: 2 | 3) =>
     const relay = v === 3 && p.handoff === true;
     if (relay) auto = yield* modePoint(_run.id, p.id, "open", p.night ? { host: auto, limit: p.until ?? "" } : { host: auto, limit: "", until: p.handoffUntil ?? "" });
     yield* title(`${p.id} 分步：${p.task.split("\n")[0].slice(0, 70)}`);
-    const rr = v === 3 ? yield* readRoles : { why: "", roles: null };
+    const rr = v !== 3 ? { why: "", roles: null } : p.rolesLocked && p.roles ? parseRoles(JSON.stringify({ version: 1, roles: p.roles })) : yield* readRoles;
     if (rr.why) return yield* stop(badRoles(rr.why));
     const roles: any = rr.roles;
     yield* tags(["paios-task", roles ? roles.plan.first.who : implementer]);

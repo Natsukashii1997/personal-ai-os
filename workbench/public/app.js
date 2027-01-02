@@ -209,7 +209,7 @@ async function byRec(list) {
 
 /* ───── 弹层 ───── */
 
-const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn'], ['#relayPop', '#relayBtn'], ['#stopPop', '#stopBtn'], ['#whenPop', '#hostOpt']];
+const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn'], ['#relayPop', '#relayBtn'], ['#stopPop', '#stopBtn'], ['#crewPop', '#crewBtn'], ['#whenPop', '#hostOpt']];
 function closeAll() {
   pops.forEach(([p, b]) => { $(p).classList.remove('show'); $(b)?.setAttribute('aria-expanded', 'false'); });
   $('#side').classList.remove('open');
@@ -424,12 +424,12 @@ $('#s3').addEventListener('click', async e => {
       b.textContent = '确定取消，文字不保留';
       toast('输入框里还有没发出去的任务，这一件的文字放不回去', 5000);
     } else {
-      const keepDraft = draft.text.trim(), got = await api(`/api/booked/${id}`, undefined, { method: 'DELETE' });
+      const keepDraft = draft.text.trim(), { crew } = S.booked.find(x => x.id === id) ?? {}, got = await api(`/api/booked/${id}`, undefined, { method: 'DELETE' });
       await refresh();
       view.id = null;
       toast(keepDraft ? '约定已取消' : '约定已取消，任务放回来了');
       loadIdeas();
-      if (keepDraft) await toHome(); else { fill(got.task, got.project, { focus: false, ...(got.idea && { task: got.task, src: got.idea }) }); setMode(true); await toSetup({ wf: got.workflow }); }
+      if (keepDraft) await toHome(); else { fill(got.task, got.project, { focus: false, picks: got.picks ?? null, crew: crew ?? null, ...(got.idea && { task: got.task, src: got.idea }) }); setMode(true); await toSetup({ wf: got.workflow }); }
     }
   } catch (err) { toast(err.message, 6000); await refresh(); }
   all('[data-bk]').forEach(x => { x.disabled = false; });

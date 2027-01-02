@@ -40,14 +40,14 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
       if (items.some(x => x.id === input.id)) await save(items.filter(x => x.id !== input.id));
       return got;
     }
-    const { id, project, task, implementer, workflow } = input;
+    const { id, project, task, implementer, workflow, picks } = input;
     const hit = items.find(x => x.id === id);
     // 同一件再约一次：没变就当重复点击，时间变了就改时间
     if (hit && !(hit.project === project && hit.task === task && hit.workflow === workflow)) fail('ID_CONFLICT', '该任务编号已被另一件约好的任务占用，请刷新后重试', 409);
     await clash(input, items.filter(x => x !== hit));
     // 从推荐里选的记住是哪一件，取消时一起还回去，再约、再派才不会又推荐一遍
     const idea = [body?.idea?.work, body?.idea?.aside].every(x => typeof x === 'string') ? { work: body.idea.work, aside: body.idea.aside } : hit?.idea;
-    const item = { id, project, task, implementer, workflow, from, until, addedAt: hit?.addedAt ?? now().toISOString(), ...(idea && { idea }) };
+    const item = { id, project, task, implementer, workflow, from, until, addedAt: hit?.addedAt ?? now().toISOString(), ...(idea && { idea }), ...(picks && { picks }) };
     await save([...items.filter(x => x !== hit), item].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)));
     return { item, deduplicated: !!hit };
   });
@@ -55,12 +55,12 @@ export function createBooked({ file, now, HttpError, lock, prepare, validate, cl
     const items = await read(), item = find(items, id);
     if (await settled(item)) fail('BOOK_STARTED', '这一件刚才已经开工，没有取消。请到流程页看它的进度', 409);
     await save(items.filter(x => x !== item));
-    return { removed: id, task: originalTask(item), project: item.project, workflow: item.workflow, ...(item.idea && { idea: item.idea }) };
+    return { removed: id, task: originalTask(item), project: item.project, workflow: item.workflow, ...(item.idea && { idea: item.idea }), ...(item.picks && { picks: item.picks }) };
   });
   const drop = async id => save((await read()).filter(x => x.id !== id));
   async function launch(item, until) {
-    const { task, project, implementer, workflow, id } = await validate(item);
-    const go = () => start({ task, project, implementer, workflow, id, handoff: true }, until);
+    const { task, project, implementer, workflow, id, roles } = await validate(item);
+    const go = () => start({ task, project, implementer, workflow, id, roles, handoff: true }, until);
     let got;
     // 回包丢了不等于没开工：T3 里已经有这一件，就再认领一次，拿回它的运行编号
     try { got = await go(); } catch (err) { if (!started(id)) throw err; got = await go(); }
