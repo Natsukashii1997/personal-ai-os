@@ -127,7 +127,7 @@ function renderSide() {
   put($('#projSide'), S.projects.filter(p => p.writeAllowed || S.works.some(w => w.project === p.path)).sort(byPlace).map(p => {
     const own = S.works.filter(w => w.project === p.path && END[w.outcome]), on = openProj.has(p.id);
     return `<button class="si" data-p="${esc(p.id)}" aria-expanded="${on}"><span class="sd">${folder(p.id, 17)}</span><span class="t">${esc(en(p.name))}</span><svg class="i pchev" viewBox="0 0 16 16"><path d="M6 4.5 9.5 8 6 11.5"/></svg></button>`
-      + (on ? own.map(w => `<button class="si sub" data-work="${w.id}" title="${esc(tipOf(w))}"><span class="t">${esc(w.title)}</span><span class="st">${END[w.outcome]}</span></button>`).join('') || '<div class="si empty">暂无工程</div>' : '');
+      + (on ? own.map(w => `<button class="si sub" data-work="${w.id}" title="${esc(tipOf(w))}"><span class="t">${esc(w.title)}</span><span class="st">${w.workflow === 'report' && w.outcome === 'done' ? '已交回' : END[w.outcome]}</span></button>`).join('') || '<div class="si empty">暂无工程</div>' : '');
   }).join(''));
 }
 

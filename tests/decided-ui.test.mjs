@@ -23,7 +23,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 // 定稿源码的指纹，连同定稿页面加载的本地脚本：煤球怪 meiqiu.js 是定稿直接引用真页面那一份，
 // 两边一起变就比不出来，所以也锁住。定稿只在常浩选定或验收后改（改了同批登记 DECIDED.md），改完把这里换成新指纹
 const DESIGN_SHA = {
-  'index.html': '6667f3bc8399b9d4a2ffb00d184515506ce68d1e89d85c35ba05243afa418c2e',
+  'index.html': 'b1c0b66d4d553228b5b3aabf701be9496a6b873300d782c254bf639483188eaf',
   'bg-field.js': '231d1095a6ede474f9e20f5c18dd6d165b56e2f23faee68c2c893ff161735fa2',
   '../../../workbench/public/meiqiu.js': 'bfa2881939ec477f6ae36d564c2204d1e829e7b81acac71c1e784cdd78e6bae2',
   'icons/antigravity.png': 'abd500eb79cd70185d526dde9482210ab9e36d17f3fbc1cc55893b0a195891b8',
@@ -293,12 +293,12 @@ test('模版图标路径核实：本项目四枚图标显示文件名，未知�
   assert.equal(safeSrc(pathToFileURL(path.join(DESIGN, 'icons/other.svg')).href, showDesign), 'file:///…（路径已隐去）');
 });
 
-test('模版页：两条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样', { skip, timeout: 240_000 }, async t => {
+test('模版页：三条工作流的清单和流程图，在场、托管两种都和定稿逐像素一样', { skip, timeout: 240_000 }, async t => {
   const { w, p, design, designStep, realStep, still, shot, same, allSame, settled } = await open(t);
   await p.go(w.url);
   const realWf = JSON.parse(await p.run(`import('/workflows.js').then(m => JSON.stringify(m.WORKFLOWS))`));
   assert.deepEqual(realWf, designWorkflows());
-  assert.equal(realWf.length, 2);
+  assert.equal(realWf.length, 3);
 
   const shots = async side => {
     const out = {}, say = {}, geo = {}, flow = {};
@@ -334,7 +334,7 @@ test('模版页：两条工作流的清单和流程图，在场、托管两种�
   await p.type(TASK);
   await realStep(2);
   const got = await shots('真页面');
-  assert.equal(Object.keys(got.out).length, 4);
+  assert.equal(Object.keys(got.out).length, 6);
   for (const k of Object.keys(want.out)) same(`模版页 ${k}`, want.out[k], got.out[k]);
   allSame();
   assert.deepEqual(got.say, want.say, '说明句要和定稿一样');

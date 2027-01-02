@@ -61,8 +61,8 @@ const WAIT_DAYS = 7;
 const DAY_MS = 86_400_000;
 
 const IMPLEMENTERS = new Set(IMPLEMENTER_LIST);
-// 派单可选的两条工作流（docs/接口约定.md 第 5 节）：一次做完 = paios-dev，分步推进 = paios-task
-export const WORKFLOW_BY_KIND = { dev: 'paios-dev', task: 'paios-task' };
+// 派单可选的三条工作流（docs/接口约定.md 第 5 节）：一次做完 = paios-dev，分步推进 = paios-task，只交报告 = paios-report
+export const WORKFLOW_BY_KIND = { dev: 'paios-dev', task: 'paios-task', report: 'paios-report' };
 const PRECHECK_WORKFLOW = 'paios-precheck-assigned';
 const MAX_ANSWER_LENGTH = 2_000;
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
@@ -641,8 +641,8 @@ export function createWorkbenchApi(options = {}) {
       throw new HttpError(403, 'PROJECT_WRITE_FORBIDDEN', `项目「${matched.name}」在名册中禁止写入，不能派单或加入今晚队列`);
     }
 
-    // 工作流开工第一步就要仓库地址，没有的当场停：派之前就说（#194）
-    if (matched.noGithub) throw new HttpError(409, 'NO_GITHUB', `「${matched.name}」没接 GitHub，开不了 PR，这里派不了`);
+    // 工作流开工第一步就要仓库地址，没有的当场停：派之前就说（#194）。只交报告不开 PR，不用仓库地址（#196）
+    if (matched.noGithub && body?.workflow !== 'report') throw new HttpError(409, 'NO_GITHUB', `「${matched.name}」没接 GitHub，开不了 PR，这里派不了`);
 
     const implementer = body?.implementer === undefined || body?.implementer === ''
       ? 'claude'
@@ -653,7 +653,7 @@ export function createWorkbenchApi(options = {}) {
 
     const workflow = body?.workflow === undefined || body?.workflow === '' ? 'dev' : String(body.workflow);
     if (!Object.hasOwn(WORKFLOW_BY_KIND, workflow)) {
-      throw new HttpError(400, 'INVALID_WORKFLOW', '这条工作流还没建好，现在能开始的是「一次做完」和「分步推进」');
+      throw new HttpError(400, 'INVALID_WORKFLOW', '这条工作流还没建好，现在能开始的是「一次做完」「分步推进」和「只交报告」');
     }
 
     let id = null;
@@ -690,7 +690,7 @@ export function createWorkbenchApi(options = {}) {
   function findDispatch(runs, id, payload, workflowName) {
     let previous = null;
     for (const r of runs) {
-      if (r.workflow !== 'paios-dev' && r.workflow !== 'paios-task') continue;
+      if (!Object.values(WORKFLOW_BY_KIND).includes(r.workflow)) continue;
       const rid = runTaskId(r);
       if (queueIdOf(rid) === id) throw idConflict();
       if (rid !== id) {
@@ -722,9 +722,10 @@ export function createWorkbenchApi(options = {}) {
     const payload = workflow === 'dev'
       ? { project, task, id, implementer, merge: true, autoloop: false, ...extra }
       : { project, task, id, implementer, autoloop: false };
-    if (handoff) payload.handoff = true;
+    // 只交报告的流程不提问、不交接，也没有版本要求
+    if (handoff && workflow !== 'report') payload.handoff = true;
     if (own) Object.assign(payload, { rolesLocked: true, roles: own });
-    if (until) Object.assign(payload, { autoloop: true, handoffUntil: until });
+    if (until) Object.assign(payload, { autoloop: true, ...(workflow !== 'report' && { handoffUntil: until }) });
     const listed = await fetchAllRuns();
     const { queue, runs } = readDb(db => ({ queue: db.store('paios/queue/'), runs: dispatchRuns(db) }));
     for (const item of extractQueueItems(queue)) {
@@ -749,6 +750,7 @@ export function createWorkbenchApi(options = {}) {
   async function enqueueTask(body) {
     return withQueueLock(async () => {
       const { task, project, implementer, workflow, id, handoff, picks } = await standards.prepare(body);
+      if (workflow === 'report') throw new HttpError(409, 'REPORT_NOT_QUEUED', '夜班不取只交报告的活，请在模版页约个时间托管');
       if (picks) throw new HttpError(409, 'PICKS_NOT_QUEUED', '排进夜班队列的带不了换的人，请在模版页约个时间托管');
       const key = `paios/queue/${id}`;
       // 写入前回读，重试同一编号时避免重复写入
@@ -1400,7 +1402,7 @@ export function createWorkbenchApi(options = {}) {
         extra.resume = { url: open[0].url, id: at, touched: open[0].by };
       }
       const note = all.map(p => (p.state === 'MERGED' ? `PR #${p.num} 已经合并，在最新的 main 上接着改。` : p.state === 'CLOSED' ? `PR #${p.num} 已经关闭、没有合并，它的改动不在 main 上。` : extra.resume ? `PR #${p.num} 还开着：接着它做，不要另开 PR。` : `PR #${p.num} 还开着，里面的改动不要重做。`));
-      const start = () => dispatchNow({ project: work.project, workflow: 'dev', id: own, implementer: work.implementer ?? undefined, task: `${task}${note.length ? `\n\n之前的 PR：\n${note.join('\n')}` : ''}` }, extra, false, { root: id, action: tag });
+      const start = () => dispatchNow({ project: work.project, workflow: work.workflow === 'report' ? 'report' : 'dev', id: own, implementer: work.implementer ?? undefined, task: `${task}${note.length ? `\n\n之前的 PR：\n${note.join('\n')}` : ''}` }, extra, false, { root: id, action: tag });
       return at ? resumeOn(at, own, open[0].num, task.split('\n')[0].slice(0, 40), start) : start();
     };
     if (body.kind === 'answer') {
@@ -1434,7 +1436,11 @@ export function createWorkbenchApi(options = {}) {
       if (note.length > MAX_ANSWER_LENGTH) throw new HttpError(400, 'NOTE_TOO_LONG', `哪里不对写短一点，最多 ${MAX_ANSWER_LENGTH} 字`);
       const lead = work.mine ? `接着做「${work.title}」\n\n这件活上次是常浩停掉的，现在他点了「接着做」。` : `返修「${work.title}」\n\n常浩在报告里点了「打回返修」${note ? '。' : '，没有另外写哪里不对：'}`;
       const said = note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n\n先照他写的做，再` : '';
-      if (body.status === 'reject') await send('redo', '', `${lead}${said}对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
+      // 只交报告的打回：带上原来的任务和上一份报告全文，重写一份，不派开发活（#196）
+      if (body.status === 'reject' && work.workflow === 'report') {
+        const old = work.report.doc;
+        await send('redo', '', `${work.mine ? `接着写「${work.title}」` : `重写「${work.title}」`}\n${note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n` : ''}${old?.open.length ? `\n上次核对没改好的：\n${old.open.map(x => `- ${x}`).join('\n')}\n` : ''}${origin}${old ? `\n\n上一份报告：\n${old.text}` : ''}`.slice(0, 20_000));
+      } else if (body.status === 'reject') await send('redo', '', `${lead}${said}对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString(), ...(note && { note }) }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);

@@ -28,7 +28,7 @@ const openOf = L => { const o = new Set(); L.forEach(e => { (e.op || []).forEach
 function doing(nx, last) {
   if (!nx) return ['sys', '在收工'];
   if (/^开了 PR/.test(nx.ti)) return [last.a, '在开 PR', last.nm];
-  const t = nx.verdict ? '在审查' : /^(实现做完|先做到)/.test(nx.ti) ? '在实现' : /条都修完/.test(nx.ti) ? '在修退回的意见' : /^拆解完成/.test(nx.ti) ? '在拆解'
+  const t = nx.node === '写报告' ? '在写报告' : nx.node === '核对' ? (/^第二稿/.test(nx.ti) ? '在改第二稿' : '在核对') : nx.verdict ? '在审查' : /^(实现做完|先做到)/.test(nx.ti) ? '在实现' : /条都修完/.test(nx.ti) ? '在修退回的意见' : /^拆解完成/.test(nx.ti) ? '在拆解'
     : nx.k === 'dg' || /整体进度/.test(nx.ti) ? '在看整体进度' : nx.ti === '已合并' ? '在合并' : /检查/.test(nx.ti) ? '在等检查' : nx.k === 'ho' ? '在交接' : isEnd(nx) ? '在收工' : '在做';
   return [nx.k === 'cp' ? 'sys' : nx.a, nx.k === 'cp' ? '在整理确认项' : t, nx.nm];
 }
@@ -137,14 +137,16 @@ function buildInspector(L, st) {
   // 产物四行，和定稿一样；还没有的写还没有；支持点击溯源定位
   const seen = k => L.some(k), a = w.art;
   const isIn = p => p.merged || p.state === 'MERGED', merged = prs.filter(isIn).length, dark = prs.filter(p => !isIn(p) && !p.state).length, opened = pr && seen(e => /^开了 PR/.test(e.ti));
-  const rv = L.findLast(e => e.verdict), handed = seen(e => /^交给 .* 审查/.test(e.ti));
+  const rv = L.findLast(e => e.verdict);
   const over = full && w.endedAt && pr && !seen(e => e.ti === '已合并') ? { MERGED: '已经合并', CLOSED: '已经关了', OPEN: seen(e => e.verdict === 'pass') ? '审过，没合并' : '没过审' }[pr.state] ?? '没查到合没合并' : '';
   const prSt = over && !seen(e => e.ti === '合进去的不是审过的版本') ? over : seen(e => e.ti === '已合并') ? '已合并' : seen(e => e.ti === '合进去的不是审过的版本') ? '已合并，版本不对' : seen(e => e.verdict === 'pass') ? '审查通过' : '审查中';
-  const rows = [
+  const check = ['num', !rv ? (seen(e => /^交给 .* (审查|核对)/.test(e.ti)) ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`, rv ? 'rev' : ''];
+  // 只交报告的没有 PR、改动和测试，那三行不画
+  const rows = w.workflow === 'report' ? [['报告', '', seen(e => e.ti === '报告交回') ? '已交回' : seen(e => e.ti === '第二稿写完') ? '第二稿写完' : seen(e => e.ti === '报告写完') ? '第一稿写完' : '还没写完', ''], ['核对', ...check]] : [
     ['PR', '', !opened ? '还没开' : prs.length > 1 ? [`${prs.length} 个`, merged ? `合并了 ${merged} 个` : dark ? '' : '都没合并', dark ? `${dark} 个没查到` : ''].filter(Boolean).join('，') : `#${pr.num} · ${prSt}`, opened ? 'pr' : ''],
     ['改动', '', opened && a.diff ? `<span>${a.diff.files} 个文件</span><span class="dfn"><i>+${a.diff.add}</i><b>−${a.diff.del}</b></span>` : '还没有', opened && a.diff ? 'pr' : ''],
     ['测试', 'num', opened && a.tests ? `${a.tests[0]} / ${a.tests[0] + a.tests[1] + a.tests[2]} 通过` : opened && a.checks ? (a.checks.state === 'passing' ? `${a.checks.total} 项检查通过` : a.checks.state === 'pending' ? '检查在跑' : '检查没过') : '还没跑', seen(e => /条都修完/.test(e.ti)) ? 'test' : ''],
-    ['审查', 'num', !rv ? (handed ? '第 1 轮进行中' : '还没开始') : rv.verdict === 'pass' ? `第 ${rv.round} 轮通过` : `第 ${rv.round} 轮退回 ${rv.n} 条`, rv ? 'rev' : ''],
+    ['审查', ...check],
   ];
   const art = `<section class="rb"><h4>产物</h4><dl class="rkv">
     ${rows.map(([k, c, v, anc]) => `<div class="kv-row${anc ? ' linkable' : ''}"${anc ? ` data-jump-anchor="${anc}"` : ''}><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`).join('\n    ')}</dl></section>`;

@@ -143,12 +143,12 @@ export function loadWorkflows(file, script = {}, store = new Map()) {
     skip: (reason) => eff(async () => { throw new Stop("skipped", reason); }),
     title: (t) => eff(async () => { const r = current.getStore(); if (r) r.title = t; }),
     tags: () => eff(async () => {}),
-    // 派活的最终参数（展开、覆盖之后真正交给 T3 的那个对象）：必须 full-access，且在从 origin/main 开的 worktree 里做；不是就当场抛错
+    // 派活的最终参数（展开、覆盖之后真正交给 T3 的那个对象）：必须 full-access，且在从 origin/main（或测试写明的 baseRef）开的 worktree 里做；不是就当场抛错
     agent: { try: (name, cfg) => note(name, "agent", async (s) => {
       log.push(`agent ${name}`);
       const t = { name, runtimeMode: cfg?.runtimeMode, workspace: cfg?.workspace };
       threads.push(t);
-      if (t.runtimeMode !== "full-access" || t.workspace?.type !== "worktree" || t.workspace?.baseRef !== "origin/main") throw new Error(`派活参数不对（${name}）：runtimeMode ${JSON.stringify(t.runtimeMode)}，workspace ${JSON.stringify(t.workspace)}`);
+      if (t.runtimeMode !== "full-access" || t.workspace?.type !== "worktree" || t.workspace?.baseRef !== (script.baseRef ?? "origin/main")) throw new Error(`派活参数不对（${name}）：runtimeMode ${JSON.stringify(t.runtimeMode)}，workspace ${JSON.stringify(t.workspace)}`);
       s.who = cfg.model?.instanceId === "claudeAgent" ? "claude" : cfg.model?.instanceId;
       const r = await script.agent(name, cfg);
       if (r.outcome !== "done") s.failed = String(r.reason);

@@ -159,9 +159,9 @@ test("每条会派活的工作流、每个登记的版本都真跑到派活：�
     ["paios/autoloop", { on: true, until: new Date(Date.now() + 6 * 3600e3).toISOString(), repos: [] }],
     ["paios/queue/a", { id: "a", project: "/p", task: "精修设置页", addedAt: new Date().toISOString(), order: 1 }],
   ]);
-  const sh = (cmd, args) => (cmd === "git" && args.join(" ").includes("remote get-url") ? { code: 0, out: "https://github.com/o/r.git\n" } : cmd === "gh" && args[1] === "list" ? { code: 0, out: "[]" } : { code: 1, out: "" });
+  const sh = (cmd, args) => (cmd === "git" && args.join(" ").includes("remote get-url") ? { code: 0, out: "https://github.com/o/r.git\n" } : cmd === "git" && args.at(-1) === "origin/main" ? { code: 0, out: "abc\n" } : cmd === "gh" && args[1] === "list" ? { code: 0, out: "[]" } : { code: 1, out: "" });
   const DEV = { project: "/p", task: "精修设置页", id: "t1" }, REV = { project: "/p", brief: "审一下", label: "x" };
-  const cases = [["paios-dev", 4, DEV], ["paios-dev", 5, DEV], ["paios-dev", 7, DEV], ["paios-dev", 8, DEV], ["paios-task", 2, DEV], ["paios-task", 3, DEV], ["paios-review", 2, REV], ["paios-review", 3, REV], ["paios-precheck", 2, {}], ["paios-precheck", 3, {}], ["paios-precheck-assigned", 1, {}]];
+  const cases = [["paios-dev", 4, DEV], ["paios-dev", 5, DEV], ["paios-dev", 7, DEV], ["paios-dev", 8, DEV], ["paios-task", 2, DEV], ["paios-task", 3, DEV], ["paios-report", 1, DEV], ["paios-review", 2, REV], ["paios-review", 3, REV], ["paios-precheck", 2, {}], ["paios-precheck", 3, {}], ["paios-precheck-assigned", 1, {}]];
   let registered = [];
   for (const [name, version, payload] of cases) {
     const wf = loadWorkflows(FILE, { sh, prWait: async () => null, agent: async () => ({ outcome: "failed", reason: "没空" }) }, seed());

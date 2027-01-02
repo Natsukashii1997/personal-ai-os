@@ -4,6 +4,18 @@
 
 已归档但仍待常浩验收：输入法确认用的回车不再误提交任务（#180）；流程页确认卡写全背景和依据、原会话直达 T3 应用（PR #184）。详情见归档。
 
+## 只交报告的流程，给评审和调研用（2027-01-02，Claude，四批里的第四批，常浩回「全做掉，先做第一批」；已提交 claude/196-report-only，合并和上线见 PR）
+
+- 时间：开工 2027-01-02 09:53（issue 建立时间）。#196。
+- 改了哪些文件：`workflows/paios.ts` 新增 `paios-report` v1；新增 `workbench/report-only.mjs`、`public/md.js`；`t3-db.mjs`、`server.mjs`、`works.mjs`、`goals.mjs`；`public/` 的 `workflows.js`、`setup.js`、`pick.js`、`report.js`、`process.js`、`stop.js`、`app.js`、`standard-plan.js`、`styles.css`；定稿源码加流程和样式、指纹更新。登记在 DECIDED.md 2027-01-02「只交报告」那行，接口见 `docs/接口约定.md` 5.9.1。
+- 测试：新增 `tests/report-only.test.mjs`；改了 `decided-ui`、`workflow-load`、`honest-ui` 里写死两条流程的断言。全量结果见 PR。
+- 验证环境：替身（假 T3，无头 Chrome，1440 和 1280）。未在真实环境验证：真派一份报告，写在 PR。
+- 外部前提与实测：T3 派活没有只读模式，2027-01-02 从本机安装包源码读出；「只读」靠给执行方的说明约束。
+- 截图：本机 evidence/report-20270102/ 的 before、after。
+- 发布与回读：动了工作流，合并后要重建软链并确认 T3 认到新代码（L-01），再重启工作台。回滚：退回本 PR、重建软链、重启。
+- 遗留：夜班队列不收这一条，会当场说。
+- 本轮新坑：无。
+
 ## 单件换人换型号，按型号记成绩（2027-01-02，Claude，四批里的第三批，常浩回「全做掉，先做第一批」；已提交 claude/195-pick-people，合并和上线见 PR）
 
 - 时间：开工 2027-01-02 01:36（issue 建立时间）。#195。
@@ -26,18 +38,6 @@
 - 截图：本机 evidence/control-20270102/ 的 before、after。
 - 发布与回读：只换工作台页面和服务，不动工作流。回滚：退回本 PR 并重启工作台；`marks.json` 多出的 `sign.note` 旧版不读。
 - 遗留：正在执行的单步命令（例如已发出的合并）拦不住，页面已写明。
-- 本轮新坑：无。
-
-## 工作台说实话：修两处丢事，去掉没接上的内容（2027-01-02，Claude，常浩看过审核和四批清单后回「全做掉，先做第一批」；已上线，待常浩验收）
-
-- 时间：开工 2027-01-02 00:09（issue 建立时间）。#192，四批里的第一批。
-- 改了哪些文件：`workbench/server.mjs`（有条件接收留住没回的事，「留待下次」每次现算、派出后不再推荐，`/api/state` 加 `staff`）、`roles.mjs`；`public/` 下的 `workflows.js`、`setup.js`、`home.js`、`process.js`、`app.js`、`when.js`、`queue.js`、`duty.js`、`report.js` 等；定稿源码 `docs/design/workbench-home-b/index.html` 同批改、指纹更新。八处改动逐条登记在 DECIDED.md 2027-01-02 那行。
-- 测试：新增 `tests/honest-ui.test.mjs` 28 条，改代码前全红、改后全绿，其中 13 条守独立审查前两轮的四处 P1（画面停着时任务收工、短标题改中间丢说明、留下的事 PR 后来合并了、换成不相干的长说明仍带旧说明）；改了四个受影响的旧测试。全量结果见 PR。
-- 验证环境：替身（假 T3，无头 Chrome，1440 和 1280）。未在真实环境验证：真派一件推荐来的任务；T3 中途断开由替身模拟。上线后的真页面核对写在 PR。
-- 外部前提与实测：无新增。
-- 截图：本机 evidence/honest-ui-20270102/ 的 before、after 和并排图。
-- 发布与回读：PR #193 已合并 `f24ebdb`（常浩回「合并」），主目录已拉齐，工作台已重启。真页面回读：模版只剩两条、用时是真实中位数、T3 没开时首页和模版页都写明。回滚：退回本 PR 并重启工作台；`marks.json` 多出的 `used` 旧版不读，不影响。
-- 遗留：全量测试满载时，`tests/workbench-works.test.mjs`「同一个 PR 上两件同时点」偶发失败，改前版本同样会（40 次里 1 次），测试写死了哪一件先成功，本次没动。
 - 本轮新坑：无。
 
 ## 页面测试点设置弹窗不再点空（2026-12-31，Claude，常浩回「留下」并同意修；已提交 claude/190-click-race，合并见 PR，无需发布）

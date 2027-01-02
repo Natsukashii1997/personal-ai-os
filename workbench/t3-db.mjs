@@ -12,6 +12,8 @@ export class T3DbError extends Error {
 }
 
 const WORK_WORKFLOWS = ['paios-dev', 'paios-task'];
+// 「只交报告」（#196）在工程列表、详情和防重复派单里都算一件；成绩、日检、成本和目标账只认上面两条
+const SHOWN = [...WORK_WORKFLOWS, 'paios-report'];
 const PROVIDER = { claudeAgent: 'claude', codex: 'codex', antigravity: 'antigravity' };
 
 function parse(text) {
@@ -116,11 +118,11 @@ function reader(db) {
   // 侧栏只列顶层工程，子任务留在工程内。
   const topRuns = (active = false) => db.prepare(
       `SELECT ${RUN_COLS.split(', ').map(c => `r.${c}`).join(', ')} FROM workflow_runs r LEFT JOIN workflow_runs p ON p.run_id = r.parent_run_id
-        WHERE r.workflow IN (${marks(WORK_WORKFLOWS)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ${active ? 'AND r.ended_at IS NULL' : ''} ORDER BY r.started_at DESC`)
-      .all(...WORK_WORKFLOWS).map(toRun);
+        WHERE r.workflow IN (${marks(SHOWN)}) AND (r.parent_run_id IS NULL OR p.workflow = 'paios-night') ${active ? 'AND r.ended_at IS NULL' : ''} ORDER BY r.started_at DESC`)
+      .all(...SHOWN).map(toRun);
   return {
     // 派单时连分步子任务一起查，仍然只取运行，不载入步骤、线程或改动详情。
-    dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(WORK_WORKFLOWS)})`).all(...WORK_WORKFLOWS).map(toRun),
+    dispatchRuns: () => db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE workflow IN (${marks(SHOWN)})`).all(...SHOWN).map(toRun),
     works: () => trees(topRuns()),
     // 复盘的班次、父子运行、步骤和引用须属于同一个只读快照。
     results(cycle) {
@@ -137,7 +139,7 @@ function reader(db) {
         }
       }
       db.exec('BEGIN');
-      try { return { trees: this.works(), nights: this.nights() }; }
+      try { return { trees: this.works().filter(t => WORK_WORKFLOWS.includes(t.run.workflow)), nights: this.nights() }; }
       finally { db.exec('ROLLBACK'); }
     },
     // A1 仅按需读取。按工程全表取步骤，缺失父运行的孤儿仍进对账。保留同毫秒落盘顺序。
@@ -190,7 +192,7 @@ function reader(db) {
     handoffState: id => parse(db.prepare('SELECT value_json FROM workflow_store WHERE key = ?').get('paios/handoff/' + id)?.value_json),
     work: runId => {
       const row = db.prepare(`SELECT ${RUN_COLS} FROM workflow_runs WHERE run_id = ?`).get(runId);
-      return row && WORK_WORKFLOWS.includes(row.workflow) ? trees([toRun(row)])[0] : null;
+      return row && SHOWN.includes(row.workflow) ? trees([toRun(row)])[0] : null;
     },
     // 线程编号 → 实际用的型号编号。只给流程页和报告写名字用，另外查、不并进步骤记录：步骤记录要算证据指纹。查不到就空着，页面照旧写哪一家
     models: ids => {

@@ -4,16 +4,19 @@
 //   gain 做成了什么：[什么事, 原来, 现在]，没有就用 out 列做好的部分 · live 合并情况
 //   spans 谁从几点做到几点 · steps 步骤和开始时间 · miss 没走到的步骤 · gaps 跳过的步骤 · note 某一家的异常
 //   每条文字都是一句话，原文在 full / raw 里
+//   doc 只交报告的那种才有：text 全文 · checked 核对结果 · open 没改好的问题 · why 没核对成的原因
 //   pending 等你定 · handled 已替你处理 · aside 放一边 · check 独立核对（右边是 null 表示没查到）· src 核对依据 · cmd 复核命令
 import { $, AG, I, ago, api, dur, en, esc, ex, glue, hm, ic, mascot, minsOf, motion, nameOf, toast } from './ui.js';
 import { autoTo, glide } from './process.js';
 import { projectOf } from './home.js';
+import { md } from './md.js';
 
 const RS = { work: null, open: null, evOpen: false, played: false, seen: false, busy: null };
 let go = { process() {}, ideas() {}, refresh: async () => {} };
 
 const YOU = '<i class="you">N</i>', WHO = ['claude', 'gpt', 'antigravity', 'codex', 'you'];
 const sumBy = D => D.spans.reduce((o, s) => { o[s.a] = (o[s.a] || 0) + (Date.parse(s.to) - Date.parse(s.from)) / 60_000; return o; }, {});
+const dotted = t => (/[。！？]$/.test(t) ? t : `${t}。`);
 // 页面上只放一句话，原文悬停看得到
 const more = text => (text ? ` title="${esc(text)}"` : '');
 // 起止只显示到分，用时也按显示的时分相减，免得差 1 分钟
@@ -76,6 +79,10 @@ export function report(D, M = {}) {
   const made = gain ? `    <section class="rp-sec"><div class="rp-h"><h2>做成了什么</h2><span>${D.liveAt ? `${hm(D.liveAt)} ` : ''}${D.live}</span></div>
       ${gain}</section>
 ` : '';
+  const doc = D.doc ? `    <section class="rp-sec"><div class="rp-h"><h2>报告全文</h2><span${D.doc.checked === '核对通过' ? '' : ' class="w"'}>${esc(D.doc.checked)}</span></div>
+      ${D.doc.why ? `<p class="rp-lead">${esc(dotted(D.doc.why))}</p>` : ''}${D.doc.open.length ? `<p class="rp-lb">核对指出、还没改好的</p><ul class="rp-out">${D.doc.open.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <div class="rp-doc">${md(D.doc.text)}</div><button type="button" class="bt" data-copy-doc data-k="cd">复制全文</button></section>
+` : '';
   const asks = !asks0.length ? '' : `    <section class="rp-sec" id="rpPend"><div class="rp-h"><h2>${left.length ? '等你定' : '都定好了'}</h2><span class="num">${left.length || asks0.length} 件</span></div>
       <div class="rp-ask">${cur ? '<div class="rp-sel"></div>' : ''}${ask}</div></section>
 `;
@@ -92,7 +99,7 @@ export function report(D, M = {}) {
     <p class="rp-lead"${D.full === D.lead ? '' : more(D.full)}>${esc(D.lead)}${bad ? `<span class="b">独立核对有 ${bad} 项对不上。</span>` : ''}</p>
     <div class="rp-fig num${RS.seen ? '' : ' play'}">${fig.map(([v, u, k, d, c]) => `<div><b><span data-n="${v}">${v}</span><small>${esc(u)}</small></b><div class="rp-cells" aria-hidden="true">${c.map(([w, x], i) => `<i class="${x}" style="flex:${w};--n:${i}"></i>`).join('')}</div><p>${esc(k)}</p><span>${esc(d)}</span></div>`).join('')}</div>
 
-${D.ok ? made + asks : asks + made}
+${D.doc ? doc : D.ok ? made + asks : asks + made}
     <section class="rp-sec"><div class="rp-h"><h2>${D.ok ? '怎么做完的' : '走到了哪一步'}</h2><span class="num${D.miss.length || D.gaps.length ? ' w' : ''}">${esc(walked)}</span></div>
       ${chart(D, sum)}
       ${D.adjustments?.length ? '<p class="rp-lb">流程调整</p>' : ''}
@@ -100,10 +107,10 @@ ${D.ok ? made + asks : asks + made}
       ${D.handled.length ? '<p class="rp-lb">已替你处理，不用再看</p>' : ''}
       ${D.handled.map(h => { const u = h.id && M.undo?.[h.id], sub = u ? '已撤回，开了一件小活去改回来' : h.r; return `<div class="rp-row"><time class="num">${hm(h.t)}</time><div${more(h.full)}>${esc(h.q)}${sub ? `<p>${esc(sub)}</p>` : ''}</div>${h.id ? `<button type="button" class="bt" data-undo="${h.id}" data-k="rb-${h.id}"${u || RS.busy === h.id ? ' disabled' : ''}>${u ? '已撤回' : '撤回'}</button>` : ''}</div>`; }).join('')}</section>
 
-    <section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad ? ' b' : ''}">${bad ? `${bad} 项对不上` : blank.length ? `${matched} 项一致，${blank.length} 项没查到` : D.st === '待核对' ? '执行记录待核对' : D.check.length > 1 ? `${D.check.length} 项全部一致` : D.check.length ? '对得上' : ''}</span></div>
+    ${D.doc ? '' : `<section class="rp-sec"><div class="rp-h"><h2>核对与搁置</h2><span class="num${bad ? ' b' : ''}">${bad ? `${bad} 项对不上` : blank.length ? `${matched} 项一致，${blank.length} 项没查到` : D.st === '待核对' ? '执行记录待核对' : D.check.length > 1 ? `${D.check.length} 项全部一致` : D.check.length ? '对得上' : ''}</span></div>
       <div class="rp-row"><div>${D.check.length ? `报告里的数，又从${/^[A-Z]/.test(D.src) ? ' ' : ''}${esc(D.src)}单独算了一遍` : '没有开 PR，没有可以单独核对的数'}<p>${bad ? esc(diff.map(([n, a, b]) => `${n}${/\w$/.test(n) ? ' ' : ''}对不上：报告写 ${a}，单独查到 ${b}`).join('；')) : D.check.length ? `比了${/^[A-Z]/.test(D.check[0][0]) ? ' ' : ''}${esc(D.check.map(c => c[0]).slice(0, 8).join('、'))}${D.check.length > 8 ? `等 ${D.check.length} 项` : ''}` : ''}</p></div>${D.cmd ? `<button type="button" class="rp-copy" data-copy="${esc(D.cmd)}" data-k="cp" aria-label="复制命令 ${esc(D.cmd)}"><code>${esc(D.cmd.replace(/ -R .*/, ''))}</code>${ic('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>')}</button>` : ''}${D.check.length ? `<button type="button" class="bt" data-ev data-k="ev" aria-expanded="${RS.evOpen}">${RS.evOpen ? '收起' : '展开'}</button>` : ''}</div>
       ${RS.evOpen ? `<table class="rp-tb num"><thead><tr><th>项目</th><th>报告里写的</th><th>单独查到的</th><th></th></tr></thead><tbody>${D.check.map(([n, a, b]) => { const no = b !== null && b !== a; return `<tr><th scope="row">${esc(n)}</th><td>${esc(a)}</td><td${no ? ' class="b"' : ''}>${esc(b ?? '没查到')}</td><td${no ? ' class="b"' : ''}>${b === null ? '' : no ? '对不上' : '一致'}</td></tr>`; }).join('')}</tbody></table>` : ''}
-      ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div${more(o.full)}>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}" aria-pressed="${!!d}"${d ? ' title="再点一下就不留了"' : ''}>${d ? '已留着' : '留待下次'}</button></div>`; }).join('')}</section>
+      ${D.aside.map(o => { const d = M.aside?.[o.id]; return `<div class="rp-row"><div${more(o.full)}>${esc(o.q)}${o.r ? `<p>${esc(o.r)}</p>` : ''}</div><button type="button" class="bt" data-aside="${o.id}" data-k="as-${o.id}" aria-pressed="${!!d}"${d ? ' title="再点一下就不留了"' : ''}>${d ? '已留着' : '留待下次'}</button></div>`; }).join('')}</section>`}
 
     <footer class="rp-sign" id="rAccept">${signed
     ? `<div><b>${signed[0]}</b><span>${esc(signed[1])}</span></div><button type="button" class="bt" data-sign="" data-k="re">重新选</button>`
@@ -193,6 +200,7 @@ export function initReport(nav) {
     } else if (hit('[data-plan-setup]')) go.setup();
     else if (hit('[data-back]')) go.process();
     else if (hit('[data-feishu]')) act({ kind: 'feishu' }, () => toast('已发到你的飞书私聊'));
+    else if (hit('[data-copy-doc]')) navigator.clipboard?.writeText(RS.work.report.doc.text).then(() => toast('已复制全文'), () => toast('浏览器不让复制，手动选一下'));
     else if ((x = hit('[data-copy]'))) { navigator.clipboard?.writeText(x.dataset.copy).then(() => toast(`已复制 ${x.dataset.copy}`), () => toast('浏览器不让复制，手动选一下')); }
   });
 }
