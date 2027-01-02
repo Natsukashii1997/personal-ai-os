@@ -1,7 +1,7 @@
-// 工作流清单：只列 T3 里真注册了、能开工的两条（服务端 WORKFLOW_BY_KIND），步骤照真实执行画（standard-plan.js 的 plan，tests/honest-ui.test.mjs 对账）。
+// 工作流清单：只列 T3 里真注册了、能开工的（服务端 WORKFLOW_BY_KIND），步骤照真实执行画（standard-plan.js 的 plan，tests/honest-ui.test.mjs 对账）。
 // 定稿 docs/design/workbench-home-b/index.html 的 WORKFLOWS 是同一份，② 设置页和 ③ 排队页照它画。
 // flow 是从左到右的列，同一列多个节点表示并行，a 是执行方，d 是一句话职责；cps 是确认点：after 指在第几列之后停下。
-// 另有四条没接上的模版 2027-01-02 从页面拿掉（#192），接上真工作流再加回来。
+// 另有四条没接上的模版 2027-01-02 从页面拿掉（#192）。「只交报告」是同一天新接上的（#196）。
 export const WORKFLOWS = [
   { id: 'dev', name: '一次做完', slug: 'paios-dev', tag: '开发', pinned: true, use: '一天内做得完的单线改动',
     flow: [
@@ -21,6 +21,13 @@ export const WORKFLOWS = [
       [{ t: '进度核对', a: 'claude', d: '复核剩下的步骤，再开始下一步' }],
     ],
     cps: [{ after: 0, t: '拆解后', ask: '看怎么拆，定做不做' }] },
+  { id: 'report', name: '只交报告', slug: 'paios-report', tag: '报告', pinned: true, use: '调研和评审，不改代码',
+    flow: [
+      [{ t: '写报告', a: 'claude', d: '读项目写结论，每条带出处' }],
+      [{ t: '核对', a: 'codex', d: '由没写过的一方照原件核对' }],
+      [{ t: '交回', a: 'sys', d: '不开 PR，全文在报告页' }],
+    ],
+    cps: [] },
 ];
 export const WORKFLOW_BY_ID = Object.fromEntries(WORKFLOWS.map(w => [w.id, w]));
 // ③ 排队页那张「会这样走」

@@ -4,13 +4,14 @@
 import crypto from 'node:crypto';
 import { checkedMainCommit, deliveryIssues, mainCheck, mainState, stepNo, prUrlOf, pullSources } from './execution.mjs';
 import { handoffEvidence } from './handoff-evidence.mjs';
+import { buildReportWork, reportAt } from './report-only.mjs';
 import { applyPlanQuestions, applyProgress, nextStep, parsePrUrl, stepResult, validateSteps } from '../scripts/paios-lib.mjs';
 import { labelOf, originalTask } from './public/standard-plan.js';
 import { formatBeijingDateTime, getBeijingParts } from './public/time.js';
 import { WORKFLOW_BY_ID } from './public/workflows.js';
 import { commandSay, decisionSay, didSay, dot, issuesSay, noParen, plain, stopSay, testsOf, titleSay } from './say.mjs';
 
-const KIND = { 'paios-dev': 'dev', 'paios-task': 'task' };
+const KIND = { 'paios-dev': 'dev', 'paios-task': 'task', 'paios-report': 'report' };
 export const WHO_NAME = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', sys: '工作台', you: '你' };
 // 型号编号换成页面上的短名。T3 清单里有的用清单的叫法（和「负责人」页签一致），已经下架的照编号换：claude-opus-5-6 → Opus 5.6，gpt-6.2-sol → GPT-6.2 Sol
 export function modelName(id) {
@@ -20,8 +21,8 @@ export function modelName(id) {
   return words.join(' ').replace(/(?<= \d+) (?=\d+(?: |$))/g, '.').replace(/^Gpt /, 'GPT-');
 }
 // 名字先写型号，没记到型号的写哪一家
-const calls = (a, m) => m ?? WHO_NAME[a];
-const nameOf = e => calls(e.a, e.nm);
+export const calls = (a, m) => m ?? WHO_NAME[a];
+export const nameOf = e => calls(e.a, e.nm);
 const namesOf = xs => [...new Set(xs.map(nameOf))].join('、');
 const DEV_NODES = ['实现', '审查', '合并', '主干检查'];
 const TERMINAL = new Set(['completed', 'stopped', 'cancelled', 'failed', 'skipped']);
@@ -396,6 +397,8 @@ export function outcomeOf(run, steps = []) {
     if (/到点|截止|收工/.test(run.result.ended ?? '')) return 'time';
     return run.result.outcome === 'waiting-owner' ? 'owner' : 'parked';
   }
+  // 只交报告的没有要他定的事，没交回就是没写成
+  if (run.workflow === 'paios-report') return run.status !== 'completed' ? 'parked' : run.result?.text ? 'done' : 'unknown';
   if (run.status === 'completed') return run.workflow === 'paios-dev' && mergeOf(run, steps) ? 'done' : /^按要求不合并/.test(run.result?.merged ?? '') ? 'review' : 'unknown';
   if (/^等常浩/.test(run.detail ?? '')) return 'owner';
   return /截止时间/.test(run.detail ?? '') ? 'time' : 'parked';
@@ -409,12 +412,12 @@ export function nightDateOf(night) {
 const modeOf = (run, night) => (night || run.input?.night || run.input?.autoloop !== false ? 'host' : 'on');
 
 // 正在做什么：最后一个没结束的步骤
-export function nowOf(tree, nm = () => undefined) {
+export function nowOf(tree, nm = () => undefined, say = { impl: '在实现', fix: '在修退回的意见' }) {
   const open = [...tree.steps, ...tree.children.flatMap(c => c.steps)].filter(s => !s.endedAt && !/^(step-\d+|@pool)/.test(s.name)).at(-1);
   const queued = [...tree.steps, ...tree.children.flatMap(c => c.steps)].some(s => /^@pool/.test(s.name) && !s.endedAt);
   if (!open) return { a: 'sys', t: queued ? '在排队' : '在准备下一步', since: null, threadId: null };
   const ph = phaseOf(open.name);
-  const t = ph?.p === 'impl' ? '在实现' : ph?.p === 'review' ? `在审查，第 ${ph.round} 轮` : ph?.p === 'fix' ? '在修退回的意见'
+  const t = ph?.p === 'review' ? `${say.review ?? '在审查'}，第 ${ph.round} 轮` : ph ? say[ph.p]
     : /^plan/.test(open.name) ? '在拆解' : /^prog/.test(open.name) ? '在看整体进度' : /quota-wait/.test(open.name) ? '在等额度恢复'
       : /^checks/.test(open.name) ? '在等 PR 的检查' : /^main/.test(open.name) ? '在等主干检查' : open.kind === 'ask' ? '等你确认' : '在处理';
   return { a: open.who ?? 'sys', nm: nm(open), t, since: open.startedAt, threadId: open.threadId ?? null };
@@ -422,19 +425,20 @@ export function nowOf(tree, nm = () => undefined) {
 
 // 在跑的走到第几步、一共几步，和过程页数的一样；分步推进还没拆完时不知道几步，给 null
 function stepAt(kind, plan, steps) {
+  if (kind === 'report') return reportAt(steps);
   if (kind === 'task') return plan.length ? [Math.min(plan.filter(s => s.status === 'done').length + 2, plan.length + 1), plan.length + 1] : null;
   const has = re => steps.some(s => re.test(s.name));
   return [has(/^main-check/) ? 4 : has(/^(checks|merge)/) ? 3 : has(/^(review|fix)/) ? 2 : 1, DEV_NODES.length];
 }
 
 // 侧栏一行要的
-export function summarizeWork(tree, { waiting = new Set(), plan = null, handoff = handoffEvidence(tree) } = {}) {
+export function summarizeWork(tree, { waiting = new Set(), plan = null, handoff = tree.run.workflow === 'paios-report' ? null : handoffEvidence(tree) } = {}) {
   const { run, night } = tree;
   const outcome = outcomeOf(run, tree.steps);
   const asks = [run.runId, ...tree.children.map(c => c.run.runId)].some(id => waiting.has(id));
   const kind = KIND[run.workflow];
   plan ??= kind === 'task' ? taskSteps(run, tree.steps, tree.children) : [];
-  const issues = outcome === 'done' ? deliveryIssues(tree, plan, handoff)
+  const issues = kind === 'report' ? [] : outcome === 'done' ? deliveryIssues(tree, plan, handoff)
     : outcome === 'review' && handoff?.issue ? [handoff.issue] : [];
   const mode = handoff?.last ? (handoff.last.host ? 'host' : 'on') : modeOf(run, night);
   const label = labelOf(run.input?.id), name = WORKFLOW_BY_ID[kind].name;
@@ -476,6 +480,7 @@ function handoffEvents(handoff, plan) {
 export function buildWork(tree, { prs = {}, questions = [], held = [], verify = null, models = {}, names = {} } = {}) {
   const nm = s => { const id = s.who && models[s.threadId]; return id ? names[id] ?? modelName(id) : undefined; };
   const { run } = tree;
+  if (run.workflow === 'paios-report') return buildReportWork(tree, summarizeWork(tree, { waiting: new Set(questions.map(q => q.runId)) }), nm);
   const plan = run.workflow === 'paios-task' ? taskSteps(run, tree.steps, tree.children) : null;
   const handoff = handoffEvidence(tree);
   const sum = summarizeWork(tree, { waiting: new Set(questions.map(q => q.runId)), plan, handoff });
@@ -566,7 +571,7 @@ function artifacts(pulls, ev) {
 
 // 数字下面那条色条：按真实条数一条一格。g 通过，w 没过或停在这里，n 没轮到；超过 MAX_CELLS 条就看不清了，按比例缩成 FEW_CELLS 格，有的至少留一格
 const MAX_CELLS = 30, FEW_CELLS = 20;
-function cells(g, w = 0, n = 0) {
+export function cells(g, w = 0, n = 0) {
   const all = g + w + n, fit = k => (all > MAX_CELLS && k ? Math.max(1, Math.round((k * FEW_CELLS) / all)) : k);
   return [['g', fit(g)], ['w', fit(w)], ['n', fit(n)]].flatMap(([c, k]) => Array.from({ length: k }, () => [1, c]));
 }
@@ -577,7 +582,7 @@ function ownCells(value, unit) {
 }
 
 // 「已替你处理」里换人接手的：一两次照常一行一次，再多就合成一行
-function swaps(list) {
+export function swaps(list) {
   if (list.length < 3) return list.map(e => ({ t: e.t, q: `${e.ti}，${e.nx}`, r: e.r }));
   const why = [...new Set(list.map(e => e.r))].map(r => `${r}${list.filter(e => e.r === r).length > 1 ? ` ${list.filter(e => e.r === r).length} 次` : ''}`);
   return [{ t: list[0].t, q: `中途换过 ${list.length} 次执行方`, r: why.join('；'), full: list.map(e => `${e.ti}，${e.nx}：${e.r}`).join('\n') }];
@@ -829,6 +834,7 @@ export function reportText(work) {
   const lines = [`${r.st}｜${work.title}`, r.h.slice(r.h[0] === `${work.title}，` ? 1 : 0).join(''), r.lead];
   for (const [n, u, k, d] of r.fig) lines.push(`${k}：${n}${u ? ` ${u}` : ''}${d ? `（${d}）` : ''}`);
   const asks = r.pending.filter(p => !p.gone);
+  if (r.doc) lines.push('', r.doc.say, '全文在工作台的报告页。');
   if (asks.length) lines.push('', `等你定 ${asks.length} 件：`, ...asks.map((p, i) => `${i + 1}. ${p.q}${p.why ? `：${brief(p.why, 80)}` : ''}`), '到工作台的报告页里回。');
   if (r.aside.length) lines.push('', '放一边：', ...r.aside.map(a => `· ${a.q}${a.r ? `：${a.r}` : ''}`));
   return lines.filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');

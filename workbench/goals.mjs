@@ -128,7 +128,7 @@ export function createGoals({ dir, now, HttpError, readDb, thinking, marks, with
   // T3 已收件后才登记。日志故障不把已成功的派单变成失败，不在此处重试 T3。
   const missed = new Set();
   async function remember(p, kind, runId, origin) {
-    if (p.resume) return; // 续办只认 A1 的原分支、项目、PR 和前后运行证据
+    if (p.resume || kind === 'report') return; // 续办只认 A1 的原分支、项目、PR 和前后运行证据；只交报告的不进目标账（#196）
     let data;
     try {
       data = receipt(p, kind, runId, origin);

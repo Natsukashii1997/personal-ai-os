@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dutyStatus } from '../workbench/public/duty.js';
+import { WORKFLOW_BY_KIND } from '../workbench/server.mjs';
 import { ENGINE, plan, sameTask } from '../workbench/public/standard-plan.js';
 import { WORKFLOWS } from '../workbench/public/workflows.js';
 import { staffOf } from '../workbench/roles.mjs';
@@ -126,8 +127,9 @@ test('改过的字还算不算推荐来的那件事：短标题改中间、长�
   assert.ok(sameTask(long.slice(0, 20), long.slice(0, 20).replace(/.../g, '$&插')), '短标题照旧逐字比');
 });
 
-test('模版清单只有真能开工的两条，步骤和版本说明里的真实步骤一样，没有编的每步用时', () => {
-  assert.deepEqual(WORKFLOWS.map(w => w.id), Object.keys(ENGINE));
+test('模版清单只有真能开工的，步骤和版本说明里的真实步骤一样，没有编的每步用时', () => {
+  assert.deepEqual(WORKFLOWS.map(w => w.id), Object.keys(WORKFLOW_BY_KIND));
+  assert.deepEqual(Object.keys(ENGINE), ['dev', 'task'], '只交报告没有版本，不进标准工作流');
   for (const w of WORKFLOWS) {
     assert.deepEqual(w.flow.map(c => c.map(n => n.t)), plan(w.id, 'claude').map(s => [s.t]), `${w.name}画的步骤要和真实执行一样`);
     assert.ok(w.flow.flat().every(n => n.d && !n.e), '每步用时没有记录，不写');
@@ -269,14 +271,14 @@ for (const [width, height] of SIZES) {
     assert.deepEqual(p.errors, []);
   });
 
-  test(`页面 ${width}：模版页只有两条真的；「修复报错」也落在真能开工的那条上；托管写的是托管到几点`, { skip }, async t => {
+  test(`页面 ${width}：模版页三条都是真能开工的；「修复报错」也落在真能开工的那条上；托管写的是托管到几点`, { skip }, async t => {
     const w = await fakeWorkbench(t), p = await openPage(t, { width, height });
     await p.go(w.url);
     await p.click('#ta');
     await p.type('修复线上报错');
     await p.click('#send');
     await p.until('设置页', () => p.has('#s2.show'));
-    assert.deepEqual(await p.run(`[...document.querySelectorAll('.wfr')].map(e => [e.dataset.wf, !!e.querySelector('.wfr-match')])`), [['dev', true], ['task', false]]);
+    assert.deepEqual(await p.run(`[...document.querySelectorAll('.wfr')].map(e => [e.dataset.wf, !!e.querySelector('.wfr-match')])`), [['dev', true], ['task', false], ['report', false]]);
     await p.click('.wfr[data-wf="task"]');
     await p.until('真实步骤', async () => (await p.run(`[...document.querySelectorAll('#wfViz .cap')].map(e => e.textContent.trim()).join(' ')`)) === '拆解 实现 审查 合并 主干检查 进度核对');
     await p.click('.mode-opt[data-m="host"]');

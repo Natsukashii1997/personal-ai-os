@@ -5,6 +5,7 @@ import { chooser, offList, pickOf } from './roles.js';
 import { draft, ownText } from './home.js';
 
 const ROWS = [['plan', '拆解'], ['impl', '写代码'], ['review', '审查']];
+const NAMES = { impl: '写报告', review: '核对' }; // 「只交报告」里这两个环节的叫法
 // 「一次做完」没有拆解，换了也用不上
 const rowsOf = wf => ROWS.filter(([k]) => wf === 'task' || k !== 'plan');
 // 这条工作流用得上的那几个；没换就是 null
@@ -30,11 +31,11 @@ function render(problem = '') {
   const pop = $('#crewPop'), at = document.activeElement?.dataset;
   const focus = !pop.contains(document.activeElement) ? '' : at.cw ? `[data-cw="${at.cw}"]` : at.pick ? `[data-pick="${at.pick}"]` : '';
   pop.innerHTML = `<div class="tp-or">只管这一件，「负责人」设置不变</div>
-    ${rowsOf(wf).map(([k, name]) => `<div class="cw-row"><b>${name}</b><div><div class="cw-who">${IMPLEMENTERS.map(w => {
+    ${rowsOf(wf).map(([k, name]) => `<div class="cw-row"><b>${wf === 'report' ? NAMES[k] : name}</b><div><div class="cw-who">${IMPLEMENTERS.map(w => {
       const off = now[k].who !== w && !data.people[w].models.length;
       return `<button type="button" data-cw="${k}-${w}" aria-pressed="${now[k].who === w}"${off ? ' disabled title="读不到它的型号清单"' : ''}>${ex(w, 16)}${AG[w].n}</button>`;
     }).join('')}</div>${chooser(data.people, `${k}-first`, now[k])}</div></div>`).join('')}
-    <div class="cw-score"><b>写代码的成绩</b>${scoreRows()}</div>
+    ${wf === 'report' ? '' : `<div class="cw-score"><b>写代码的成绩</b>${scoreRows()}</div>`}
     <div class="cw-acts"><p class="cw-no" role="alert"${problem ? '' : ' hidden'}>${esc(problem)}</p>${picksFor(wf) ? '<button type="button" class="tp-now" data-cw-reset>照设置</button>' : ''}<button type="button" class="rl-go" data-cw-go${busy ? ' disabled' : ''}>就这么定</button></div>`;
   if (focus) pop.querySelector(focus)?.focus({ preventScroll: true });
 }

@@ -10,6 +10,11 @@ export function plan(kind, implementer) {
     { t: '主干检查', a: 'sys', output: '核对合并提交的检查结果' },
   ];
   if (kind === 'dev') return steps;
+  if (kind === 'report') return [
+    { t: '写报告', a: implementer, output: '写出结论和出处' },
+    { t: '核对', a: reviewer, output: '照原件核对，没过退回改一次' },
+    { t: '交回', a: 'sys', output: '交回报告全文，不开 PR' },
+  ];
   return [
     { t: '拆解', a: implementer, output: '列出步骤和验收条件，在场时等你确认' },
     ...steps,
@@ -18,7 +23,7 @@ export function plan(kind, implementer) {
 }
 
 // 负责人设置（#163）：每一步归哪个环节。crew 是 /api/state 的 roles，没设置过是 null，照默认画；系统步骤不归它管
-const ROLE = { 拆解: 'plan', 进度核对: 'plan', 实现: 'impl', 审查: 'review' };
+const ROLE = { 拆解: 'plan', 进度核对: 'plan', 实现: 'impl', 审查: 'review', 写报告: 'impl', 核对: 'review' };
 export const byCrew = (step, agent, crew) => crew?.[ROLE[step]] ?? agent;
 
 // 同一编号进入夜班后多一层日期和 q-。显示用派出时的版本，绝不拿今天的默认版补历史。

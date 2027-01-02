@@ -9,9 +9,10 @@ export const stopButton = w => (w.endedAt || !w.online ? '' : '<button type="but
 
 function render(w) {
   const merged = w.art.prs.filter(p => p.merged), open = w.art.prs.filter(p => !p.merged);
-  const says = [
+  // 只交报告的没有 PR 和合并，写到一半的也交不回来
+  const says = w.workflow === 'report' ? ['正在做的马上停', '写到一半的不会留下，以后接着做要从头写'] : [
     w.workflow === 'task' ? '正在做的马上停，后面的步骤也不做了' : '正在做的马上停',
-    ...(merged.length ? [`已经合并的 ${merged.length} 个 PR 不撤回`] : []),
+    ...(merged.length ? [`已经合并的 ${merged.length} 个 PR 不撤回；主干检查没跑完的不再盯，变红不会自动退回`] : []),
     open.length ? `${open.map(p => `PR #${p.num}`).join('、')} 留着，不合并也不关` : '没进 PR 的改动，以后接着做时不会带上',
     '合并要是已经发出去，就拦不住了；停完在报告里写明合没合上',
   ];

@@ -1080,6 +1080,16 @@ html[data-v="b"] .app:has(#s4.show) .toprow.scrolled::before{content:"";position
 .cw-acts{position:sticky;bottom:-16px;display:flex;flex-wrap:wrap;gap:8px;margin:0 -16px -16px;padding:12px 16px 16px;background:#fff}
 .cw-acts .rl-go{flex:1}
 .cw-acts .rl-go:disabled{opacity:.5}
+.rp-doc{line-height:26px;overflow-wrap:anywhere}
+.rp-doc>:first-child{margin-top:0}
+.rp-doc h3{margin:28px 0 8px;font-size:16px;line-height:24px;font-weight:500}
+.rp-doc :is(p,ul,ol){margin:0 0 12px}
+.rp-doc :is(ul,ol){padding-left:22px}
+.rp-doc code{padding:1px 5px;border-radius:5px;background:#f0f0f3;font-size:13px}
+.rp-doc pre{margin:0 0 12px;padding:12px 14px;border-radius:8px;background:#f0f0f3;font-size:13px;line-height:20px;white-space:pre-wrap}
+.rp-doc table{width:100%;margin:0 0 12px;border-collapse:collapse;font-size:14px;line-height:22px}
+.rp-doc :is(th,td){padding:8px 12px 8px 0;border-top:1px solid rgba(0,0,0,.08);text-align:left;vertical-align:top;font-weight:400}
+.rp-doc th{color:#68686d}
 </style>
 </head>
 <body>
@@ -1599,14 +1609,22 @@ const WORKFLOWS=[
      [{t:'主干检查',a:'sys',d:'等合并后的主干检查出结果'}],
      [{t:'进度核对',a:'claude',d:'复核剩下的步骤，再开始下一步'}]
    ],
-   cps:[{after:0,t:'拆解后',ask:'看怎么拆，定做不做'}]}
+   cps:[{after:0,t:'拆解后',ask:'看怎么拆，定做不做'}]},
+  {id:'report',name:'只交报告',slug:'paios-report',tag:'报告',pinned:true,use:'调研和评审，不改代码',
+   flow:[
+     [{t:'写报告',a:'claude',d:'读项目写结论，每条带出处'}],
+     [{t:'核对',a:'codex',d:'由没写过的一方照原件核对'}],
+     [{t:'交回',a:'sys',d:'不开 PR，全文在报告页'}]
+   ],
+   cps:[]}
 ];
 
 const WF_UI={selected:'dev',q:'',mode:'on',bypass:{},pinAgent:'',hoverAgent:'',hoverNode:null,customDec:'',recPicked:false};
 const getSelWf=()=>WORKFLOWS.find(w=>w.id===WF_UI.selected)||WORKFLOWS[0];
 const isCpOn=(w,qi)=>WF_UI.mode!=='host'&&!(WF_UI.bypass[w.id]?.[w.cps[qi].after]);
 const matchWorkflowForTask=txt=>{
-  /* 说明里提到要分几步、整体改版的才荐「分步推进」，别的一律「一次做完」 */
+  /* 说明里写明只要报告、调研、不改代码的荐「只交报告」；提到要分几步、整体改版的荐「分步推进」，别的一律「一次做完」 */
+  if(/只(要|交|出|写)一?份?报告|调研|不改代码/.test(txt||''))return 'report';
   return /改版|重构|拆解|拆成|分步|分阶段|prd/i.test(txt||'')?'task':'dev';
 };
 const PIN_SVG='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 6.4l4-.6z"/></svg>';

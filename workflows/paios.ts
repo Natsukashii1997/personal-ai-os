@@ -2,6 +2,7 @@
 //   paios-dev        一件事：实现 → 审查 → 合并（额度用完自动换家；执行方没开 PR 由流程补开）
 //   paios-night      夜班：按队列和「可以交给 AI」的待办取活，同时 2 件，到点或没活结束，出报告、私发飞书
 //   paios-night-tick 每 5 分钟看一次夜班开关，开着且今晚还没开班就开一班
+//   paios-report     只交报告：读项目、写报告，另一家核对，不开 PR、不合并
 //   paios-task       分步推进：拆成几步，每步交 paios-dev，做完一步看一眼整体进度（指派模式，接口约定第 5 节）
 // 版本：paios-dev 8（4、5 是原样副本，带 V4 后缀的辅助函数同理；5 只给夜班测试模式用；7 和 8 共用 devBody，8 支持报告与自选接力）、paios-night 5（3 保留）、paios-review 3、
 //   paios-precheck 3（2 保留、无定时）、paios-task 3（2 和 3 共用 taskBody，3 多了拆解后确认）、paios-precheck-assigned 1。
@@ -2698,6 +2699,116 @@ workflow(
     }), { run: run.id });
     if (r.r.outcome === "failed") return yield* stop(`审查失败：${r.r.reason}`);
     return { ...r.r.value, reviewer: r.who };
+  }),
+);
+
+// ───────────────────────── paios-report ─────────────────────────
+// 只交报告（#196）：调研、评审这类不改代码的活。一方读项目、写报告，另一方照原件核对，没过就让写的人改一次，然后交回。
+// 不开 PR、不合并。T3 没有只读模式，「不改文件」靠说明约束，和 paios-review 一样。核对没过、没人能核对，都照样交回并写明。
+const ReportDraft = Schema.Struct({ text: Schema.String, summary: Schema.String, blocked: Schema.String, report: Schema.optional(ReportOut) });
+const ReportCheck = Schema.Struct({ verdict: Schema.Literals(["pass", "fix"]), issues: Schema.Array(Schema.String), summary: Schema.String });
+const ReportResult = Schema.Struct({
+  text: Schema.String, summary: Schema.String,
+  verdict: Schema.Literals(["pass", "fix", "none"]), issues: Schema.Array(Schema.String), why: Schema.String, // none 是没核对成，why 写原因；fix 时 issues 是还没改好的
+  implementer: Schema.String, reviewer: Schema.String, report: Schema.optional(ReportOut),
+});
+const readOnly = (project: string) => `只读：不要改文件、不要提交、不要推送、不要开或评论 PR 和 issue。也不要做这些动作：${HARD_LIST}。没有人会回答问题，不要提问。
+你在一个单独的工作区里，接了 GitHub 的项目是 origin/main 的内容，没接的是它现在分支的最近一次提交；没推送、没提交的改动不在里面，要看时到项目原目录 ${project} 里只读。不要读凭据文件，不要把密码、密钥写进报告。`;
+const writeReportBrief = (task: string, project: string) => `写一份报告，不做别的。${readOnly(project)}
+
+## 要回答的事
+${task}
+
+## 怎么写
+- text：报告全文，Markdown，6000 字以内。先写结论，再写依据，最后写「还不知道的」。用不懂技术的人看得懂的话。
+- 每条结论写出处（文件和行号、命令结果、网址）。推断要写明是推断。没查到就写没查到，不编。
+- summary：一句话结论，60 字以内。
+- blocked：做不了才写原因，写得出报告就给空字符串。
+
+## 卡片（交回的 report 字段）
+- headline：三段字符串，连起来是一句话，说最要紧的那条结论；第三段放重点几个字，中间那段可以是空字符串。每段不超过 14 个字。
+- lead：一两句话，说清结论和它的依据，不超过 80 个字。
+- gain：给空数组。
+- figs：最多 2 个真的数过的数字，value 是数，unit 是单位，label 是名称，note 是一句说明。没有合适的就给空数组。`;
+const checkReportBrief = (task: string, project: string, text: string, prev: readonly string[]) => `你是独立核对方，没有参与写这份报告。${readOnly(project)}
+
+## 原来要回答的事
+${task}
+
+## 报告
+${text}
+${prev.length ? `\n## 上一轮指出的问题，先看改好没有\n${prev.map((x) => `- ${x}`).join("\n")}\n` : ""}
+## 怎么核对
+照原件核对，不照着报告的说法信：出处打得开、对得上吗；关键数字自己再数一遍；结论有没有依据；该答的有没有漏答；有没有把推断写成事实。
+- verdict：会让人做错决定的错误、没有依据的结论、漏答，有一条就是 fix，否则 pass。措辞和排版不算。
+- issues：一条一件，写清哪句不对、实际是什么、出处在哪。pass 时给空数组。
+- summary：一句话结论。`;
+const fixReportBrief = (task: string, project: string, text: string, issues: readonly string[]) => `${writeReportBrief(task, project)}
+
+## 这是改第二稿
+独立核对方指出了下面这些问题。逐条查证：说得对就改，不对就保留原文并在报告里写明依据。交回完整的新报告，不是只交改动。
+${issues.map((x) => `- ${x}`).join("\n")}
+
+## 第一稿
+${text}`;
+
+workflow(
+  "paios-report",
+  { version: 1, returns: ReportResult, concurrency: 4, payload: Schema.Struct({
+    project: Schema.String, task: Schema.String, id: Schema.String, implementer: Schema.optional(WHO),
+    autoloop: Schema.optional(Schema.Boolean), // 只留给工作台显示在场还是托管；这条流程不提问，两种走法一样
+    roles: Schema.optional(Roles), rolesLocked: Schema.optional(Schema.Boolean) }) },
+  Effect.fn(function* (p, run) {
+    const first: Who = p.implementer ?? "claude";
+    yield* title(`${p.id} ${p.task.split("\n")[0].slice(0, 80)}`);
+    const rr = !p.rolesLocked ? yield* readRoles : p.roles ? parseRoles(JSON.stringify({ version: 1, roles: p.roles })) : { why: "", roles: null };
+    if (rr.why) return yield* stop(badRoles(rr.why));
+    const roles: any = rr.roles;
+    yield* tags(["paios-report", roles ? roles.impl.first.who : first]);
+    // 没接 GitHub 的项目没有 origin/main，从它现在的分支开工作区
+    const reportBase = yield* step("base", { returns: Schema.String }, Effect.gen(function* () {
+      if ((yield* sh("git", ["-C", p.project, "rev-parse", "--verify", "-q", "origin/main"])).code === 0) return "origin/main";
+      const own = yield* sh("git", ["-C", p.project, "rev-parse", "--abbrev-ref", "HEAD"]);
+      return own.code === 0 ? own.out.trim() : "";
+    }));
+    if (!reportBase) return yield* stop("放一边：这个项目不是 git 仓库，开不了单独的工作区");
+    const reportWs = { type: "worktree" as const, baseRef: reportBase };
+    const opts = { run: run.id };
+
+    const im = yield* tryAgents("impl", roles ? rolePicks(roles, "impl") : [first, IMPL_FALLBACK[first], ...REVIEW_ORDER], () => ({
+      project: p.project, workspace: reportWs, runtimeMode: "full-access", brief: writeReportBrief(p.task, p.project), returns: ReportDraft, timeout: "2 hours",
+    }), opts);
+    if (im.r.outcome === "failed") return yield* stop(`放一边：报告没写成（${im.r.reason}）`);
+    let draft: any = im.r.value;
+    if (!draft.text.trim()) return yield* stop(`放一边：${draft.blocked || "没有交回报告内容"}`);
+    const writer: Who = im.who;
+    const touched: Who[] = [...new Set([...(im.ran ?? []), writer])];
+
+    const reviewers: (Who | Picked)[] = roles ? rolePicks(roles, "review").filter((x: any) => !tookPart(roles, x, touched, [])) : independentReviewers(REVIEW_ORDER, touched);
+    const back = (verdict: "pass" | "fix" | "none", issues: readonly string[], why: string, reviewer: string) =>
+      ({ text: draft.text, summary: draft.summary, verdict, issues, why, implementer: writer, reviewer, ...(draft.report ? { report: draft.report } : {}) });
+    if (!reviewers.length) return back("none", [], "没有独立的核对方：审查选的人都写过这份报告", "");
+
+    let issues: readonly string[] = [], reviewer = "";
+    for (let r = 0; r < 2; r++) {
+      const rv = yield* tryAgents(`review-${r}`, reviewers, () => ({
+        project: p.project, workspace: reportWs, runtimeMode: "full-access", brief: checkReportBrief(p.task, p.project, draft.text, issues), returns: ReportCheck, timeout: "1 hour",
+      }), opts);
+      // 第二稿没核对成：第一轮指出的问题改没改好没人看过，照实交回
+      if (rv.r.outcome === "failed") return back("none", issues, `${r ? "改完以后" : ""}没核对成（${rv.r.reason}）`, reviewer);
+      reviewer = rv.who;
+      issues = rv.r.value.verdict === "pass" ? [] : rv.r.value.issues.length ? rv.r.value.issues : [rv.r.value.summary];
+      // 判了通过又列了问题：不挡，但要让人看得到
+      if (!issues.length) return back("pass", [], rv.r.value.issues.length ? `核对通过，另外提到：${rv.r.value.issues.join("；")}` : "", reviewer);
+      if (r === 1) break;
+      const own: any = roles && rolePicks(roles, "impl").find((x: any) => x.who === writer);
+      const fx = yield* tryAgents("fix-0", [own || writer], () => ({
+        project: p.project, workspace: reportWs, runtimeMode: "full-access", brief: fixReportBrief(p.task, p.project, draft.text, issues), returns: ReportDraft, timeout: "1 hour",
+      }), opts);
+      if (fx.r.outcome === "failed" || !fx.r.value.text.trim()) return back("fix", issues, "写的一方没能改第二稿", reviewer);
+      draft = fx.r.value;
+    }
+    return back("fix", issues, "", reviewer);
   }),
 );
 
