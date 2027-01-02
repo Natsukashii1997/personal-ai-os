@@ -1405,6 +1405,8 @@ export function createWorkbenchApi(options = {}) {
       const start = () => dispatchNow({ project: work.project, workflow: work.workflow === 'report' ? 'report' : 'dev', id: own, implementer: work.implementer ?? undefined, task: `${task}${note.length ? `\n\n之前的 PR：\n${note.join('\n')}` : ''}` }, extra, false, { root: id, action: tag });
       return at ? resumeOn(at, own, open[0].num, task.split('\n')[0].slice(0, 40), start) : start();
     };
+    // 打回过、点「重新选」、改了原因再打回：上一次那件已经派出去了，内容改不了，说清楚去哪看
+    const redo = task => send('redo', '', task).catch(err => { throw err?.code === 'ID_CONFLICT' ? new HttpError(409, 'REDO_SENT', '这件已经派过一次了，改不了它的要求，到侧栏看它；要补要求，等它收工后在它的报告里打回') : err; });
     if (body.kind === 'answer') {
       const item = work.report.pending.find(p => p.id === body.id);
       if (!item) throw new HttpError(404, 'ITEM_GONE', '报告里没有这一件，请刷新');
@@ -1439,8 +1441,8 @@ export function createWorkbenchApi(options = {}) {
       // 只交报告的打回：带上原来的任务和上一份报告全文，重写一份，不派开发活（#196）
       if (body.status === 'reject' && work.workflow === 'report') {
         const old = work.report.doc;
-        await send('redo', '', `${work.mine ? `接着写「${work.title}」` : `重写「${work.title}」`}\n${note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n` : ''}${old?.open.length ? `\n上次核对没改好的：\n${old.open.map(x => `- ${x}`).join('\n')}\n` : ''}${origin}${old ? `\n\n上一份报告：\n${old.text}` : ''}`.slice(0, 20_000));
-      } else if (body.status === 'reject') await send('redo', '', `${lead}${said}对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
+        await redo(`${work.mine ? `接着写「${work.title}」` : `重写「${work.title}」`}\n${note ? `\n常浩写的${work.mine ? '要求' : '哪里不对'}：\n${note}\n` : ''}${old?.open.length ? `\n上次核对没改好的：\n${old.open.map(x => `- ${x}`).join('\n')}\n` : ''}${origin}${old ? `\n\n上一份报告：\n${old.text}` : ''}`.slice(0, 20_000));
+      } else if (body.status === 'reject') await redo(`${lead}${said}对照原来的任务逐条核对做成了什么、差在哪，把没做到的补齐，PR 说明里写清这次补了什么。\n报告里的说法：${work.report.h.join('')}${work.report.lead}${work.report.full !== work.report.lead ? `\n原文：${work.report.full}` : ''}${openRaw(work)}\n${origin}`);
       await marks.update(id, m => { if (body.status) m.sign = { status: body.status, at: now().toISOString(), ...(note && { note }) }; else delete m.sign; });
     } else if (body.kind === 'feishu') {
       await sendFeishu(reportText(work), `paios-report-${id.slice(0, 16)}-${now().getTime()}`);

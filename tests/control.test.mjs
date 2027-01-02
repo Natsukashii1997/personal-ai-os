@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CHROME, openPage } from './helpers/chrome.mjs';
 import { fakeWorkbench } from './helpers/fake-workbench.mjs';
+import { shortId } from '../workbench/works.mjs';
 import { staffOf } from '../workbench/roles.mjs';
 
 const skip = CHROME || process.env.CI ? false : '本机没有 Chrome';
@@ -109,6 +110,14 @@ test('打回返修：写了的原话进返修任务，报告里也留着；没�
   await call(w2, 'api/works/old', { kind: 'sign', status: 'reject' });
   assert.match(w2.sent('start')[0][2].task, /没有另外写哪里不对/);
   assert.equal((await call(w2, 'api/works/old', { kind: 'sign', status: 'reject', note: 'x'.repeat(5000) })).status, 400);
+});
+
+test('打回过的那件又改了原因再打回：说清楚已经派过了，去哪看，不多派', async t => {
+  const id = `redo-${shortId('old|')}`, w = await fakeWorkbench(t, { done: [{ id: 'again', project: '/repo/paios', run: { input: { id, task: '第一次打回时的要求' } } }] });
+  const got = await call(w, 'api/works/old', { kind: 'sign', status: 'reject', note: '表头还是歪的' });
+  assert.deepEqual([got.status, got.error?.code], [409, 'REDO_SENT']);
+  assert.match(got.error.message, /侧栏/);
+  assert.equal(w.sent('start').length, 0);
 });
 
 test('停班：待处理里写明原因；只能解开他看到的那一条；解开后消失。昨天的停班不显示', async t => {
@@ -239,6 +248,20 @@ for (const [width, height] of SIZES) {
     await p.click('#waitList [data-halt]');
     await p.until('再确认一次', async () => /确定解开/.test(await p.text('#waitList [data-halt]')));
     assert.ok(w.store.has(key));
+    // 点过一次就关掉：再打开要重新点两次
+    await p.click('#waitBtn');
+    await p.click('#waitBtn');
+    assert.match(await p.text('#waitList [data-halt]'), /解开停班/);
+    // 没解成（原因刚好变了）：说清楚，按钮不卡在灰色
+    await p.click('#waitList [data-halt]');
+    w.store.set(key, 'demo#13 合并后主干检查结果不明');
+    await p.click('#waitList [data-halt]');
+    await p.until('没解成', async () => /停班的原因变了/.test(await p.text('#toast')));
+    assert.ok(w.store.has(key));
+    await p.click('#waitBtn');
+    await p.until('换成新的原因', async () => /demo#13/.test(await p.text('#waitList')));
+    assert.equal(await p.run(`document.querySelector('#waitList [data-halt]').disabled`), false);
+    await p.click('#waitList [data-halt]');
     await p.click('#waitList [data-halt]');
     await p.until('真的解开', () => !w.store.has(key));
     await p.until('提示', async () => /解开了/.test(await p.text('#toast')));

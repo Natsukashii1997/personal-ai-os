@@ -211,6 +211,8 @@ async function byRec(list) {
 
 const pops = [['#projPop', '#projBtn'], ['#waitPop', '#waitBtn'], ['#statusPop', '#acctBtn'], ['#relayPop', '#relayBtn'], ['#stopPop', '#stopBtn'], ['#crewPop', '#crewBtn'], ['#whenPop', '#hostOpt']];
 function closeAll() {
+  // 「解开停班」点过一次又关掉的，再打开要重新点两次；没解成的也还能再点
+  document.querySelectorAll('[data-halt][data-sure]').forEach(b => { delete b.dataset.sure; b.disabled = false; b.textContent = '解开停班'; });
   pops.forEach(([p, b]) => { $(p).classList.remove('show'); $(b)?.setAttribute('aria-expanded', 'false'); });
   $('#side').classList.remove('open');
 }
