@@ -23,6 +23,17 @@ export const noParen = text => {
   }
   return s.trim();
 };
+// 执行方引用本机文件写成 [文件名](/本机绝对路径:行号)，路径又多半在临时工作区里，清掉就打不开：只留文件名和行号（#203）。
+// 网页链接、代码块不动
+const LOCAL = /\[([^\]\n]+)\]\((?:<((?:\/(?!\/)|~\/|file:\/\/)[^>\n]*)>|((?:\/(?!\/)|~\/|file:\/\/)(?:[^()\n]|\([^()\n]*\))*))\)/g;
+const shortLink = (_, label, a, b) => {
+  const [, file, at] = (a ?? b).replace(/#L(\d+)(?:-L?(\d+))?$/, (m, x, y) => `:${x}${y ? `-${y}` : ''}`).match(/^(.*?)\/?(?::(\d+(?:[-–:]\d+)*))?$/);
+  const name = file.split('/').pop(), where = at ? `${name}:${at}` : name;
+  if (!name || label.includes(name)) return at && !/:\d/.test(label) ? `${label}:${at}` : label;
+  return at && label.endsWith(at) ? label : `${label}（${where}）`;
+};
+export const fileLinks = text => { let code = false; return String(text).split('\n').map(x => { if (/^\s*```/.test(x)) { code = !code; return x; } return code ? x : x.replace(LOCAL, shortLink); }).join('\n'); };
+
 // 一句话只用得着开头这一段；不设上限的话，一条几万字没有标点的记录会让正则跑上好几秒
 const head = (text, max = 3000) => String(text ?? '').slice(0, max);
 const tidy = text => noParen(head(text).replace(/https?:\/\/[^\s，。；）]+/g, '').replace(/\*\*/g, '').replace(PATH, '$1').replace(AT, '$1').replace(/`/g, '').replace(/在分支 [\w./-]+ ?/g, '').replace(/常浩(?:本人)?/g, '你'))

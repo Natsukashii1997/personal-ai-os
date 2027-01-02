@@ -65,10 +65,33 @@ export const guarded = (cmd, args) => spawn('/bin/sh', ['-c', GUARD, 'paios-chro
 // Google Chrome for Testing）时，不带这两项在 macOS 上一启动就弹「Chromium Safe Storage」钥匙串密码框（#131）。Playwright 自己启动时也带前一项。
 export const launchArgs = ({ dir, motion = false }) => [...HEADLESS, '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-sandbox', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars', ...(motion ? [] : ['--force-prefers-reduced-motion']), 'about:blank'];
 
+// 给 Chrome 发调试命令、等回音。到点没回就报错，写明是哪个命令；连接断了，在等的全部马上报错。
+// 没有时限的话，Chrome 少回一次，整份检查就一直挂到被掐，日志里也看不出卡在哪一步（#202）
+export function replies(post, ms = 60_000) {
+  const waiting = new Map();
+  let seq = 0, gone = '';
+  const end = (id, how, v) => { const w = waiting.get(id); if (!w) return; waiting.delete(id); clearTimeout(w.timer); w[how](v); };
+  return {
+    send(method, params = {}) {
+      const id = ++seq;
+      const p = new Promise((ok, no) => {
+        if (gone) { no(new Error(`${gone}，${method} 没发出去`)); return; }
+        waiting.set(id, { ok, no, method, timer: setTimeout(() => end(id, 'no', new Error(`Chrome ${ms / 1000} 秒没回：${method}${params.expression ? `（${String(params.expression).slice(0, 120)}）` : ''}`)), ms) });
+        post(JSON.stringify({ id, method, params }));
+      });
+      p.catch(() => {}); // 测试先失败收场时，在等的没人接，不另外报一次
+      return p;
+    },
+    // 已经报过超时的又回来了：不理
+    got: d => end(d.id, ...(d.error ? ['no', new Error(d.error.message)] : ['ok', d.result])),
+    lost: why => { gone = why; for (const [id, w] of [...waiting]) end(id, 'no', new Error(`${why}，在等 ${w.method}`)); },
+  };
+}
+
 // imageRecords：图片请求记录的上限（已完成、在途各这么多条），见下文；只有测上限时才调小。
 // offline：这些域名的请求一律拦掉（如在线字体），页面每次都用同样的替补，不看网络脸色。
 // 用调试接口拦，不用 --host-resolver-rules：走代理时域名在代理那边解析，那个参数拦不住（2026-12-12 实测）
-export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [], imageRecords = 500 } = {}) {
+export async function openPage(t, { width = 1440, height = 900, motion = false, offline = [], imageRecords = 500, patience } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX));
   fs.writeFileSync(path.join(dir, MARK), '');
   const proc = guarded(CHROME, launchArgs({ dir, motion }));
@@ -81,14 +104,19 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
   });
   const portFile = path.join(dir, 'DevToolsActivePort');
   let target;
-  for (let i = 0; i < 450 && !target; i += 1) {
+  for (const end = Date.now() + 45_000; Date.now() < end && !target;) {
     await sleep(100);
-    try { target = (await (await fetch(`http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}/json`)).json()).find(x => x.type === 'page'); } catch { /* 还没起来 */ }
+    try { target = (await (await fetch(`http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}/json`, { signal: AbortSignal.timeout(5000) })).json()).find(x => x.type === 'page'); } catch { /* 还没起来 */ }
   }
   if (!target) throw new Error('Chrome 45 秒没起来');
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  const waiting = new Map(), errors = [];
+  await new Promise((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error('15 秒没连上 Chrome 的调试接口')), 15_000);
+    ws.onopen = () => { clearTimeout(late); resolve(); };
+    ws.onerror = () => { clearTimeout(late); reject(new Error('连不上 Chrome 的调试接口')); };
+  });
+  const { send, got, lost: dropped } = replies(x => ws.send(x), patience), errors = [];
+  ws.onclose = () => dropped('和 Chrome 的连接断了');
   // Chrome 自己发出的图片请求：加载方式、收到的状态码、失败原因，按完成先后记下。
   // 图片就绪检查（image-ready.mjs）判「缺失」还是「解码失败」只认这里，不另外再取一次（另取的结果可能和 Chrome 收到的不一样）。
   // 加载方式 mode：'cors'（img 带 crossorigin）或 'no-cors'（普通 img）。同一地址两种方式是两次请求、结果可以不同，按方式分开才不会张冠李戴。
@@ -154,15 +182,13 @@ export async function openPage(t, { width = 1440, height = 900, motion = false, 
     else if (method === 'Network.loadingFinished') settle(p.requestId, '');
     else if (method === 'Network.loadingFailed') settle(p.requestId, [p.errorText, p.blockedReason, p.corsErrorStatus && `CORS：${p.corsErrorStatus.corsError}`].filter(Boolean).join('，'));
   };
-  let seq = 0;
   ws.onmessage = m => {
     const d = JSON.parse(m.data);
-    if (d.id) { const [ok, no] = waiting.get(d.id); waiting.delete(d.id); if (d.error) no(new Error(d.error.message)); else ok(d.result); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+    if (d.id) got(d); else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
     else if (d.method?.startsWith('Network.')) network(d.method, d.params);
     else if (d.method === 'Page.frameNavigated' && !d.params.frame.parentId) reset();
     else if (d.method === 'Runtime.bindingCalled' && d.params.name === LOAD_BINDING) landed(d.params.payload);
   };
-  const send = (method, params = {}) => new Promise((ok, no) => { seq += 1; waiting.set(seq, [ok, no]); ws.send(JSON.stringify({ id: seq, method, params })); });
   const run = async expression => {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);

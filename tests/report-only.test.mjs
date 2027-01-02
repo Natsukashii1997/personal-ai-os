@@ -13,6 +13,7 @@ import { fakeWorkbench } from './helpers/fake-workbench.mjs';
 import { at, devRun, makeT3Db } from './helpers/t3-db.mjs';
 import { readT3 } from '../workbench/t3-db.mjs';
 import { scoresOf } from '../workbench/scores.mjs';
+import { fileLinks } from '../workbench/say.mjs';
 import { buildWork, reportText } from '../workbench/works.mjs';
 
 const FILE = fileURLToPath(new URL('../workflows/paios.ts', import.meta.url));
@@ -167,6 +168,22 @@ test('报告：做成只看交没交回全文；核对没过、没核对成都�
   assert.match(dead.report.lead, /要看的文件不在项目里/);
   const live = of('live');
   assert.deepEqual([live.outcome, live.at, live.now.t, live.report], ['run', [2, 3], '在核对，第 1 轮', null]);
+});
+
+test('本机文件的链接只留文件名和行号，网页链接和代码块不动；全文、没改好的问题、结论都一样', t => {
+  const at1 = '/work/.t3/worktrees/demo/t3-1/docs';
+  for (const [from, to] of [
+    [`[清单.md](${at1}/清单.md)`, '清单.md'], [`[清单.md](<${at1}/有 空格/清单.md:9>)`, '清单.md:9'], [`[清单.md:5-14](${at1}/清单.md:5-14)`, '清单.md:5-14'],
+    [`[343-345](${at1}/地图.md:343-345)`, '343-345'], [`[历史快照](${at1}/a(1)/决策.md#L7)`, '历史快照（决策.md:7）'], [`[资料](${at1}/)`, '资料（docs）'],
+    [`见 [甲.md](${at1}/甲.md:1)、[乙.md](~/乙.md)。`, '见 甲.md:1、乙.md。'],
+    ['[官网](https://a.b/c)', '[官网](https://a.b/c)'], ['[同源](//a.b/c)', '[同源](//a.b/c)'], ['[相对](docs/a.md)', '[相对](docs/a.md)'],
+    ['```\n[a](/x/a.md)\n```\n[a.md](/x/a.md)', '```\n[a](/x/a.md)\n```\na.md'],
+  ]) assert.equal(fileLinks(from), to);
+  const link = `[清单.md:9](${at1}/清单.md:9)`, r = reportRun();
+  const work = buildWork(treeOf(t, [reportRun({ result: { ...r.result, text: `## 结论\n对不上，见 ${link}`, verdict: 'fix', issues: [`行号错了 ${link}`], report: { ...CARD, lead: `见 ${link}` } } })])(db => db.work('rep')));
+  assert.equal(work.report.doc.text, '## 结论\n对不上，见 清单.md:9');
+  assert.deepEqual(work.report.doc.open, ['行号错了 清单.md:9']);
+  assert.doesNotMatch(JSON.stringify(work.report) + JSON.stringify(work.events), /worktrees/);
 });
 
 test('不算进写代码的成绩，也不进每天的结果汇总；侧栏和防重复派单认得它', t => {
