@@ -244,6 +244,8 @@ export function update() {
     const on = carrying();
     if (carried && draft.idea && !on) toast('看着是另一件事，原来的说明不带了');
     carried = on;
+    // 换的人只管那一件（#195）：整段改成另一件事就不带了
+    if (draft.picks && !sameTask(draft.pickedFor, ownText())) { draft.picks = draft.crew = null; toast('看着是另一件事，换的人不带了'); }
   }
   renderAttachments();
   updateMarkFade();
@@ -251,7 +253,7 @@ export function update() {
 export function fill(text, project, { focus = true, task = null, src = null, picks = null, crew = null } = {}) {
   stopGhost();
   // 换的人只管那一件：换成另一件就不带了
-  Object.assign(draft, { picks, crew });
+  Object.assign(draft, { picks, crew, pickedFor: text });
   ta.value = text;
   typed = text.length;
   draft.idea = task && project && (task !== text || src) ? { text: text.trim(), task, project, ...(src && { src }) } : null;

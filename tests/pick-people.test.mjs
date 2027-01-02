@@ -107,6 +107,33 @@ test('约好时间的一件：换的人存着，列表照换的人画，取消�
   assert.equal(inputs(w)[0].rolesLocked, true);
 });
 
+test('约好以后又改了设置、两边合不上：那一件写明到点开不了，别的照样列出来，都取消得掉', async t => {
+  const w = await bench(t), from = new Date(Date.now() + 3_600_000).toISOString();
+  await call(w, 'api/booked', w.job('swap', { from, picks: { impl: OPUS } }));
+  await call(w, 'api/booked', w.job('plain', { from, task: '改另一处' }));
+  fs.writeFileSync(w.file, JSON.stringify({ version: 1, roles: { ...ROLES, review: { first: OPUS, backup: null } } }));
+  const s = await w.state(), at = id => s.booked.find(x => x.id === id);
+  assert.equal(s.errors.booked, undefined);
+  assert.equal(s.booked.length, 2);
+  assert.equal(at('swap').crew, null);
+  assert.ok(at('swap').clash);
+  assert.equal(at('plain').clash, undefined);
+  // 设置文件坏了也一样：列得出来，写明原因
+  fs.writeFileSync(w.file, '{');
+  const broken = (await w.state()).booked;
+  assert.equal(broken.length, 2);
+  assert.ok(broken.find(x => x.id === 'swap').clash);
+  assert.equal((await call(w, 'api/booked/swap', undefined, 'DELETE')).status, 200);
+});
+
+test('返修带着那一件换的人，不用现在的设置', async t => {
+  const roles = { ...ROLES, impl: { first: SOL, backup: OPUS } };
+  const w = await bench(t, { done: [{ id: 'mine', project: '/repo/p1', run: { input: { id: 'mine-1', task: '改一处', rolesLocked: true, roles } } }] });
+  const got = await call(w, 'api/works/mine', { kind: 'sign', status: 'reject' });
+  assert.equal(got.status, 200, JSON.stringify(got.error));
+  assert.deepEqual([inputs(w)[0].rolesLocked, inputs(w)[0].roles], [true, roles]);
+});
+
 test('排夜班队列带不了换的人：说清楚，不悄悄丢掉', async t => {
   const w = await bench(t);
   const got = await call(w, 'api/host', w.job('queue-1', { picks: { impl: SOL } }));
@@ -123,11 +150,13 @@ test('成绩：算在第一次送审那一版是谁写的头上；同一轮重�
     dev([step('impl-0', 0, 'claude', 'a'), step('review-0', 2, 'codex', 'r', 'pass')]),
     dev([step('impl-0', 0, 'antigravity', 'b', null, 'failed'), step('impl-1', 2, 'claude', 'a'), step('review-0', 4, 'codex', 'r', 'fix'), step('fix-0', 6, 'antigravity', 'b'), step('review-1', 8, 'codex', 'r', 'fix'), step('review-1-quota-wait-1', 10, 'codex', 'r', 'pass')]),
     dev([step('impl-0', 0, 'claude', 'a')]),
+    // 退回以后补了一次证据：那一步写的 pass 不是审查结论
+    dev([step('impl-0', 0, 'claude', 'a'), step('review-0', 2, 'codex', 'r', 'fix'), step('review-0-ev-0', 4, 'codex', 'r', 'pass')]),
     dev([step('impl-0', 0, 'claude', 'gone'), step('review-0', 2, 'codex', 'r', 'pass')]),
     { run: { workflow: 'paios-task' }, steps: [], children: [dev([step('impl-0', 0, 'antigravity', 'b'), step('review-0', 2, 'claude', 'r', 'fix')])] },
   ];
   assert.deepEqual(scoresOf(trees, () => ({ a: 'claude-opus-5-6', b: 'gemini-4-neon' })), {
-    models: { 'claude-opus-5-6': { who: 'claude', n: 2, first: 1, back: 1 }, 'gemini-4-neon': { who: 'antigravity', n: 1, first: 0, back: 1 } }, unknown: 1,
+    models: { 'claude-opus-5-6': { who: 'claude', n: 3, first: 1, back: 2 }, 'gemini-4-neon': { who: 'antigravity', n: 1, first: 0, back: 1 } }, unknown: 1,
   });
 });
 
@@ -163,6 +192,34 @@ for (const [width, height] of SIZES) {
     await write('改另一处说明');
     assert.equal(await p.text('#crewBtn'), '换人');
     assert.equal(await who(), 'antigravity claude sys sys');
+    assert.deepEqual(p.errors, []);
+  });
+
+  test(`页面 ${width}：换了人又把任务改成另一件，换的人不带过去；只改几个字的照带。约好后合不上的，那一页说得清`, { skip }, async t => {
+    const w = await bench(t), p = await openPage(t, { width, height });
+    const write = async text => { await p.click('#ta'); await p.run(`document.querySelector('#ta').select()`); await p.type(text); await p.click('#send'); await p.until('设置页', async () => await p.has('#s2.show') && await p.run(`!document.querySelector('#start').disabled`)); };
+    const back = async () => { await p.run(`document.querySelector('#backToStep1').click()`); await p.until('回首页', () => p.has('#s1:not(.done)')); };
+    await p.go(w.url);
+    await write('把导出按钮的说明改清楚');
+    await p.click('#crewBtn');
+    await p.until('选人', () => p.has('#crewPop.show'));
+    await p.click('[data-cw="impl-codex"]');
+    await p.click('[data-cw-go]');
+    await p.until('换了', async () => await p.text('#crewBtn') === '已换人');
+    await back();
+    await write('把导出按钮的说明改清楚一点');
+    assert.equal(await p.text('#crewBtn'), '已换人', '只改几个字，还是这一件');
+    await back();
+    await write('登录页加一个忘记密码的入口');
+    await p.until('不带了', async () => await p.text('#crewBtn') === '换人');
+    await p.click('#start');
+    await p.until('派出去', () => inputs(w).length === 1);
+    assert.equal('roles' in inputs(w)[0], false);
+    await call(w, 'api/booked', w.job('swap', { from: new Date(Date.now() + 3_600_000).toISOString(), picks: { impl: OPUS } }));
+    fs.writeFileSync(w.file, JSON.stringify({ version: 1, roles: { ...ROLES, review: { first: OPUS, backup: null } } }));
+    await p.go(`${w.url}#/queue-swap`);
+    await p.until('说明白', async () => /合不上.*到点开不了/.test(await p.text('#s3')));
+    assert.ok(await p.has('[data-bk="cancel"]'));
     assert.deepEqual(p.errors, []);
   });
 

@@ -16,6 +16,7 @@ export function bookedView(item, crew, etas) {
   const late = !item.missed && Date.parse(item.from) <= Date.now();
   const head = item.missed ? '错过了约好的时间，没有开工' : late ? '到点了，正在开工' : `${at} 自动开工`;
   const note = item.missed ? `${item.problem}。任务还留着，可以现在开始，或取消后重新约。`
+    : item.clash ? `这一件换的人和现在的「负责人」设置合不上（${item.clash}），到点开不了。取消约定，任务会放回来，重新选人再约。`
     : item.problem ? `还没开成：${item.problem}。每分钟再试一次，到${spaced(item.until)}为止。`
     : '到点自动开工，电脑睡着就等醒来再开。要选的事按推荐代定，写进报告。';
   return `<div class="exec-head"><div class="exec-hl"><div class="exec-title-row"><h2 class="exec-h">${esc(head)}</h2><span class="exec-pill hostq queue"><span class="dot"></span>${item.missed ? '没有开工' : '已约好'}</span></div><div class="exec-sub"><span><b>${esc(w.name)}</b> · 托管</span><span class="sep">·</span><span>${esc(originalTask(item).split('\n')[0].slice(0, 40))}</span></div></div></div>

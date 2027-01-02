@@ -133,7 +133,11 @@ export function createRoles({ file, cacheDir, writer, scores = () => null, HttpE
     const { roles, problem } = await load();
     return { roles: crewOf(roles), staff: problem ? null : staffOf(roles ?? defaultRoles(await writer())) };
   }
-  // 约好的一件换过人：那一页照它画
-  const crewFor = async picks => crewOf(mergePicks((await load()).roles ?? defaultRoles(await writer()), picks));
+  // 约好的一件换过人：那一页照它画。约好以后又改了设置，两边可能合不上（例如没人能审），那就说明白，不抛错
+  async function crewFor(picks) {
+    const { roles: saved, problem } = await load();
+    const { roles, why } = problem ? { why: problem } : parseRoles(JSON.stringify({ version: 1, roles: mergePicks(saved ?? defaultRoles(await writer()), picks) }));
+    return roles ? { crew: crewOf(roles) } : { crew: null, clash: why };
+  }
   return { list, save, names, now, forOne, crewFor };
 }

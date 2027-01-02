@@ -2,7 +2,7 @@
 import { $, AG, api, esc, ex, toast } from './ui.js';
 import { IMPLEMENTERS } from './workflows.js';
 import { chooser, offList, pickOf } from './roles.js';
-import { draft } from './home.js';
+import { draft, ownText } from './home.js';
 
 const ROWS = [['plan', '拆解'], ['impl', '写代码'], ['review', '审查']];
 // 「一次做完」没有拆解，换了也用不上
@@ -46,6 +46,7 @@ async function keepIt(picks) {
     const { one } = await api('/api/roles/one', { picks });
     draft.picks = one?.picks ?? null;
     draft.crew = one?.crew ?? null;
+    draft.pickedFor = ownText();
     busy = false;
     go.close();
     go.changed();
